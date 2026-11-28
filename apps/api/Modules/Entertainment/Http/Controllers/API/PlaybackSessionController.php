@@ -5,6 +5,7 @@ namespace Modules\Entertainment\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Http\Responses\ApiResponse;
 use App\Support\Playback\PlaybackDiagnosticRecorder;
+use App\Models\MediaAsset;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -53,11 +54,9 @@ class PlaybackSessionController extends Controller
                 (int) $session->profile_id,
                 $request
             );
-            $expiresAt = $sessions->heartbeat($request->user(), $token, $sessionId);
         } catch (\Illuminate\Auth\Access\AuthorizationException $exception) {
             return ApiResponse::error($exception->getMessage(), 403);
         }
-        $response = ['expires_at' => $expiresAt];
         $model = match ($session->content_type) {
             'movie', 'tvshow' => Entertainment::class,
             'episode' => Episode::class,
@@ -65,8 +64,31 @@ class PlaybackSessionController extends Controller
             default => null,
         };
         $assetId = $model ? $model::query()->whereKey($session->content_id)->value('media_asset_id') : null;
+        $asset = $assetId ? MediaAsset::query()->find($assetId) : null;
+        if ($asset?->processing_provider === 'bunny' && $entitlements->maximumVideoQuality($request->user()) !== null) {
+            return ApiResponse::error('This provider configuration cannot securely enforce the current plan video quality limit.', 503);
+        }
+        try {
+            $expiresAt = $sessions->heartbeat($request->user(), $token, $sessionId);
+        } catch (\Illuminate\Auth\Access\AuthorizationException $exception) {
+            return ApiResponse::error($exception->getMessage(), 403);
+        }
+        $response = ['expires_at' => $expiresAt];
         if ($assetId) {
-            $response['media_url'] = $mediaUrls->sign((int) $assetId, 'master.m3u8', $sessionId);
+            if ($asset?->processing_provider === 'bunny') {
+                try {
+                    $authorization = app(\App\Services\Media\BunnyStreamProvider::class)->authorizePlayback(
+                        $asset, (int) config('media_providers.bunny.playback_token_ttl', 300)
+                    );
+                    $response['media_url'] = $authorization['manifest_url'];
+                    $response['media_url_expires_at'] = $authorization['expires_at'];
+                } catch (\Throwable $exception) {
+                    \Illuminate\Support\Facades\Log::warning('Bunny playback token renewal failed.', ['media_asset_id' => $asset->id, 'exception' => $exception::class]);
+                    return ApiResponse::error('Protected playback could not be renewed.', 503);
+                }
+            } else {
+                $response['media_url'] = $mediaUrls->sign((int) $assetId, 'master.m3u8', $sessionId);
+            }
         }
         return ApiResponse::success($response, 'Playback session refreshed.', 200);
     }

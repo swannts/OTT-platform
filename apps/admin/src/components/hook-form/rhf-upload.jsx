@@ -22,7 +22,13 @@ export function RHFUploadAvatar({ name, ...other }) {
 
         return (
           <div>
-            <UploadAvatar value={field.value} error={!!error} onDrop={onDrop} {...other} />
+            <UploadAvatar
+              value={field.value}
+              error={!!error}
+              onDrop={onDrop}
+              onDelete={() => setValue(name, null, { shouldValidate: true, shouldDirty: true })}
+              {...other}
+            />
 
             {!!error && (
               <FormHelperText error sx={{ px: 2, textAlign: 'center' }}>

@@ -37,6 +37,8 @@ import Typography from '@mui/material/Typography';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { Iconify } from 'src/components/iconify';
+import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
+import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/image-crop-viewport';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
@@ -69,6 +71,7 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
   const [focus, setFocus] = useState([50, 50]);
   const [cropBusy, setCropBusy] = useState(false);
   const [cropError, setCropError] = useState('');
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
   const imageFailed = Boolean(value && failedUrl === value);
   const selectedRatio = artworkRatios.find((ratio) => ratio.value === cropRatio) || artworkRatios[0];
 
@@ -88,11 +91,10 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
     setCropBusy(true);
     try {
       const image = new Image();
-      image.crossOrigin = 'anonymous';
       await new Promise((resolve, reject) => {
         image.onload = resolve;
         image.onerror = () => reject(new Error('This image could not be loaded for cropping.'));
-        image.src = localCropSource || value;
+        image.src = getCropCanvasSource(localCropSource || value);
       });
 
       const sourceRatio = image.naturalWidth / image.naturalHeight;
@@ -133,27 +135,17 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
         <Stack direction="row" spacing={1.5} alignItems="stretch">
           <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
             <Typography variant="subtitle2">{label}</Typography>
-            <TextField fullWidth size="small" label="Image URL" value={value ?? ''} onChange={(event) => { pendingLocalUpload.current = false; setFailedUrl(''); setLocalCropSource(''); onChange(event); }} />
             <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button component="label" size="small" variant="outlined" disabled={disabled || uploading}>
+              <Button size="small" variant="outlined" disabled={disabled || uploading} onClick={() => setFilePickerOpen(true)}>
                 {uploading ? 'Uploading…' : 'Upload image'}
-                <input hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  if (file) {
-                    setLocalCropSource(URL.createObjectURL(file));
-                    pendingLocalUpload.current = true;
-                    setFailedUrl('');
-                    onUpload(file).then((uploaded) => {
-                      if (!uploaded) {
-                        pendingLocalUpload.current = false;
-                        setLocalCropSource('');
-                      }
-                    });
-                  }
-                  event.currentTarget.value = '';
-                }} />
               </Button>
               <Button size="small" startIcon={<Iconify icon="solar:crop-minimalistic-line-duotone" />} disabled={!value || imageFailed || disabled || uploading} onClick={() => { setCropError(''); setCropOpen(true); }}>Adjust for visitor site</Button>
+              {value && <Button size="small" color="error" disabled={disabled || uploading || cropBusy} onClick={() => {
+                setLocalCropSource('');
+                setFailedUrl('');
+                setCropError('');
+                onChange({ target: { value: '' } });
+              }}>Remove photo</Button>}
             </Stack>
             <Typography variant="caption" color="text.secondary">Landscape cards and portrait rails use different crops.</Typography>
           </Stack>
@@ -170,24 +162,14 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
             <Typography variant="body2" color="text.secondary">Choose a real website placement, then position and zoom the image. Applying uploads a new cropped image to this draft.</Typography>
             <FormControl fullWidth size="small">
               <InputLabel>Visitor placement</InputLabel>
-              <Select label="Visitor placement" value={cropRatio} onChange={(event) => setCropRatio(event.target.value)}>
+              <Select label="Visitor placement" value={cropRatio} onChange={(event) => { setCropRatio(event.target.value); setZoom(1); setFocus([50, 50]); }}>
                 {artworkRatios.map((ratio) => <MenuItem key={ratio.value} value={ratio.value}>{ratio.label}</MenuItem>)}
               </Select>
             </FormControl>
-            <Box sx={{ width: '100%', maxHeight: 280, aspectRatio: selectedRatio.ratio || 'auto', overflow: 'hidden', bgcolor: 'grey.900', borderRadius: 2, position: 'relative', mx: 'auto' }}>
-              <Box component="img" src={localCropSource || value} alt={`${label} crop preview`} sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: `${focus[0]}% ${focus[1]}%`, transform: `scale(${zoom})`, transformOrigin: `${focus[0]}% ${focus[1]}%` }} />
-            </Box>
+            <ImageCropViewport source={localCropSource || value} aspectRatio={selectedRatio.ratio} zoom={zoom} focus={focus} onFocusChange={setFocus} disabled={cropBusy || uploading} />
             <Box>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Zoom</Typography><Typography variant="caption" color="text.secondary">{zoom.toFixed(1)}×</Typography></Stack>
+              <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="caption">Zoom · {zoom.toFixed(1)}×</Typography><Button size="small" onClick={() => { setZoom(1); setFocus([50, 50]); }} disabled={cropBusy || uploading}>Reset</Button></Stack>
               <Slider size="small" min={1} max={3} step={0.1} value={zoom} onChange={(_, next) => setZoom(next)} aria-label="Crop zoom" />
-            </Box>
-            <Box>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Horizontal position</Typography><Typography variant="caption" color="text.secondary">{focus[0]}%</Typography></Stack>
-              <Slider size="small" value={focus[0]} onChange={(_, next) => setFocus(([ , y]) => [next, y])} aria-label="Crop horizontal position" />
-            </Box>
-            <Box>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Vertical position</Typography><Typography variant="caption" color="text.secondary">{focus[1]}%</Typography></Stack>
-              <Slider size="small" value={focus[1]} onChange={(_, next) => setFocus(([x]) => [x, next])} aria-label="Crop vertical position" />
             </Box>
             {cropError && <Alert severity="error">{cropError}</Alert>}
           </Stack>
@@ -197,6 +179,19 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
           <Button variant="contained" onClick={applyCrop} disabled={cropBusy || uploading}>{cropBusy ? 'Applying crop…' : 'Apply crop'}</Button>
         </DialogActions>
       </Dialog>
+      <AddFilesDialog open={filePickerOpen} onClose={() => setFilePickerOpen(false)} onUpload={(files) => {
+        const file = files[0];
+        setLocalCropSource(URL.createObjectURL(file));
+        pendingLocalUpload.current = true;
+        setFailedUrl('');
+        return onUpload(file).then((uploaded) => {
+          if (!uploaded) {
+            pendingLocalUpload.current = false;
+            setLocalCropSource('');
+            throw new Error('Image upload failed. Check the page message and try again.');
+          }
+        });
+      }} accept={{ 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'] }} maxSize={10 * 1024 * 1024} title={`Add ${label.toLowerCase()}`} description="JPG, PNG, or WebP · up to 10 MB · crop for visitor placements after upload" uploadLabel="Upload image" />
     </Grid>
   );
 }

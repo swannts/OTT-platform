@@ -23,6 +23,10 @@ class MediaAsset extends Model
         'archived_at' => 'datetime',
         'quality_reviewed_at' => 'datetime',
         'is_active_version' => 'boolean',
+        'provider_metadata' => 'array',
+        'provider_synced_at' => 'datetime',
+        'provider_sync_attempted_at' => 'datetime',
+        'provider_deleted_at' => 'datetime',
     ];
 
     public function uploader(): BelongsTo

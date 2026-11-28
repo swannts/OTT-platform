@@ -50,15 +50,19 @@ export function MediaProcessingQueue({ canManage }) {
 
   const load = useCallback(async (nextPage = page, nextStatus = status) => {
     try {
-      setError('');
       const response = await mediaApi.processingJobs({ page: nextPage + 1, per_page: 25, ...(nextStatus ? { status: nextStatus } : {}) });
+      setError('');
       setJobs(response.data || []);
       if (response.meta) setMeta(response.meta);
     } catch (cause) { setError(cause.response?.data?.message || 'Processing jobs could not be loaded.'); }
     finally { setLoading(false); }
   }, [page, status]);
 
-  useEffect(() => { setLoading(true); load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return load(); });
+    return () => { active = false; };
+  }, [load]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && jobs.some((job) => ['queued', 'processing'].includes(job.status))) load(page, status);
@@ -76,7 +80,7 @@ export function MediaProcessingQueue({ canManage }) {
     {!canManage && <Alert severity="info">You can inspect queue state. The media processing permission is required to cancel jobs.</Alert>}
     <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
       <Box><Typography variant="h6">Processing queue</Typography><Typography variant="body2" color="text.secondary">Refreshes every 10 seconds only while active jobs exist and this page is visible.</Typography></Box>
-      <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Status</InputLabel><Select label="Status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}><MenuItem value="">All jobs</MenuItem>{['queued', 'processing', 'completed', 'failed', 'cancelled'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Select></FormControl>
+      <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Status</InputLabel><Select label="Status" value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); setPage(0); }}><MenuItem value="">All jobs</MenuItem>{['queued', 'processing', 'completed', 'failed', 'cancelled'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Select></FormControl>
     </Stack></CardContent></Card>
     {loading ? <Stack spacing={1}>{[0, 1, 2].map((item) => <Skeleton key={item} height={72} variant="rounded" />)}</Stack> : <Card><Table size="small">
       <TableHead><TableRow><TableCell>Asset / job</TableCell><TableCell>Status</TableCell><TableCell>Stage</TableCell><TableCell>Progress</TableCell><TableCell>Worker</TableCell><TableCell>Attempts</TableCell><TableCell>Failure</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
@@ -84,13 +88,13 @@ export function MediaProcessingQueue({ canManage }) {
         <TableCell><Typography variant="subtitle2">{job.asset_name || `Asset ${job.asset_id}`}</Typography><Typography variant="caption" color="text.secondary">#{job.id} · {humanize(job.type)}</Typography></TableCell>
         <TableCell><Chip size="small" label={humanize(job.status)} color={job.status === 'failed' ? 'error' : job.status === 'completed' ? 'success' : 'default'} /></TableCell>
         <TableCell>{humanize(job.stage)}</TableCell>
-        <TableCell sx={{ minWidth: 130 }}><Stack direction="row" spacing={1} alignItems="center"><LinearProgress sx={{ flex: 1 }} variant="determinate" value={Math.min(100, Number(job.progress || 0))} /><Typography variant="caption">{job.progress ?? 0}%</Typography></Stack></TableCell>
+        <TableCell sx={{ minWidth: 130 }}>{(() => { const progress = job.provider === 'bunny' ? job.provider_metadata?.encode_progress : job.progress; return Number.isFinite(Number(progress)) && progress !== null ? <Stack direction="row" spacing={1} alignItems="center"><LinearProgress sx={{ flex: 1 }} variant="determinate" value={Math.min(100, Number(progress))} /><Typography variant="caption">{progress}%</Typography></Stack> : <Typography variant="caption" color="text.secondary">Not reported</Typography>; })()}</TableCell>
         <TableCell>{job.worker_name || 'Waiting for worker'}</TableCell>
         <TableCell>{job.attempts} / {job.max_attempts}</TableCell>
         <TableCell><Typography variant="caption" color={job.failure_code ? 'error.main' : 'text.secondary'}>{job.failure_code || '—'}</Typography>{job.failure_message && <Typography variant="caption" display="block" color="text.secondary">{job.failure_message}</Typography>}</TableCell>
         <TableCell align="right"><Stack direction="row" justifyContent="flex-end"><Button size="small" component={Link} href={`/dashboard/media/assets/${job.asset_id}`}>Asset</Button>{canManage && ['queued', 'processing'].includes(job.status) && <Button size="small" color="error" onClick={() => cancel(job)}>Cancel</Button>}</Stack></TableCell>
       </TableRow>)}{!jobs.length && <TableRow><TableCell colSpan={8}><Typography align="center" color="text.secondary" sx={{ py: 4 }}>No processing jobs match this filter.</Typography></TableCell></TableRow>}</TableBody>
-    </Table><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} /></Card>}
+    </Table><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => { setLoading(true); setPage(next); }} /></Card>}
   </Stack>;
 }
 
@@ -106,7 +110,6 @@ export function MediaQualityQueue({ onChanged }) {
   const [notes, setNotes] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const response = await mediaApi.list({ quality_status: status, page: page + 1, per_page: 25, sort: 'created_at', sort_dir: 'asc' });
       setAssets(response.data || []);
@@ -115,7 +118,11 @@ export function MediaQualityQueue({ onChanged }) {
     } catch (cause) { setError(cause.response?.data?.message || 'Quality review items could not be loaded.'); }
     finally { setLoading(false); }
   }, [page, status]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return load(); });
+    return () => { active = false; };
+  }, [load]);
 
   const inspect = async (asset) => {
     try {
@@ -137,8 +144,8 @@ export function MediaQualityQueue({ onChanged }) {
 
   return <Stack spacing={2}>
     {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}{notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
-    <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}><Box><Typography variant="h6">Quality control</Typography><Typography variant="body2" color="text.secondary">Technical checks and manual decisions are kept separate from processing status.</Typography></Box><FormControl size="small" sx={{ minWidth: 220 }}><InputLabel>Review state</InputLabel><Select label="Review state" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>{['pending_inspection', 'technical_failed', 'awaiting_manual_review', 'approved', 'rejected', 'reprocessing_required'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Select></FormControl></Stack></CardContent></Card>
-    {loading ? <Stack spacing={1}>{[0, 1].map((item) => <Skeleton key={item} height={82} variant="rounded" />)}</Stack> : <Card>{assets.map((asset) => <Card key={asset.id} variant="outlined" sx={{ m: 1 }}><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}><Box><Typography variant="subtitle1">{asset.display_name || asset.original_name}</Typography><Typography variant="body2" color="text.secondary">{humanize(asset.status)} · {humanize(asset.quality_status)} · Version {asset.version}</Typography></Box><Button variant="outlined" onClick={() => inspect(asset)}>Inspect</Button></Stack></CardContent></Card>)}<TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} /></Card>}
+    <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}><Box><Typography variant="h6">Quality control</Typography><Typography variant="body2" color="text.secondary">Technical checks and manual decisions are kept separate from processing status.</Typography></Box><FormControl size="small" sx={{ minWidth: 220 }}><InputLabel>Review state</InputLabel><Select label="Review state" value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); setPage(0); }}>{['pending_inspection', 'technical_failed', 'awaiting_manual_review', 'approved', 'rejected', 'reprocessing_required'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Select></FormControl></Stack></CardContent></Card>
+    {loading ? <Stack spacing={1}>{[0, 1].map((item) => <Skeleton key={item} height={82} variant="rounded" />)}</Stack> : <Card>{assets.map((asset) => <Card key={asset.id} variant="outlined" sx={{ m: 1 }}><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}><Box><Typography variant="subtitle1">{asset.display_name || asset.original_name}</Typography><Typography variant="body2" color="text.secondary">{humanize(asset.status)} · {humanize(asset.quality_status)} · Version {asset.version}</Typography></Box><Button variant="outlined" onClick={() => inspect(asset)}>Inspect</Button></Stack></CardContent></Card>)}<TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => { setLoading(true); setPage(next); }} /></Card>}
     {!loading && !assets.length && <Alert severity="success">No assets are currently in this review state.</Alert>}
     <Dialog open={Boolean(target)} onClose={() => setTarget(null)} fullWidth maxWidth="md">
       <DialogTitle>Review {target?.display_name || target?.original_name}</DialogTitle>
@@ -158,7 +165,11 @@ export function MediaStoragePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const load = useCallback(async () => { try { const response = await mediaApi.storage(); setStorage(response.data); } catch (cause) { setError(cause.response?.data?.message || 'Storage metrics could not be loaded.'); } finally { setLoading(false); } }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return load(); });
+    return () => { active = false; };
+  }, [load]);
   if (loading) return <Skeleton height={300} variant="rounded" />;
   return <Stack spacing={2}>{error && <Alert severity="error">{error}</Alert>}<Alert severity="info">{storage?.storage_source}</Alert>
     <Card><CardContent><Typography variant="h6">Storage inventory</Typography><Typography variant="h3" sx={{ my: 1 }}>{formatBytes(storage?.source_bytes_estimated)}</Typography><Typography variant="body2" color="text.secondary">Source size from asset metadata. Rendition and provider-reported byte totals are unavailable in the current schema.</Typography><Stack direction="row" spacing={2} sx={{ mt: 2 }}><Chip label={`${storage?.incomplete_uploads ?? '—'} active upload sessions`} /><Chip label={`${storage?.unattached_assets ?? '—'} unattached assets`} /></Stack></CardContent></Card>
@@ -182,7 +193,11 @@ export function MediaArchivePage({ canRestore }) {
     catch (cause) { setError(cause.response?.data?.message || 'Archived assets could not be loaded.'); }
     finally { setLoading(false); }
   }, [appliedSearch, page]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return load(); });
+    return () => { active = false; };
+  }, [load]);
   const restore = async (asset) => {
     try { await mediaApi.restore(asset.id); setNotice(`${asset.display_name || asset.original_name} restored to the library. It was not published.`); await load(); }
     catch (cause) { setError(cause.response?.data?.message || 'This asset could not be restored.'); }
@@ -199,7 +214,11 @@ export function AudioSubtitleAssets() {
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const load = useCallback(async () => { setLoading(true); try { const response = await mediaApi.list({ per_page: 25, page: page + 1, has_tracks: 1 }); setAssets(response.data || []); if (response.meta) setMeta(response.meta); setError(''); } catch (cause) { setError(cause.response?.data?.message || 'Track assets could not be loaded.'); } finally { setLoading(false); } }, [page]);
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(async () => { try { const response = await mediaApi.list({ per_page: 25, page: page + 1, has_tracks: 1 }); setAssets(response.data || []); if (response.meta) setMeta(response.meta); setError(''); } catch (cause) { setError(cause.response?.data?.message || 'Track assets could not be loaded.'); } finally { setLoading(false); } }, [page]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return load(); });
+    return () => { active = false; };
+  }, [load]);
   return <Stack spacing={2}>{error && <Alert severity="error">{error}</Alert>}<Alert severity="info">Track changes are processed as a new rendition. The active version remains available until the new output completes.</Alert>{loading ? <Skeleton height={150} variant="rounded" /> : <Card><Table size="small"><TableHead><TableRow><TableCell>Media asset</TableCell><TableCell>Tracks</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{assets.map((asset) => <TableRow key={asset.id}><TableCell><Typography variant="subtitle2">{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary">{humanize(asset.status)} · Version {asset.version}</Typography></TableCell><TableCell><Stack direction="row" flexWrap="wrap" gap={0.75}>{(asset.asset_tracks || []).map((track) => <Chip key={track.id} size="small" variant="outlined" label={`${track.display_name || track.language} · ${humanize(track.kind)} · ${humanize(track.role)}`} />)}</Stack></TableCell><TableCell align="right"><Button component={Link} href={`/dashboard/media/assets/${asset.id}`}>Manage tracks</Button></TableCell></TableRow>)}{!assets.length && <TableRow><TableCell colSpan={3}><Typography align="center" color="text.secondary" sx={{ py: 4 }}>No uploaded audio or subtitle tracks are currently available.</Typography></TableCell></TableRow>}</TableBody></Table><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} /></Card>}</Stack>;
 }

@@ -14,6 +14,7 @@ import { MediaLibrary } from './components/MediaLibrary';
 import { MediaOverview } from './components/MediaOverview';
 import { AudioSubtitleAssets, MediaArchivePage, MediaProcessingQueue, MediaQualityQueue, MediaStoragePage } from './components/MediaOperationsSections';
 import { MediaUploadManager } from './components/MediaUploadManager';
+import { MediaProviderSettings } from './components/MediaProviderSettings';
 
 const TABS = [
   { id: 'overview', label: 'Overview', permission: 'media.view' },
@@ -24,6 +25,7 @@ const TABS = [
   { id: 'tracks', label: 'Audio and subtitles', permission: 'media.view' },
   { id: 'storage', label: 'Storage', permission: 'media.storage.view' },
   { id: 'archive', label: 'Archive', permission: 'media.view' },
+  { id: 'providers', label: 'Providers', permission: 'media.view' },
 ];
 
 export function MediaManagementPage() {
@@ -46,6 +48,7 @@ export function MediaManagementPage() {
     tracks: <AudioSubtitleAssets />,
     storage: <MediaStoragePage />,
     archive: <MediaArchivePage canRestore={canRestore} />,
+    providers: <MediaProviderSettings />,
   };
 
   if (!visibleTabs.length) {

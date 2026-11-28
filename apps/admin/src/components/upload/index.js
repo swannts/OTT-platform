@@ -1,5 +1,7 @@
 export * from './upload';
 
+export * from './add-files-dialog';
+
 export * from './upload-box';
 
 export * from './upload-avatar';

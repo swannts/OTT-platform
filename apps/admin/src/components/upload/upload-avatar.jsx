@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 
 import Box from '@mui/material/Box';
+import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
 
 import { varAlpha } from 'src/theme/styles';
@@ -9,13 +10,16 @@ import { varAlpha } from 'src/theme/styles';
 import { Image } from '../image';
 import { Iconify } from '../iconify';
 import { RejectionFiles } from './components/rejection-files';
+import { AddFilesDialog } from './add-files-dialog';
 
 // ----------------------------------------------------------------------
 
-export function UploadAvatar({ sx, error, value, disabled, helperText, ...other }) {
+export function UploadAvatar({ sx, error, value, disabled, helperText, onDelete, ...other }) {
+  const [dialogOpen, setDialogOpen] = useState(false);
   const { getRootProps, getInputProps, isDragActive, isDragReject, fileRejections } = useDropzone({
     multiple: false,
     disabled,
+    noClick: true,
     accept: { 'image/*': [] },
     ...other,
   });
@@ -107,6 +111,7 @@ export function UploadAvatar({ sx, error, value, disabled, helperText, ...other 
     <>
       <Box
         {...getRootProps()}
+        onClick={() => !disabled && setDialogOpen(true)}
         sx={{
           p: 1,
           m: 'auto',
@@ -131,11 +136,44 @@ export function UploadAvatar({ sx, error, value, disabled, helperText, ...other 
         <input {...getInputProps()} />
 
         {renderContent}
+        {hasFile && onDelete && (
+          <IconButton
+            aria-label="Remove profile photo"
+            disabled={disabled}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onDelete();
+            }}
+            size="small"
+            sx={{
+              position: 'absolute',
+              top: 8,
+              right: 8,
+              zIndex: 10,
+              color: 'common.white',
+              bgcolor: 'rgba(22, 28, 36, 0.72)',
+              '&:hover': { bgcolor: 'rgba(22, 28, 36, 0.9)' },
+            }}
+          >
+            <Iconify icon="mingcute:close-line" width={18} />
+          </IconButton>
+        )}
       </Box>
 
       {helperText && helperText}
 
       <RejectionFiles files={fileRejections} />
+      <AddFilesDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        onUpload={(files) => other.onDrop?.(files, [])}
+        accept={other.accept || { 'image/*': [] }}
+        maxSize={other.maxSize}
+        title="Add profile photo"
+        description="Choose an image for the profile photo."
+        uploadLabel="Use this photo"
+      />
     </>
   );
 }

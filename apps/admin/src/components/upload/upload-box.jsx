@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 
 import Box from '@mui/material/Box';
@@ -5,21 +6,26 @@ import Box from '@mui/material/Box';
 import { varAlpha } from 'src/theme/styles';
 
 import { Iconify } from '../iconify';
+import { AddFilesDialog } from './add-files-dialog';
 
 // ----------------------------------------------------------------------
 
 export function UploadBox({ placeholder, error, disabled, sx, ...other }) {
+  const [dialogOpen, setDialogOpen] = useState(false);
   const { getRootProps, getInputProps, isDragActive, isDragReject } = useDropzone({
     disabled,
+    noClick: true,
     ...other,
   });
 
   const hasError = isDragReject || error;
 
   return (
-    <Box
-      {...getRootProps()}
-      sx={{
+    <>
+      <Box
+        {...getRootProps()}
+        onClick={() => !disabled && setDialogOpen(true)}
+        sx={{
         width: 64,
         height: 64,
         flexShrink: 0,
@@ -44,7 +50,18 @@ export function UploadBox({ placeholder, error, disabled, sx, ...other }) {
     >
       <input {...getInputProps()} />
 
-      {placeholder || <Iconify icon="eva:cloud-upload-fill" width={28} />}
-    </Box>
+        {placeholder || <Iconify icon="eva:cloud-upload-fill" width={28} />}
+      </Box>
+      <AddFilesDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        onUpload={(files) => other.onDrop?.(files, [])}
+        accept={other.accept}
+        multiple={other.multiple}
+        maxFiles={other.maxFiles}
+        maxSize={other.maxSize}
+        disabled={disabled}
+      />
+    </>
   );
 }

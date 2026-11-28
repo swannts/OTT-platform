@@ -21,6 +21,21 @@ class CleanExpiredMediaUploads extends Command
             ->orderBy('expires_at')
             ->chunkById(100, function ($sessions) use (&$count): void {
                 foreach ($sessions as $session) {
+                    if ($session->provider === 'bunny') {
+                        $session->update(['status' => 'expired']);
+                        if ($session->asset) {
+                            $session->asset->forceFill([
+                                'status' => 'failed', 'upload_status' => 'expired',
+                                'failure_code' => 'upload_authorization_expired',
+                            ])->save();
+                            $session->asset->processingJobs()->whereIn('status', ['queued', 'processing'])->update([
+                                'status' => 'failed', 'failure_code' => 'upload_authorization_expired',
+                                'completed_at' => now(),
+                            ]);
+                        }
+                        $count++;
+                        continue;
+                    }
                     Storage::disk('private')->deleteDirectory("media/uploads/{$session->id}");
                     $session->update(['status' => 'expired']);
                     $count++;

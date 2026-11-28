@@ -17,7 +17,7 @@ work deferred for a later milestone.
 | 15.7 Quality control | PARTIALLY IMPLEMENTED | Technical readiness inspection and maker-checker manual decisions. Publication is not yet gated on QC approval. |
 | 15.8 Versions | PARTIALLY IMPLEMENTED | Linked source versions, processing isolation, draft activation and rollback. Published-title approval/activation flow is deferred. |
 | 15.9 Content mapping | PARTIALLY IMPLEMENTED | Searchable entertainment/episode/video selector and attachment dependency protection. Search by series/season/episode context and broader content roles are deferred. |
-| 15.10 Storage and delivery | DEFERRED | Existing private local storage and customer playback authorization remain. Provider-neutral processing, direct S3/R2 upload and protected CDN delivery need additional architecture and runtime validation. |
+| 15.10 Storage and delivery | PARTIALLY IMPLEMENTED — NOT TESTED (Bunny extension) | Added optional Bunny direct TUS upload, provider state/webhook synchronization, provider-scoped playback signing and explicit fail-closed quality restriction. Bunny quality tiers, storage analytics, track mutation and live delivery remain unsupported or unverified. |
 | 15.11 Storage and archive | PARTIALLY IMPLEMENTED | Source metadata estimates, largest/unattached/incomplete-session inventory, soft archive and recovery. Reconciliation, retention, dry-run cleanup, provider bytes and permanent purge are deferred. |
 | 15.12 Integration and docs | IMPLEMENTED — NOT TESTED | Admin/API/worker paths, staging fixture compatibility, migration and architecture guides were updated. |
 
@@ -61,6 +61,11 @@ the local implementation. `WORKER_TRANSCODE_HEIGHTS`,
 `WORKER_TRANSCODE_BITRATES`, and `WORKER_H264_PRESET` are optional validated
 worker settings with defaults documented in the processing architecture guide.
 
+The separate [Bunny Stream extension report](milestone-15-bunny-stream.md)
+describes provider configuration, additive schema, source-level changes, and
+its independent runtime-verification checklist. Bunny remains disabled by
+default and was not run against a provider account.
+
 No media transcode was run. No migration, build, automated test, lint,
 benchmark, browser test, Docker rebuild, staging generation, or production
 deployment was run. Graphify's checked-in graph snapshot predates the current
@@ -80,4 +85,5 @@ against current source.
 - [ ] Check staging data relationships and generated files without confusing synthetic records with production media.
 - [ ] Verify current private-local storage behavior and customer playback compatibility.
 - [ ] Design and separately implement provider-neutral storage, storage reconciliation, CDN delivery, centralized artwork, rendition analytics, and published replacement approval before those capabilities are claimed.
+- [ ] Complete the Bunny Stream extension checklist before selecting it outside a disposable verification environment.
 - [ ] Run the required admin/API/worker build and test suites in a separately authorized verification session.

@@ -308,6 +308,25 @@ class AdminMarketingController extends Controller
         return response()->json(Banner::query()->latest()->paginate(min(max($request->integer('per_page', 50), 1), 100)));
     }
 
+    public function bannerContentTypes(Request $request): JsonResponse
+    {
+        $this->authorizeMarketing($request, 'marketing.banners.manage');
+
+        $contentTypes = [['value' => '', 'label' => 'Promotional / custom']];
+        foreach ([
+            'movie' => ['table' => 'entertainments', 'label' => 'Movies', 'where' => ['type' => 'movie']],
+            'tvshow' => ['table' => 'entertainments', 'label' => 'TV shows', 'where' => ['type' => 'tvshow']],
+            'livetv' => ['table' => 'live_tv_channel', 'label' => 'Live TV', 'where' => []],
+            'video' => ['table' => 'videos', 'label' => 'Videos', 'where' => []],
+        ] as $value => $definition) {
+            $query = DB::table($definition['table'])->where('status', true)->whereNull('deleted_at');
+            foreach ($definition['where'] as $column => $expected) $query->where($column, $expected);
+            if ($query->exists()) $contentTypes[] = ['value' => $value, 'label' => $definition['label']];
+        }
+
+        return response()->json(['data' => ['content_types' => $contentTypes]]);
+    }
+
     public function uploadBannerArtwork(Request $request): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');

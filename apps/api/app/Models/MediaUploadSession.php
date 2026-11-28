@@ -20,6 +20,11 @@ class MediaUploadSession extends Model
         'chunk_checksums' => 'array',
     ];
 
+    public function asset(): BelongsTo
+    {
+        return $this->belongsTo(MediaAsset::class, 'media_asset_id');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

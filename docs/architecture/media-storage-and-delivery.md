@@ -2,7 +2,8 @@
 
 ## Current behavior
 
-Admin uploads are resumable Laravel-owned chunks on the `private` disk. The
+With the default `MEDIA_PROVIDER=local`, admin uploads are resumable
+Laravel-owned chunks on the `private` disk. The
 API verifies per-chunk SHA-256 values, assembles the source through a streamed
 temporary file, calculates the final checksum server-side, validates the
 completed file, and then creates the asset and job. Session IDs are owner
@@ -25,6 +26,12 @@ category/provider, plus largest assets, unattached asset count, and active
 upload sessions. These figures are not provider-reported usage and do not
 include rendition, track, artwork, or temporary bytes unless those bytes are
 represented by a source asset size.
+
+The optional Bunny Stream extension uses direct browser-to-provider TUS uploads
+and provider-hosted processing/delivery. It keeps Laravel authorization and
+publication rules. See [Bunny provider architecture](bunny-stream-provider.md)
+for security constraints and unsupported capabilities. Provider-reported
+storage and bandwidth are not yet integrated.
 
 ## Deferred architecture
 

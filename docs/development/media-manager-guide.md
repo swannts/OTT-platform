@@ -17,6 +17,9 @@ Asset details are available at `/dashboard/media/assets/{id}`.
   tasks remain mounted while switching manager tabs. Navigation away from the
   page requires selecting the same file again to resume its locally remembered
   session.
+- **Providers:** environment-backed Bunny credential-presence and policy
+  summary; it does not probe provider connectivity or reveal secrets. Bunny
+  upload is direct TUS; existing local/Go uploads remain available when selected.
 - **Processing queue:** paginated job state and progress; authorized cancellation
   of queued/processing work.
 - **Quality control:** technical readiness checks and maker-checker decisions
@@ -44,7 +47,10 @@ content review/publication process.
 ## Preview and safety
 
 Preview URLs expire quickly and serve private processed HLS outputs only. The
-current admin player relies on native browser HLS support. Source files,
+current admin player relies on native browser HLS support. Bunny playback uses a
+short-lived path token, but plan maximum-quality restrictions are unsupported
+by this delivery configuration and fail closed. Bunny track changes and
+provider encoding retry/cancel are explicitly unsupported. Source files,
 storage credentials, and permanent private URLs are not exposed. Restore does
 not publish content. Archive checks published content references and retains
 the underlying files.

@@ -30,6 +30,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import { DashboardContent } from 'src/layouts/dashboard';
+import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { useAuthContext } from 'src/auth/hooks';
 import { MediaUploadManager } from './components/MediaUploadManager';
 import { mediaApi } from './media.api';
@@ -58,6 +59,7 @@ export function MediaAssetDetailsPage() {
   const [contentSearch, setContentSearch] = useState('');
   const [selectedContent, setSelectedContent] = useState(null);
   const [trackToRemove, setTrackToRemove] = useState(null);
+  const [trackPickerOpen, setTrackPickerOpen] = useState(false);
   const [track, setTrack] = useState({ kind: 'subtitle', language: 'en', display_name: '', role: 'main', is_default: false, is_forced: false, is_accessibility: false, is_original: false, is_dubbed: false, file: null });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -99,7 +101,7 @@ export function MediaAssetDetailsPage() {
   }, [load]);
 
   useEffect(() => {
-    if (!permissions.has('media.preview') || !assetId || asset?.status !== 'ready') return undefined;
+    if (!permissions.has('media.preview') || !assetId || !['ready', 'processing'].includes(asset?.status)) return undefined;
     let active = true;
     mediaApi.preview(assetId).then((response) => { if (active) setPreview(response.data); })
       .catch(() => { if (active) setPreview(null); });
@@ -183,6 +185,7 @@ export function MediaAssetDetailsPage() {
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ minWidth: 0, maxWidth: '100%' }}>
             <Chip label={humanize(asset?.status)} color={asset?.status === 'ready' ? 'success' : asset?.status === 'failed' ? 'error' : 'default'} />
             <Chip label={`QC: ${humanize(asset?.quality_status)}`} variant="outlined" />
+            <Chip label={`Provider: ${humanize(asset?.processing_provider || 'local')}`} variant="outlined" />
             {asset?.is_active_version && <Chip label="Active version" color="primary" variant="outlined" />}
           </Stack>
         </Stack>
@@ -201,13 +204,22 @@ export function MediaAssetDetailsPage() {
                   ['Video codec', asset?.codec || 'Not available'], ['Audio codec', asset?.audio_codec || 'Not available'],
                   ['Bitrate', asset?.bitrate ? `${Math.round(Number(asset.bitrate) / 1000)} kbps` : 'Not available'],
                   ['Container', asset?.mime_type || asset?.extension || 'Not available'], ['Storage', asset?.storage_provider || 'Not available'],
+                  ['Provider video ID', asset?.provider_video_id || 'Not available'],
+                  ['Provider status', asset?.provider_status || 'Not available'],
+                  ['Provider error', asset?.provider_error_code || 'None'],
+                  ['Available resolutions', asset?.provider_metadata?.available_resolutions?.join(', ') || 'Not available'],
+                  ['Provider duration', asset?.provider_metadata?.duration ? `${asset.provider_metadata.duration} seconds` : 'Not available'],
+                  ['Provider storage', asset?.provider_metadata?.storage_size ? formatBytes(asset.provider_metadata.storage_size) : 'Not available'],
+                  ['Encoding progress', Number.isFinite(asset?.provider_metadata?.encode_progress) ? `${asset.provider_metadata.encode_progress}%` : 'Not available'],
+                  ['Last provider sync', asset?.provider_synced_at ? new Date(asset.provider_synced_at).toLocaleString() : 'Not available'],
                   ['Checksum', asset?.checksum || 'Not available'], ['Uploaded by', asset?.uploader?.name || 'Unknown'],
                   ['Uploaded', asset?.created_at ? new Date(asset.created_at).toLocaleString() : 'Unknown'],
                   ['Updated', asset?.updated_at ? new Date(asset.updated_at).toLocaleString() : 'Unknown'], ['Failure', asset?.failure_code || 'None'],
                 ].map(([label, value]) => <Grid item xs={6} sm={4} key={label} sx={{ minWidth: 0 }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" title={String(value)} sx={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{value}</Typography></Grid>)}
               </Grid>
               {asset?.quality_notes && <Alert severity={asset.quality_status === 'rejected' ? 'error' : 'info'} sx={{ mt: 2 }}><Typography variant="subtitle2">Quality review</Typography>{asset.quality_notes}<Typography variant="caption" display="block">{asset.quality_reviewer?.name || 'Reviewer unavailable'} · {asset.quality_reviewed_at ? new Date(asset.quality_reviewed_at).toLocaleString() : 'Date unavailable'}</Typography></Alert>}
-              {asset?.latest_processing_job && <Box sx={{ mt: 2, p: 1.5, bgcolor: 'background.neutral', borderRadius: 1.5 }}><Typography variant="subtitle2">Latest processing attempt</Typography><Typography variant="body2">{humanize(asset.latest_processing_job.stage)} · {asset.latest_processing_job.progress ?? 0}% · {humanize(asset.latest_processing_job.status)}</Typography>{asset.latest_processing_job.failure_message && <Typography variant="caption" color="error.main">{asset.latest_processing_job.failure_message}</Typography>}</Box>}
+              {asset?.latest_processing_job && <Box sx={{ mt: 2, p: 1.5, bgcolor: 'background.neutral', borderRadius: 1.5 }}><Typography variant="subtitle2">Latest processing attempt</Typography><Typography variant="body2">{humanize(asset.latest_processing_job.stage)}{asset?.processing_provider === 'bunny' && !Number.isFinite(asset?.provider_metadata?.encode_progress) ? '' : ` · ${asset?.processing_provider === 'bunny' ? asset.provider_metadata.encode_progress : asset.latest_processing_job.progress ?? 0}%`} · {humanize(asset.latest_processing_job.status)}</Typography>{asset.latest_processing_job.failure_message && <Typography variant="caption" color="error.main">{asset.latest_processing_job.failure_message}</Typography>}</Box>}
+              {permissions.has('media.processing.manage') && asset?.processing_provider === 'bunny' && <Button sx={{ mt: 2 }} variant="outlined" disabled={busy} onClick={() => perform(() => mediaApi.refreshProvider(asset.id), 'Bunny status refreshed from the provider API.')}>Refresh provider status</Button>}
             </CardContent></Card>
           </Grid>
           <Grid item xs={12} md={5} sx={{ minWidth: 0 }}>
@@ -301,7 +313,7 @@ export function MediaAssetDetailsPage() {
                 <Grid item xs={12} sm={6} md={2}><TextField fullWidth size="small" required label="Language code" value={track.language} onChange={(event) => setTrack({ ...track, language: event.target.value })} inputProps={{ pattern: '[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?', maxLength: 16 }} helperText="For example, en or bn" /></Grid>
                 <Grid item xs={12} sm={6} md={3}><TextField fullWidth size="small" label="Display name" placeholder={track.kind === 'subtitle' ? 'English subtitles' : 'Bangla audio'} value={track.display_name} onChange={(event) => setTrack({ ...track, display_name: event.target.value })} /></Grid>
                 <Grid item xs={12} sm={6} md={2}><TextField select fullWidth size="small" label="Track role" value={track.role} onChange={(event) => setTrack({ ...track, role: event.target.value })}>{TRACK_ROLES.map((role) => <MenuItem key={role} value={role}>{humanize(role)}</MenuItem>)}</TextField></Grid>
-                <Grid item xs={12} md={2}><Button fullWidth component="label" variant="outlined" sx={{ minHeight: 40, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.file?.name || 'Choose file'}<input hidden type="file" accept={track.kind === 'subtitle' ? '.vtt,.srt' : 'audio/*,.m4a,.aac,.mp3,.wav,.ogg'} onChange={(event) => setTrack({ ...track, file: event.target.files?.[0] || null })} /></Button></Grid>
+                <Grid item xs={12} md={2}><Button fullWidth variant="outlined" onClick={() => setTrackPickerOpen(true)} sx={{ minHeight: 40, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.file?.name || 'Choose file'}</Button></Grid>
                 <Grid item xs={12}>
                   <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
                     <Stack direction="row" flexWrap="wrap" useFlexGap gap={{ xs: 0.5, sm: 1 }}>
@@ -319,6 +331,16 @@ export function MediaAssetDetailsPage() {
             </Stack>
           </Box>}
         </CardContent></Card>
+
+        <AddFilesDialog
+          open={trackPickerOpen}
+          onClose={() => setTrackPickerOpen(false)}
+          onUpload={(files) => setTrack((current) => ({ ...current, file: files[0] }))}
+          accept={track.kind === 'subtitle' ? { 'text/vtt': ['.vtt'], 'application/x-subrip': ['.srt'] } : { 'audio/*': [], 'audio/mp4': ['.m4a', '.aac'], 'audio/mpeg': ['.mp3'], 'audio/wav': ['.wav'], 'audio/ogg': ['.ogg'] }}
+          title={`Add ${track.kind} track`}
+          description={track.kind === 'subtitle' ? 'Choose a WebVTT or SubRip subtitle file.' : 'Choose an audio track to add to this media asset.'}
+          uploadLabel="Use this file"
+        />
 
         <Dialog open={Boolean(trackToRemove)} onClose={() => setTrackToRemove(null)}>
           <DialogTitle>Remove media track?</DialogTitle>

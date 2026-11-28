@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 
 import Box from '@mui/material/Box';
@@ -12,6 +13,7 @@ import { UploadPlaceholder } from './components/placeholder';
 import { RejectionFiles } from './components/rejection-files';
 import { MultiFilePreview } from './components/preview-multi-file';
 import { DeleteButton, SingleFilePreview } from './components/preview-single-file';
+import { AddFilesDialog } from './add-files-dialog';
 
 // ----------------------------------------------------------------------
 
@@ -27,11 +29,15 @@ export function Upload({
   helperText,
   onRemoveAll,
   multiple = false,
+  onDrop,
   ...other
 }) {
+  const [dialogOpen, setDialogOpen] = useState(false);
   const { getRootProps, getInputProps, isDragActive, isDragReject, fileRejections } = useDropzone({
     multiple,
     disabled,
+    noClick: true,
+    onDrop,
     ...other,
   });
 
@@ -74,6 +80,7 @@ export function Upload({
     <Box sx={{ width: 1, position: 'relative', ...sx }}>
       <Box
         {...getRootProps()}
+        onClick={() => !disabled && setDialogOpen(true)}
         sx={{
           p: 5,
           outline: 'none',
@@ -111,6 +118,19 @@ export function Upload({
       )}
 
       <RejectionFiles files={fileRejections} />
+
+      <AddFilesDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        onUpload={(files) => onDrop?.(files, [])}
+        accept={other.accept}
+        multiple={multiple}
+        maxFiles={other.maxFiles}
+        maxSize={other.maxSize}
+        disabled={disabled}
+        title="Add files"
+        description="Drag files here, or browse your device."
+      />
 
       {/* Multi files */}
       {renderMultiPreview}

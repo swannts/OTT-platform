@@ -12,7 +12,9 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import * as tus from 'tus-js-client';
 
+import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { mediaApi } from '../media.api';
 
 const CATEGORIES = [
@@ -41,28 +43,30 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   const [category, setCategory] = useState(replacementAsset?.category || 'video');
   const [concurrency, setConcurrency] = useState(2);
   const [dragOver, setDragOver] = useState(false);
+  const [fileDialogOpen, setFileDialogOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const tasks = useRef(new Map());
   const queue = useRef([]);
   const active = useRef(0);
   const concurrencyRef = useRef(concurrency);
-  concurrencyRef.current = concurrency;
+  const startQueueRef = useRef(null);
+  useEffect(() => { concurrencyRef.current = concurrency; }, [concurrency]);
   const refreshRows = useCallback(() => setItems(Array.from(tasks.current.values()).map((task) => ({ ...task, file: undefined }))), []);
 
-  const updateTask = (id, changes) => {
+  const updateTask = useCallback((id, changes) => {
     const task = tasks.current.get(id);
     if (!task) return;
     Object.assign(task, changes);
     refreshRows();
-  };
+  }, [refreshRows]);
 
-  const isCancelled = (task) => task.cancelled;
-  const waitIfPaused = async (task) => {
+  const isCancelled = useCallback((task) => task.cancelled, []);
+  const waitIfPaused = useCallback(async (task) => {
     while (task.paused && !task.cancelled) await new Promise((resolve) => window.setTimeout(resolve, 120));
     if (task.cancelled) throw new Error('Upload cancelled.');
-  };
+  }, []);
 
-  const uploadTask = async (task) => {
+  const uploadTask = useCallback(async (task) => {
     const key = `noor_media_upload:${task.category}:${task.displayName}:${task.replacesAssetId || 'new'}:${task.file.name}:${task.file.size}:${task.file.lastModified}`;
     let sessionId = window.localStorage.getItem(key);
     const begin = (id) => mediaApi.beginUpload({
@@ -85,7 +89,64 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       window.localStorage.setItem(key, sessionId);
     }
 
+    if (session.data.provider === 'bunny') {
+      task.provider = 'bunny';
+      task.sessionId = session.data.id;
+      task.totalBytes = task.file.size;
+      task.uploadedBytes = 0;
+      task.startedAt = Date.now();
+      updateTask(task.id, { status: 'uploading', progress: 0, uploadedBytes: 0 });
+
+      const runTus = async (uploadSession, renewed = false) => new Promise((resolve, reject) => {
+        const upload = new tus.Upload(task.file, {
+          endpoint: uploadSession.data.tus.endpoint,
+          headers: uploadSession.data.tus.headers,
+          metadata: uploadSession.data.tus.metadata,
+          chunkSize: 8 * 1024 * 1024,
+          retryDelays: [0, 1000, 3000, 5000, 10000],
+          removeFingerprintOnSuccess: true,
+          onProgress: (sent, total) => {
+            task.uploadedBytes = sent;
+            const elapsed = Math.max((Date.now() - task.startedAt) / 1000, 0.1);
+            const speed = sent / elapsed;
+            updateTask(task.id, {
+              status: task.paused ? 'paused' : 'uploading', uploadedBytes: sent,
+              progress: total ? Math.round(sent * 100 / total) : 0,
+              speedBytesPerSecond: speed, etaSeconds: speed ? Math.ceil((total - sent) / speed) : null,
+            });
+          },
+          onError: async (error) => {
+            if (!renewed && (error.originalResponse?.getStatus?.() === 401 || error.originalResponse?.getStatus?.() === 403)) {
+              try {
+                const refreshed = await begin(uploadSession.data.id);
+                resolve(await runTus(refreshed, true));
+              } catch (renewError) { reject(renewError); }
+              return;
+            }
+            reject(error);
+          },
+          onSuccess: () => resolve(),
+        });
+        task.tusUpload = upload;
+        upload.findPreviousUploads().then((previous) => {
+          if (previous.length) upload.resumeFromPreviousUpload(previous[0]);
+          if (!task.paused && !task.cancelled) upload.start();
+        }).catch(reject);
+      });
+
+      await runTus(session);
+      if (task.cancelled) throw new Error('Upload cancelled.');
+      updateTask(task.id, { status: 'processing_queue', progress: 100 });
+      const completion = await mediaApi.completeUpload(task.sessionId);
+      const result = completion.data || {};
+      window.localStorage.removeItem(key);
+      updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded; Bunny is processing the new version.' : 'Upload completed; Bunny is processing the video.' });
+      onCompleted?.(result);
+      return;
+    }
+
     let chunkSize = session.data.chunk_size;
+    task.provider = 'local';
     let chunkCount = session.data.chunk_count;
     let received = new Set(session.data.received_chunks || []);
     const savedChecksums = session.data.chunk_checksums || {};
@@ -161,7 +222,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded as a new version and processing was queued.' : 'Upload completed and processing was queued.' });
     }
     onCompleted?.(result);
-  };
+  }, [onCompleted, updateTask, waitIfPaused]);
 
   const startQueue = useCallback(() => {
     while (active.current < concurrencyRef.current && queue.current.length > 0) {
@@ -176,11 +237,12 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
         })
         .finally(() => {
           active.current -= 1;
-          startQueue();
+          startQueueRef.current?.();
         });
     }
-  }, [onCompleted]);
+  }, [isCancelled, updateTask, uploadTask]);
 
+  useEffect(() => { startQueueRef.current = startQueue; }, [startQueue]);
   useEffect(() => { startQueue(); }, [concurrency, startQueue]);
 
   const addFiles = (fileList) => {
@@ -216,6 +278,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     const task = tasks.current.get(id);
     if (!task || !['uploading', 'queued'].includes(task.status)) return;
     task.paused = true;
+    if (task.tusUpload) task.tusUpload.abort(false);
     updateTask(id, { status: 'paused' });
   };
 
@@ -223,8 +286,12 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     const task = tasks.current.get(id);
     if (!task || task.cancelled) return;
     task.paused = false;
+    if (task.tusUpload && task.sessionId && task.status === 'paused') {
+      task.tusUpload.start();
+      updateTask(id, { status: 'uploading' });
+      return;
+    }
     if (task.status === 'failed') {
-      task.sessionId = null;
       updateTask(id, { status: 'queued' });
       queue.current.push(id);
       startQueue();
@@ -241,14 +308,22 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     if (!task) return;
     task.cancelled = true;
     task.paused = false;
-    if (task.sessionId) await mediaApi.cancelUpload(task.sessionId).catch(() => {});
-    updateTask(id, { status: 'cancelled', error: '', message: 'Upload cancelled; temporary chunks were removed.' });
+    if (task.tusUpload) await task.tusUpload.abort(true).catch(() => {});
+    let cancellationError = null;
+    if (task.sessionId) {
+      try { await mediaApi.cancelUpload(task.sessionId); } catch (error) { cancellationError = errorMessage(error); }
+    }
+    const message = cancellationError
+      ? `The transfer stopped, but provider cleanup failed: ${cancellationError}`
+      : task.provider === 'bunny' ? 'Upload cancelled and the linked Bunny video was deleted.' : 'Upload cancelled; temporary chunks were removed.';
+    updateTask(id, { status: 'cancelled', error: '', message });
   };
 
   useEffect(() => () => {
     for (const task of tasks.current.values()) {
       task.paused = true;
       task.cancelled = true;
+      task.tusUpload?.abort(false).catch(() => {});
     }
   }, []);
 
@@ -259,7 +334,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
         <Stack spacing={2}>
           <Box>
             <Typography variant="h6">Upload manager</Typography>
-            <Typography variant="body2" color="text.secondary">Resumable, checksum-verified video uploads. Files are read in bounded chunks.{replacementAsset ? ` This upload creates a replacement version for ${replacementAsset.display_name || replacementAsset.original_name}.` : ''}</Typography>
+            <Typography variant="body2" color="text.secondary">Resumable uploads. The local pipeline verifies chunk checksums; Bunny Stream uploads directly with TUS.{replacementAsset ? ` This upload creates a replacement version for ${replacementAsset.display_name || replacementAsset.original_name}.` : ''}</Typography>
           </Box>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
             {!replacementAsset && <TextField select label="Asset category" size="small" value={category} onChange={(event) => setCategory(event.target.value)} sx={{ minWidth: 220 }}>
@@ -268,7 +343,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
             <TextField select label="Concurrent uploads" size="small" value={concurrency} onChange={(event) => setConcurrency(Number(event.target.value))} sx={{ minWidth: 190 }}>
               {[1, 2, 3].map((value) => <MenuItem key={value} value={value}>{value} at a time</MenuItem>)}
             </TextField>
-            <Button component="label" variant="contained" disabled={Boolean(replacementAsset && !['ready', 'failed'].includes(replacementAsset.status))}>{replacementAsset ? 'Select replacement source' : 'Select video files'}<input hidden multiple={!replacementAsset} type="file" accept="video/*,.mkv,.mov,.mp4,.webm" onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} /></Button>
+            <Button variant="contained" onClick={() => setFileDialogOpen(true)} disabled={Boolean(replacementAsset && !['ready', 'failed'].includes(replacementAsset.status))}>{replacementAsset ? 'Select replacement source' : 'Add video files'}</Button>
           </Stack>
           <Box
             onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
@@ -280,6 +355,18 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
           </Box>
         </Stack>
       </CardContent></Card>
+
+      <AddFilesDialog
+        open={fileDialogOpen}
+        onClose={() => setFileDialogOpen(false)}
+        onUpload={(files) => addFiles(files)}
+        accept={{ 'video/*': [], 'video/x-matroska': ['.mkv'], 'video/quicktime': ['.mov'] }}
+        multiple={!replacementAsset}
+        maxFiles={replacementAsset ? 1 : 20}
+        title={replacementAsset ? 'Add replacement video' : 'Add video files'}
+        description="Video uploads can resume after network interruptions."
+        disabled={Boolean(replacementAsset && !['ready', 'failed'].includes(replacementAsset.status))}
+      />
 
       {items.length > 0 && (() => {
         const totalBytes = items.reduce((sum, item) => sum + (item.totalBytes || 0), 0);

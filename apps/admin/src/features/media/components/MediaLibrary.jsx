@@ -16,6 +16,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControl from '@mui/material/FormControl';
+import Grid from '@mui/material/Grid';
 import IconButton from '@mui/material/IconButton';
 import InputLabel from '@mui/material/InputLabel';
 import Menu from '@mui/material/Menu';
@@ -54,7 +55,7 @@ function formatBytes(value) {
 function humanize(value) { return String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase()); }
 
 export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
-  const [filters, setFilters] = useState({ search: '', status: '', category: '', quality_status: '', language: '', attached: '', uploaded_from: '', uploaded_to: '', sort: 'created_at', sort_dir: 'desc' });
+  const [filters, setFilters] = useState({ search: '', status: '', provider: '', category: '', quality_status: '', language: '', attached: '', uploaded_from: '', uploaded_to: '', sort: 'created_at', sort_dir: 'desc' });
   const [applied, setApplied] = useState({});
   const [assets, setAssets] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
@@ -70,11 +71,10 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
   const [archiveReason, setArchiveReason] = useState('');
 
   const load = useCallback(async (nextPage = page, nextPageSize = pageSize, nextFilters = applied) => {
-    setLoading(true);
-    setError('');
     const params = Object.fromEntries(Object.entries({ ...nextFilters, page: nextPage + 1, per_page: nextPageSize }).filter(([, value]) => value !== '' && value != null));
     try {
       const response = await mediaApi.list(params);
+      setError('');
       setAssets(response.data || []);
       setMeta(response.meta || { current_page: nextPage + 1, last_page: 1, per_page: nextPageSize, total: 0 });
       setSelected([]);
@@ -85,10 +85,15 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
     }
   }, [applied, page, pageSize]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return load(); });
+    return () => { active = false; };
+  }, [load]);
 
   const applyFilters = (event) => {
     event.preventDefault();
+    setLoading(true);
     setPage(0);
     setApplied(Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '')));
   };
@@ -127,6 +132,7 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
           <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.25}>
             <TextField label="Search title, filename, or content" size="small" value={filters.search} onChange={(event) => setFilters({ ...filters, search: event.target.value })} sx={{ flex: 2, minWidth: 220 }} />
             <FormControl size="small" sx={{ minWidth: 155 }}><InputLabel>Status</InputLabel><Select label="Status" value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><MenuItem value="">All statuses</MenuItem>{STATUSES.map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select></FormControl>
+            <FormControl size="small" sx={{ minWidth: 150 }}><InputLabel>Provider</InputLabel><Select label="Provider" value={filters.provider} onChange={(event) => setFilters({ ...filters, provider: event.target.value })}><MenuItem value="">All providers</MenuItem><MenuItem value="local">Local / Go worker</MenuItem><MenuItem value="bunny">Bunny Stream</MenuItem></Select></FormControl>
             <FormControl size="small" sx={{ minWidth: 170 }}><InputLabel>Category</InputLabel><Select label="Category" value={filters.category} onChange={(event) => setFilters({ ...filters, category: event.target.value })}><MenuItem value="">All categories</MenuItem>{CATEGORIES.map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select></FormControl>
             <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Quality control</InputLabel><Select label="Quality control" value={filters.quality_status} onChange={(event) => setFilters({ ...filters, quality_status: event.target.value })}><MenuItem value="">All QC states</MenuItem>{QUALITY.map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select></FormControl>
             <Button type="submit" variant="contained" startIcon={<Iconify icon="solar:magnifer-bold" />}>Search</Button>
@@ -156,9 +162,9 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
                   <TableCell padding="checkbox"><Checkbox checked={selected.includes(asset.id)} onChange={() => toggleSelected(asset.id)} inputProps={{ 'aria-label': `Select ${asset.display_name || asset.original_name}` }} /></TableCell>
                   <TableCell><Stack direction="row" spacing={1.25} alignItems="center">
                     {asset.thumbnail_url ? <Avatar variant="rounded" src={asset.thumbnail_url} alt="" sx={{ width: 64, height: 42, bgcolor: 'action.hover' }} /> : <Avatar variant="rounded" sx={{ width: 64, height: 42, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar>}
-                    <Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary" noWrap>{asset.original_name}</Typography><Typography variant="caption" display="block" color="text.secondary">{humanize(asset.category)} · v{asset.version} {asset.is_active_version ? '· active' : ''}</Typography></Box>
+                    <Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary" noWrap>{asset.original_name}</Typography><Typography variant="caption" display="block" color="text.secondary">{humanize(asset.category)} · {humanize(asset.processing_provider)} · v{asset.version} {asset.is_active_version ? '· active' : ''}</Typography></Box>
                   </Stack></TableCell>
-                  <TableCell><Typography variant="body2">{formatBytes(asset.size_bytes)}</Typography><Typography variant="caption" color="text.secondary">{asset.resolution || 'Resolution pending'} · {asset.duration_seconds ? `${Math.round(asset.duration_seconds / 60)} min` : 'Duration pending'}</Typography></TableCell>
+                  <TableCell><Typography variant="body2">{formatBytes(asset.size_bytes)}</Typography><Typography variant="caption" color="text.secondary">{humanize(asset.processing_provider)} · {asset.resolution || 'Resolution pending'} · {asset.duration_seconds ? `${Math.round(asset.duration_seconds / 60)} min` : 'Duration pending'}</Typography></TableCell>
                   <TableCell><Chip size="small" label={humanize(asset.status)} color={asset.status === 'ready' ? 'success' : asset.status === 'failed' ? 'error' : 'default'} />{asset.latest_processing_job?.failure_code && <Typography variant="caption" color="error.main" display="block">{asset.latest_processing_job.failure_code}</Typography>}</TableCell>
                   <TableCell><Chip size="small" variant="outlined" label={humanize(asset.quality_status)} /></TableCell>
                   <TableCell><Stack spacing={0.25}>{(asset.content_attachments || []).map((content) => <Typography key={`${content.type}:${content.id}`} variant="caption" noWrap>{content.title} · {humanize(content.type)}</Typography>)}{!asset.content_attachments?.length && <Typography variant="caption" color="text.secondary">Unattached</Typography>}</Stack></TableCell>
@@ -168,7 +174,7 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
               {!assets.length && <TableRow><TableCell colSpan={7}><Typography color="text.secondary" align="center" sx={{ py: 5 }}>No assets match these filters.</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
-        </TableContainer><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={pageSize} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, next) => setPage(next)} onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }} /></Card>
+        </TableContainer><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={pageSize} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, next) => { setLoading(true); setPage(next); }} onRowsPerPageChange={(event) => { setLoading(true); setPageSize(Number(event.target.value)); setPage(0); }} /></Card>
       ) : (
         <Grid container spacing={2}>
           {assets.map((asset) => <Grid item xs={12} sm={6} lg={4} key={asset.id}>
@@ -177,7 +183,7 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
               <CardContent sx={{ flex: 1 }}><Stack spacing={1}>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Box sx={{ minWidth: 0 }}><Typography variant="subtitle1" noWrap>{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary" noWrap>{asset.original_name}</Typography></Box><Checkbox size="small" checked={selected.includes(asset.id)} onChange={() => toggleSelected(asset.id)} inputProps={{ 'aria-label': `Select ${asset.display_name || asset.original_name}` }} /></Stack>
                 <Stack direction="row" spacing={0.75} flexWrap="wrap"><Chip size="small" label={humanize(asset.status)} /><Chip size="small" variant="outlined" label={humanize(asset.quality_status)} /></Stack>
-                <Typography variant="body2" color="text.secondary">{humanize(asset.category)} · {formatBytes(asset.size_bytes)} · {asset.resolution || 'Resolution pending'}</Typography>
+                <Typography variant="body2" color="text.secondary">{humanize(asset.category)} · {humanize(asset.processing_provider)} · {formatBytes(asset.size_bytes)} · {asset.resolution || 'Resolution pending'}</Typography>
                 <Button component={Link} href={`/dashboard/media/assets/${asset.id}`} size="small" endIcon={<Iconify icon="solar:arrow-right-up-linear" />}>Open asset</Button>
               </Stack></CardContent>
             </Card>

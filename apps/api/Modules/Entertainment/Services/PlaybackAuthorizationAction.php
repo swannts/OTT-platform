@@ -57,6 +57,23 @@ class PlaybackAuthorizationAction
         }
 
         $mediaAsset = $assetState['asset'];
+        $maximumQuality = $this->entitlements->maximumVideoQuality($user);
+        if ($mediaAsset?->processing_provider === 'bunny' && $maximumQuality !== null) {
+            return ['ok' => false, 'message' => 'This provider configuration cannot securely enforce the current plan video quality limit.', 'status' => 503];
+        }
+        $bunnyAuthorization = null;
+        if ($mediaAsset?->processing_provider === 'bunny') {
+            try {
+                $bunnyAuthorization = app(\App\Services\Media\BunnyStreamProvider::class)->authorizePlayback(
+                    $mediaAsset, (int) config('media_providers.bunny.playback_token_ttl', 300)
+                );
+            } catch (\Throwable $exception) {
+                \Illuminate\Support\Facades\Log::warning('Bunny customer playback authorization failed.', [
+                    'media_asset_id' => $mediaAsset->id, 'exception' => $exception::class,
+                ]);
+                return ['ok' => false, 'message' => 'Protected playback is not configured for this title.', 'status' => 503];
+            }
+        }
         $qualityRows = $this->mediaMetadata->streamMappingsFor($type, $content->id);
         $qualities = $this->mediaMetadata->formatPlaybackQualities($content, $type, $qualityRows);
 
@@ -84,7 +101,11 @@ class PlaybackAuthorizationAction
         $this->diagnostics->record($user, 'playback.session_started', $type, (string) $content->id, $session['session_id']);
 
         if ($mediaAsset) {
-            $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, 'master.m3u8', $session['session_id']);
+            if ($mediaAsset->processing_provider === 'bunny') {
+                $manifestUrl = $bunnyAuthorization['manifest_url'];
+            } else {
+                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, 'master.m3u8', $session['session_id']);
+            }
             $qualities = [[
                 'quality' => 'Auto',
                 'url_type' => 'HLS',

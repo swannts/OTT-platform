@@ -36,10 +36,10 @@ export function MediaOverview() {
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
-    setError('');
     try {
       const response = await mediaApi.overview();
       setData(response.data);
+      setError('');
     } catch (cause) {
       setError(cause.response?.data?.message || 'Media operations data could not be loaded.');
     } finally {
@@ -47,7 +47,11 @@ export function MediaOverview() {
     }
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => { if (active) return refresh(); });
+    return () => { active = false; };
+  }, [refresh]);
 
   if (loading) return <Grid container spacing={2}>{metrics.map(([label]) => <Grid item xs={6} md={3} key={label}><Skeleton height={112} variant="rounded" /></Grid>)}</Grid>;
 

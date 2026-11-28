@@ -49,6 +49,27 @@ class MarketingOperationsTest extends TestCase
         $this->assertSame('Customer-facing title', $data['name']);
     }
 
+    public function test_banner_content_type_options_are_served_by_the_admin_api(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('marketing_manager');
+        DB::table('entertainments')->insert([
+            'id' => (string) Str::uuid(),
+            'name' => 'Published movie',
+            'type' => 'movie',
+            'status' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/marketing/banners/content-types')
+            ->assertOk()
+            ->assertJsonPath('data.content_types.0.value', '')
+            ->assertJsonPath('data.content_types.0.label', 'Promotional / custom')
+            ->assertJsonFragment(['value' => 'movie', 'label' => 'Movies'])
+            ->assertJsonMissing(['value' => 'tvshow']);
+    }
+
     public function test_public_homepage_config_uses_persisted_section_order_visibility_and_localized_headings(): void
     {
         DB::table('web_homepage_configs')->updateOrInsert(['id' => 1], [

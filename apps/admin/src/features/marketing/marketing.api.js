@@ -15,6 +15,7 @@ export const marketingApi = {
   analytics: (id) => axios.get(`${API}/campaigns/${id}/analytics`).then((response) => response.data.data),
   segments: () => axios.get(`${API}/segments`).then((response) => response.data.data),
   banners: () => axios.get(`${API}/banners?per_page=100`).then((response) => response.data.data),
+  bannerContentTypes: () => axios.get(`${API}/banners/content-types`).then((response) => response.data.data.content_types),
   uploadBannerArtwork: (file) => {
     const body = new FormData();
     body.append('image', file);

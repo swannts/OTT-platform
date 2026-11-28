@@ -37,6 +37,8 @@ import { hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { marketingApi } from './marketing.api';
 import { toast } from 'src/components/snackbar';
+import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
+import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/image-crop-viewport';
 
 const message = (error) => error?.response?.data?.message || 'The marketing request could not be completed.';
 const isBannerEnabled = (banner) => banner?.status === true || banner?.status === 1 || banner?.status === '1';
@@ -61,6 +63,7 @@ function BannerArtworkField({ kind, value, onChange, onUpload, onError, disabled
   const [zoom, setZoom] = useState(1);
   const [focus, setFocus] = useState([50, 50]);
   const [working, setWorking] = useState(false);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
   const preset = bannerCropPresets[kind];
 
   useEffect(() => () => {
@@ -83,11 +86,10 @@ function BannerArtworkField({ kind, value, onChange, onUpload, onError, disabled
     setWorking(true);
     try {
       const image = new Image();
-      image.crossOrigin = 'anonymous';
       await new Promise((resolve, reject) => {
         image.onload = resolve;
         image.onerror = () => reject(new Error('This image cannot be cropped. Upload the image if its host blocks browser access.'));
-        image.src = source || value;
+        image.src = getCropCanvasSource(source || value);
       });
       const sourceRatio = image.naturalWidth / image.naturalHeight;
       const cropWidthBase = sourceRatio > preset.ratio ? image.naturalHeight * preset.ratio : image.naturalWidth;
@@ -124,27 +126,29 @@ function BannerArtworkField({ kind, value, onChange, onUpload, onError, disabled
   return <>
     <Stack spacing={1.25}>
       <input type="hidden" name={fieldName} value={value || ''} />
-      <TextField size="small" label={isPoster ? 'Poster image URL' : 'Hero image URL'} fullWidth value={value || ''} onChange={(event) => { onChange(event.target.value); setPreview(''); }} />
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <Button component="label" size="small" variant="outlined" disabled={disabled}>{isPoster ? 'Upload poster' : 'Upload hero image'}<input hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { selectFile(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></Button>
+        <Button size="small" variant="outlined" disabled={disabled} onClick={() => setFilePickerOpen(true)}>{isPoster ? 'Upload poster' : 'Upload hero image'}</Button>
         <Button size="small" disabled={!value || disabled} onClick={() => { setSource(''); setZoom(1); setFocus([50, 50]); setCropOpen(true); }}>Crop existing image</Button>
         <Typography variant="caption" color="text.secondary">{preset.label} · crop to fit · up to 10 MB</Typography>
       </Stack>
-      {image && <Box sx={{ aspectRatio: `${preset.ratio}`, alignSelf: isPoster ? 'flex-start' : 'stretch', width: isPoster ? 112 : '100%', height: isPoster ? 168 : 'auto', maxWidth: '100%', overflow: 'hidden', borderRadius: 1.5, bgcolor: 'grey.900', border: '1px solid', borderColor: 'divider' }}><Box component="img" src={image} alt={`${isPoster ? 'Poster' : 'Homepage hero'} artwork preview`} sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} /></Box>}
+      {image && <>
+        <Box sx={{ aspectRatio: `${preset.ratio}`, alignSelf: isPoster ? 'flex-start' : 'stretch', width: isPoster ? 112 : '100%', height: isPoster ? 168 : 'auto', maxWidth: '100%', overflow: 'hidden', borderRadius: 1.5, bgcolor: 'grey.900', border: '1px solid', borderColor: 'divider' }}><Box component="img" src={image} alt={`${isPoster ? 'Poster' : 'Homepage hero'} artwork preview`} sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} /></Box>
+        <Button size="small" color="error" disabled={disabled} onClick={() => { setSource(''); setPreview(''); setZoom(1); setFocus([50, 50]); onChange(''); }}>Remove photo</Button>
+      </>}
     </Stack>
     <Dialog open={cropOpen} onClose={() => !working && setCropOpen(false)} fullWidth maxWidth="sm">
       <DialogTitle>Crop {kind === 'poster' ? 'website card artwork' : 'hero background'}</DialogTitle>
       <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
         <Typography variant="body2" color="text.secondary">Crop this image to {preset.label} ({preset.width} × {Math.round(preset.width / preset.ratio)} pixels).</Typography>
-        <Box sx={{ width: '100%', aspectRatio: `${preset.ratio}`, maxHeight: 300, overflow: 'hidden', position: 'relative', bgcolor: 'grey.900', borderRadius: 1.5 }}>
-          <Box component="img" src={source || value} alt="Crop preview" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: `${focus[0]}% ${focus[1]}%`, transform: `scale(${zoom})`, transformOrigin: `${focus[0]}% ${focus[1]}%` }} />
+        <ImageCropViewport source={source || value} aspectRatio={preset.ratio} zoom={zoom} focus={focus} onFocusChange={setFocus} disabled={working} />
+        <Box>
+          <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="caption">Zoom · {zoom.toFixed(1)}×</Typography><Button size="small" onClick={() => { setZoom(1); setFocus([50, 50]); }} disabled={working}>Reset</Button></Stack>
+          <Slider size="small" min={1} max={3} step={0.1} value={zoom} onChange={(_, next) => setZoom(next)} aria-label="Crop zoom" />
         </Box>
-        <Box><Typography variant="caption">Zoom · {zoom.toFixed(1)}×</Typography><Slider size="small" min={1} max={3} step={0.1} value={zoom} onChange={(_, next) => setZoom(next)} aria-label="Crop zoom" /></Box>
-        <Box><Typography variant="caption">Horizontal position · {focus[0]}%</Typography><Slider size="small" value={focus[0]} onChange={(_, next) => setFocus(([, y]) => [next, y])} aria-label="Crop horizontal position" /></Box>
-        <Box><Typography variant="caption">Vertical position · {focus[1]}%</Typography><Slider size="small" value={focus[1]} onChange={(_, next) => setFocus(([x]) => [x, next])} aria-label="Crop vertical position" /></Box>
       </Stack></DialogContent>
       <DialogActions><Button onClick={() => setCropOpen(false)} disabled={working}>Cancel</Button><Button variant="contained" onClick={applyCrop} disabled={working || disabled}>{working ? 'Cropping and uploading…' : 'Apply crop and upload'}</Button></DialogActions>
     </Dialog>
+    <AddFilesDialog open={filePickerOpen} onClose={() => setFilePickerOpen(false)} onUpload={(files) => selectFile(files[0])} accept={{ 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'] }} maxSize={10 * 1024 * 1024} title={`Add ${isPoster ? 'poster' : 'hero'} image`} description="JPG, PNG, or WebP · up to 10 MB · crop to fit after selection" uploadLabel="Continue to crop" />
   </>;
 }
 
@@ -159,6 +163,7 @@ export function MarketingOperationsPage() {
   const [campaigns, setCampaigns] = useState([]);
   const [segments, setSegments] = useState(null);
   const [banners, setBanners] = useState([]);
+  const [bannerContentTypes, setBannerContentTypes] = useState([]);
   const [homepage, setHomepage] = useState(DEFAULT_HOMEPAGE);
   const [trendingSelection, setTrendingSelection] = useState([]);
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -166,6 +171,7 @@ export function MarketingOperationsPage() {
   const [selected, setSelected] = useState(null);
   const [analytics, setAnalytics] = useState(null);
   const [bannerEdit, setBannerEdit] = useState(null);
+  const [selectedBannerType, setSelectedBannerType] = useState('');
   const [bannerDelete, setBannerDelete] = useState(null);
   const [bannerDialogOpen, setBannerDialogOpen] = useState(false);
   const [bannerSearch, setBannerSearch] = useState('');
@@ -192,16 +198,17 @@ export function MarketingOperationsPage() {
 
   const loadMarketing = useCallback(async () => {
     const requests = [marketingApi.dashboard(), marketingApi.campaigns(), marketingApi.segments()];
-    if (canManageBanners) requests.push(marketingApi.banners(), marketingApi.homepage());
-    const [nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage] = await Promise.all(requests);
-    return { nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage };
+    if (canManageBanners) requests.push(marketingApi.banners(), marketingApi.homepage(), marketingApi.bannerContentTypes());
+    const [nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage, nextBannerContentTypes] = await Promise.all(requests);
+    return { nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage, nextBannerContentTypes };
   }, [canManageBanners]);
 
-  const applyMarketing = useCallback(({ nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage }) => {
+  const applyMarketing = useCallback(({ nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage, nextBannerContentTypes }) => {
     setDashboard(nextDashboard);
     setCampaigns(Array.isArray(nextCampaigns) ? nextCampaigns : nextCampaigns?.data || []);
     setSegments(nextSegments);
     setBanners(Array.isArray(nextBanners) ? nextBanners : nextBanners?.data || []);
+    setBannerContentTypes(Array.isArray(nextBannerContentTypes) ? nextBannerContentTypes : []);
     if (nextHomepage) {
       setHomepage(nextHomepage);
       setTrendingSelection(nextHomepage.latest_movies || []);
@@ -322,6 +329,7 @@ export function MarketingOperationsPage() {
 
   const startNewBanner = () => {
     setBannerEdit(null);
+    setSelectedBannerType('');
     setPosterPreview('');
     setBackgroundPreview('');
     setError('');
@@ -332,6 +340,7 @@ export function MarketingOperationsPage() {
     if (busy || uploadingArtwork) return;
     setBannerDialogOpen(false);
     setBannerEdit(null);
+    setSelectedBannerType('');
     setPosterPreview('');
     setBackgroundPreview('');
     setError('');
@@ -360,6 +369,7 @@ export function MarketingOperationsPage() {
 
   const editBanner = (banner) => {
     setBannerEdit(banner);
+    setSelectedBannerType(banner?.type || '');
     setBannerDialogOpen(true);
     setPosterPreview(banner.poster_url || '');
     setBackgroundPreview(banner.file_url || '');
@@ -386,14 +396,14 @@ export function MarketingOperationsPage() {
         </Box>
         <Grid container spacing={1.5}>
           <Grid item xs={12} sm={6}><TextField name="banner_for" select label="Placement" fullWidth defaultValue={bannerEdit?.banner_for || 'home'}>{['home', 'movie', 'tv_show', 'livetv', 'video', 'promotional'].map((value) => <MenuItem key={value} value={value}>{value.replace('_', ' ')}</MenuItem>)}</TextField></Grid>
-          <Grid item xs={12} sm={6}><TextField name="type" select label="Content type" fullWidth defaultValue={bannerEdit?.type || ''}><MenuItem value="">Promotional / custom</MenuItem>{['movie', 'tvshow', 'livetv', 'video'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Grid>
+          <Grid item xs={12} sm={6}><TextField name="type" select label="Content type" fullWidth value={selectedBannerType} onChange={(event) => setSelectedBannerType(event.target.value)}><MenuItem value="">Promotional / custom</MenuItem>{bannerContentTypes.filter((option) => option.value).map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}{bannerEdit?.type && !bannerContentTypes.some((option) => option.value === bannerEdit.type) && <MenuItem value={bannerEdit.type}>{bannerEdit.type}</MenuItem>}</TextField></Grid>
         </Grid>
         <Box sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
           <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Website content</Typography>
-          <Typography variant="caption" color="text.secondary">Link a catalog item and set the title visitors see. Leave the ID empty for a promotional banner.</Typography>
+          <Typography variant="caption" color="text.secondary">Set the title visitors see. Existing catalog links remain attached when editing; use the click destination below for promotional banners.</Typography>
           <Grid container spacing={1.5} sx={{ mt: 0.25 }}>
-          <Grid item xs={12} sm={5}><TextField name="type_id" label="Linked content ID" fullWidth defaultValue={bannerEdit?.type_id || ''} helperText="Optional catalog record ID" /></Grid>
-          <Grid item xs={12} sm={7}><TextField name="type_name" label="Display title · English" fullWidth defaultValue={bannerEdit?.type_name || ''} inputProps={{ maxLength: 191 }} /></Grid>
+          <input type="hidden" name="type_id" value={selectedBannerType && selectedBannerType === bannerEdit?.type ? bannerEdit?.type_id || '' : ''} readOnly />
+          <Grid item xs={12}><TextField name="type_name" label="Display title · English" fullWidth defaultValue={bannerEdit?.type_name || ''} inputProps={{ maxLength: 191 }} /></Grid>
           <Grid item xs={12}><TextField name="type_name_bn" label="Display title · Bangla" fullWidth defaultValue={bannerEdit?.type_name_bn || ''} inputProps={{ maxLength: 191 }} /></Grid>
           </Grid>
         </Box>

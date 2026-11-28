@@ -19,6 +19,8 @@ export const mediaApi = {
   reviewQuality: (assetId, data) => axios.post(`${API}/assets/${encodeURIComponent(assetId)}/quality/review`, data).then((response) => response.data),
   restore: (assetId) => axios.post(`${API}/assets/${encodeURIComponent(assetId)}/restore`).then((response) => response.data),
   quality: (assetId) => axios.get(`${API}/assets/${encodeURIComponent(assetId)}/quality`).then((response) => response.data),
+  refreshProvider: (assetId) => axios.post(`${API}/assets/${encodeURIComponent(assetId)}/refresh-provider`).then((response) => response.data),
+  providerStatus: () => axios.get(`${API}/provider-status`).then((response) => response.data),
   beginUpload: (data) => axios.post(`${API}/uploads`, data).then((response) => response.data),
   uploadChunk: (sessionId, index, formData, config = {}) =>
     axios.put(`${API}/uploads/${encodeURIComponent(sessionId)}/chunks/${index}`, formData, config).then((response) => response.data),

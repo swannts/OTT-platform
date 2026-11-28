@@ -10,6 +10,19 @@ class MediaReadinessService
     /** @return array{ready: bool, checks: array<string, bool>} */
     public function inspect(MediaAsset $asset): array
     {
+        if ($asset->processing_provider === 'bunny') {
+            $metadata = $asset->provider_metadata ?? [];
+            $resolutions = $metadata['available_resolutions'] ?? [];
+            $checks = [
+                'provider_video' => filled($asset->provider_video_id),
+                'provider_processing_complete' => (int) ($metadata['status'] ?? -1) === 3,
+                'available_renditions' => is_array($resolutions) && count($resolutions) > 0,
+                'valid_duration' => (float) ($metadata['duration'] ?? 0) > 0,
+                'processing_complete' => $asset->status === 'ready',
+            ];
+            return ['ready' => ! in_array(false, $checks, true), 'checks' => $checks];
+        }
+
         $disk = $asset->disk === 'private' ? Storage::disk('private') : null;
         $base = trim((string) $asset->rendition_path, '/');
         $metadata = $asset->metadata ?? [];

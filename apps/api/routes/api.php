@@ -61,6 +61,7 @@ Route::post('webhooks/stripe', [WebPaymentApiController::class, 'stripeWebhook']
 Route::post('webhooks/razorpay', [WebPaymentApiController::class, 'razorpayWebhook'])->middleware('throttle:300,1');
 Route::post('webhooks/paystack', [WebPaymentApiController::class, 'paystackWebhook'])->middleware('throttle:300,1');
 Route::post('webhooks/revenuecat', [WebPaymentApiController::class, 'revenueCatWebhook'])->middleware('throttle:300,1');
+Route::post('webhooks/bunny-stream', \App\Http\Controllers\API\BunnyStreamWebhookController::class)->middleware('throttle:120,1');
 
 
 Route::get('/optimize', [QueryOptimizeController::class, 'optimize'])
@@ -144,6 +145,8 @@ Route::prefix('admin')->group(function () {
         Route::post('media/assets/{asset}/versions/activate', [\App\Http\Controllers\API\AdminMediaController::class, 'activateVersion'])->middleware('explicit.permission:media.version.activate');
         Route::post('media/assets/{asset}/versions/{version}/rollback', [\App\Http\Controllers\API\AdminMediaController::class, 'rollbackVersion'])->middleware('explicit.permission:media.version.rollback');
         Route::get('media/assets/{asset}/quality', [\App\Http\Controllers\API\AdminMediaController::class, 'quality'])->middleware('explicit.permission:media.view');
+        Route::post('media/assets/{asset}/refresh-provider', [\App\Http\Controllers\API\AdminMediaController::class, 'refreshProvider'])->middleware('explicit.permission:media.processing.manage');
+        Route::get('media/provider-status', [\App\Http\Controllers\API\AdminMediaController::class, 'providerStatus'])->middleware('explicit.permission:media.view');
         Route::post('media/assets/{asset}/quality/review', [\App\Http\Controllers\API\AdminMediaController::class, 'reviewQuality'])->middleware('explicit.permission:media.quality.review');
         Route::get('media/processing-jobs', [\App\Http\Controllers\API\AdminMediaController::class, 'processingJobs'])->middleware('explicit.permission:media.view');
         Route::post('media/processing-jobs/{job}/cancel', [\App\Http\Controllers\API\AdminMediaController::class, 'cancelProcessingJob'])->middleware('explicit.permission:media.processing.manage');
@@ -200,6 +203,7 @@ Route::prefix('admin')->group(function () {
         Route::get('marketing/campaigns/{campaign}/analytics', [\App\Http\Controllers\API\AdminMarketingController::class, 'analytics'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/segments', [\App\Http\Controllers\API\AdminMarketingController::class, 'segments'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/banners', [\App\Http\Controllers\API\AdminMarketingController::class, 'banners'])->middleware('explicit.permission:marketing.banners.manage');
+        Route::get('marketing/banners/content-types', [\App\Http\Controllers\API\AdminMarketingController::class, 'bannerContentTypes'])->middleware('explicit.permission:marketing.banners.manage');
         Route::post('marketing/banners/artwork', [\App\Http\Controllers\API\AdminMarketingController::class, 'uploadBannerArtwork'])->middleware(['explicit.permission:marketing.banners.manage', 'throttle:20,1']);
         Route::get('marketing/homepage', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageConfig'])->middleware('explicit.permission:marketing.banners.manage');
         Route::get('marketing/homepage/catalog', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageCatalog'])->middleware('explicit.permission:marketing.banners.manage');
