@@ -45,6 +45,13 @@ Next.js is the only end-user web frontend. Laravel's public Blade page routes ar
 
 The root Compose file runs the local development stack: the admin portal, customer website, Laravel API, Go worker, MySQL with phpMyAdmin, Redis, RabbitMQ, and Meilisearch. Flutter is not included.
 
+Copy `.env.example` to the repository-root `.env` if it does not exist and
+configure the local stack there. `compose.yaml` uses that file for service
+ports and settings; Laravel receives the full file while browser-facing apps
+receive only their explicitly configured values. See the [Docker environment
+guide](docs/development/docker-environment.md). Do not put production secrets
+in this local file; use `.env.production.example` as the production template.
+
 ### 1. Launch All Services
 ```bash
 docker compose up --build -d
@@ -56,10 +63,10 @@ docker compose up --build -d
 | **Customer website** | [http://localhost:3000](http://localhost:3000) | Fast Refresh / Turbopack |
 | **Admin portal** | [http://localhost:3032](http://localhost:3032) | Fast Refresh |
 | **Laravel API & CMS** | [http://localhost:8000](http://localhost:8000) | REST API v3 + Admin CMS |
-| **MySQL Database** | `localhost:3306` | DB: `swann`, User: `root`, Password: `swann-local` |
+| **MySQL Database** | `localhost:3306` | Host port, database, username, and password are configured in the root `.env` |
 | **phpMyAdmin** | [http://localhost:8081](http://localhost:8081) | Connects to the Compose MySQL service; sign in with the configured MySQL credentials |
 | **Redis Cache** | `localhost:6379` | Cache & session storage |
-| **RabbitMQ Management** | [http://localhost:15672](http://localhost:15672) | User: `swann`, Password: `swann-local` |
+| **RabbitMQ Management** | [http://localhost:15672](http://localhost:15672) | Port and credentials are configured in the root `.env` |
 | **Meilisearch** | [http://localhost:7700](http://localhost:7700) | Full-text search engine |
 
 ### 3. Common Docker Commands

@@ -83,6 +83,9 @@ services:
     image: ${API_IMAGE:-${BACKEND_IMAGE:?Pin the Laravel API release image by immutable digest}}
     command: !reset null
     extra_hosts: !reset []
+    # Production gets its environment from the deployment-provided file and
+    # explicit production mapping, never the local development .env.
+    env_file: !reset []
     environment: *api-environment
     volumes: !override
       - ./apps/api/storage/app/public:/var/www/html/storage/app/public
