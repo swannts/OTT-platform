@@ -43,3 +43,7 @@ move to nested routers or use chained method registration.
 | src/routes.rs | API route registration |
 | src/http/response.rs | Laravel-compatible response envelope |
 | src/domains/ | Feature handlers and database queries grouped by domain |
+
+Blog and page features use four modules. The controller accepts Axum extractors and formats the HTTP response. The request module normalizes query input according to each Laravel endpoint's defaults. The service handles use cases and produces response data. The repository executes parameterized MySQL queries.
+
+All six registered routes are public in Laravel. Protected routes require a separate authentication boundary for Sanctum credentials and endpoint-specific authorization before their controllers run.
