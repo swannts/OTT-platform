@@ -31,5 +31,15 @@ From the repository root, with Laravel dependencies installed and the app config
     python3 apps/api-rust/scripts/route-coverage.py /tmp/ott-api-routes.json
 
 The comparison matches method and path shape, ignoring implicit HEAD on GET routes.
-It reads the native registrations in main.rs. Update the extractor if routes
+It reads the native registrations in routes.rs. Update the extractor if routes
 move to nested routers or use chained method registration.
+
+## Project layout
+
+| Rust path | Responsibility |
+| --- | --- |
+| src/main.rs | Application bootstrap, database pool, HTTP listener |
+| src/config.rs | Environment-backed configuration |
+| src/routes.rs | API route registration |
+| src/http/response.rs | Laravel-compatible response envelope |
+| src/domains/ | Feature handlers and database queries grouped by domain |

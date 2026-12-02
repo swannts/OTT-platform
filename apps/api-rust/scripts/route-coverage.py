@@ -22,7 +22,7 @@ def main():
         for method in route["method"].split("|")
         if method != "HEAD" or "GET" not in route["method"].split("|")
     }
-    source = Path(__file__).resolve().parents[1] / "src" / "main.rs"
+    source = Path(__file__).resolve().parents[1] / "src" / "routes.rs"
     rust = {
         (method.upper(), path_shape(path))
         for path, method in re.findall(

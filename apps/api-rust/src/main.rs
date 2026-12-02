@@ -1,11 +1,10 @@
-mod blogs;
-mod pages;
-mod response;
-mod shorts;
+mod config;
+mod domains;
+mod http;
+mod routes;
 
-use axum::{routing::get, Router};
 use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
-use std::{env, error::Error};
+use std::error::Error;
 
 #[derive(Clone)]
 struct AppState {
@@ -16,25 +15,18 @@ struct AppState {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let config = config::Config::from_env()?;
     let db = MySqlPoolOptions::new()
         .max_connections(10)
-        .connect(&env::var("DATABASE_URL")?)
+        .connect(&config.database_url)
         .await?;
     let state = AppState {
         db,
-        frontend_url: env::var("FRONTEND_URL")?.trim_end_matches('/').to_owned(),
-        public_api_origin: env::var("PUBLIC_API_ORIGIN").unwrap_or_else(|_| "http://127.0.0.1:8010".into()),
+        frontend_url: config.frontend_url,
+        public_api_origin: config.public_api_origin,
     };
-    let app = Router::new()
-        .route("/api/page-list", get(pages::index))
-        .route("/api/v3/pages/{slug}", get(pages::details))
-        .route("/api/v3/blog-categories", get(blogs::categories))
-        .route("/api/v3/blogs", get(blogs::index))
-        .route("/api/v3/blogs/{key}", get(blogs::show))
-        .route("/api/short-drama-config", get(shorts::config))
-        .with_state(state);
-    let address = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8010".into());
-    let listener = tokio::net::TcpListener::bind(address).await?;
+    let app = routes::api(state);
+    let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
     axum::serve(listener, app)
         .with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; })
         .await?;
