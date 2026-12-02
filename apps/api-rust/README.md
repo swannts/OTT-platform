@@ -12,6 +12,7 @@ The default listener is 127.0.0.1:8010. Override LISTEN_ADDR when needed. Run ca
 
 | GET route | Behavior |
 | --- | --- |
+| /api/onboarding-data-list | Published onboarding slides with legacy pagination. Image-storage and translation parity pending. |
 | /api/page-list | Paginated published pages using the legacy page resource envelope. |
 | /api/v3/pages/{slug} | Published, non-deleted page by slug or numeric ID. Returns the customer website URL. |
 | /api/v3/blogs | Published article listing with category, featured, search and tag filters. |
