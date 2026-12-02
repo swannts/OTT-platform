@@ -15,6 +15,7 @@ pub fn success<T>(data: T, message: &'static str) -> Json<Envelope<T>> {
 
 pub enum ApiError {
     PageMissing,
+    BlogMissing,
     Database(sqlx::Error),
 }
 
@@ -26,6 +27,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             Self::PageMissing => (StatusCode::NOT_FOUND, "Page not found."),
+            Self::BlogMissing => (StatusCode::NOT_FOUND, "Blog article not found"),
             Self::Database(error) => {
                 eprintln!("Database operation failed: {error}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Server Error")

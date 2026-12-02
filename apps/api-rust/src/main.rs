@@ -11,6 +11,7 @@ use std::{env, error::Error};
 struct AppState {
     db: MySqlPool,
     frontend_url: String,
+    public_api_origin: String,
 }
 
 #[tokio::main]
@@ -22,10 +23,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let state = AppState {
         db,
         frontend_url: env::var("FRONTEND_URL")?.trim_end_matches('/').to_owned(),
+        public_api_origin: env::var("PUBLIC_API_ORIGIN").unwrap_or_else(|_| "http://127.0.0.1:8010".into()),
     };
     let app = Router::new()
         .route("/api/v3/pages/{slug}", get(pages::details))
         .route("/api/v3/blog-categories", get(blogs::categories))
+        .route("/api/v3/blogs", get(blogs::index))
+        .route("/api/v3/blogs/{key}", get(blogs::show))
         .route("/api/short-drama-config", get(shorts::config))
         .with_state(state);
     let address = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8010".into());

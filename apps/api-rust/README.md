@@ -4,6 +4,8 @@ This Axum service reads the existing MySQL schema directly. Start it against a m
 
     DATABASE_URL=mysql://user:password@localhost/ott FRONTEND_URL=http://localhost:3000 cargo run
 
+Use a read-only account for read-only endpoints. Blog detail also attempts an atomic view-count update, which requires UPDATE privileges on the view-count and timestamp columns. Set PUBLIC_API_ORIGIN to the externally visible API origin for pagination links.
+
 The default listener is 127.0.0.1:8010. Override LISTEN_ADDR when needed. Run cargo test for unit tests.
 
 ## Implemented scope
@@ -11,6 +13,8 @@ The default listener is 127.0.0.1:8010. Override LISTEN_ADDR when needed. Run ca
 | GET route | Behavior |
 | --- | --- |
 | /api/v3/pages/{slug} | Published, non-deleted page by slug or numeric ID. Returns the customer website URL. |
+| /api/v3/blogs | Published article listing with category, featured, search and tag filters. |
+| /api/v3/blogs/{key} | Published article by slug or ID, view counting and related content. |
 | /api/v3/blog-categories | Published category counts with English and Bengali grouping. |
 | /api/short-drama-config | Feature flags for the repository configuration with the optional add-on absent. |
 
