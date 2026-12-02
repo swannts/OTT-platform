@@ -1,6 +1,6 @@
 use crate::{response::{success, ApiError, Envelope}, AppState};
-use axum::{extract::{Path, State}, Json};
-use serde::Serialize;
+use axum::{extract::{Path, Query, State}, Json};
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 pub struct Page {
@@ -22,6 +22,41 @@ pub async fn details(State(state): State<AppState>, Path(key): Path<String>)
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::PageMissing)?;
+    Ok(success(resource(&state, (id, slug, name)), "Page details retrieved successfully"))
+}
+
+#[derive(Deserialize)]
+pub struct Pagination {
+    per_page: Option<String>,
+    page: Option<String>,
+}
+
+pub async fn index(
+    State(state): State<AppState>,
+    Query(query): Query<Pagination>,
+) -> Result<Json<Envelope<Vec<Page>>>, ApiError> {
+    let per_page = positive_integer(query.per_page.as_deref(), 10);
+    let page = positive_integer(query.page.as_deref(), 1);
+    let offset = (page - 1).saturating_mul(per_page);
+    let rows = sqlx::query_as::<_, (u64, String, String)>(
+        "SELECT id, slug, name FROM pages WHERE deleted_at IS NULL AND status = 1
+         ORDER BY id LIMIT ? OFFSET ?",
+    )
+    .bind(per_page)
+    .bind(offset)
+    .fetch_all(&state.db)
+    .await?;
+    let pages = rows.into_iter().map(|row| resource(&state, row)).collect();
+    Ok(success(pages, "Page List"))
+}
+
+fn positive_integer(raw: Option<&str>, default: u64) -> u64 {
+    raw.and_then(|value| value.trim().parse().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+fn resource(state: &AppState, (id, slug, name): (u64, String, String)) -> Page {
     let url = format!("{}/pages/{}", state.frontend_url, urlencoding::encode(&slug));
-    Ok(success(Page { id, slug, name, url }, "Page details retrieved successfully"))
+    Page { id, slug, name, url }
 }

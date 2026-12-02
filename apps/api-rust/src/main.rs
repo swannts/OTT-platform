@@ -26,6 +26,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         public_api_origin: env::var("PUBLIC_API_ORIGIN").unwrap_or_else(|_| "http://127.0.0.1:8010".into()),
     };
     let app = Router::new()
+        .route("/api/page-list", get(pages::index))
         .route("/api/v3/pages/{slug}", get(pages::details))
         .route("/api/v3/blog-categories", get(blogs::categories))
         .route("/api/v3/blogs", get(blogs::index))

@@ -12,6 +12,7 @@ The default listener is 127.0.0.1:8010. Override LISTEN_ADDR when needed. Run ca
 
 | GET route | Behavior |
 | --- | --- |
+| /api/page-list | Paginated published pages using the legacy page resource envelope. |
 | /api/v3/pages/{slug} | Published, non-deleted page by slug or numeric ID. Returns the customer website URL. |
 | /api/v3/blogs | Published article listing with category, featured, search and tag filters. |
 | /api/v3/blogs/{key} | Published article by slug or ID, view counting and related content. |
@@ -21,3 +22,14 @@ The default listener is 127.0.0.1:8010. Override LISTEN_ADDR when needed. Run ca
 The service has no PHP upstream and performs no migrations. Domain modules own request handling and queries. The response module owns the shared JSON envelope.
 
 This is a partial implementation. Authenticated routes, writes, entitlement checks, payments, global Laravel middleware (including throttling), and remaining public endpoints still require native implementations and contract tests. Page lookup deliberately requires published status for both slug and ID. Laravel's ungrouped OR can return an unpublished page by slug.
+
+## Route inventory
+
+From the repository root, with Laravel dependencies installed and the app configured:
+
+    (cd apps/api && php artisan route:list --path=api --except-vendor --json) > /tmp/ott-api-routes.json
+    python3 apps/api-rust/scripts/route-coverage.py /tmp/ott-api-routes.json
+
+The comparison matches method and path shape, ignoring implicit HEAD on GET routes.
+It reads the native registrations in main.rs. Update the extractor if routes
+move to nested routers or use chained method registration.
