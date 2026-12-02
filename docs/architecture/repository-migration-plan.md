@@ -66,7 +66,8 @@ ott-platform/
 ├── docs/architecture/
 ├── scripts/
 ├── compose.yaml
-├── compose.production.yaml   # only if a production Compose definition exists
+├── compose.override.yaml
+└── infra/{database,cache,messaging,search}/compose.yaml
 ├── AGENTS.md
 └── README.md
 ```
@@ -150,7 +151,7 @@ and validate a separate rollback procedure before execution.
 | M1 — Repository analysis and baseline | Implemented and verified | This plan and baseline table; route/autoload/Compose checks pass, with platform limitations recorded. |
 | M2 — Generated artifact cleanup | Implemented and verified | 99 generated Playwright outputs removed from Git tracking, preserved locally, and covered by root ignore rules. A path-only heuristic scan found no common token/password patterns in the tracked artifacts. |
 | M3 — Application directory migration | Implemented and verified | All five applications moved under `apps/`; root README, API docs, test help text, Compose build contexts/mounts, and customer/admin package names updated. Compose validation, web lint/typecheck, admin lint/BFF test passed. |
-| M4 — Docker, scripts and configuration | Implemented but not fully verified | Local and historical production Compose definitions are now `compose.yaml` and `compose.production.yaml`; service DNS and application image names are standardized. Existing Docker volume names are explicitly preserved. Both Compose configurations parse with validation inputs. The running stack was intentionally left untouched; production deployment is not exercised. |
+| M4 — Docker, scripts and configuration | Implemented but not fully verified | The local Compose setup uses `compose.yaml` with included infrastructure subsystems and a development override. Existing Docker volume names are explicitly preserved. The local configuration parses; production deployment is not exercised and has no runtime Compose file checked in currently. |
 | M5 — Laravel internal naming | Implemented and verified | Renamed the clearly scoped chart, push notification, content resource, and PayPerView classes; split watchlist and watch progress services without changing routes or response data. Composer autoload, syntax, 323-route, and 154-test PHPUnit checks pass (762 assertions; one PHPUnit deprecation). `EntertainmentsController` also owns playback/session endpoints and `WebPaymentApiController` owns subscription, billing, and webhook operations, so both remain unchanged. |
 | M6 — Web/admin organization | Implemented and verified | Existing feature-based customer and OTT-admin areas were reviewed and retained; template sections, stable aliases, Redux/Axios, DAL, BFF, auth, and tests remain in place. Architecture is documented without creating unused shared packages or moving established template UI. Fixed the customer root layout's invalid script placement. Customer web lint, TypeScript check, and production build pass; Cypress passes all 59 tests across 12 specs. Admin lint, BFF test, and production build pass (the build reports existing Next.js config warnings). |
 | M7 — Go worker organization | Implemented but not fully verified | The existing worker already follows `cmd/worker` plus `internal/{broker,config,domain,handlers,health,services}`. Documented the package boundaries and confirmed queue/exchange contracts and the `ott-worker` module path are unchanged. Go is unavailable here, so gofmt, vet, and tests could not run. |

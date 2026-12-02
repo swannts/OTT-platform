@@ -19,18 +19,40 @@ class AdminAnalyticsController extends Controller
     {
         $permissions = array_values(array_filter(AdminAnalyticsService::GROUP_PERMISSIONS, fn (string $permission): bool => ExplicitPermission::allows($request->user(), $permission)));
         abort_if(!$permissions, 403);
+        $filters = $request->validate([
+            'content_type' => ['sometimes', 'nullable', 'in:movie,tvshow,episode,video,livetv'],
+            'content_id' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'platform' => ['sometimes', 'nullable', 'string', 'max:32'],
+        ]);
         [$from, $to] = $this->dateRange($request);
-        return response()->json(['data' => $analytics->dashboard($from, $to, $permissions)]);
+        return response()->json(['data' => $analytics->dashboard($from, $to, $permissions, $filters)]);
+    }
+
+    public function realtime(Request $request, AdminAnalyticsService $analytics): JsonResponse
+    {
+        abort_unless(
+            ExplicitPermission::allows($request->user(), 'analytics.audience.view')
+            || ExplicitPermission::allows($request->user(), 'analytics.playback.view'),
+            403
+        );
+
+        return response()->json(['data' => $analytics->realtime()]);
     }
 
     public function exportCsv(Request $request, AdminAnalyticsService $analytics, AdminAuditLogger $audit): StreamedResponse
     {
-        $data = $request->validate(['group' => ['required', 'in:audience,subscriptions,content,revenue,playback'], 'from' => ['sometimes', 'date'], 'to' => ['sometimes', 'date']]);
+        $data = $request->validate([
+            'group' => ['required', 'in:audience,subscriptions,content,revenue,playback'],
+            'from' => ['sometimes', 'date'], 'to' => ['sometimes', 'date'],
+            'content_type' => ['sometimes', 'nullable', 'in:movie,tvshow,episode,video,livetv'],
+            'content_id' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'platform' => ['sometimes', 'nullable', 'string', 'max:32'],
+        ]);
         $group = $data['group'];
         abort_unless(ExplicitPermission::allows($request->user(), AdminAnalyticsService::GROUP_PERMISSIONS[$group]), 403);
         abort_unless(ExplicitPermission::allows($request->user(), 'analytics.export'), 403);
         [$from, $to] = $this->dateRange($request);
-        $rows = $analytics->group($group, $from, $to);
+        $rows = $analytics->group($group, $from, $to, $data);
         $audit->record($request->user(), 'analytics.exported', 'analytics_report', null, null, ['group' => $group, 'from' => $from->toDateString(), 'to' => $to->toDateString()]);
         return response()->streamDownload(function () use ($rows): void {
             $output = fopen('php://output', 'w');

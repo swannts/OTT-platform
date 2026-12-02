@@ -19,8 +19,13 @@ class SecurityHeaders
             abort(404);
         }
 
-        // Force HTTPS in production (A02)
-        if (App::environment('production') && ! $request->secure()) {
+        // Force HTTPS in production (A02). Local production-mode Compose
+        // smoke tests may opt out only for loopback or the local API service.
+        $localHosts = ['localhost', '127.0.0.1', '::1', 'api'];
+        $isLocalRequest = in_array($request->getHost(), $localHosts, true);
+        $allowInsecureLocalHttp = (bool) config('app.allow_insecure_local_http') && $isLocalRequest;
+
+        if (App::environment('production') && ! $request->secure() && ! $allowInsecureLocalHttp) {
             return redirect()->secure($request->getRequestUri(), 301);
         }
 

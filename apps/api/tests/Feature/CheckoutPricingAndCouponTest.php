@@ -58,21 +58,26 @@ class CheckoutPricingAndCouponTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/v3/coupon/validate', [
                 'coupon_code' => $coupon->code,
-                'plan_id' => $plan->id,
+                'plan_id' => $plan->public_id,
             ])
             ->assertOk()
             ->assertJsonPath('data.coupon_code', $coupon->code);
 
         $this->postJson('/api/v3/subscription/calculate-price', [
-            'plan_id' => $plan->id,
+            'plan_id' => $plan->public_id,
             'coupon_code' => $coupon->code,
         ])
             ->assertOk()
             ->assertJsonPath('data.plan_id', $plan->id)
+            ->assertJsonPath('data.public_id', $plan->public_id)
             ->assertJsonPath('data.total_amount', 0);
 
+        $this->postJson('/api/v3/subscription/calculate-price', ['plan_id' => $plan->id])
+            ->assertOk()
+            ->assertJsonPath('data.public_id', $plan->public_id);
+
         $checkout = $this->postJson('/api/v3/subscription/process-payment', [
-            'plan_id' => $plan->id,
+            'plan_id' => $plan->public_id,
             'payment_method' => 'free',
             'coupon_code' => $coupon->code,
         ])
@@ -95,7 +100,7 @@ class CheckoutPricingAndCouponTest extends TestCase
         // Second redemption attempt must be rejected because max_redemptions = 1
         $this->postJson('/api/v3/coupon/validate', [
             'coupon_code' => $coupon->code,
-            'plan_id' => $plan->id,
+            'plan_id' => $plan->public_id,
         ])->assertStatus(422);
     }
 

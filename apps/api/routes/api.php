@@ -55,6 +55,7 @@ Route::get('v3/homepage-config', [\App\Http\Controllers\API\AdminMarketingContro
 
 // Public Global SEO Settings
 Route::get('v3/seo-settings', [\Modules\SEO\Http\Controllers\SEOController::class, 'getSeoSettingsApi']);
+Route::post('v3/analytics/events', [\App\Http\Controllers\API\VisitorAnalyticsController::class, 'store'])->middleware('throttle:120,1');
 
 // Provider-signed callbacks are verified by their dedicated controller handlers.
 Route::post('webhooks/stripe', [WebPaymentApiController::class, 'stripeWebhook'])->middleware('throttle:300,1');
@@ -132,6 +133,17 @@ Route::prefix('admin')->group(function () {
         Route::delete('videos/{video}', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'destroy'])->middleware('explicit.permission:content.delete');
         Route::get('content/{contentType}/{contentId}/license-window', [\App\Http\Controllers\API\AdminContentLicensingController::class, 'show']);
         Route::put('content/{contentType}/{contentId}/license-window', [\App\Http\Controllers\API\AdminContentLicensingController::class, 'update'])->middleware('explicit.permission:content.schedule');
+        Route::get('content-rights/contracts', [\App\Http\Controllers\API\AdminContentRightsController::class, 'index'])->middleware('explicit.permission:content.view');
+        Route::post('content-rights/contracts', [\App\Http\Controllers\API\AdminContentRightsController::class, 'store'])->middleware('explicit.permission:content.schedule');
+        Route::put('content-rights/contracts/{contract}', [\App\Http\Controllers\API\AdminContentRightsController::class, 'update'])->whereNumber('contract')->middleware('explicit.permission:content.schedule');
+        Route::post('content-rights/contracts/{contract}/document', [\App\Http\Controllers\API\AdminContentRightsController::class, 'uploadDocument'])->whereNumber('contract')->middleware('explicit.permission:content.schedule');
+        Route::get('content-rights/contracts/{contract}/document', [\App\Http\Controllers\API\AdminContentRightsController::class, 'downloadDocument'])->whereNumber('contract')->middleware('explicit.permission:content.view');
+        Route::get('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'channels'])->middleware('explicit.permission:operations.livetv.view');
+        Route::get('live-tv/operations/schedules', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'schedules'])->middleware('explicit.permission:operations.livetv.view');
+        Route::post('live-tv/operations/schedules', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'createSchedule'])->middleware('explicit.permission:operations.livetv.schedule.manage');
+        Route::put('live-tv/operations/schedules/{schedule}', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'updateSchedule'])->whereNumber('schedule')->middleware('explicit.permission:operations.livetv.schedule.manage');
+        Route::patch('live-tv/operations/schedules/{schedule}/status', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'transitionSchedule'])->whereNumber('schedule')->middleware('explicit.permission:operations.livetv.schedule.manage');
+        Route::patch('live-tv/operations/channels/{channel}/status', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'updateChannelStatus'])->middleware('explicit.permission:operations.livetv.takedown');
 
         Route::get('media/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'media'])->middleware('explicit.permission:media.view');
         Route::get('media/storage', [\App\Http\Controllers\API\AdminMediaController::class, 'storage'])->middleware('explicit.permission:media.storage.view');
@@ -208,10 +220,13 @@ Route::prefix('admin')->group(function () {
         Route::get('marketing/homepage', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageConfig'])->middleware('explicit.permission:marketing.banners.manage');
         Route::get('marketing/homepage/catalog', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageCatalog'])->middleware('explicit.permission:marketing.banners.manage');
         Route::put('marketing/homepage', [\App\Http\Controllers\API\AdminMarketingController::class, 'updateHomepageConfig'])->middleware('explicit.permission:marketing.banners.manage');
+        Route::get('marketing/homepage/revisions', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageRevisions'])->middleware('explicit.permission:marketing.banners.manage');
+        Route::post('marketing/homepage/revisions/{revision}/rollback', [\App\Http\Controllers\API\AdminMarketingController::class, 'rollbackHomepageRevision'])->whereNumber('revision')->middleware('explicit.permission:marketing.banners.manage');
         Route::post('marketing/banners', [\App\Http\Controllers\API\AdminMarketingController::class, 'saveBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::put('marketing/banners/{banner}', [\App\Http\Controllers\API\AdminMarketingController::class, 'saveBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::delete('marketing/banners/{banner}', [\App\Http\Controllers\API\AdminMarketingController::class, 'deleteBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::get('analytics/overview', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'dashboard']);
+        Route::get('analytics/realtime', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'realtime']);
         Route::get('analytics/export', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'exportCsv'])->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'reports'])->middleware('explicit.permission:analytics.export');
         Route::post('analytics/reports', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'scheduleReport'])->middleware('explicit.permission:analytics.export');

@@ -31,7 +31,7 @@ return [
         'url' => env('ADMIN_UI_URL', env('APP_URL')),
     ],
 
-    'go_worker_health_url' => env('GO_WORKER_HEALTH_URL', 'http://worker:8081/health'),
+    'go_worker_health_url' => env('GO_WORKER_HEALTH_URL', ''),
     'rabbitmq_host' => env('RABBITMQ_HOST', 'rabbitmq'),
     'rabbitmq_port' => (int) env('RABBITMQ_PORT', 5672),
     'rabbitmq_management_url' => env('RABBITMQ_MANAGEMENT_URL', 'http://rabbitmq:15672/api'),

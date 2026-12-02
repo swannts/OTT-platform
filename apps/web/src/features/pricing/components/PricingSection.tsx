@@ -37,7 +37,7 @@ export default function PricingSection({ initialPlans }: PricingSectionProps) {
           const isFeatured = plan.identifier === 'premium' || plan.name?.toLowerCase().includes('vip');
           return (
             <div
-              key={plan.plan_id || plan.id}
+              key={plan.public_id}
               className={`relative rounded-3xl p-8 flex flex-col justify-between transition-all duration-300 ${
                 isFeatured
                   ? 'bg-gradient-to-b from-[#18202c] via-[#0e1622] to-[#070a0e] border-2 border-[#E5B869] shadow-[0_0_40px_rgba(229,184,105,0.15)] scale-105 z-10'
@@ -82,7 +82,7 @@ export default function PricingSection({ initialPlans }: PricingSectionProps) {
               </div>
 
               <Link
-                href={`/checkout/${plan.plan_id || plan.id}`}
+                href={`/checkout/${plan.public_id}`}
                 className={`w-full py-3.5 rounded-full font-bold text-center text-sm transition-all shadow-md block cursor-pointer active:scale-95 ${
                   isFeatured
                     ? 'bg-[#E5B869] hover:bg-[#f3cf8a] text-black shadow-[#E5B869]/20'

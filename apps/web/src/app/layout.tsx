@@ -6,6 +6,8 @@ import { AuthProvider, StoreProvider, LanguageProvider, RuntimeErrorGuard } from
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
 import NavigationProgress from '@/components/layout/NavigationProgress';
+import VisitorAnalyticsTracker from '@/components/layout/VisitorAnalyticsTracker';
+import AnalyticsConsentBanner from '@/components/layout/AnalyticsConsentBanner';
 import { api } from '@/lib/api';
 
 const playfair = Playfair_Display({
@@ -95,6 +97,8 @@ export default function RootLayout({
             <AuthProvider>
               <LanguageProvider>
                 <NavigationProgress />
+                <VisitorAnalyticsTracker />
+                <AnalyticsConsentBanner />
                 <Navbar />
                 <main className="flex-1 pb-12">
                   {children}

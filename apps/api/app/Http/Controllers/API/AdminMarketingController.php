@@ -75,14 +75,59 @@ class AdminMarketingController extends Controller
         ]);
         abort_unless(count(array_unique(array_column($data['sections'], 'key'))) === count(self::HOMEPAGE_SECTIONS), 422, 'Homepage sections must contain every supported section exactly once.');
 
-        $before = $this->readHomepageConfig();
-        DB::table('web_homepage_configs')->updateOrInsert(
-            ['id' => 1],
-            ['config' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'updated_by' => $request->user()->id, 'updated_at' => now()],
-        );
+        $before = DB::transaction(function () use ($data, $request): array {
+            DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
+            $before = $this->readHomepageConfig();
+            DB::table('web_homepage_config_revisions')->insert([
+                'config' => json_encode($before, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'created_by' => $request->user()->id,
+                'change_type' => 'published',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('web_homepage_configs')->updateOrInsert(
+                ['id' => 1],
+                ['config' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'updated_by' => $request->user()->id, 'updated_at' => now()],
+            );
+            return $before;
+        }, 3);
         app(AdminAuditLogger::class)->record($request->user(), 'marketing.homepage.updated', 'homepage', 1, $before, $data);
 
         return response()->json(['data' => $data]);
+    }
+
+    public function homepageRevisions(Request $request): JsonResponse
+    {
+        $this->authorizeMarketing($request, 'marketing.banners.manage');
+        $revisions = DB::table('web_homepage_config_revisions as revisions')
+            ->leftJoin('users', 'users.id', '=', 'revisions.created_by')
+            ->orderByDesc('revisions.id')->paginate(20, ['revisions.id', 'revisions.change_type', 'revisions.created_at', 'users.first_name', 'users.last_name']);
+        return response()->json($revisions);
+    }
+
+    public function rollbackHomepageRevision(Request $request, int $revision): JsonResponse
+    {
+        $this->authorizeMarketing($request, 'marketing.banners.manage');
+        $target = DB::table('web_homepage_config_revisions')->where('id', $revision)->first();
+        abort_if(!$target, 404);
+        $config = json_decode((string) $target->config, true);
+        abort_unless(is_array($config) && is_array($config['sections'] ?? null) && is_array($config['premium_card'] ?? null), 409, 'This saved layout revision is invalid.');
+        $current = DB::transaction(function () use ($config, $request, $revision): array {
+            DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
+            $current = $this->readHomepageConfig();
+            DB::table('web_homepage_config_revisions')->insert([
+                'config' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'created_by' => $request->user()->id, 'change_type' => 'before_rollback', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('web_homepage_configs')->updateOrInsert(['id' => 1], [
+                'config' => json_encode($config, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'updated_by' => $request->user()->id, 'updated_at' => now(),
+            ]);
+            app(AdminAuditLogger::class)->record($request->user(), 'marketing.homepage.rolled_back', 'homepage', 1,
+                ['revision_id' => $revision, 'config' => $current], ['revision_id' => $revision, 'config' => $config]);
+            return $current;
+        });
+        return response()->json(['data' => $config, 'previous' => $current]);
     }
 
     public function publicHomepageConfig(): JsonResponse

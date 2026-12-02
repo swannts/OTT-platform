@@ -68,6 +68,9 @@ return [
 
     'url' => env('APP_URL', 'http://localhost-starter.local'),
 
+    // Explicit opt-in for the loopback-only production Compose smoke test.
+    'allow_insecure_local_http' => env('APP_ALLOW_INSECURE_LOCAL_HTTP', false),
+
     'mix_url' => env('MIX_ASSET_URL', null),
 
     'asset_url' => env('ASSET_URL'),
@@ -211,7 +214,6 @@ return [
         // App\Providers\BroadcastServiceProvider::class,
         App\Providers\EventServiceProvider::class,
         App\Providers\RouteServiceProvider::class,
-        App\Providers\TelescopeServiceProvider::class,
         App\Providers\ConfigServiceProvider::class,
         App\Providers\CurrencyServiceProvider::class,
         Modules\Genres\Providers\RouteServiceProvider::class,

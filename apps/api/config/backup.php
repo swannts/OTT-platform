@@ -4,7 +4,8 @@ $backupDisks = array_values(array_filter(array_map(
     static fn (string $disk): string => trim($disk),
     explode(',', (string) env('BACKUP_DISKS', 'local'))
 )));
-$backupNotificationChannels = trim((string) env('BACKUP_NOTIFICATION_EMAIL', '')) !== '' ? ['mail'] : [];
+$backupNotificationEmail = trim((string) env('BACKUP_NOTIFICATION_EMAIL', ''));
+$backupNotificationChannels = $backupNotificationEmail !== '' ? ['mail'] : [];
 
 return [
 
@@ -182,7 +183,9 @@ return [
         'notifiable' => \Spatie\Backup\Notifications\Notifiable::class,
 
         'mail' => [
-            'to' => env('BACKUP_NOTIFICATION_EMAIL', ''),
+            // The package validates this even when mail notifications are
+            // disabled, so use a non-routable placeholder until configured.
+            'to' => $backupNotificationEmail !== '' ? $backupNotificationEmail : 'backup@example.invalid',
 
             'from' => [
                 'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),

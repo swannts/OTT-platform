@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { User, Mail, Lock, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import Logo from '@/components/layout/Logo';
 import { useLocaleText } from '@/providers';
+import { trackVisitorEvent } from '@/lib/visitor-analytics';
 
 export default function RegisterPage() {
   const tr = useLocaleText();
@@ -26,6 +27,7 @@ export default function RegisterPage() {
     setIsSubmitting(true);
     try {
       await register({ name, email, password });
+      trackVisitorEvent('registration_completed', { path: '/register' });
       router.replace('/');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Registration failed. Please check your details.');

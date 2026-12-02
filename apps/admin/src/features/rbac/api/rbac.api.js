@@ -35,6 +35,9 @@ export const rbacApi = {
     axios.get(`${base}/content/${encodeURIComponent(type)}/${encodeURIComponent(id)}/license-window`).then((response) => response.data),
   updateContentLicenseWindow: (type, id, data) =>
     axios.put(`${base}/content/${encodeURIComponent(type)}/${encodeURIComponent(id)}/license-window`, data).then((response) => response.data),
+  contentRightsContracts: (params) => axios.get(`${base}/content-rights/contracts`, { params }).then((response) => response.data),
+  createContentRightsContract: (data) => axios.post(`${base}/content-rights/contracts`, data).then((response) => response.data),
+  uploadContentRightsDocument: (id, file) => { const body = new FormData(); body.append('document', file); return axios.post(`${base}/content-rights/contracts/${id}/document`, body).then((response) => response.data); },
   submitContent: (id, data = {}) => axios.post(`${base}/content/${encodeURIComponent(id)}/submit`, data).then((response) => response.data),
   approveContent: (id, data) => axios.post(`${base}/content/reviews/${id}/approve`, data).then((response) => response.data),
   rejectContent: (id, data) => axios.post(`${base}/content/reviews/${id}/reject`, data).then((response) => response.data),
@@ -61,6 +64,12 @@ export const rbacApi = {
   operationsJobs: (params) => axios.get(`${base}/operations/jobs`, { params }).then((response) => response.data),
   retryOperationsJob: (id) => axios.post(`${base}/operations/jobs/${encodeURIComponent(id)}/retry`).then((response) => response.data),
   operationsIncidents: (params) => axios.get(`${base}/operations/incidents`, { params }).then((response) => response.data),
+  liveTvChannels: () => axios.get(`${base}/live-tv/operations/channels`).then((response) => response.data),
+  liveTvSchedules: (params) => axios.get(`${base}/live-tv/operations/schedules`, { params }).then((response) => response.data),
+  createLiveTvSchedule: (data) => axios.post(`${base}/live-tv/operations/schedules`, data).then((response) => response.data),
+  updateLiveTvSchedule: (id, data) => axios.put(`${base}/live-tv/operations/schedules/${id}`, data).then((response) => response.data),
+  transitionLiveTvSchedule: (id, data) => axios.patch(`${base}/live-tv/operations/schedules/${id}/status`, data).then((response) => response.data),
+  updateLiveTvChannelStatus: (id, data) => axios.patch(`${base}/live-tv/operations/channels/${encodeURIComponent(id)}/status`, data).then((response) => response.data),
   createOperationsIncident: (data) => axios.post(`${base}/operations/incidents`, data).then((response) => response.data),
   updateOperationsIncident: (id, data) => axios.patch(`${base}/operations/incidents/${id}`, data).then((response) => response.data),
 };

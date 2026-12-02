@@ -3,8 +3,9 @@
 OTT Platform is an existing multi-client streaming product organized as a
 responsibility-based monorepo. `apps/api` is the Laravel modular monolith and
 system of record; `apps/web`, `apps/admin`, `apps/mobile`, and `apps/worker`
-are separate application runtimes. `compose.yaml` provides local development
-infrastructure and `compose.production.yaml` describes production topology.
+are separate application runtimes. `compose.yaml` includes the local
+development services and infrastructure subsystems. A production runtime
+Compose definition is currently not included.
 
 Laravel owns authentication and authorization, accounts and profiles,
 catalogue, subscriptions and payments, playback entitlement and session

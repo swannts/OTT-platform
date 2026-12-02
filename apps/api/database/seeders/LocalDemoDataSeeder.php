@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use LogicException;
 use RuntimeException;
 
@@ -47,6 +48,12 @@ class LocalDemoDataSeeder extends Seeder
             $this->seedCustomerNotifications($users, $content, $campaignId);
             $this->seedCustomerExperience($users, $content);
         });
+
+        // These optional legacy tables are seeded only after the demo identities,
+        // profiles, and catalog items exist, so their references always resolve.
+        $this->call(UserWatchHistoriesSeeder::class);
+        $this->call(UserSearchHistoriesSeeder::class);
+        $this->call(ClipsTableSeeder::class);
     }
 
     /** @return array{admin: User, staff: User, customer: User, second_customer: User} */
@@ -116,9 +123,11 @@ class LocalDemoDataSeeder extends Seeder
         ];
 
         foreach ($plans as $plan) {
+            $existingPlan = DB::table('plan')->where('identifier', $plan['identifier'])->first();
             DB::table('plan')->updateOrInsert(
                 ['identifier' => $plan['identifier']],
                 $plan + [
+                    'public_id' => $existingPlan->public_id ?? (string) Str::uuid7(),
                     'status' => 1,
                     'description' => 'Demo plan for local development only. No real payment is collected.',
                     'created_by' => $users['admin']->getKey(),

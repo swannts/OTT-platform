@@ -25,6 +25,7 @@ interface RawEpisodeResponse {
   access?: string;
   release_date?: string;
   content_rating?: string;
+  playback_available?: boolean;
   details?: {
     access?: string;
     release_date?: string;
@@ -62,6 +63,7 @@ async function getTvShowData(id: string): Promise<{ show: ContentDetails; episod
         access: ep.access || ep.details?.access,
         release_date: ep.release_date || ep.details?.release_date,
         content_rating: ep.content_rating,
+        playback_available: ep.playback_available === true,
       }));
     }
   } catch (err) {

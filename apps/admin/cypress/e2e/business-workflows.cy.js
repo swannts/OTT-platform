@@ -40,11 +40,13 @@ describe('OTT business operations', () => {
       },
     });
 
-    cy.contains('Subscription plans').should('be.visible');
-    cy.contains('label', 'Plan').parent().find('[role="combobox"]').click();
+    cy.get('h4').filter(':visible').should('contain.text', 'Subscriptions');
+    cy.contains('[role="tab"]', 'Entitlement simulator').click();
+    cy.contains('h6', 'Entitlement simulator').should('be.visible');
+    cy.contains('label', 'Plan to test').parent().find('[role="combobox"]').click();
     cy.get('[role="option"]').contains('Family plan').click();
-    cy.contains('button', 'Simulate').click();
-    cy.contains('Eligible: yes').should('be.visible');
+    cy.contains('button', 'Run simulation').click();
+    cy.contains('This plan meets the requested entitlements').should('be.visible');
     cy.then(() => {
       expect(simulationRequest).to.include({ plan_id: 7, required_plan_level: 1, profile_count: 1, device_count: 1, stream_count: 1, requested_video_quality: 720 });
     });
@@ -129,13 +131,16 @@ describe('OTT business operations', () => {
       },
     });
 
-    cy.get('h4').filter(':visible').should('contain.text', 'Media library');
-    cy.get('input[type="file"][accept*="video"]').selectFile({
+    cy.get('h4').filter(':visible').should('contain.text', 'Media operations');
+    cy.contains('[role="tab"]', 'Upload manager').click();
+    cy.contains('button', 'Add video files').click();
+    cy.get('[role="dialog"] input[type="file"]').selectFile({
       contents: Cypress.Buffer.from('small test video'),
       fileName: 'sample.mp4',
       mimeType: 'video/mp4',
     }, { force: true });
-    cy.contains('Upload complete. Transcoding has been queued.').should('be.visible');
+    cy.get('[role="dialog"]').contains('button', 'Upload').click();
+    cy.contains('Upload completed and processing was queued.').should('be.visible');
     cy.then(() => {
       expect(requests.map((request) => request.method)).to.deep.equal(['POST', 'PUT', 'POST']);
     });

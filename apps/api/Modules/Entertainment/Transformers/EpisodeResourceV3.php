@@ -26,6 +26,13 @@ class EpisodeResourceV3 extends JsonResource
 
         $poster = $this->poster_url ?? $this->poster_image;
         $posterTv = $this->poster_tv_url ?? $this->poster_url ?? $this->poster_tv_image;
+        $streamMappings = $this->relationLoaded('EpisodeStreamContentMapping')
+            ? $this->getRelation('EpisodeStreamContentMapping')
+            : collect();
+        $hasPlaybackSource = filled($this->media_asset_id)
+            || filled($this->video_url_input)
+            || filled($this->bunny_video_url)
+            || $streamMappings->contains(fn ($mapping) => filled($mapping->url));
 
         return [
             'id' => $this->id,
@@ -36,6 +43,7 @@ class EpisodeResourceV3 extends JsonResource
             'name_bn' => $this->name_bn ?? $this->getRawOriginal('name_bn'),
             'name_en' => $this->getRawOriginal('name') ?? $this->name,
             'duration' => $this->duration,
+            'playback_available' => $hasPlaybackSource,
             'description' => $this->description ?? $this->short_desc,
             'poster_image' => setBaseUrlWithFileName($poster, 'image', 'episode'),
             'poster_tv_image' => setBaseUrlWithFileName($posterTv, 'image', 'episode'),

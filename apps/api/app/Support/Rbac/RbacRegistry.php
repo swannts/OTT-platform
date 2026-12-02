@@ -93,6 +93,9 @@ final class RbacRegistry
             'operations.jobs.view' => 'View background job status.',
             'operations.jobs.retry' => 'Retry approved background jobs.',
             'operations.incidents.manage' => 'Manage operational incidents.',
+            'operations.livetv.view' => 'View live TV channel status and electronic program schedules.',
+            'operations.livetv.schedule.manage' => 'Create and update live TV program schedules.',
+            'operations.livetv.takedown' => 'Immediately take a live TV channel offline and restore it.',
             'settings.general.manage' => 'Manage general platform settings.',
             'settings.security.manage' => 'Manage security policies.',
             'settings.integrations.manage' => 'Manage integration configuration.',
@@ -113,7 +116,7 @@ final class RbacRegistry
             'platform_admin' => [
                 'admin.access', 'admin.dashboard.view', 'admin.users.view', 'admin.users.create',
                 'admin.users.update', 'admin.users.suspend', 'content.view', 'subscriptions.view',
-                'analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view',
+                'operations.livetv.view', 'analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view',
                 'analytics.playback.view', 'operations.health.view', 'settings.general.manage', 'audit.view',
                 'admin.staff.view',
             ],
@@ -126,7 +129,7 @@ final class RbacRegistry
             'marketing_manager' => ['admin.access', 'admin.dashboard.view', 'content.view', 'marketing.banners.manage', 'marketing.campaigns.manage', 'marketing.campaigns.approve', 'marketing.notifications.manage', 'marketing.promotions.manage'],
             'customer_support' => ['admin.access', 'admin.dashboard.view', 'support.accounts.view', 'support.payments.view', 'support.tickets.manage', 'support.playback.view', 'support.devices.view', 'support.sessions.revoke', 'subscriptions.view'],
             'analytics_manager' => ['admin.access', 'admin.dashboard.view', 'analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view', 'analytics.revenue.view', 'analytics.playback.view', 'analytics.export'],
-            'technical_operations_admin' => ['admin.access', 'admin.dashboard.view', 'operations.health.view', 'operations.logs.view', 'operations.jobs.view', 'operations.jobs.retry', 'operations.incidents.manage', 'analytics.playback.view', 'media.view', 'media.processing.manage', 'media.storage.view'],
+            'technical_operations_admin' => ['admin.access', 'admin.dashboard.view', 'operations.health.view', 'operations.logs.view', 'operations.jobs.view', 'operations.jobs.retry', 'operations.incidents.manage', 'operations.livetv.view', 'operations.livetv.schedule.manage', 'operations.livetv.takedown', 'analytics.playback.view', 'media.view', 'media.processing.manage', 'media.storage.view'],
         ];
 
         // Preview is read-only and uses short-lived, asset-scoped signed URLs. Every

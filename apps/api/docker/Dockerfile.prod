@@ -23,7 +23,8 @@ COPY docker/php-upload.ini /usr/local/etc/php/conf.d/zz-media-upload.ini
 WORKDIR /var/www/html
 
 COPY composer.json composer.lock ./
-RUN composer install --no-dev --no-interaction --prefer-dist --no-progress --no-scripts --no-autoloader
+# Limit concurrent archive downloads to avoid TLS resets on constrained links.
+RUN COMPOSER_MAX_PARALLEL_HTTP=1 composer install --no-dev --no-interaction --prefer-dist --no-progress --no-scripts --no-autoloader
 
 COPY . .
 RUN composer dump-autoload --no-dev --no-interaction --classmap-authoritative

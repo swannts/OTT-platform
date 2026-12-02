@@ -669,6 +669,22 @@ class ApiClient {
     });
   }
 
+  async recordVisitorAnalyticsEvent(event: {
+    event_id: string;
+    visitor_id: string;
+    event_name: 'page_view' | 'content_view' | 'playback_started' | 'playback_progress' | 'playback_completed' | 'registration_completed' | 'subscription_completed';
+    path?: string;
+    content_type?: string;
+    content_id?: string | number;
+    playback_session_id?: string;
+    progress_percent?: number;
+  }): Promise<void> {
+    await this.request('/v3/analytics/events', {
+      method: 'POST',
+      body: JSON.stringify(event),
+    });
+  }
+
   async getSeoSettings(): Promise<SeoMetadata> {
     return this.request<SeoMetadata>('/v3/seo-settings');
   }
@@ -735,14 +751,14 @@ class ApiClient {
     return this.request<Plan[]>('/v3/subscription/plans', { locale });
   }
 
-  async calculatePrice(planId: number, couponCode?: string): Promise<PriceCalculation> {
+  async calculatePrice(planId: string | number, couponCode?: string): Promise<PriceCalculation> {
     return this.request<PriceCalculation>('/v3/subscription/calculate-price', {
       method: 'POST',
       body: JSON.stringify({ plan_id: planId, coupon_code: couponCode }),
     });
   }
 
-  async validateCoupon(couponCode: string, planId?: number): Promise<{ status: boolean; message?: string; data?: Record<string, unknown> }> {
+  async validateCoupon(couponCode: string, planId?: string | number): Promise<{ status: boolean; message?: string; data?: Record<string, unknown> }> {
     return this.request('/v3/coupon/validate', {
       method: 'POST',
       body: JSON.stringify({ coupon_code: couponCode, plan_id: planId }),
@@ -750,7 +766,7 @@ class ApiClient {
   }
 
   async processSubscriptionPayment(params: {
-    plan_id: number;
+    plan_id: string | number;
     payment_method: string;
     coupon_code?: string;
     redirect_url?: string;

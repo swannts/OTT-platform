@@ -44,11 +44,11 @@ const GROUPS = [
   { key: 'playback', label: 'Playback quality', permission: 'analytics.playback.view' },
 ];
 const METRIC_KEYS_BY_GROUP = {
-  audience: ['active_accounts', 'new_accounts', 'geography', 'popular_search_terms'],
+  audience: ['active_accounts', 'new_accounts', 'geography', 'popular_search_terms', 'visitor_series', 'visitor_funnel'],
   subscriptions: ['active_subscriptions', 'mrr_by_currency', 'arr', 'trial_to_paid_percent'],
-  content: ['watch_hours', 'playback_session_count', 'session_watch_hours', 'session_completion_rate_percent', 'popular_playback_content', 'completion_rate_percent', 'audience_retention_percent'],
+  content: ['watch_hours', 'playback_session_count', 'session_watch_hours', 'session_completion_rate_percent', 'popular_playback_content', 'completion_rate_percent', 'audience_retention_percent', 'engagement_series', 'retention_curve'],
   revenue: [],
-  playback: ['playback_quality'],
+  playback: ['playback_quality', 'daily_series'],
 };
 const today = new Date().toISOString().slice(0, 10);
 const priorMonth = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
@@ -122,6 +122,33 @@ function RevenuePaymentsChart({ rows }) {
   );
 }
 
+function AnalyticsTrendChart({ title, description, rows, series, categoryKey = 'day', percent = false }) {
+  const theme = useTheme();
+  const categories = (rows || []).map((row) => row[categoryKey]);
+  const palette = [theme.palette.primary.main, theme.palette.info.main, theme.palette.success.main, theme.palette.warning.main];
+  const options = useChart({
+    colors: series.map((item, index) => item.color || palette[index % palette.length]),
+    chart: { type: 'line', toolbar: { show: true }, zoom: { enabled: false } },
+    stroke: { curve: 'smooth', width: 3 },
+    markers: { size: 3 },
+    dataLabels: { enabled: false },
+    xaxis: { categories, labels: { rotate: -35, hideOverlappingLabels: true } },
+    yaxis: { min: 0, ...(percent ? { max: 100 } : {}), forceNiceScale: true },
+    tooltip: { shared: true, intersect: false },
+    grid: { strokeDashArray: 4 },
+    legend: { position: 'top', horizontalAlign: 'right' },
+  });
+
+  return <Card sx={{ mt: 2, border: 1, borderColor: 'divider', boxShadow: 'none' }}>
+    <CardContent>
+      <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>{title}</Typography>
+      {description && <Typography variant="body2" color="text.secondary">{description}</Typography>}
+      {categories.length ? <Chart type="line" series={series.map((item) => ({ name: item.label, data: rows.map((row) => Number(row[item.key] || 0)) }))} options={options} height={280} sx={{ mt: 1 }} /> :
+        <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 180 }}><Typography color="text.secondary">No qualifying events in this period.</Typography></Box>}
+    </CardContent>
+  </Card>;
+}
+
 function DataTable({ title, columns, rows, keyField }) {
   return <Card sx={{ mt: 2, border: 1, borderColor: 'divider', boxShadow: 'none' }}>
     <CardContent sx={{ p: 0 }}>
@@ -153,12 +180,18 @@ export function AnalyticsDashboardPage() {
   const [from, setFrom] = useState(priorMonth);
   const [to, setTo] = useState(today);
   const [appliedRange, setAppliedRange] = useState({ from: priorMonth, to: today });
+  const [contentTypeFilter, setContentTypeFilter] = useState('');
+  const [contentIdFilter, setContentIdFilter] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('');
+  const [appliedFilters, setAppliedFilters] = useState({});
   const [data, setData] = useState(null);
+  const [realtime, setRealtime] = useState(null);
   const [reports, setReports] = useState([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const canAccess = hasAnyPermission(user, GROUPS.map((group) => group.permission));
+  const canViewRealtime = hasPermission(user, 'analytics.audience.view') || hasPermission(user, 'analytics.playback.view');
   const activeGroup = permissions.some((group) => group.key === selectedGroup)
     ? selectedGroup
     : permissions[0]?.key || (canExport ? 'reports' : '');
@@ -168,6 +201,10 @@ export function AnalyticsDashboardPage() {
   );
   const fromDate = from ? dayjs(from) : null;
   const toDate = to ? dayjs(to) : null;
+  const contentOptions = [...new Map([
+    ...(data?.content?.popular_playback_content || []),
+    ...(data?.content?.popular_content || []),
+  ].map((item) => [String(item.content_id), item])).values()];
   const setPreset = (days) => {
     const end = dayjs();
     setFrom(end.subtract(days - 1, 'day').format('YYYY-MM-DD'));
@@ -175,10 +212,10 @@ export function AnalyticsDashboardPage() {
   };
 
   const loadDashboard = useCallback(async () => {
-    const result = await analyticsApi.dashboard(appliedRange);
+    const result = await analyticsApi.dashboard({ ...appliedRange, ...appliedFilters });
     const reportPage = canExport ? await analyticsApi.reports() : null;
     return { result, reportPage };
-  }, [appliedRange, canExport]);
+  }, [appliedRange, appliedFilters, canExport]);
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -216,9 +253,23 @@ export function AnalyticsDashboardPage() {
     };
   }, [canAccess, loadDashboard]);
 
+  useEffect(() => {
+    if (!canViewRealtime) return undefined;
+    let active = true;
+    const loadRealtime = () => analyticsApi.realtime().then((result) => {
+      if (active) setRealtime(result);
+    }).catch(() => undefined);
+    void loadRealtime();
+    const timer = window.setInterval(loadRealtime, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [canViewRealtime]);
+
   const download = async (group) => {
     try {
-      const blob = await analyticsApi.export({ group, ...appliedRange });
+      const blob = await analyticsApi.export({ group, ...appliedRange, ...appliedFilters });
       const url = window.URL.createObjectURL(blob); const anchor = document.createElement('a');
       anchor.href = url; anchor.download = `ott-${group}-analytics-${appliedRange.from}-${appliedRange.to}.csv`; anchor.click(); window.URL.revokeObjectURL(url);
     } catch (cause) { setError(errorText(cause)); }
@@ -251,6 +302,12 @@ export function AnalyticsDashboardPage() {
   return <DashboardContent>
     <RbacPageHeader title="OTT analytics" description="Permission-scoped audience, content, subscription, revenue, and playback metrics from the selected date range." />
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}{notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
+    {canViewRealtime && <Grid container spacing={2} sx={{ mb: 3 }}>
+      <Grid item xs={6} md={3}><Metric title="Active VOD playback sessions" value={realtime?.active_viewers ?? '—'} /></Grid>
+      <Grid item xs={6} md={3}><Metric title="Active visitor sessions" value={realtime?.active_visitor_sessions ?? '—'} /></Grid>
+      <Grid item xs={12} md={6}><Card sx={{ height: '100%', border: 1, borderColor: 'divider', boxShadow: 'none' }}><CardContent><Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Live monitoring</Typography><Typography variant="body2" color="text.secondary">Viewer counts use playback heartbeats from the last 2 minutes. Visitor sessions use page activity from the last 5 minutes.</Typography><Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Updated {realtime?.measured_at ? dateText(realtime.measured_at) : 'waiting for first sample'} · refreshes every 30 seconds</Typography></CardContent></Card></Grid>
+      {(realtime?.alerts || []).map((alert) => <Grid item xs={12} key={alert.code}><Alert severity={alert.severity}>{alert.message}</Alert></Grid>)}
+    </Grid>}
     <Card sx={{ mb: 3, border: 1, borderColor: 'divider', borderRadius: 2.5, boxShadow: '0 8px 24px rgba(15, 23, 42, 0.04)', overflow: 'visible' }}>
       <CardContent sx={{ p: { xs: 2, md: 2.5 }, '&:last-child': { pb: { xs: 2, md: 2.5 } } }}>
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ lg: 'center' }}>
@@ -263,7 +320,7 @@ export function AnalyticsDashboardPage() {
               <Typography variant="body2" color="text.secondary">Choose dates for the metrics below.</Typography>
             </Box>
           </Stack>
-          <Stack component="form" onSubmit={(event) => { event.preventDefault(); setBusy(true); setAppliedRange({ from, to }); }} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ p: 1, borderRadius: 2, bgcolor: 'background.neutral' }}>
+          <Stack component="form" onSubmit={(event) => { event.preventDefault(); setBusy(true); setAppliedRange({ from, to }); setAppliedFilters({ content_type: contentTypeFilter, content_id: contentIdFilter, platform: platformFilter }); }} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ p: 1, borderRadius: 2, bgcolor: 'background.neutral' }}>
             <DatePicker
               label="From"
               value={fromDate}
@@ -281,6 +338,21 @@ export function AnalyticsDashboardPage() {
             <Button type="submit" variant="contained" disabled={busy || !from || !to || from > to} sx={{ minHeight: 40, px: 2, whiteSpace: 'nowrap' }}>Apply period</Button>
             <Button type="button" variant="outlined" onClick={refresh} disabled={busy} startIcon={<Iconify icon="solar:refresh-bold" />} sx={{ minHeight: 40, px: 1.5, whiteSpace: 'nowrap', bgcolor: 'background.paper' }}>Refresh</Button>
           </Stack>
+        </Stack>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ minWidth: 150 }}>Content and playback filters</Typography>
+          <TextField select size="small" label="Content type" value={contentTypeFilter} onChange={(event) => { setContentTypeFilter(event.target.value); setContentIdFilter(''); }} sx={{ minWidth: 150, bgcolor: 'background.paper' }}>
+            <MenuItem value="">All types</MenuItem>
+            {['movie', 'tvshow', 'episode', 'video', 'livetv'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Title" value={contentIdFilter} onChange={(event) => setContentIdFilter(event.target.value)} sx={{ minWidth: 220, bgcolor: 'background.paper' }}>
+            <MenuItem value="">All titles</MenuItem>
+            {contentOptions.filter((item) => !contentTypeFilter || item.type === contentTypeFilter).map((item) => <MenuItem key={item.content_id} value={String(item.content_id)}>{item.title || item.name}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Device platform" value={platformFilter} onChange={(event) => setPlatformFilter(event.target.value)} sx={{ minWidth: 170, bgcolor: 'background.paper' }}>
+            <MenuItem value="">All platforms</MenuItem>
+            {(data?.playback?.platform_distribution || []).map((item) => <MenuItem key={item.platform} value={item.platform}>{item.platform}</MenuItem>)}
+          </TextField>
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
           <Stack direction="row" spacing={0.75} alignItems="center">
@@ -344,7 +416,9 @@ export function AnalyticsDashboardPage() {
 
     {activeGroup === 'audience' && audience && <><SectionHeading title="Audience" /><Grid container spacing={2}>
       <Grid item xs={6} md={3}><Metric title="New accounts" value={audience.new_accounts} /></Grid><Grid item xs={6} md={3}><Metric title="Active accounts" value={audience.active_accounts} /></Grid><Grid item xs={6} md={3}><Metric title="New subscribers" value={audience.new_subscribers} /></Grid>
-    </Grid><DataTable title="Audience by country (groups under five are hidden)" columns={[{ key: 'country', label: 'Country code' }, { key: 'accounts', label: 'Active accounts' }]} rows={audience.geography} keyField="country" />
+    </Grid><AnalyticsTrendChart title="Visitors and conversion activity" description="Visitor IDs are tab-scoped anonymous sessions; subscription counts are successful confirmations." rows={audience.visitor_series} series={[{ key: 'visitors', label: 'Visitor sessions' }, { key: 'playback_starts', label: 'Playback starts' }, { key: 'registrations', label: 'Registrations' }, { key: 'subscriptions', label: 'Subscriptions' }]} />
+      <DataTable title="Visitor funnel (distinct anonymous sessions)" columns={[{ key: 'stage', label: 'Stage' }, { key: 'visitors', label: 'Sessions' }]} rows={Object.entries(audience.visitor_funnel || {}).map(([stage, visitors]) => ({ stage: stage.replaceAll('_', ' '), visitors }))} keyField="stage" />
+      <DataTable title="Audience by country (groups under five are hidden)" columns={[{ key: 'country', label: 'Country code' }, { key: 'accounts', label: 'Active accounts' }]} rows={audience.geography} keyField="country" />
       <DataTable title="Popular search terms (minimum five searches)" columns={[{ key: 'term', label: 'Search term' }, { key: 'searches', label: 'Searches' }]} rows={audience.popular_search_terms} keyField="term" />
     </>}
 
@@ -354,7 +428,9 @@ export function AnalyticsDashboardPage() {
 
     {activeGroup === 'content' && content && <><SectionHeading title="Content performance" /><Grid container spacing={2}>
       <Grid item xs={6} md={3}><Metric title="Watch hours" value={content.watch_hours} /></Grid><Grid item xs={6} md={3}><Metric title="Completion rate" value={`${content.completion_rate_percent}%`} /></Grid><Grid item xs={6} md={3}><Metric title="Audience retention proxy" value={`${content.audience_retention_percent}%`} /></Grid>
-    </Grid><DataTable title="Popular content" columns={[{ key: 'title', label: 'Title' }, { key: 'type', label: 'Type' }, { key: 'views', label: 'Views' }]} rows={content.popular_content} keyField="content_id" /></>}
+    </Grid><AnalyticsTrendChart title="Playback engagement" description="Counts playback sessions and unique tab-scoped viewer sessions by day." rows={content.engagement_series} series={[{ key: 'starts', label: 'Playback starts' }, { key: 'viewers', label: 'Unique viewer sessions' }, { key: 'completions', label: 'Completions' }]} />
+      <AnalyticsTrendChart title="Audience retention curve" description="Share of started playback sessions that reached each watched milestone. A completion is recorded at 90%." rows={content.retention_curve} categoryKey="milestone" percent series={[{ key: 'retention_percent', label: 'Sessions retained (%)' }]} />
+      <DataTable title="Popular content" columns={[{ key: 'title', label: 'Title' }, { key: 'type', label: 'Type' }, { key: 'views', label: 'Views' }]} rows={content.popular_content} keyField="content_id" /></>}
 
     {activeGroup === 'revenue' && revenue && <><SectionHeading title="Revenue" /><Grid container spacing={2}>
       <Grid item xs={6} md={3}><Metric title="Paid transactions" value={revenue.paid_payment_count} /></Grid>
@@ -364,6 +440,7 @@ export function AnalyticsDashboardPage() {
       <Grid item xs={6} md={3}><Metric title="Startup failures" value={playback.startup_failures} /></Grid><Grid item xs={6} md={3}><Metric title="Rebuffer events" value={playback.rebuffer_events} /></Grid><Grid item xs={6} md={3}><Metric title="Average startup (ms)" value={playback.average_startup_ms === null ? 'Not collected' : Math.round(playback.average_startup_ms)} /></Grid>
     </Grid><DataTable title="Playback event counts" columns={[{ key: 'event_code', label: 'Event' }, { key: 'occurrences', label: 'Count' }]} rows={playback.event_counts} keyField="event_code" />
       <DataTable title="Selected quality distribution" columns={[{ key: 'quality', label: 'Quality' }, { key: 'occurrences', label: 'Events' }]} rows={playback.quality_distribution} keyField="quality" />
+      <AnalyticsTrendChart title="Playback health over time" description="Client-reported startup failures, rebuffer events, and playback errors." rows={playback.daily_series} series={[{ key: 'startup_failures', label: 'Startup failures' }, { key: 'rebuffer_events', label: 'Rebuffer events' }, { key: 'playback_errors', label: 'Playback errors' }]} />
       <DataTable title="Devices by platform" columns={[{ key: 'platform', label: 'Platform' }, { key: 'devices', label: 'Devices' }, { key: 'accounts', label: 'Accounts' }]} rows={playback.platform_distribution} keyField="platform" />
     </>}
 

@@ -541,13 +541,23 @@ class EntertainmentsController extends Controller
         $perPage = $request->input('per_page', 10);
         $user_id = $request->user_id;
         $tvshow_id = $request->input('tvshow_id') ?? $request->input('tv_show_id');
+        $episodeCacheVersion = $tvshow_id
+            ? DB::table('episodes')
+                ->where('entertainment_id', $tvshow_id)
+                ->whereNull('deleted_at')
+                ->selectRaw('COUNT(*) as count, MAX(updated_at) as updated_at')
+                ->first()
+            : null;
 
-        // Create unique cache key based on all relevant parameters
+        // Include locale and current episode state so edits and fresh seeds do not
+        // leave a stale list behind for the five-minute cache window.
         $cacheKey = 'episode_list_v3_'. md5(json_encode([
             'user_id' => $user_id,
             'device_type' => $device_type,
             'per_page' => $perPage,
             'tvshow_id' => $tvshow_id,
+            'locale' => app()->getLocale(),
+            'episode_version' => $episodeCacheVersion,
             'season_id' => $request->input('season_id'),
             'search' => $request->input('search'),
             'download_quality' => $request->input('download_quality'),

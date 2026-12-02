@@ -165,6 +165,7 @@ export interface EpisodeItem {
   release_date?: string;
   content_rating?: string;
   has_content_access?: boolean;
+  playback_available?: boolean;
 }
 
 export interface ClipItem {
@@ -257,6 +258,7 @@ export interface PlanLimitation {
 
 export interface Plan {
   plan_id: number;
+  public_id: string;
   id?: number | string;
   name: string;
   name_translations?: Partial<Record<'en' | 'bn', string>>;
@@ -293,6 +295,7 @@ export interface SubscriptionStatus {
 
 export interface PriceCalculation {
   plan_id: number;
+  public_id: string;
   plan_name: string;
   original_price: number;
   plan_discount_amount: number;

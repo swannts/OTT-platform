@@ -282,13 +282,10 @@ export default function TvShowDetailSection({
                 (ep.poster_image && ep.poster_image.trim()) ||
                 backdropUrl ||
                 DEFAULT_FALLBACK_IMAGE;
+              const cardClassName = `relative flex flex-col md:flex-row items-stretch gap-5 sm:gap-6 p-4 sm:p-5 rounded-2xl bg-[#0c1218]/90 border border-white/[0.07] transition-all duration-300 shadow-xl overflow-hidden ${ep.playback_available ? 'group hover:border-[#E5B869]/50 hover:bg-[#111922] cursor-pointer' : 'cursor-default opacity-90'}`;
 
-              return (
-                <Link
-                  key={ep.id}
-                  href={`/watch/episode/${ep.id}`}
-                  className="group relative flex flex-col md:flex-row items-stretch gap-5 sm:gap-6 p-4 sm:p-5 rounded-2xl bg-[#0c1218]/90 border border-white/[0.07] hover:border-[#E5B869]/50 hover:bg-[#111922] transition-all duration-300 shadow-xl overflow-hidden cursor-pointer"
-                >
+              const cardContent = (
+                <>
                   {/* Thumbnail Container (16:9 Cinema Aspect) */}
                   <div className="relative w-full md:w-72 lg:w-80 flex-shrink-0 aspect-video rounded-xl overflow-hidden bg-black/60 border border-white/10 group-hover:border-[#E5B869]/40 transition-colors shadow-inner">
                     <SafeImage
@@ -315,11 +312,13 @@ export default function TvShowDetailSection({
                     )}
 
                     {/* Play Overlay Button */}
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-black/40 backdrop-blur-[2px]">
-                      <div className="w-12 h-12 rounded-full bg-[#E5B869] text-black flex items-center justify-center shadow-lg shadow-[#E5B869]/40 transform scale-90 group-hover:scale-100 transition-transform">
-                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                    {ep.playback_available && (
+                      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-black/40 backdrop-blur-[2px]">
+                        <div className="w-12 h-12 rounded-full bg-[#E5B869] text-black flex items-center justify-center shadow-lg shadow-[#E5B869]/40 transform scale-90 group-hover:scale-100 transition-transform">
+                          <Play className="w-5 h-5 fill-current ml-0.5" />
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
 
                   {/* Metadata & Synopsis Column */}
@@ -341,8 +340,8 @@ export default function TvShowDetailSection({
                     {/* Action & Quality Footer */}
                     <div className="flex items-center justify-between pt-4 mt-2 border-t border-white/5">
                       <div className="flex items-center space-x-3 text-xs text-gray-400">
-                        <span className="inline-flex items-center font-bold text-[#E5B869] group-hover:underline">
-                          {tr("Watch Episode")}{' '}<ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                        <span className={`inline-flex items-center font-bold ${ep.playback_available ? 'text-[#E5B869] group-hover:underline' : 'text-gray-400'}`}>
+                          {ep.playback_available ? <>{tr("Watch Episode")}<ChevronRight className="w-3.5 h-3.5 ml-0.5" /></> : tr("Coming soon · playback unavailable")}
                         </span>
                         {ep.access && <span className="capitalize text-gray-400">{ep.access}</span>}
                       </div>
@@ -354,7 +353,17 @@ export default function TvShowDetailSection({
                       )}
                     </div>
                   </div>
+                </>
+              );
+
+              return ep.playback_available ? (
+                <Link key={ep.id} href={`/watch/episode/${ep.id}`} className={cardClassName}>
+                  {cardContent}
                 </Link>
+              ) : (
+                <article key={ep.id} className={cardClassName}>
+                  {cardContent}
+                </article>
               );
             })}
           </div>

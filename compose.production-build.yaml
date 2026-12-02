@@ -1,0 +1,28 @@
+# Build-only definition for application images. This file intentionally has no
+# runtime services, secrets, volumes, or infrastructure dependencies. Deploy
+# The repository currently has no production runtime Compose definition.
+# Publish images under immutable registry references before deploying them
+# through a deployment-specific runtime configuration.
+name: ott-prod-build
+
+services:
+  api-image:
+    image: ${API_BUILD_IMAGE:-ott-api:production}
+    build:
+      context: ./apps/api
+      dockerfile: docker/Dockerfile.prod
+
+  admin-image:
+    image: ${ADMIN_BUILD_IMAGE:-ott-admin:production}
+    build:
+      context: ./apps/admin
+      dockerfile: docker/Dockerfile.prod
+
+  web-image:
+    image: ${WEB_BUILD_IMAGE:-ott-web:production}
+    build:
+      context: ./apps/web
+      dockerfile: docker/Dockerfile.prod
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set the public HTTPS API URL before building the customer website}
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}

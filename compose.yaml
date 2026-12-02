@@ -1,139 +1,27 @@
-name: ${COMPOSE_PROJECT_NAME:-ott-dev}
+# Compose V2 entry point. Included files own their relative build/config paths.
+name: ${COMPOSE_PROJECT_NAME:-swann-ott-local}
+
+include:
+  - path: ./infra/database/compose.yaml
+  - path: ./infra/cache/compose.yaml
+  - path: ./infra/messaging/compose.yaml
+  - path: ./infra/search/compose.yaml
 
 services:
   admin:
-    build:
-      context: ./apps/admin
-      dockerfile: docker/Dockerfile.dev
-    image: ${ADMIN_DEV_IMAGE:-ott-admin:dev}
     init: true
-    ports:
-      - "127.0.0.1:${ADMIN_PORT:-3032}:3032"
-    environment:
-      NODE_ENV: ${NODE_ENV:-development}
-      LARAVEL_API_URL: ${LARAVEL_API_URL:-http://api:8000}
-      NEXT_TELEMETRY_DISABLED: ${NEXT_TELEMETRY_DISABLED:-1}
-      WATCHPACK_POLLING: ${WATCHPACK_POLLING:-true}
-      NEXT_PUBLIC_APP_NAME: ${ADMIN_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
-      NEXT_PUBLIC_SERVER_URL: ${ADMIN_PUBLIC_SERVER_URL:-http://localhost:3032}
-      NEXT_PUBLIC_ASSET_URL: ${ADMIN_PUBLIC_ASSET_URL:-}
-      NEXT_PUBLIC_BASE_PATH: ${ADMIN_PUBLIC_BASE_PATH:-}
-      NEXT_PUBLIC_MAPBOX_API_KEY: ${ADMIN_PUBLIC_MAPBOX_API_KEY:-}
-      NEXT_PUBLIC_FIREBASE_API_KEY: ${ADMIN_PUBLIC_FIREBASE_API_KEY:-}
-      NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${ADMIN_PUBLIC_FIREBASE_AUTH_DOMAIN:-}
-      NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${ADMIN_PUBLIC_FIREBASE_PROJECT_ID:-}
-      NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${ADMIN_PUBLIC_FIREBASE_STORAGE_BUCKET:-}
-      NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${ADMIN_PUBLIC_FIREBASE_MESSAGING_SENDER_ID:-}
-      NEXT_PUBLIC_FIREBASE_APPID: ${ADMIN_PUBLIC_FIREBASE_APPID:-}
-      NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID: ${ADMIN_PUBLIC_FIREBASE_MEASUREMENT_ID:-}
-      NEXT_PUBLIC_AWS_AMPLIFY_USER_POOL_ID: ${ADMIN_PUBLIC_AWS_AMPLIFY_USER_POOL_ID:-}
-      NEXT_PUBLIC_AWS_AMPLIFY_USER_POOL_WEB_CLIENT_ID: ${ADMIN_PUBLIC_AWS_AMPLIFY_USER_POOL_WEB_CLIENT_ID:-}
-      NEXT_PUBLIC_AWS_AMPLIFY_REGION: ${ADMIN_PUBLIC_AWS_AMPLIFY_REGION:-}
-      NEXT_PUBLIC_AUTH0_CLIENT_ID: ${ADMIN_PUBLIC_AUTH0_CLIENT_ID:-}
-      NEXT_PUBLIC_AUTH0_DOMAIN: ${ADMIN_PUBLIC_AUTH0_DOMAIN:-}
-      NEXT_PUBLIC_AUTH0_CALLBACK_URL: ${ADMIN_PUBLIC_AUTH0_CALLBACK_URL:-}
-      NEXT_PUBLIC_SUPABASE_URL: ${ADMIN_PUBLIC_SUPABASE_URL:-}
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${ADMIN_PUBLIC_SUPABASE_ANON_KEY:-}
-      BUILD_STATIC_EXPORT: ${ADMIN_BUILD_STATIC_EXPORT:-false}
-    volumes:
-      - ./apps/admin:/app
-      - admin-node-modules:/app/node_modules
-      - admin-next-cache:/app/.next
     depends_on:
       api:
         condition: service_started
 
   web:
-    build:
-      context: ./apps/web
-      dockerfile: docker/Dockerfile.dev
-      target: development
-    image: ${WEB_DEV_IMAGE:-ott-web:dev}
     init: true
-    ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
-    environment:
-      NODE_ENV: ${NODE_ENV:-development}
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
-      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
-      NEXT_PUBLIC_SHOWCASE_MODE: ${NEXT_PUBLIC_SHOWCASE_MODE:-false}
-      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
-      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:8000/api}
-      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
-      NEXT_PUBLIC_ASSET_URL: ${NEXT_PUBLIC_ASSET_URL:-}
-      VERCEL_OIDC_TOKEN: ""
-      NEXT_TELEMETRY_DISABLED: ${NEXT_TELEMETRY_DISABLED:-1}
-      WATCHPACK_POLLING: ${WATCHPACK_POLLING:-true}
-    volumes:
-      - ./apps/web:/app
-      - frontend-node-modules:/app/node_modules
-      - frontend-next-cache:/app/.next
     depends_on:
       api:
         condition: service_started
 
   api:
-    build:
-      context: ./apps/api
-      dockerfile: docker/Dockerfile.dev
-    image: ${API_DEV_IMAGE:-ott-api:dev}
     init: true
-    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]
-    extra_hosts:
-      - host.docker.internal:host-gateway
-    ports:
-      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
-    env_file:
-      - path: ./.env
-        required: false
-    # Root .env is the sole API environment source. Explicit values below win
-    # for Compose-network endpoints and container-specific local URLs.
-    environment:
-      APP_ENV: ${APP_ENV:-local}
-      APP_DEBUG: ${APP_DEBUG:-true}
-      APP_KEY: ${APP_KEY:-base64:eOBE3Er2LEKZXYIYsvdDITgCkheE7RBU+nDRQMQTpLA=}
-      APP_NAME: ${APP_NAME:-OTT Platform}
-      APP_URL: ${APP_URL:-http://localhost:8000}
-      ADMIN_UI_URL: ${ADMIN_UI_URL:-http://localhost:3032}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
-      GO_WORKER_HEALTH_URL: ${GO_WORKER_HEALTH_URL:-http://worker:8081/health}
-      DB_CONNECTION: ${DB_CONNECTION:-mysql}
-      DB_HOST: ${DB_HOST:-mysql}
-      DB_PORT: ${DB_PORT:-3306}
-      DB_DATABASE: ${DB_DATABASE:-swann}
-      DB_USERNAME: ${DB_USERNAME:-root}
-      DB_PASSWORD: ${DB_PASSWORD:-swann-local}
-      REDIS_HOST: ${REDIS_HOST:-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
-      RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
-      RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
-      RABBITMQ_USER: ${RABBITMQ_USER:-swann}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-swann-local}
-      MEILISEARCH_HOST: ${MEILISEARCH_HOST:-http://meilisearch:7700}
-      MEILISEARCH_KEY: ${MEILISEARCH_KEY:-}
-      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:3000,localhost:3032,127.0.0.1:3000,127.0.0.1:3032}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3032}
-      MEDIA_PROVIDER: ${MEDIA_PROVIDER:-local}
-      BUNNY_STREAM_ENABLED: ${BUNNY_STREAM_ENABLED:-false}
-      BUNNY_STREAM_LIBRARY_ID: ${BUNNY_STREAM_LIBRARY_ID:-}
-      BUNNY_STREAM_API_KEY: ${BUNNY_STREAM_API_KEY:-}
-      BUNNY_STREAM_READ_ONLY_API_KEY: ${BUNNY_STREAM_READ_ONLY_API_KEY:-}
-      BUNNY_STREAM_CDN_HOSTNAME: ${BUNNY_STREAM_CDN_HOSTNAME:-}
-      BUNNY_STREAM_TOKEN_AUTH_KEY: ${BUNNY_STREAM_TOKEN_AUTH_KEY:-}
-      BUNNY_STREAM_WEBHOOK_SECRET: ${BUNNY_STREAM_WEBHOOK_SECRET:-}
-      BUNNY_STREAM_UPLOAD_EXPIRY_SECONDS: ${BUNNY_STREAM_UPLOAD_EXPIRY_SECONDS:-86400}
-      BUNNY_STREAM_PLAYBACK_TOKEN_TTL: ${BUNNY_STREAM_PLAYBACK_TOKEN_TTL:-300}
-      BUNNY_STREAM_PREVIEW_TOKEN_TTL: ${BUNNY_STREAM_PREVIEW_TOKEN_TTL:-300}
-      BUNNY_STREAM_KEEP_ORIGINAL: ${BUNNY_STREAM_KEEP_ORIGINAL:-false}
-      BUNNY_STREAM_DRM_ENABLED: ${BUNNY_STREAM_DRM_ENABLED:-false}
-      BUNNY_STREAM_RESOLUTIONS: ${BUNNY_STREAM_RESOLUTIONS:-240p,360p,480p,720p,1080p}
-    volumes:
-      - ./apps/api:/var/www/html
-      - backend-vendor:/var/www/html/vendor
-      - ./apps/api/storage/app/public:/var/www/html/storage/app/public
-      - ./apps/api/storage/app/private:/var/www/html/storage/app/private
-      - backend-bootstrap-cache:/var/www/html/bootstrap/cache
     depends_on:
       mysql:
         condition: service_healthy
@@ -144,121 +32,6 @@ services:
       rabbitmq:
         condition: service_healthy
 
-  worker:
-    build:
-      context: ./apps/worker
-      dockerfile: docker/Dockerfile.dev
-    image: ${WORKER_DEV_IMAGE:-ott-worker:dev}
-    init: true
-    expose:
-      - "8081"
-    environment:
-      APP_ENV: ${WORKER_APP_ENV:-development}
-      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://${RABBITMQ_USER:-swann}:${RABBITMQ_PASSWORD:-swann-local}@rabbitmq:5672/}
-      DB_DSN: ${DB_DSN:-${DB_USERNAME:-root}:${DB_PASSWORD:-swann-local}@tcp(mysql:3306)/${DB_DATABASE:-swann}?charset=utf8mb4&parseTime=True&loc=Local}
-      REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
-      WORKER_MEDIA_CONCURRENCY: "${WORKER_MEDIA_CONCURRENCY:-4}"
-      WORKER_TRANSCODE_HEIGHTS: ${WORKER_TRANSCODE_HEIGHTS:-360,720,1080}
-      WORKER_TRANSCODE_BITRATES: ${WORKER_TRANSCODE_BITRATES:-240=400,360=800,480=1400,720=2800,1080=5000,1440=10000,2160=20000}
-      WORKER_H264_PRESET: ${WORKER_H264_PRESET:-veryfast}
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
-      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH:-/var/www/html/public/storage}
-      PRIVATE_STORAGE_PATH: ${PRIVATE_STORAGE_PATH:-/var/www/html/storage/app/private}
-    volumes:
-      - ./apps/worker:/app
-      - go-worker-modules:/go/pkg/mod
-      - ./apps/api/storage/app/public:/var/www/html/public/storage
-      - ./apps/api/storage/app/private:/var/www/html/storage/app/private
-    depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-
-  mysql:
-    image: ${MYSQL_DEV_IMAGE:-mysql/mysql-server:8.0}
-    ports:
-      - "127.0.0.1:${DB_FORWARD_PORT:-3306}:3306"
-    environment:
-      MYSQL_ROOT_HOST: ${MYSQL_ROOT_HOST:-%}
-      MYSQL_DATABASE: ${DB_DATABASE:-swann}
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-swann-local}
-    volumes:
-      - mysql-data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot --password=$${MYSQL_ROOT_PASSWORD} --silent"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-
-  redis:
-    image: ${REDIS_DEV_IMAGE:-redis:7-alpine}
-    ports:
-      - "127.0.0.1:${REDIS_FORWARD_PORT:-6379}:6379"
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  rabbitmq:
-    image: ${RABBITMQ_DEV_IMAGE:-rabbitmq:3.13-management-alpine}
-    ports:
-      - "127.0.0.1:${RABBITMQ_FORWARD_PORT:-5672}:5672"
-      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-swann}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-swann-local}
-    volumes:
-      - rabbitmq-data:/var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
-      start_period: 20s
-
-  meilisearch:
-    image: ${MEILISEARCH_DEV_IMAGE:-getmeili/meilisearch:v1.12}
-    ports:
-      - "127.0.0.1:${MEILISEARCH_FORWARD_PORT:-7700}:7700"
-    environment:
-      MEILI_ENV: ${MEILI_ENV:-development}
-      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:-masterKeyLocalDevelopmentOnly}
-    volumes:
-      - meilisearch-data:/meili_data
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1:7700/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
-
-volumes:
-  admin-node-modules:
-    name: swann-ott-local_admin-node-modules
-  admin-next-cache:
-    name: swann-ott-local_admin-next-cache
-  frontend-node-modules:
-    name: swann-ott-local_frontend-node-modules
-  frontend-next-cache:
-    name: swann-ott-local_frontend-next-cache
-  backend-vendor:
-    name: swann-ott-local_backend-vendor
-  backend-bootstrap-cache:
-    name: swann-ott-local_backend-bootstrap-cache
-  go-worker-modules:
-    name: swann-ott-local_go-worker-modules
-  mysql-data:
-    name: swann-ott-local_mysql-data
-  redis-data:
-    name: swann-ott-local_redis-data
-  rabbitmq-data:
-    name: swann-ott-local_rabbitmq-data
-  meilisearch-data:
-    name: swann-ott-local_meilisearch-data
+networks:
+  default:
+    name: ${COMPOSE_NETWORK_NAME:-swann-ott-local_app}

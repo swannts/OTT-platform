@@ -1,0 +1,29 @@
+# Local-only production-mode overrides. This keeps the smoke-test stack's
+# database and service state separate from the development Compose volumes.
+name: ott-prod-local
+
+services:
+  api:
+    # Laravel's `artisan serve` filters custom environment variables from its
+    # PHP server child process. Run the built-in server directly here so the
+    # loopback-only HTTP opt-in reaches the middleware in production-mode tests.
+    command: ["php", "-S", "0.0.0.0:8000", "server.php"]
+    environment:
+      APP_ALLOW_INSECURE_LOCAL_HTTP: "true"
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:?Set a local bootstrap admin email}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:?Set a local bootstrap admin password}
+      ADMIN_BOOTSTRAP_NAME: ${ADMIN_BOOTSTRAP_NAME:-Local Production Test Admin}
+
+  admin:
+    environment:
+      LARAVEL_API_URL: http://api:8000
+
+volumes:
+  mysql-data:
+    name: ott-prod-local_mysql-data
+  redis-data:
+    name: ott-prod-local_redis-data
+  rabbitmq-data:
+    name: ott-prod-local_rabbitmq-data
+  meilisearch-data:
+    name: ott-prod-local_meilisearch-data

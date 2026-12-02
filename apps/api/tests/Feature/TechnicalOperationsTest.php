@@ -25,6 +25,7 @@ class TechnicalOperationsTest extends TestCase
         $operator = User::factory()->create();
         $operator->assignRole('technical_operations_admin');
         Redis::shouldReceive('connection')->andThrow(new \RuntimeException('unavailable'));
+        config(['services.go_worker_health_url' => 'http://worker:8081/health']);
         Http::fake([
             'http://worker:8081/health' => Http::response(['status' => 'ok', 'checks' => ['rabbitmq' => 'ok']], 200),
             '*rabbitmq:15672*' => Http::response([['name' => 'ott.dead-letter', 'messages' => 2, 'messages_ready' => 2, 'messages_unacknowledged' => 0, 'consumers' => 0]], 200),
@@ -39,6 +40,19 @@ class TechnicalOperationsTest extends TestCase
         $operator->removeRole('technical_operations_admin');
         $operator->assignRole('customer_support');
         $this->getJson('/api/admin/operations/health')->assertForbidden();
+    }
+
+    public function test_health_endpoint_treats_unconfigured_go_worker_as_optional(): void
+    {
+        $operator = User::factory()->create();
+        $operator->assignRole('technical_operations_admin');
+        Redis::shouldReceive('connection')->andThrow(new \RuntimeException('unavailable'));
+        config(['services.go_worker_health_url' => '']);
+        Http::fake();
+
+        $this->actingAs($operator, 'sanctum')->getJson('/api/admin/operations/health')
+            ->assertOk()
+            ->assertJsonPath('data.services.go_worker.status', 'not_configured');
     }
 
     public function test_incident_lifecycle_is_permission_checked_and_audited(): void

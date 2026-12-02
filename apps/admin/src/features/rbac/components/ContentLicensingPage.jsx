@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -67,6 +67,10 @@ export function ContentLicensingPage() {
   const [loadedContentKey, setLoadedContentKey] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [contracts, setContracts] = useState([]);
+  const [contractForm, setContractForm] = useState({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
+  const [contractDocument, setContractDocument] = useState(null);
+  const [expiringRights, setExpiringRights] = useState([]);
   const canSchedule = hasPermission(user, 'content.schedule');
   const currentContentKey = `${contentType}:${contentId.trim()}`;
   const isLoaded = Boolean(contentId.trim()) && loadedContentKey === currentContentKey;
@@ -74,6 +78,14 @@ export function ContentLicensingPage() {
   const isDirty = baseline
     ? JSON.stringify({ startsAt, endsAt, allowedCountryCodes }) !== JSON.stringify(baseline)
     : false;
+
+  useEffect(() => {
+    let active = true;
+    rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 })
+      .then((result) => { if (active) setExpiringRights(result.data || []); })
+      .catch(() => { if (active) setExpiringRights([]); });
+    return () => { active = false; };
+  }, []);
 
   const resetLoadedWindow = () => {
     setStartsAt('');
@@ -107,6 +119,8 @@ export function ContentLicensingPage() {
       setAllowedCountryCodes(nextWindow.allowedCountryCodes);
       setBaseline(nextWindow);
       setLoadedContentKey(`${requestedType}:${requestedId}`);
+      const rights = await rbacApi.contentRightsContracts({ content_type: requestedType, content_id: requestedId, per_page: 100 });
+      setContracts(rights.data || []);
       setMessage('Licensing settings loaded for this catalog item.');
     } catch (loadError) {
       resetLoadedWindow();
@@ -188,6 +202,31 @@ export function ContentLicensingPage() {
     }
   };
 
+  const saveRightsContract = async () => {
+    if (!isLoaded) return;
+    setBusyAction('contract'); setError(''); setMessage('');
+    try {
+      const payload = {
+        content_type: contentType, content_id: contentId.trim(), licensor: contractForm.licensor.trim(),
+        contract_reference: contractForm.contract_reference.trim(), rights_start_date: contractForm.rights_start_date || null,
+        rights_end_date: contractForm.rights_end_date || null,
+        territory_codes: normalizeCountryCodes(contractForm.territory_codes), notes: contractForm.notes || null,
+      };
+      const created = await rbacApi.createContentRightsContract(payload);
+      const selectedDocument = contractDocument;
+      setContractForm({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
+      setContractDocument(null);
+      if (selectedDocument) await rbacApi.uploadContentRightsDocument(created.data.id, selectedDocument);
+      const result = await rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 });
+      setContracts(result.data || []);
+      setMessage('Acquisition contract recorded. Territory/date conflicts are checked before saving.');
+    } catch (contractError) {
+      const latest = await rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }).catch(() => null);
+      if (latest) setContracts(latest.data || []);
+      setError(firstErrorMessage(contractError, 'The rights contract could not be saved.'));
+    } finally { setBusyAction(''); }
+  };
+
   return (
     <DashboardContent>
       <RbacPageHeader
@@ -196,6 +235,7 @@ export function ContentLicensingPage() {
       />
 
       <Stack spacing={2.5}>
+        {expiringRights.length > 0 && <Alert severity="warning"><Typography fontWeight={650}>Rights expiry watch · {expiringRights.length} contract{expiringRights.length === 1 ? '' : 's'} expire within 90 days</Typography><Typography variant="body2" sx={{ mt: 0.5 }}>{expiringRights.slice(0, 5).map((contract) => `${contract.contract_reference} (${contract.content_type} ${contract.content_id}) · ${contract.rights_end_date}`).join('  |  ')}{expiringRights.length > 5 ? `  ·  and ${expiringRights.length - 5} more` : ''}</Typography></Alert>}
         {error && (
           <Alert severity="error" onClose={() => setError('')}>
             {error}
@@ -414,6 +454,28 @@ export function ContentLicensingPage() {
               )}
             </Stack>
           </CardContent>
+        </Card>
+        <Card sx={{ border: 1, borderColor: 'divider', boxShadow: '0 8px 24px rgba(15, 23, 42, 0.04)' }}>
+          <CardContent><Stack spacing={2}>
+            <Box><Typography variant="h6">Acquisition and contract records</Typography><Typography variant="body2" color="text.secondary">Attach licensing evidence to this catalog item. Conflicting active territory and date windows are rejected.</Typography></Box>
+            {!isLoaded ? <Alert severity="info">Load a catalog item above to manage its acquisition rights.</Alert> : <>
+              {contracts.map((contract) => <Card variant="outlined" key={contract.id}><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1}>
+                <Box><Typography fontWeight={600}>{contract.licensor} · {contract.contract_reference}</Typography><Typography variant="body2" color="text.secondary">{contract.rights_start_date || 'Open start'} – {contract.rights_end_date || 'No expiry'} · {contract.territory_codes.join(', ')}</Typography><Typography variant="caption" color="text.secondary">{contract.document_attached ? 'Contract document attached' : 'No document attached'}</Typography></Box>
+                {contract.document_attached && <Button size="small" onClick={() => window.open(`/api/admin/content-rights/contracts/${contract.id}/document`, '_blank', 'noopener,noreferrer')}>Open contract</Button>}
+              </Stack></CardContent></Card>)}
+              {contracts.length === 0 && <Typography variant="body2" color="text.secondary">No acquisition contracts recorded for this item.</Typography>}
+              {canSchedule && <><Divider /><Typography variant="subtitle1" fontWeight={650}>Add rights record</Typography><Grid container spacing={1.5}>
+                <Grid item xs={12} md={6}><TextField fullWidth required label="Licensor / rights holder" value={contractForm.licensor} onChange={(event) => setContractForm({ ...contractForm, licensor: event.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><TextField fullWidth required label="Contract reference" value={contractForm.contract_reference} onChange={(event) => setContractForm({ ...contractForm, contract_reference: event.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights start" InputLabelProps={{ shrink: true }} value={contractForm.rights_start_date} onChange={(event) => setContractForm({ ...contractForm, rights_start_date: event.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights end / expiry" InputLabelProps={{ shrink: true }} value={contractForm.rights_end_date} onChange={(event) => setContractForm({ ...contractForm, rights_end_date: event.target.value })} /></Grid>
+                <Grid item xs={12}><TextField fullWidth required label="Territory codes" placeholder="BD, MY, ID" helperText="ISO alpha-2 country codes. Overlapping active contracts for the same title are blocked." value={contractForm.territory_codes} onChange={(event) => setContractForm({ ...contractForm, territory_codes: event.target.value })} /></Grid>
+                <Grid item xs={12}><TextField fullWidth multiline minRows={2} label="Internal rights notes" value={contractForm.notes} onChange={(event) => setContractForm({ ...contractForm, notes: event.target.value })} /></Grid>
+                <Grid item xs={12}><Button component="label" variant="outlined">{contractDocument?.name || 'Attach contract (PDF, DOC, DOCX · max 25 MB)'}<input hidden type="file" accept=".pdf,.doc,.docx" onChange={(event) => setContractDocument(event.target.files?.[0] || null)} /></Button></Grid>
+                <Grid item xs={12}><Button variant="contained" disabled={busyAction === 'contract' || !contractForm.licensor.trim() || !contractForm.contract_reference.trim() || !contractForm.territory_codes.trim()} onClick={saveRightsContract}>{busyAction === 'contract' ? 'Saving…' : 'Save acquisition record'}</Button></Grid>
+              </Grid></>}
+            </>}
+          </Stack></CardContent>
         </Card>
       </Stack>
     </DashboardContent>

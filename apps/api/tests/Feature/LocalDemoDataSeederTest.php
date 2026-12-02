@@ -48,6 +48,7 @@ class LocalDemoDataSeederTest extends TestCase
             'watchlists',
             'user_watch_histories',
             'user_search_histories',
+            'clips',
             'devices',
             'countries',
             'states',
@@ -86,11 +87,74 @@ class LocalDemoDataSeederTest extends TestCase
         $this->assertDatabaseHas('watchlists', ['type' => 'movie']);
         $this->assertDatabaseHas('devices', ['device_id' => 'demo-device-amina-web', 'platform' => 'web']);
         $this->assertDatabaseHas('countries', ['code' => 'BD', 'name' => 'Bangladesh']);
-        $this->assertDatabaseHas('episodes', ['slug' => 'demo-prophetic-chronicles-episode-1', 'status' => 0]);
+        $this->assertDatabaseHas('episodes', ['slug' => 'demo-prophetic-chronicles-episode-1', 'status' => 1]);
+        $kindnessShowId = \Illuminate\Support\Facades\DB::table('entertainments')
+            ->where('slug', 'demo-lessons-in-kindness-series')->value('id');
+        $kindnessSeasonId = \Illuminate\Support\Facades\DB::table('seasons')
+            ->where('slug', 'demo-lessons-in-kindness-season-1')->value('id');
+        $this->assertNotNull($kindnessShowId);
+        $this->assertNotNull($kindnessSeasonId);
+        $this->assertDatabaseHas('seasons', [
+            'id' => $kindnessSeasonId,
+            'entertainment_id' => $kindnessShowId,
+            'status' => 1,
+        ]);
+        $this->assertDatabaseHas('episodes', [
+            'slug' => 'demo-lessons-in-kindness-episode-1',
+            'entertainment_id' => $kindnessShowId,
+            'season_id' => $kindnessSeasonId,
+            'status' => 1,
+        ]);
+        $demoSeries = \Illuminate\Support\Facades\DB::table('entertainments')
+            ->where('type', 'tvshow')->where('slug', 'like', 'demo-%')->get(['id', 'slug']);
+        $this->assertGreaterThanOrEqual(6, $demoSeries->count());
+        foreach ($demoSeries as $series) {
+            $activeSeasonIds = \Illuminate\Support\Facades\DB::table('seasons')
+                ->where('entertainment_id', $series->id)->where('status', 1)->whereNull('deleted_at')->pluck('id');
+            $this->assertNotEmpty($activeSeasonIds, "Demo series {$series->slug} must have an active season.");
+            $this->assertGreaterThan(
+                0,
+                \Illuminate\Support\Facades\DB::table('episodes')->whereIn('season_id', $activeSeasonIds)
+                    ->where('status', 1)->whereNull('deleted_at')->count(),
+                "Demo series {$series->slug} must have active episodes.",
+            );
+        }
+        $this->assertDatabaseHas('reviews', [
+            'entertainment_id' => $kindnessShowId,
+            'user_id' => \Illuminate\Support\Facades\DB::table('users')->where('email', 'demo.subscriber@example.test')->value('id'),
+            'review' => 'Demo review: a warm family story with a thoughtful message about kindness.',
+        ]);
         $this->assertDatabaseHas('blogs', ['slug' => 'demo-reflection-and-kindness', 'status' => 0]);
         $this->assertDatabaseHas('videos', ['slug' => 'demo-short-reflection', 'status' => 0]);
         $this->assertDatabaseHas('live_tv_channel', ['slug' => 'demo-live-channel', 'status' => 1]);
         $this->assertDatabaseHas('reviews', ['review' => 'Demo review: sample customer feedback for local interface testing.']);
+
+        $demoUserId = \Illuminate\Support\Facades\DB::table('users')->where('email', 'demo.subscriber@example.test')->value('id');
+        $demoProfileId = \Illuminate\Support\Facades\DB::table('user_multi_profiles')
+            ->where('user_id', $demoUserId)->where('name', 'Amina')->value('id');
+        $demoContentId = \Illuminate\Support\Facades\DB::table('entertainments')
+            ->where('slug', 'demo-sacred-sanctuary')->value('id');
+
+        $this->assertNotNull($demoUserId);
+        $this->assertNotNull($demoProfileId);
+        $this->assertNotNull($demoContentId);
+        $this->assertDatabaseHas('user_watch_histories', [
+            'user_id' => $demoUserId,
+            'profile_id' => $demoProfileId,
+            'entertainment_id' => $demoContentId,
+            'entertainment_type' => 'movie',
+        ]);
+        $this->assertDatabaseHas('user_search_histories', [
+            'user_id' => $demoUserId,
+            'profile_id' => $demoProfileId,
+            'search_id' => $demoContentId,
+            'type' => 'movie',
+        ]);
+        $this->assertDatabaseHas('clips', [
+            'title' => 'Demo clip: The Sacred Sanctuary',
+            'content_id' => $demoContentId,
+            'content_type' => 'movie',
+        ]);
     }
 
     public function test_demo_seed_requires_a_private_password_and_local_environment(): void

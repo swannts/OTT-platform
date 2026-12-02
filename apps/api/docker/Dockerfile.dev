@@ -25,7 +25,9 @@ COPY docker/php-upload.ini /usr/local/etc/php/conf.d/zz-media-upload.ini
 WORKDIR /var/www/html
 
 COPY composer.json composer.lock ./
-RUN composer install --no-interaction --prefer-dist --no-progress --no-scripts --no-autoloader
+# Keep parallel GitHub archive downloads modest in local Docker builds; large
+# bursts can cause TLS connections to be closed on constrained networks.
+RUN COMPOSER_MAX_PARALLEL_HTTP=1 composer install --no-interaction --prefer-dist --no-progress --no-scripts --no-autoloader
 
 COPY . .
 RUN composer dump-autoload --no-interaction

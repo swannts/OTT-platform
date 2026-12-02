@@ -43,7 +43,7 @@ Next.js is the only end-user web frontend. Laravel's public Blade page routes ar
 
 ## Quick Start with Docker (Development Mode)
 
-The root Compose file runs the local development stack: the admin portal, customer website, Laravel API, Go worker, MySQL with phpMyAdmin, Redis, RabbitMQ, and Meilisearch. Flutter is not included.
+The root Compose file runs the local development stack: the admin portal, customer website, Laravel API, MySQL, Redis, RabbitMQ, and Meilisearch. The Go worker and Flutter app are not included.
 
 Copy `.env.example` to the repository-root `.env` if it does not exist and
 configure the local stack there. `compose.yaml` uses that file for service
@@ -54,8 +54,12 @@ in this local file; use `.env.production.example` as the production template.
 
 ### 1. Launch All Services
 ```bash
-docker compose up --build -d
+./scripts/dev.sh
 ```
+
+The script uses the repository-root `.env`, creates it from `.env.example` if
+needed, validates the Compose configuration, and starts the stack with
+`docker compose up -d`.
 
 ### 2. Service Access & Endpoints
 | Service | URL | Notes |
@@ -91,6 +95,25 @@ docker compose down
 ```
 
 This repository uses the root `compose.yaml` for local development.
+
+## Production images
+
+The repository currently does not include a production runtime Compose file.
+The build-only definition can build application images without starting
+services:
+
+```bash
+docker compose --env-file .env.production.example \
+  -f compose.production-build.yaml build
+```
+
+Before building the customer website, set `NEXT_PUBLIC_API_URL` in the
+production environment file to the public HTTPS API base URL. Next.js embeds
+this value into the web image at build time. Set `API_BUILD_IMAGE`,
+`ADMIN_BUILD_IMAGE` and `WEB_BUILD_IMAGE` to your desired registry tags. The
+build-only file does not start containers or read
+application secrets. Create a deployment-specific runtime definition before
+running those images in production.
 
 ## Architecture and compatibility
 

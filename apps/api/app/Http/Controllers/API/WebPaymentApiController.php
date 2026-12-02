@@ -85,7 +85,11 @@ class WebPaymentApiController extends Controller
      */
     public function calculateSubscriptionPrice(CalculateSubscriptionPriceRequest $request)
     {
-        $plan = Plan::with('planLimitation')->where('id', $request->plan_id)->where('status', 1)->first();
+        $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
+        $plan?->load('planLimitation');
+        if ($plan && (int) $plan->status !== 1) {
+            $plan = null;
+        }
         if (! $plan) {
             return ApiResponse::error('Selected plan is invalid or inactive.', 404);
         }
@@ -439,9 +443,10 @@ class WebPaymentApiController extends Controller
 
         // If plan_id is provided, verify mapping
         if ($request->filled('plan_id')) {
+            $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
             $planValid = $coupon->CouponPlanMappings()
-                ->where('subscription_plan_id', $request->plan_id)
-                ->exists();
+                ->where('subscription_plan_id', $plan?->id ?? 0)
+                ->exists() && $plan !== null;
 
             if (! $planValid) {
                 return ApiResponse::error('This coupon is not applicable to the selected subscription plan.', 422);
@@ -463,7 +468,10 @@ class WebPaymentApiController extends Controller
     public function processSubscriptionPayment(ProcessSubscriptionPaymentRequest $request)
     {
         $user = Auth::user();
-        $plan = Plan::where('id', $request->plan_id)->where('status', 1)->first();
+        $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
+        if ($plan && (int) $plan->status !== 1) {
+            $plan = null;
+        }
         if (! $plan) {
             return ApiResponse::error('Invalid or inactive plan.', 404);
         }

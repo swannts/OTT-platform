@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { PriceCalculation, PaymentMethodsData, AppConfiguration } from '@/types';
@@ -20,7 +20,10 @@ export default function CheckoutPage() {
   const router = useRouter();
   const { user } = useAuth();
   const { t } = useLanguage();
-  const planId = parseInt(params?.planId as string) || 1;
+  const planId = typeof params?.planId === 'string' ? params.planId : '';
+  const isLegacyNumericPlanId = /^\d+$/.test(planId);
+  const isUuidPlanId = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(planId);
+  const isValidPlanId = isUuidPlanId || isLegacyNumericPlanId;
 
   const [calculation, setCalculation] = useState<PriceCalculation | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfiguration | null>(null);
@@ -29,10 +32,10 @@ export default function CheckoutPage() {
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
-  const [pricingPlanId, setPricingPlanId] = useState<number | null>(null);
+  const [pricingPlanId, setPricingPlanId] = useState<string | null>(null);
   const [isPricingLoading, setIsPricingLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
-  const isLoading = isPricingLoading || pricingPlanId !== planId;
+  const isLoading = isValidPlanId && (isPricingLoading || pricingPlanId !== planId);
 
   // Currency resolver
   const currencySymbol = useMemo(() => {
@@ -126,14 +129,21 @@ export default function CheckoutPage() {
     loadConfigAndGateways();
   }, []);
 
+  const acceptPriceCalculation = useCallback((calc: PriceCalculation) => {
+    setCalculation(calc);
+    setPricingPlanId(planId);
+    if (isLegacyNumericPlanId && calc.public_id && calc.public_id !== planId) {
+      router.replace(`/checkout/${calc.public_id}`);
+    }
+  }, [isLegacyNumericPlanId, planId, router]);
+
   // Load live pricing breakdown
   const loadPricing = async (code?: string) => {
     setIsPricingLoading(true);
     setCouponError(null);
     try {
       const calc = await api.calculatePrice(planId, code);
-      setCalculation(calc);
-      setPricingPlanId(planId);
+      acceptPriceCalculation(calc);
       if (code) {
         setAppliedCoupon(code);
       }
@@ -150,12 +160,13 @@ export default function CheckoutPage() {
   };
 
   useEffect(() => {
+    if (!isValidPlanId) return;
+
     let active = true;
     void api.calculatePrice(planId)
       .then((calc) => {
         if (!active) return;
-        setCalculation(calc);
-        setPricingPlanId(planId);
+        acceptPriceCalculation(calc);
       })
       .catch(() => {
         if (active) {
@@ -170,7 +181,7 @@ export default function CheckoutPage() {
     return () => {
       active = false;
     };
-  }, [planId]);
+  }, [acceptPriceCalculation, planId, isValidPlanId]);
 
   const handleApplyCoupon = (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,20 +231,26 @@ export default function CheckoutPage() {
     );
   }
 
-  if (!calculation) {
+  if (!isValidPlanId || !calculation) {
     return (
       <div className="min-h-screen pt-36 text-center text-white px-4 space-y-4">
-        <h2 className="text-xl font-bold">{t('unable_load_pricing', 'Unable to load plan pricing')}</h2>
+        <h2 className="text-xl font-bold">{isValidPlanId ? t('unable_load_pricing', 'Unable to load plan pricing') : 'This plan link is invalid'}</h2>
         <p className="text-sm text-gray-400">
-          {t('could_not_retrieve_pricing', 'Could not retrieve pricing details for the requested plan.')}
+          {isValidPlanId ? t('could_not_retrieve_pricing', 'Could not retrieve pricing details for the requested plan.') : 'Please choose a plan from the pricing page and try again.'}
         </p>
-        <button
-          type="button"
-          onClick={() => loadPricing()}
-          className="px-6 py-2.5 rounded-full bg-[#E5B869] text-black font-bold text-xs hover:bg-[#f3cf8a] transition-all cursor-pointer"
-        >
-          {t('try_again', 'Try Again')}
-        </button>
+        {isValidPlanId ? (
+          <button
+            type="button"
+            onClick={() => loadPricing()}
+            className="px-6 py-2.5 rounded-full bg-[#E5B869] text-black font-bold text-xs hover:bg-[#f3cf8a] transition-all cursor-pointer"
+          >
+            {t('try_again', 'Try Again')}
+          </button>
+        ) : (
+          <button type="button" onClick={() => router.push('/pricing')} className="px-6 py-2.5 rounded-full bg-[#E5B869] text-black font-bold text-xs hover:bg-[#f3cf8a] transition-all cursor-pointer">
+          {t('nav_pricing')}
+          </button>
+        )}
       </div>
     );
   }

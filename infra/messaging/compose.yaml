@@ -1,0 +1,18 @@
+services:
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-${RABBITMQ_DEV_IMAGE:-rabbitmq:3.13-management-alpine}}
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-swann}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  rabbitmq-data:
+    name: swann-ott-local_rabbitmq-data

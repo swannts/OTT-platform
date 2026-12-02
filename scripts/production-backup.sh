@@ -5,7 +5,7 @@ umask 077
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 COMPOSE_ENV_FILE="${COMPOSE_ENV_FILE:-$ROOT_DIR/.env.production}"
-PRODUCTION_COMPOSE_FILE="${PRODUCTION_COMPOSE_FILE:-$ROOT_DIR/compose.production.yaml}"
+PRODUCTION_COMPOSE_FILE="${PRODUCTION_COMPOSE_FILE:-}"
 BACKUP_DIR="${BACKUP_DIR:-}"
 BACKUP_AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 
@@ -15,6 +15,7 @@ fail() {
 }
 
 [[ -f "$COMPOSE_ENV_FILE" ]] || fail "COMPOSE_ENV_FILE does not exist: $COMPOSE_ENV_FILE"
+[[ -n "$PRODUCTION_COMPOSE_FILE" ]] || fail 'set PRODUCTION_COMPOSE_FILE to a deployment-specific Compose runtime file'
 [[ -f "$PRODUCTION_COMPOSE_FILE" ]] || fail "PRODUCTION_COMPOSE_FILE does not exist: $PRODUCTION_COMPOSE_FILE"
 [[ -n "$BACKUP_DIR" && "$BACKUP_DIR" = /* ]] || fail 'set BACKUP_DIR to an absolute off-host backup destination'
 [[ "$BACKUP_AGE_RECIPIENT" =~ ^age1[[:alnum:]]+$ ]] || fail 'set BACKUP_AGE_RECIPIENT to an age public recipient'

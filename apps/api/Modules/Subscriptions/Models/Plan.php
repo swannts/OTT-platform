@@ -5,6 +5,7 @@ namespace Modules\Subscriptions\Models;
 use App\Models\BaseModel;
 use App\Models\User;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Season\Models\Season;
 use Modules\Episode\Models\Episode;
@@ -53,6 +54,12 @@ class Plan extends BaseModel
     {
         parent::boot();
 
+        static::creating(function (Plan $plan): void {
+            if (blank($plan->public_id)) {
+                $plan->public_id = (string) Str::uuid7();
+            }
+        });
+
         static::deleting(function ($plan) {
             Entertainment::where('plan_id', $plan->id)
                 ->update(['movie_access' => 'free', 'plan_id' => null]);
@@ -68,6 +75,24 @@ class Plan extends BaseModel
                     ->update(['access' => 'free', 'plan_id' => null]);
             }
         });
+    }
+
+    public static function findByRouteIdentifier(mixed $identifier): ?self
+    {
+        if (! is_string($identifier) && ! is_int($identifier)) {
+            return null;
+        }
+
+        $value = (string) $identifier;
+        if (Str::isUuid($value)) {
+            return static::query()->where('public_id', $value)->first();
+        }
+
+        if (ctype_digit($value)) {
+            return static::query()->whereKey((int) $value)->first();
+        }
+
+        return null;
     }
 
 

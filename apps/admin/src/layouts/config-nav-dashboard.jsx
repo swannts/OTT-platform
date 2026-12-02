@@ -105,6 +105,12 @@ export const navData = [
         permissions: ['operations.health.view', 'operations.logs.view', 'operations.jobs.view', 'operations.jobs.retry', 'operations.incidents.manage', 'analytics.playback.view'],
       },
       {
+        title: 'Live TV operations',
+        path: '/dashboard/live-tv',
+        icon: ICONS.calendar,
+        permissions: ['operations.livetv.view', 'operations.livetv.schedule.manage', 'operations.livetv.takedown'],
+      },
+      {
         title: 'Roles',
         path: '/dashboard/access/roles',
         icon: ICONS.lock,

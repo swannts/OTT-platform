@@ -44,16 +44,20 @@ final class AdminOperationsService
         $checks['media_processing'] = ['status' => $mediaProcessing['status']];
         $checks['playback_geo'] = $this->playbackGeoConfiguration();
 
-        $workerUrl = (string) config('services.go_worker_health_url', 'http://worker:8081/health');
-        try {
-            $worker = Http::timeout(2)->acceptJson()->get($workerUrl);
-            $workerData = $worker->json();
-            $checks['go_worker'] = [
-                'status' => $worker->successful() && data_get($workerData, 'status') === 'ok' ? 'ok' : 'degraded',
-                'checks' => is_array(data_get($workerData, 'checks')) ? data_get($workerData, 'checks') : [],
-            ];
-        } catch (\Throwable) {
-            $checks['go_worker'] = ['status' => 'unavailable'];
+        $workerUrl = (string) config('services.go_worker_health_url', '');
+        if (trim($workerUrl) === '') {
+            $checks['go_worker'] = ['status' => 'not_configured'];
+        } else {
+            try {
+                $worker = Http::timeout(2)->acceptJson()->get($workerUrl);
+                $workerData = $worker->json();
+                $checks['go_worker'] = [
+                    'status' => $worker->successful() && data_get($workerData, 'status') === 'ok' ? 'ok' : 'degraded',
+                    'checks' => is_array(data_get($workerData, 'checks')) ? data_get($workerData, 'checks') : [],
+                ];
+            } catch (\Throwable) {
+                $checks['go_worker'] = ['status' => 'unavailable'];
+            }
         }
 
         $queueConnection = (string) config('queue.default');

@@ -165,6 +165,7 @@ export function MarketingOperationsPage() {
   const [banners, setBanners] = useState([]);
   const [bannerContentTypes, setBannerContentTypes] = useState([]);
   const [homepage, setHomepage] = useState(DEFAULT_HOMEPAGE);
+  const [homepageRevisions, setHomepageRevisions] = useState([]);
   const [trendingSelection, setTrendingSelection] = useState([]);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogItems, setCatalogItems] = useState([]);
@@ -253,6 +254,15 @@ export function MarketingOperationsPage() {
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
   }, [canManageBanners, catalogSearch, tab]);
+
+  useEffect(() => {
+    if (!canManageBanners || tab !== 4) return undefined;
+    let active = true;
+    marketingApi.homepageRevisions().then((result) => {
+      if (active) setHomepageRevisions(result?.data || []);
+    }).catch((cause) => { if (active) setError(message(cause)); });
+    return () => { active = false; };
+  }, [canManageBanners, tab]);
 
   const perform = async (action, success) => {
     setBusy(true); setError(''); setNotice('');
@@ -443,7 +453,20 @@ export function MarketingOperationsPage() {
         ? { ...section, content_ids: trendingSelection.map((item) => item.id) }
         : section),
     };
-    void perform(() => marketingApi.updateHomepage(payload), 'Homepage layout saved. Changes will appear on the customer website shortly.');
+    void perform(async () => {
+      await marketingApi.updateHomepage(payload);
+      const revisions = await marketingApi.homepageRevisions();
+      setHomepageRevisions(revisions?.data || []);
+    }, 'Homepage layout saved. Changes will appear on the customer website shortly.');
+  };
+
+  const rollbackHomepage = (revision) => {
+    if (!window.confirm(`Restore homepage layout from ${new Date(revision.created_at).toLocaleString()}? The current published layout will also be saved for rollback.`)) return;
+    void perform(async () => {
+      await marketingApi.rollbackHomepageRevision(revision.id);
+      const revisions = await marketingApi.homepageRevisions();
+      setHomepageRevisions(revisions?.data || []);
+    }, 'Homepage layout restored.');
   };
 
   const moveSection = (index, direction) => {
@@ -565,6 +588,12 @@ export function MarketingOperationsPage() {
           <DialogActions><Button onClick={() => setBannerDelete(null)} disabled={busy}>Cancel</Button><Button color="error" variant="contained" onClick={confirmBannerDelete} disabled={busy}>{busy ? 'Deleting…' : 'Delete banner'}</Button></DialogActions>
         </Dialog>
         {tab === 4 && canManageBanners && <Stack spacing={2}>
+          <Card><CardContent><Typography variant="h6">Saved homepage versions</Typography><Typography color="text.secondary" variant="body2" sx={{ mb: 1.5 }}>Each publish saves the previous layout. Restoring a version is audited and preserves the current layout for another rollback.</Typography>
+            <Table size="small"><TableHead><TableRow><TableCell>Saved at</TableCell><TableCell>Change</TableCell><TableCell>Editor</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>
+              {homepageRevisions.map((revision) => <TableRow key={revision.id}><TableCell>{new Date(revision.created_at).toLocaleString()}</TableCell><TableCell><Chip size="small" label={revision.change_type.replaceAll('_', ' ')} /></TableCell><TableCell>{[revision.first_name, revision.last_name].filter(Boolean).join(' ') || 'System'}</TableCell><TableCell align="right"><Button size="small" color="warning" disabled={busy} onClick={() => rollbackHomepage(revision)}>Restore</Button></TableCell></TableRow>)}
+              {homepageRevisions.length === 0 && <TableRow><TableCell colSpan={4} align="center">No earlier published versions yet.</TableCell></TableRow>}
+            </TableBody></Table>
+          </CardContent></Card>
           <Card><CardContent><Typography variant="h6">Homepage sections</Typography><Typography color="text.secondary" variant="body2" sx={{ mb: 2 }}>Choose which catalog rows appear and set their order and bilingual headings.</Typography>
             <form onSubmit={saveHomepage}><Stack spacing={1.5}>{homepage.sections.map((section, index) => <Card variant="outlined" key={section.key}><CardContent><Grid container spacing={1.5} alignItems="center">
               <Grid item xs={12} md={2}><Typography fontWeight={600}>{section.key}</Typography><Stack direction="row"><Button type="button" size="small" disabled={index === 0} onClick={() => moveSection(index, -1)}>Move up</Button><Button type="button" size="small" disabled={index === homepage.sections.length - 1} onClick={() => moveSection(index, 1)}>Move down</Button></Stack></Grid>
@@ -586,7 +615,7 @@ export function MarketingOperationsPage() {
             <Grid container spacing={2}>
               <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Search results</Typography><Stack spacing={1}>{catalogItems.filter((item) => !trendingSelection.some((selectedItem) => String(selectedItem.id) === String(item.id))).map((item) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, py: '10px !important' }}><Typography variant="body2">{item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Button type="button" size="small" disabled={trendingSelection.length >= 30} onClick={() => setTrendingSelection((current) => [...current, item])}>Add</Button></CardContent></Card>)}{catalogItems.length === 0 && <Typography variant="body2" color="text.secondary">No matching published movies.</Typography>}</Stack></Grid>
               <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Selected Trending Now titles ({trendingSelection.length}/30)</Typography><Stack spacing={1}>{trendingSelection.map((item, index) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: '8px !important' }}><Typography variant="body2" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{index + 1}. {item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Stack direction="row" flexShrink={0}><Button type="button" size="small" disabled={index === 0} onClick={() => setTrendingSelection((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>↑</Button><Button type="button" size="small" disabled={index === trendingSelection.length - 1} onClick={() => setTrendingSelection((current) => { const next = [...current]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })}>↓</Button><Button type="button" size="small" color="error" onClick={() => setTrendingSelection((current) => current.filter((selectedItem) => String(selectedItem.id) !== String(item.id)))}>Remove</Button></Stack></CardContent></Card>)}{trendingSelection.length === 0 && <Typography variant="body2" color="text.secondary">No movies selected yet.</Typography>}</Stack></Grid>
-            </Grid><Button type="submit" variant="contained" disabled={busy} sx={{ mt: 2 }}>Save homepage layout</Button></Stack></form>
+            </Grid><Typography variant="h6" sx={{ mt: 2 }}>Visitor preview</Typography><Card variant="outlined"><CardContent><Typography variant="subtitle2">Visible row order</Typography><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{homepage.sections.filter((section) => section.enabled).map((section) => <Chip key={section.key} color="primary" variant="outlined" label={section.title || section.key} />)}</Stack><Typography variant="subtitle2" sx={{ mt: 2 }}>{homepage.premium_card.title} · {homepage.premium_card.cta} → {homepage.premium_card.url}</Typography><Typography variant="body2" color="text.secondary">{homepage.premium_card.description}</Typography><Typography variant="caption" color="text.secondary">Preview reflects the current editor values; save to publish them to the visitor site.</Typography></CardContent></Card><Button type="submit" variant="contained" disabled={busy} sx={{ mt: 2 }}>Save homepage layout</Button></Stack></form>
           </CardContent></Card>
         </Stack>}
       </Stack>

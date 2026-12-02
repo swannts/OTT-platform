@@ -8,6 +8,7 @@ import { isYouTubeVideo } from '@/lib/youtube';
 import { getSavedProgress } from '../utils/playbackProgress';
 import { api } from '@/lib/api';
 import { useLocaleText } from '@/providers';
+import { trackVisitorEvent } from '@/lib/visitor-analytics';
 
 export interface VideoPlayerProps {
   contentId: string | number;
@@ -59,6 +60,7 @@ export default function VideoPlayer({
   const hasStartedPlaybackRef = useRef(false);
   const playbackStartTimeRef = useRef<number | null>(null);
   const lastRebufferReportedAtRef = useRef(0);
+  const reportedProgressRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     playbackStartTimeRef.current = performance.now();
@@ -66,6 +68,7 @@ export default function VideoPlayer({
     hasReportedStartupFailureRef.current = false;
     hasStartedPlaybackRef.current = false;
     lastRebufferReportedAtRef.current = 0;
+    reportedProgressRef.current.clear();
   }, [playbackSessionId]);
 
   const reportPlayerError = useCallback((event: { code?: number } | { detail?: { code?: number } }) => {
@@ -96,7 +99,36 @@ export default function VideoPlayer({
     hasStartedPlaybackRef.current = true;
     const durationMs = Math.min(120_000, Math.max(0, Math.round(performance.now() - (playbackStartTimeRef.current ?? performance.now()))));
     void api.recordPlaybackEvent(playbackSessionId, 'started', durationMs).catch(() => undefined);
-  }, [playbackSessionId]);
+    trackVisitorEvent('playback_started', { path: `/watch/${contentType}/${contentId}`, contentType, contentId, playbackSessionId });
+  }, [contentId, contentType, playbackSessionId]);
+
+  const reportProgress = useCallback((time: number, duration: number) => {
+    currentTimeRef.current = time;
+    if (!playbackSessionId || isLive || !duration || duration <= 0) return;
+    const progress = Math.min(100, Math.floor((time / duration) * 100));
+    [25, 50, 75].forEach((milestone) => {
+      if (progress >= milestone && !reportedProgressRef.current.has(milestone)) {
+        reportedProgressRef.current.add(milestone);
+        trackVisitorEvent('playback_progress', {
+          path: `/watch/${contentType}/${contentId}`,
+          contentType,
+          contentId,
+          playbackSessionId,
+          progressPercent: milestone,
+        });
+      }
+    });
+    if (progress >= 90 && !reportedProgressRef.current.has(90)) {
+      reportedProgressRef.current.add(90);
+      trackVisitorEvent('playback_completed', {
+        path: `/watch/${contentType}/${contentId}`,
+        contentType,
+        contentId,
+        playbackSessionId,
+        progressPercent: 90,
+      });
+    }
+  }, [contentId, contentType, isLive, playbackSessionId]);
 
   const reportRebuffer = useCallback(() => {
     if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
@@ -184,9 +216,7 @@ export default function VideoPlayer({
         onPlaying={reportPlaybackStarted}
         onWaiting={reportRebuffer}
         onQualityChange={handleQualityChange}
-        onTimeUpdate={(t) => {
-          currentTimeRef.current = t;
-        }}
+        onTimeUpdate={reportProgress}
       />
 
       {/* Accessible metadata for test automation - visually hidden from users */}

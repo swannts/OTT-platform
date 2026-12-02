@@ -112,6 +112,7 @@ class CheckoutPricingService
             'ok' => true,
             'data' => [
                 'plan_id' => $plan->id,
+                'public_id' => $plan->public_id,
                 'plan_name' => $plan->name,
                 'original_price' => (float) $resolvedPrice['amount'],
                 'pricing_country' => $resolvedPrice['country_code'],

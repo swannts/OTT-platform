@@ -28,10 +28,6 @@ class Clip extends Model
         'title',
     ];
 
-    protected $casts = [
-        'content_id' => 'integer',
-    ];
-
     /**
      * Get the parent content (video, entertainment, or episode)
      */

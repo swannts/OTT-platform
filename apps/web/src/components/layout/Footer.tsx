@@ -59,6 +59,7 @@ export default function Footer() {
               <li><Link href="/pages/terms-and-conditions" className="hover:text-[#E5B869] transition-colors">{tr("Terms of Service")}</Link></li>
               <li><Link href="/pages/refund-policy" className="hover:text-[#E5B869] transition-colors">{tr("Refund Policy")}</Link></li>
               <li><Link href="/pages/faq" className="hover:text-[#E5B869] transition-colors">{tr("FAQ & Support")}</Link></li>
+              <li><button type="button" onClick={() => window.dispatchEvent(new Event('noor-analytics-settings-open'))} className="hover:text-[#E5B869] transition-colors">{tr("Analytics preferences")}</button></li>
             </ul>
           </div>
         </div>

@@ -19,6 +19,7 @@ class PlanResource extends JsonResource
 
         return [
             'plan_id' => $this->id,
+            'public_id' => $this->public_id,
             'name' => $this->name,
             'name_translations' => $this->name_translations ?? [],
             'localized_name' => data_get($this->name_translations, $locale) ?: $this->name,

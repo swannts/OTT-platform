@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, Suspense } from 'react';
+import React, { useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -8,11 +8,13 @@ import { useAuth } from '@/context/AuthContext';
 import { Spinner } from '@/components/ui';
 import { CheckCircle2, Crown, Sparkles, ArrowRight } from 'lucide-react';
 import { useLocaleText } from '@/providers';
+import { trackVisitorEvent } from '@/lib/visitor-analytics';
 
 function PaymentSuccessContent() {
   const tr = useLocaleText();
   const searchParams = useSearchParams();
   const { refreshSubscription } = useAuth();
+  const trackedSubscriptionRef = useRef(false);
 
   const gateway = searchParams?.get('gateway') || 'stripe';
   const sessionId = searchParams?.get('session_id') || '';
@@ -25,6 +27,10 @@ function PaymentSuccessContent() {
     async function verify() {
       if (isFree) {
         await refreshSubscription();
+        if (!trackedSubscriptionRef.current) {
+          trackedSubscriptionRef.current = true;
+          trackVisitorEvent('subscription_completed', { path: '/payment-success' });
+        }
         return;
       }
 
@@ -40,6 +46,10 @@ function PaymentSuccessContent() {
           session_id: sessionId,
         });
         await refreshSubscription();
+        if (!trackedSubscriptionRef.current) {
+          trackedSubscriptionRef.current = true;
+          trackVisitorEvent('subscription_completed', { path: '/payment-success' });
+        }
       } catch (err: unknown) {
         setErrorMessage(err instanceof Error ? err.message : 'Payment verification failed.');
       } finally {

@@ -42,7 +42,7 @@ export interface VidstackPlayerProps {
   onPlaying?: () => void;
   onWaiting?: () => void;
   onQualityChange?: (url: string, qualityType: string) => void;
-  onTimeUpdate?: (time: number) => void;
+  onTimeUpdate?: (time: number, duration: number) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ function VidstackCinematicOverlay({
   qualities?: VideoQuality[];
   selectedQualityUrl?: string;
   onQualityChange?: (url: string, qualityType: string) => void;
-  onTimeUpdate?: (time: number) => void;
+  onTimeUpdate?: (time: number, duration: number) => void;
   poster?: string;
 }) {
   const tr = useLocaleText();
@@ -170,9 +170,9 @@ function VidstackCinematicOverlay({
     if (!isPendingQualitySwitchRef.current && currentTime > 0) {
       lastKnownTimeRef.current = currentTime;
       wasPlayingBeforeSwitchRef.current = isPlaying;
-      onTimeUpdate?.(currentTime);
+      onTimeUpdate?.(currentTime, duration);
     }
-  }, [currentTime, isPlaying, onTimeUpdate]);
+  }, [currentTime, duration, isPlaying, onTimeUpdate]);
 
   // Seamlessly resume playback at the exact timestamp when a new quality stream loads
   useEffect(() => {

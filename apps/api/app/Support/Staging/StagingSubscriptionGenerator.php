@@ -3,6 +3,7 @@
 namespace App\Support\Staging;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 final class StagingSubscriptionGenerator
@@ -99,6 +100,7 @@ final class StagingSubscriptionGenerator
             }
             $discountAmount = round($template['price'] * $template['discount'] / 100, 2);
             $planData = [
+                'public_id' => (string) Str::uuid7(),
                 'name' => $template['name'],
                 'identifier' => $identifier,
                 'price' => $template['price'],
@@ -128,6 +130,7 @@ final class StagingSubscriptionGenerator
                         || (float) $existing->total_price !== (float) $planData['total_price']) {
                         throw new RuntimeException("Refusing to alter existing staging plan {$identifier}.");
                     }
+                    $planData['public_id'] = $existing->public_id;
                     $planId = (int) $existing->id;
                 } elseif ($owner) {
                     throw new RuntimeException("Plan ownership for {$identifier} exists but its record is missing.");

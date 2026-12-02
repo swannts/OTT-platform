@@ -23,7 +23,6 @@ database or Docker volume commands unless explicitly requested.
 | `apps/mobile` | Flutter mobile and TV clients | Dart `snake_case.dart`; preserve app IDs, Firebase, signing, deep links, secure storage, notifications, payments, and media playback |
 | `apps/worker` | Go queue and media worker | Idiomatic Go; short lowercase packages; preserve module identity, RabbitMQ names/routing keys, retry/DLX behavior, FFmpeg and storage semantics |
 | `compose.yaml` | Local development stack | Preserve existing named volumes and data; do not use `down -v` |
-| `compose.production.yaml` | Production topology definition | Validate configuration only unless deployment is explicitly authorized |
 
 Read the relevant reference before cross-cutting changes:
 
@@ -128,7 +127,6 @@ Validate infrastructure separately:
 
 ```bash
 docker compose --env-file .env.example -f compose.yaml config -q
-docker compose --env-file .env.production.example -f compose.production.yaml config -q
 ```
 
 Configuration parsing does not prove image builds, service connectivity,
