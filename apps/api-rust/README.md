@@ -1,0 +1,19 @@
+# Independent OTT API
+
+This Axum service reads the existing MySQL schema directly. Start it against a migrated development database with a read-only MySQL account.
+
+    DATABASE_URL=mysql://user:password@localhost/ott FRONTEND_URL=http://localhost:3000 cargo run
+
+The default listener is 127.0.0.1:8010. Override LISTEN_ADDR when needed. Run cargo test for unit tests.
+
+## Implemented scope
+
+| GET route | Behavior |
+| --- | --- |
+| /api/v3/pages/{slug} | Published, non-deleted page by slug or numeric ID. Returns the customer website URL. |
+| /api/v3/blog-categories | Published category counts with English and Bengali grouping. |
+| /api/short-drama-config | Feature flags for the repository configuration with the optional add-on absent. |
+
+The service has no PHP upstream and performs no migrations. Domain modules own request handling and queries. The response module owns the shared JSON envelope.
+
+This is a partial implementation. Authenticated routes, writes, entitlement checks, payments, global Laravel middleware (including throttling), and remaining public endpoints still require native implementations and contract tests. Page lookup deliberately requires published status for both slug and ID. Laravel's ungrouped OR can return an unpublished page by slug.
