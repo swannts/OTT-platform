@@ -18,6 +18,7 @@ class Kernel extends ConsoleKernel
         \App\Console\Commands\ReconcilePayments::class,
         \App\Console\Commands\PurgeArchivedMedia::class,
         \App\Console\Commands\PruneAnalyticsEvents::class,
+        \App\Console\Commands\PublishCdnSessionRevocations::class,
     ];
 
     /**
@@ -38,6 +39,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('continuewatch:notify')->dailyAt('11:00')->description('Send continue watching reminders');
         $schedule->command('swann:clean-latest-movies')->dailyAt('11:00')->description('Remove old movies from latest-movies list');
         $schedule->command('media:uploads-clean-expired')->name('media-upload-cleanup')->hourly()->withoutOverlapping()->description('Clean expired private media upload chunks');
+        $schedule->command('cdn:publish-revocations')->name('cdn-session-revocations')->everyMinute()->withoutOverlapping()->description('Publish playback session revocations to the CDN');
         $schedule->command('media:bunny-reconcile --limit=50')->name('media-bunny-reconcile')->everyFiveMinutes()->withoutOverlapping()->description('Reconcile recent active Bunny Stream processing records');
         $schedule->command('media:recover-interrupted-jobs')->name('media-recover-interrupted-jobs')->everyFiveMinutes()->withoutOverlapping()->description('Recover interrupted or queue-unavailable media processing jobs');
         $schedule->command('marketing:publish-scheduled')->name('marketing:publish-scheduled')->everyMinute()->withoutOverlapping()->description('Publish and expire approved marketing campaigns');

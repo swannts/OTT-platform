@@ -3,10 +3,10 @@
  *
  * Matches App\Services\Media\CdnMediaUrlService::signCloudflare():
  *   payload = `${pathname}|${expires}|${sessionId}|${kid}`
- *   token   = hex(HMAC-SHA256(secret, payload))
+ *   token   = base64url(HMAC-SHA256(secret, payload))
  *
  * Required Worker Bindings:
- * - CDN_KEY_RING: JSON array of `{ kid, secret, not_before?, not_after? }`
+ * - CDN_KEY_RING: JSON array of `{ kid, secret, status, not_before?, not_after? }`
  * - MEDIA_ORIGIN_BUCKET (R2 binding) or PRIVATE_ORIGIN_URL + ORIGIN_AUTH_HEADER
  * - REVOKED_SESSIONS (optional KV namespace; key = `revoked:${sessionId}`)
  */
@@ -29,12 +29,19 @@ export default {
       }
     }
 
-    const keys = JSON.parse(env.CDN_KEY_RING || '[]');
-    const nowIso = new Date().toISOString();
+    let keys;
+    try { keys = JSON.parse(env.CDN_KEY_RING || '[]'); } catch { keys = []; }
+    if (!Array.isArray(keys)) keys = [];
+    const now = Math.floor(Date.now() / 1000);
     const keyEntry = keys.find((entry) => {
-      if (entry.kid !== kid || !entry.secret) return false;
-      if (entry.not_before && nowIso < entry.not_before) return false;
-      if (entry.not_after && nowIso > entry.not_after) return false;
+      if (!entry || typeof entry.kid !== 'string' || entry.kid !== kid || typeof entry.secret !== 'string' || !entry.secret) return false;
+      if (String(entry.status ?? 'active').trim().toLowerCase() !== 'active') return false;
+      const before = parseKeyTime(entry.not_before);
+      const after = parseKeyTime(entry.not_after);
+      if (entry.not_before != null && before == null) return false;
+      if (entry.not_after != null && after == null) return false;
+      if (before != null && now < before) return false;
+      if (after != null && now >= after) return false;
       return true;
     });
 
@@ -81,4 +88,13 @@ function timingSafeEqual(a, b) {
     mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
   return mismatch === 0;
+}
+
+function parseKeyTime(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.floor(value);
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
+  if (typeof value !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(value)) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
 }

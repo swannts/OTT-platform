@@ -5,6 +5,7 @@ namespace App\Services\Media;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 class CdnMediaUrlService
 {
@@ -31,7 +32,7 @@ class CdnMediaUrlService
                 throw new AuthorizationException('This plan does not allow the requested video quality.');
             }
 
-            if (basename($normalizedFile) === 'master.m3u8') {
+            if (in_array(basename($normalizedFile), ['master.m3u8', 'drm_master.m3u8'], true)) {
                 return URL::temporarySignedRoute(
                     'playback.media',
                     now()->addSeconds($ttl),
@@ -47,6 +48,7 @@ class CdnMediaUrlService
             if ($signed !== null) {
                 return $signed;
             }
+            throw new ServiceUnavailableHttpException(null, 'CloudFront signing is unavailable.');
         }
 
         if ($provider === 'cloudflare') {
@@ -54,6 +56,7 @@ class CdnMediaUrlService
             if ($signed !== null) {
                 return $signed;
             }
+            throw new ServiceUnavailableHttpException(null, 'Cloudflare signing is unavailable.');
         }
 
         return URL::temporarySignedRoute(
@@ -143,6 +146,9 @@ class CdnMediaUrlService
                 return [$keyPairId, $privateKey];
             }
         }
+        if ($this->hasConfiguredRing(config('media.cloudfront_key_ring', env('CLOUDFRONT_KEY_RING', '')))) {
+            return ['', ''];
+        }
 
         $primaryId = trim((string) config('media.cloudfront_key_pair_id', env('CLOUDFRONT_KEY_PAIR_ID', '')));
         $primaryKey = trim((string) config('media.cloudfront_private_key', env('CLOUDFRONT_PRIVATE_KEY', '')));
@@ -174,6 +180,9 @@ class CdnMediaUrlService
             if ($kid !== '' && $secret !== '') {
                 return [$kid, $secret];
             }
+        }
+        if ($this->hasConfiguredRing(config('media.cloudflare_cdn_key_ring', env('CLOUDFLARE_CDN_KEY_RING', '')))) {
+            return ['', ''];
         }
 
         $primarySecret = trim((string) config('media.cloudflare_cdn_token_secret', env('CLOUDFLARE_CDN_TOKEN_SECRET', '')));
@@ -214,24 +223,35 @@ class CdnMediaUrlService
         return array_values(array_filter($raw, static fn ($item): bool => is_array($item)));
     }
 
+    private function hasConfiguredRing(mixed $raw): bool
+    {
+        return is_array($raw) || (is_string($raw) && trim($raw) !== '');
+    }
+
     /**
      * @param  array<string, mixed>  $entry
      */
     private function isKeyEntryActive(array $entry): bool
     {
         $status = strtolower(trim((string) ($entry['status'] ?? 'active')));
-        if (in_array($status, ['retired', 'revoked', 'disabled'], true)) {
+        if ($status !== 'active') {
             return false;
         }
 
         $now = time();
         $notBefore = $this->parseTimestamp($entry['not_before'] ?? null);
+        if (isset($entry['not_before']) && $notBefore === null) {
+            return false;
+        }
         if ($notBefore !== null && $now < $notBefore) {
             return false;
         }
 
         $notAfter = $this->parseTimestamp($entry['not_after'] ?? null);
-        if ($notAfter !== null && $now > $notAfter) {
+        if (isset($entry['not_after']) && $notAfter === null) {
+            return false;
+        }
+        if ($notAfter !== null && $now >= $notAfter) {
             return false;
         }
 
@@ -243,7 +263,7 @@ class CdnMediaUrlService
         if (is_int($value) || is_float($value) || (is_string($value) && is_numeric(trim($value)))) {
             return (int) $value;
         }
-        if (is_string($value) && trim($value) !== '') {
+        if (is_string($value) && preg_match('/(?:Z|[+-]\d{2}:\d{2})$/', trim($value))) {
             $parsed = strtotime($value);
 
             return $parsed !== false ? $parsed : null;
