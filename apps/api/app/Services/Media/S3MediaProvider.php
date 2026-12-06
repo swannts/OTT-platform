@@ -4,6 +4,7 @@ namespace App\Services\Media;
 
 use App\Models\MediaAsset;
 use App\Services\Media\Contracts\MediaProvider;
+use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use RuntimeException;
 
@@ -118,6 +119,15 @@ final class S3MediaProvider implements MediaProvider
             'ETag' => (string) $part['etag'],
         ], $parts);
 
+        usort($formattedParts, static fn (array $a, array $b): int => $a['PartNumber'] <=> $b['PartNumber']);
+        $seen = [];
+        foreach ($formattedParts as $part) {
+            if ($part['PartNumber'] < 1 || isset($seen[$part['PartNumber']])) {
+                throw new RuntimeException('Multipart completion requires unique positive part numbers.');
+            }
+            $seen[$part['PartNumber']] = true;
+        }
+
         $result = $this->client()->completeMultipartUpload([
             'Bucket' => $bucket,
             'Key' => $objectKey,
@@ -135,11 +145,17 @@ final class S3MediaProvider implements MediaProvider
 
     public function abortMultipartUpload(MediaAsset $asset, string $uploadId): void
     {
-        $this->client()->abortMultipartUpload([
-            'Bucket' => $this->bucket(),
-            'Key' => $this->objectKey($asset),
-            'UploadId' => $uploadId,
-        ]);
+        try {
+            $this->client()->abortMultipartUpload([
+                'Bucket' => $this->bucket(),
+                'Key' => $this->objectKey($asset),
+                'UploadId' => $uploadId,
+            ]);
+        } catch (S3Exception $exception) {
+            if (! $this->isNotFoundException($exception, 'NoSuchUpload')) {
+                throw $exception;
+            }
+        }
     }
 
     public function getVideo(MediaAsset $asset): array
@@ -158,10 +174,17 @@ final class S3MediaProvider implements MediaProvider
      */
     public function verifyCompletedObject(MediaAsset $asset): array
     {
-        $head = $this->client()->headObject([
-            'Bucket' => $this->bucket(),
-            'Key' => $this->objectKey($asset),
-        ]);
+        try {
+            $head = $this->client()->headObject([
+                'Bucket' => $this->bucket(),
+                'Key' => $this->objectKey($asset),
+            ]);
+        } catch (S3Exception $exception) {
+            if ($this->isNotFoundException($exception, 'NoSuchKey')) {
+                throw new RuntimeException('Uploaded object was not found in object storage.', 0, $exception);
+            }
+            throw $exception;
+        }
 
         return [
             'content_length' => (int) ($head['ContentLength'] ?? 0),
@@ -201,10 +224,23 @@ final class S3MediaProvider implements MediaProvider
 
     public function deleteVideo(MediaAsset $asset): void
     {
-        $this->client()->deleteObject([
-            'Bucket' => $this->bucket(),
-            'Key' => $this->objectKey($asset),
-        ]);
+        try {
+            $this->client()->deleteObject([
+                'Bucket' => $this->bucket(),
+                'Key' => $this->objectKey($asset),
+            ]);
+        } catch (S3Exception $exception) {
+            if (! $this->isNotFoundException($exception, 'NoSuchKey')) {
+                throw $exception;
+            }
+        }
+    }
+
+    private function isNotFoundException(S3Exception $exception, string $expectedCode): bool
+    {
+        return $exception->getStatusCode() === 404
+            || $exception->getAwsErrorCode() === $expectedCode
+            || $exception->getAwsErrorCode() === 'NotFound';
     }
 
     private function client(): S3Client

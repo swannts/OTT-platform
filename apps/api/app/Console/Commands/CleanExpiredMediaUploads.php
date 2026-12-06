@@ -21,7 +21,18 @@ class CleanExpiredMediaUploads extends Command
             ->orderBy('expires_at')
             ->chunkById(100, function ($sessions) use (&$count): void {
                 foreach ($sessions as $session) {
-                    if ($session->provider === 'bunny') {
+                    if ($session->provider === 'bunny' || in_array($session->provider, ['s3', 'r2'], true)) {
+                        if (in_array($session->provider, ['s3', 'r2'], true) && $session->asset && $session->provider_video_id) {
+                            try {
+                                $provider = app(\App\Services\Media\MediaProviderManager::class)->driver($session->provider);
+                                if ($provider instanceof \App\Services\Media\S3MediaProvider) {
+                                    $provider->abortMultipartUpload($session->asset, (string) $session->provider_video_id);
+                                }
+                            } catch (\Throwable) {
+                                // Best-effort remote abort; session still transitions to expired.
+                            }
+                        }
+
                         $session->update(['status' => 'expired']);
                         if ($session->asset) {
                             $session->asset->forceFill([

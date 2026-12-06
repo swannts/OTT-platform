@@ -655,6 +655,28 @@ class AdminMediaController extends Controller
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'media.upload'), 403);
         $providerSession = MediaUploadSession::query()->whereKey($session)->where('user_id', $request->user()->id)->with('asset')->firstOrFail();
+        if (in_array($providerSession->provider, ['s3', 'r2'], true)) {
+            abort_unless(in_array($providerSession->status, ['uploading', 'completing', 'expired'], true), 409, 'Completed uploads cannot be cancelled.');
+            if ($providerSession->asset && $providerSession->provider_video_id) {
+                $s3Provider = app(\App\Services\Media\MediaProviderManager::class)->for($providerSession->provider);
+                if ($s3Provider instanceof \App\Services\Media\S3MediaProvider) {
+                    $s3Provider->abortMultipartUpload($providerSession->asset, (string) $providerSession->provider_video_id);
+                }
+            }
+            DB::transaction(function () use ($request, $providerSession, $audit): void {
+                $locked = MediaUploadSession::query()->whereKey($providerSession->id)->lockForUpdate()->firstOrFail();
+                abort_unless((int) $locked->user_id === (int) $request->user()->id, 404);
+                if ($locked->status !== 'cancelled') {
+                    $locked->update(['status' => 'cancelled']);
+                }
+                if ($locked->asset) {
+                    $locked->asset->forceFill(['upload_status' => 'cancelled', 'status' => 'failed', 'failure_code' => 'upload_cancelled'])->save();
+                }
+                $audit->record($request->user(), 'media.upload.cancelled', MediaUploadSession::class, $locked->id, ['provider' => $locked->provider], ['status' => 'cancelled']);
+            });
+
+            return response()->json(['data' => ['id' => $session, 'cancelled' => true]]);
+        }
         if ($providerSession->provider === 'bunny') {
             abort_unless(in_array($providerSession->status, ['uploading', 'assembling', 'expired'], true), 409, 'Completed uploads cannot be cancelled.');
             abort_if($providerSession->asset && (($providerSession->asset->is_active_version && $providerSession->asset->status === 'ready') || $providerSession->asset->replacements()->exists() || $this->hasPublishedUsage($providerSession->asset)), 409, 'This Bunny video is retained by the media version lifecycle and cannot be deleted by cancelling the upload.');
@@ -966,6 +988,7 @@ class AdminMediaController extends Controller
             $providerResponse = app(BunnyStreamProvider::class)->reencodeVideo($asset);
             DB::transaction(function () use ($request, $asset, $audit, $providerResponse): void {
                 $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+                abort_if($lockedAsset->purging_at !== null || $lockedAsset->deletion_state === 'deleting', 409, 'This media asset is being permanently deleted.');
                 $previousStatus = $lockedAsset->status;
                 $lockedAsset->forceFill([
                     'status' => 'processing',
@@ -981,6 +1004,7 @@ class AdminMediaController extends Controller
         $priority = (int) ($priorityData['priority'] ?? 100);
         $job = DB::transaction(function () use ($request, $asset, $audit, $priority): MediaProcessingJob {
             $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+            abort_if($lockedAsset->purging_at !== null || $lockedAsset->deletion_state === 'deleting', 409, 'This media asset is being permanently deleted.');
             abort_unless(in_array($lockedAsset->status, ['failed', 'ready'], true), 409, 'Only failed processing on an idle asset can be retried.');
             $previous = $lockedAsset->processingJobs()->where('type', 'transcode')->latest()->lockForUpdate()->firstOrFail();
             abort_unless($previous->status === 'failed', 409, 'The latest processing attempt is not failed.');
@@ -1130,6 +1154,7 @@ class AdminMediaController extends Controller
             app(BunnyStreamProvider::class)->deleteCaption($asset, (string) $record->language);
             DB::transaction(function () use ($request, $record, $asset, $audit): void {
                 $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+                abort_if($lockedAsset->purging_at !== null || $lockedAsset->deletion_state === 'deleting', 409, 'This media asset is being permanently deleted.');
                 $lockedRecord = $lockedAsset->assetTracks()->whereKey($record->id)->lockForUpdate()->firstOrFail();
                 $before = ['media_asset_id' => $lockedAsset->id, 'kind' => $lockedRecord->kind, 'language' => $lockedRecord->language, 'role' => $lockedRecord->role];
                 $lockedRecord->delete();
@@ -1141,6 +1166,7 @@ class AdminMediaController extends Controller
         $priority = (int) ($priorityData['priority'] ?? 100);
         [$job, $wasReady] = DB::transaction(function () use ($request, $record, $asset, $audit, $priority): array {
             $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+            abort_if($lockedAsset->purging_at !== null || $lockedAsset->deletion_state === 'deleting', 409, 'This media asset is being permanently deleted.');
             $lockedRecord = $lockedAsset->assetTracks()->whereKey($record->id)->lockForUpdate()->firstOrFail();
             $wasReady = $lockedAsset->status === 'ready' && filled($lockedAsset->rendition_path);
             $before = ['media_asset_id' => $lockedAsset->id, 'kind' => $lockedRecord->kind, 'language' => $lockedRecord->language, 'role' => $lockedRecord->role];
@@ -1170,8 +1196,30 @@ class AdminMediaController extends Controller
         $data = $request->validate(['reason' => ['sometimes', 'nullable', 'string', 'max:500']]);
         DB::transaction(function () use ($request, $asset, $audit, $data): void {
             $locked = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+            abort_if($locked->purging_at !== null || $locked->deletion_state === 'deleting', 409, 'This media asset is already undergoing permanent deletion.');
             abort_unless(in_array($locked->status, ['ready', 'failed', 'uploaded'], true), 409, 'Processing media cannot be removed.');
+            abort_if($locked->processingJobs()->whereIn('status', ['queued', 'processing'])->exists(), 409, 'Media with active processing jobs cannot be archived.');
             abort_if($this->hasPublishedUsage($locked), 409, 'This asset is required by published content. Detach it through the content review workflow before archiving.');
+            abort_if(
+                $locked->entertainments()->exists() || $locked->episodes()->exists() || $locked->videos()->exists(),
+                409,
+                'This asset is attached to catalog content. Detach it before archiving.'
+            );
+            abort_if(
+                MediaAsset::withTrashed()->where('replaces_asset_id', $locked->id)->exists() || (bool) $locked->is_active_version,
+                409,
+                'Active or version-referenced media assets cannot be archived directly.'
+            );
+            abort_if(
+                Schema::hasTable('media_replacement_requests') && DB::table('media_replacement_requests')
+                    ->where('status', 'pending')
+                    ->where(function ($ref) use ($locked): void {
+                        $ref->where('proposed_media_asset_id', $locked->id)->orWhere('current_media_asset_id', $locked->id);
+                    })
+                    ->exists(),
+                409,
+                'This asset is referenced by a pending content replacement request.'
+            );
             $locked->forceFill(['archived_at' => now(), 'archived_by' => $request->user()->id, 'archive_reason' => $data['reason'] ?? null]);
             $locked->save();
             $locked->delete(); // Soft-delete the registry record; retain source and rendition files for recovery/audit.
