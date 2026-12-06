@@ -102,9 +102,23 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	}
 
 	outputDir := ""
+	workDir := ""
+	cleanupTemp := func() {
+		if workDir != "" {
+			_ = os.RemoveAll(workDir)
+		}
+		if isObjectStorage(disk) && outputDir != "" {
+			_ = os.RemoveAll(outputDir)
+		}
+	}
+	defer cleanupTemp()
+
 	failure := func(code string, cause error) error {
 		if outputDir != "" {
 			_ = os.RemoveAll(outputDir)
+		}
+		if workDir != "" {
+			_ = os.RemoveAll(workDir)
 		}
 		result, updateErr := h.db.Exec(`
 			UPDATE media_processing_jobs SET status = 'failed', processing_token = NULL, failure_code = ?, completed_at = NOW(), updated_at = NOW()
@@ -135,16 +149,11 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 		return nil
 	}
 
-	if disk != "private" {
-		return failure("unsupported_storage", errors.New("transcoding requires the private local storage disk"))
+	if disk != "private" && !isObjectStorage(disk) {
+		return failure("unsupported_storage", errors.New("transcoding requires private, s3, or r2 storage"))
 	}
-	source, err := safeMediaPath(h.privateStoragePath, sourcePath)
-	if err != nil {
-		return failure("invalid_source_path", err)
-	}
-	info, err := os.Stat(source)
-	if err != nil || !info.Mode().IsRegular() {
-		return failure("source_unavailable", errors.New("private media source is unavailable"))
+	if isObjectStorage(disk) && (h.s3Client == nil || !h.s3Client.Configured()) {
+		return failure("unsupported_storage", errors.New("S3/R2 storage client is not configured"))
 	}
 
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 6*time.Hour)
@@ -171,6 +180,36 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 		}
 	}()
 	defer func() { cancel(); <-leaseDone }()
+
+	var source string
+	if isObjectStorage(disk) {
+		sourceKey, keyErr := safeRelativeObjectKey(sourcePath)
+		if keyErr != nil {
+			return failure("invalid_source_path", keyErr)
+		}
+		workDir, err = os.MkdirTemp("", "ott-transcode-src-*")
+		if err != nil {
+			return failure("source_unavailable", err)
+		}
+		ext := filepath.Ext(sourceKey)
+		if ext == "" {
+			ext = ".mp4"
+		}
+		source = filepath.Join(workDir, "source"+ext)
+		if err := h.s3Client.GetObject(ctx, sourceKey, source); err != nil {
+			return failure("source_unavailable", err)
+		}
+	} else {
+		source, err = safeMediaPath(h.privateStoragePath, sourcePath)
+		if err != nil {
+			return failure("invalid_source_path", err)
+		}
+		info, statErr := os.Stat(source)
+		if statErr != nil || !info.Mode().IsRegular() {
+			return failure("source_unavailable", errors.New("private media source is unavailable"))
+		}
+	}
+
 	if !h.reportProgress(request.JobID, processingToken, "probing_source", 5) {
 		return nil
 	}
@@ -186,28 +225,53 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 		return failure("track_load_failed", err)
 	}
 	for index := range tracks {
-		tracks[index].Path, err = safeMediaPath(h.privateStoragePath, tracks[index].Path)
-		if err != nil {
-			return failure("invalid_track_path", err)
-		}
-		info, statErr := os.Stat(tracks[index].Path)
-		if statErr != nil || !info.Mode().IsRegular() {
-			return failure("track_unavailable", errors.New("a selected media track is unavailable"))
+		if isObjectStorage(disk) {
+			trackKey, keyErr := safeRelativeObjectKey(tracks[index].Path)
+			if keyErr != nil {
+				return failure("invalid_track_path", keyErr)
+			}
+			localTrack := filepath.Join(workDir, fmt.Sprintf("track-%d%s", tracks[index].ID, filepath.Ext(trackKey)))
+			if err := h.s3Client.GetObject(ctx, trackKey, localTrack); err != nil {
+				return failure("track_unavailable", err)
+			}
+			tracks[index].Path = localTrack
+		} else {
+			tracks[index].Path, err = safeMediaPath(h.privateStoragePath, tracks[index].Path)
+			if err != nil {
+				return failure("invalid_track_path", err)
+			}
+			info, statErr := os.Stat(tracks[index].Path)
+			if statErr != nil || !info.Mode().IsRegular() {
+				return failure("track_unavailable", errors.New("a selected media track is unavailable"))
+			}
 		}
 	}
 	outputRel := filepath.ToSlash(filepath.Join("media", "renditions", fmt.Sprint(request.AssetID), fmt.Sprint(request.JobID), processingToken))
-	outputDir, err = safeMediaPath(h.privateStoragePath, outputRel)
+	if isObjectStorage(disk) {
+		outputDir, err = os.MkdirTemp("", "ott-transcode-out-*")
+		if err != nil {
+			return failure("output_unavailable", err)
+		}
+	} else {
+		outputDir, err = safeMediaPath(h.privateStoragePath, outputRel)
+		if err != nil {
+			return failure("invalid_output_path", err)
+		}
+		if err := os.MkdirAll(outputDir, 0750); err != nil {
+			return failure("output_unavailable", err)
+		}
+	}
+	keyInfoPath, keyCleanup, err := prepareHLSKeyInfo(h.hlsEncryptionKeyHex, h.hlsEncryptionKeyURL)
 	if err != nil {
-		return failure("invalid_output_path", err)
+		return failure("hls_key_invalid", err)
 	}
-	if err := os.MkdirAll(outputDir, 0750); err != nil {
-		return failure("output_unavailable", err)
-	}
+	defer keyCleanup()
+
 	if !h.reportProgress(request.JobID, processingToken, "packaging_hls", 15) {
 		_ = os.RemoveAll(outputDir)
 		return nil
 	}
-	if err := transcodeHLS(ctx, source, outputDir, metadata, tracks, h.transcodeHeights, h.transcodeBitrates, h.h264Preset); err != nil {
+	if err := transcodeHLS(ctx, source, outputDir, metadata, tracks, h.transcodeHeights, h.transcodeBitrates, h.h264Preset, keyInfoPath); err != nil {
 		return failure("hls_packaging_failed", err)
 	}
 	if !h.reportProgress(request.JobID, processingToken, "packaging_dash", 65) {
@@ -223,6 +287,21 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	}
 	if err := makePoster(ctx, source, outputDir); err != nil {
 		return failure("poster_generation_failed", err)
+	}
+	if isObjectStorage(disk) {
+		if !h.reportProgress(request.JobID, processingToken, "uploading_renditions", 95) {
+			return nil
+		}
+		if err := h.s3Client.UploadDirectory(ctx, outputDir, outputRel); err != nil {
+			return failure("upload_failed", err)
+		}
+		masterSize, err := h.s3Client.HeadObject(ctx, outputRel+"/master.m3u8")
+		if err != nil || masterSize <= 0 {
+			if err == nil {
+				err = errors.New("uploaded master.m3u8 is empty")
+			}
+			return failure("upload_failed", err)
+		}
 	}
 	encoded, err := json.Marshal(metadata)
 	if err != nil {
@@ -320,9 +399,11 @@ func publicFailureMessage(code string) string {
 		"invalid_track_path":       "An audio or subtitle track path is invalid.",
 		"track_unavailable":        "An audio or subtitle track is unavailable.",
 		"output_unavailable":       "A private rendition directory could not be created.",
+		"hls_key_invalid":          "HLS encryption key configuration is invalid.",
 		"hls_packaging_failed":     "HLS renditions could not be generated.",
 		"dash_packaging_failed":    "DASH renditions could not be generated.",
 		"poster_generation_failed": "The video poster could not be generated.",
+		"upload_failed":            "Generated renditions could not be uploaded to object storage.",
 		"metadata_encoding_failed": "Media metadata could not be saved.",
 	}
 	if message, ok := messages[code]; ok {
@@ -369,7 +450,57 @@ func probeMedia(ctx context.Context, source string) (probeResult, error) {
 	return result, nil
 }
 
-func transcodeHLS(ctx context.Context, source, outputDir string, metadata probeResult, tracks []mediaTrack, heights []int, bitrates map[int]int, preset string) error {
+func isObjectStorage(disk string) bool {
+	return disk == "s3" || disk == "r2"
+}
+
+func safeRelativeObjectKey(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.ContainsRune(trimmed, '\x00') || strings.Contains(trimmed, "\\") {
+		return "", errors.New("object storage key must be a non-empty relative key")
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errors.New("object storage key contains an invalid path segment")
+		}
+	}
+	return trimmed, nil
+}
+
+func prepareHLSKeyInfo(keyHex, keyURL string) (string, func(), error) {
+	noop := func() {}
+	keyHex = strings.TrimSpace(keyHex)
+	keyURL = strings.TrimSpace(keyURL)
+	if keyHex == "" && keyURL == "" {
+		return "", noop, nil
+	}
+	if keyHex == "" || keyURL == "" {
+		return "", noop, errors.New("both HLS_ENCRYPTION_KEY_HEX and HLS_ENCRYPTION_KEY_URL must be configured together")
+	}
+	keyBytes, err := hex.DecodeString(keyHex)
+	if err != nil || len(keyBytes) != 16 {
+		return "", noop, errors.New("HLS_ENCRYPTION_KEY_HEX must be a 32-character (16-byte) hex string")
+	}
+	keyDir, err := os.MkdirTemp("", "ott-hls-key-*")
+	if err != nil {
+		return "", noop, err
+	}
+	cleanup := func() { _ = os.RemoveAll(keyDir) }
+	keyFile := filepath.Join(keyDir, "enc.key")
+	if err := os.WriteFile(keyFile, keyBytes, 0600); err != nil {
+		cleanup()
+		return "", noop, err
+	}
+	keyInfoPath := filepath.Join(keyDir, "enc.keyinfo")
+	keyInfoContent := fmt.Sprintf("%s\n%s\n", keyURL, keyFile)
+	if err := os.WriteFile(keyInfoPath, []byte(keyInfoContent), 0600); err != nil {
+		cleanup()
+		return "", noop, err
+	}
+	return keyInfoPath, cleanup, nil
+}
+
+func transcodeHLS(ctx context.Context, source, outputDir string, metadata probeResult, tracks []mediaTrack, heights []int, bitrates map[int]int, preset, keyInfoPath string) error {
 	maxHeight := 0
 	for _, stream := range metadata.Streams {
 		if stream.CodecType == "video" && stream.Height > maxHeight {
@@ -403,7 +534,7 @@ func transcodeHLS(ctx context.Context, source, outputDir string, metadata probeR
 			continue
 		}
 		name := fmt.Sprintf("audio-source-%d", stream.Index)
-		if err := packageHLSAudio(ctx, source, filepath.Join(outputDir, name+".m3u8"), filepath.Join(outputDir, name+"_%05d.ts"), fmt.Sprintf("0:%d", stream.Index)); err != nil {
+		if err := packageHLSAudio(ctx, source, filepath.Join(outputDir, name+".m3u8"), filepath.Join(outputDir, name+"_%05d.ts"), fmt.Sprintf("0:%d", stream.Index), keyInfoPath); err != nil {
 			return fmt.Errorf("package source audio stream: %w", err)
 		}
 		audioNames = append(audioNames, name)
@@ -412,7 +543,7 @@ func transcodeHLS(ctx context.Context, source, outputDir string, metadata probeR
 		name := fmt.Sprintf("track-%d", track.ID)
 		switch track.Kind {
 		case "audio":
-			if err := packageHLSAudio(ctx, track.Path, filepath.Join(outputDir, name+".m3u8"), filepath.Join(outputDir, name+"_%05d.ts"), "0:a:0"); err != nil {
+			if err := packageHLSAudio(ctx, track.Path, filepath.Join(outputDir, name+".m3u8"), filepath.Join(outputDir, name+"_%05d.ts"), "0:a:0", keyInfoPath); err != nil {
 				return fmt.Errorf("package external audio track: %w", err)
 			}
 			audioNames = append(audioNames, name)
@@ -492,7 +623,11 @@ func transcodeHLS(ctx context.Context, source, outputDir string, metadata probeR
 		playlist := filepath.Join(outputDir, name+".m3u8")
 		segments := filepath.Join(outputDir, name+"_%05d.ts")
 		filter := fmt.Sprintf("scale=-2:%d:force_original_aspect_ratio=decrease", quality.height)
-		args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-map", "0:v:0", "-an", "-vf", filter, "-c:v", "libx264", "-preset", preset, "-pix_fmt", "yuv420p", "-b:v", fmt.Sprintf("%dk", quality.bandwidth/1000), "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod", "-hls_segment_filename", segments, playlist}
+		args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-map", "0:v:0", "-an", "-vf", filter, "-c:v", "libx264", "-preset", preset, "-pix_fmt", "yuv420p", "-b:v", fmt.Sprintf("%dk", quality.bandwidth/1000), "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod"}
+		if keyInfoPath != "" {
+			args = append(args, "-hls_key_info_file", keyInfoPath)
+		}
+		args = append(args, "-hls_segment_filename", segments, playlist)
 		if err := runMediaCommand(ctx, "ffmpeg", args...); err != nil {
 			return fmt.Errorf("encode %s rendition: %w", name, err)
 		}
@@ -517,8 +652,13 @@ func transcodeHLS(ctx context.Context, source, outputDir string, metadata probeR
 	return os.WriteFile(filepath.Join(outputDir, "master.m3u8"), []byte(strings.Join(master, "\n")+"\n"), 0640)
 }
 
-func packageHLSAudio(ctx context.Context, source, playlist, segments, streamMap string) error {
-	return runMediaCommand(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-map", streamMap, "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod", "-hls_segment_filename", segments, playlist)
+func packageHLSAudio(ctx context.Context, source, playlist, segments, streamMap, keyInfoPath string) error {
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-map", streamMap, "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod"}
+	if keyInfoPath != "" {
+		args = append(args, "-hls_key_info_file", keyInfoPath)
+	}
+	args = append(args, "-hls_segment_filename", segments, playlist)
+	return runMediaCommand(ctx, "ffmpeg", args...)
 }
 
 func hlsAttribute(value string) string {

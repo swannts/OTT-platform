@@ -18,6 +18,7 @@ import (
 	"ott-worker/internal/config"
 	"ott-worker/internal/handlers"
 	workerhealth "ott-worker/internal/health"
+	"ott-worker/internal/storage"
 )
 
 func main() {
@@ -59,6 +60,11 @@ func main() {
 	// 4. Initialize Handlers
 	mediaH := handlers.NewMediaHandler(db, cfg.StoragePath, cfg.PrivateStoragePath)
 	mediaH.SetTranscodeSettings(cfg.TranscodeHeights, cfg.TranscodeBitrates, cfg.H264Preset)
+	s3Client := storage.NewS3Client(cfg.S3Endpoint, cfg.S3Region, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3UsePathStyle)
+	if s3Client.Configured() {
+		mediaH.SetS3Client(s3Client)
+	}
+	mediaH.SetHLSEncryption(cfg.HLSEncryptionKeyHex, cfg.HLSEncryptionKeyURL)
 	notifyH := handlers.NewNotificationHandler()
 	cronH := handlers.NewCronHandler(db)
 	consumersReady := true

@@ -21,6 +21,14 @@ type Config struct {
 	TranscodeHeights   []int
 	TranscodeBitrates  map[int]int
 	H264Preset         string
+	S3Endpoint         string
+	S3Region           string
+	S3Bucket           string
+	S3AccessKey        string
+	S3SecretKey        string
+	S3UsePathStyle     bool
+	HLSEncryptionKeyHex string
+	HLSEncryptionKeyURL string
 }
 
 func Load() (*Config, error) {
@@ -41,18 +49,36 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("WORKER_H264_PRESET is not an allowed H.264 encoder preset")
 	}
 
+	s3Endpoint := firstNonEmptyEnv("S3_ENDPOINT", "AWS_ENDPOINT", "R2_ENDPOINT")
+	s3Region := firstNonEmptyEnv("S3_REGION", "AWS_DEFAULT_REGION", "R2_REGION")
+	if s3Region == "" {
+		s3Region = "us-east-1"
+	}
+	s3Bucket := firstNonEmptyEnv("S3_BUCKET", "AWS_BUCKET", "R2_BUCKET")
+	s3AccessKey := firstNonEmptyEnv("S3_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID")
+	s3SecretKey := firstNonEmptyEnv("S3_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "R2_SECRET_ACCESS_KEY")
+	s3UsePathStyle := parseBoolEnv(firstNonEmptyEnv("S3_USE_PATH_STYLE", "AWS_USE_PATH_STYLE_ENDPOINT"), s3Endpoint != "")
+
 	return &Config{
-		MediaConcurrency:   mediaConcurrency,
-		AppEnv:             getEnv("APP_ENV", "development"),
-		RabbitMQURL:        getEnv("RABBITMQ_URL", "amqp://guest:guest@rabbitmq:5672/"),
-		DBDSN:              getEnv("DB_DSN", "root:@tcp(mysql:3306)/swann?charset=utf8mb4&parseTime=True&loc=Local"),
-		RedisAddr:          getEnv("REDIS_ADDR", "redis:6379"),
-		StorageDriver:      getEnv("STORAGE_DRIVER", "local"),
-		StoragePath:        getEnv("STORAGE_LOCAL_PATH", "/var/www/html/public/storage"),
-		PrivateStoragePath: getEnv("PRIVATE_STORAGE_PATH", "/var/www/html/storage/app/private"),
-		TranscodeHeights:   heights,
-		TranscodeBitrates:  bitrates,
-		H264Preset:         preset,
+		MediaConcurrency:    mediaConcurrency,
+		AppEnv:              getEnv("APP_ENV", "development"),
+		RabbitMQURL:         getEnv("RABBITMQ_URL", "amqp://guest:guest@rabbitmq:5672/"),
+		DBDSN:               getEnv("DB_DSN", "root:@tcp(mysql:3306)/swann?charset=utf8mb4&parseTime=True&loc=Local"),
+		RedisAddr:           getEnv("REDIS_ADDR", "redis:6379"),
+		StorageDriver:       getEnv("STORAGE_DRIVER", "local"),
+		StoragePath:         getEnv("STORAGE_LOCAL_PATH", "/var/www/html/public/storage"),
+		PrivateStoragePath:  getEnv("PRIVATE_STORAGE_PATH", "/var/www/html/storage/app/private"),
+		TranscodeHeights:    heights,
+		TranscodeBitrates:   bitrates,
+		H264Preset:          preset,
+		S3Endpoint:          s3Endpoint,
+		S3Region:            s3Region,
+		S3Bucket:            s3Bucket,
+		S3AccessKey:         s3AccessKey,
+		S3SecretKey:         s3SecretKey,
+		S3UsePathStyle:      s3UsePathStyle,
+		HLSEncryptionKeyHex: strings.TrimSpace(getEnv("HLS_ENCRYPTION_KEY_HEX", "")),
+		HLSEncryptionKeyURL: strings.TrimSpace(getEnv("HLS_ENCRYPTION_KEY_URL", "")),
 	}, nil
 }
 
@@ -108,3 +134,23 @@ func getEnv(key, defaultVal string) string {
 }
 
 func GetEnv(key, defaultVal string) string { return getEnv(key, defaultVal) }
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, key := range keys {
+		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func parseBoolEnv(value string, defaultVal bool) bool {
+	if value == "" {
+		return defaultVal
+	}
+	parsed, err := strconv.ParseBool(strings.TrimSpace(value))
+	if err != nil {
+		return defaultVal
+	}
+	return parsed
+}

@@ -144,37 +144,59 @@ final class S3MediaProvider implements MediaProvider
 
     public function getVideo(MediaAsset $asset): array
     {
+        $verified = $this->verifyCompletedObject($asset);
+
+        return [
+            'bucket' => $this->bucket(),
+            'key' => $this->objectKey($asset),
+            ...$verified,
+        ];
+    }
+
+    /**
+     * @return array{content_length: int, etag: string, content_type: string}
+     */
+    public function verifyCompletedObject(MediaAsset $asset): array
+    {
         $head = $this->client()->headObject([
             'Bucket' => $this->bucket(),
             'Key' => $this->objectKey($asset),
         ]);
 
         return [
-            'bucket' => $this->bucket(),
-            'key' => $this->objectKey($asset),
             'content_length' => (int) ($head['ContentLength'] ?? 0),
-            'content_type' => (string) ($head['ContentType'] ?? ''),
             'etag' => (string) ($head['ETag'] ?? ''),
+            'content_type' => (string) ($head['ContentType'] ?? ''),
         ];
     }
 
     public function authorizePlayback(MediaAsset $asset, int $ttlSeconds): array
     {
-        $ttl = max(30, min($ttlSeconds, 3600));
-        $client = $this->client();
-        $command = $client->getCommand('GetObject', [
-            'Bucket' => $this->bucket(),
-            'Key' => $this->objectKey($asset),
-        ]);
-        $presigned = $client->createPresignedRequest($command, "+{$ttl} seconds");
-        $url = (string) $presigned->getUri();
+        $renditionRoot = $this->renditionRoot($asset);
+        $masterKey = str_ends_with(strtolower($renditionRoot), '.m3u8')
+            ? $renditionRoot
+            : $renditionRoot.'/master.m3u8';
+
+        $signed = $this->presignGetObject($masterKey, $ttlSeconds);
 
         return [
-            'url' => $url,
-            'manifest_url' => $url,
-            'expires_at' => gmdate(DATE_ATOM, time() + $ttl),
-            'expires_in_seconds' => $ttl,
+            'url' => $signed['url'],
+            'manifest_url' => $signed['url'],
+            'expires_at' => $signed['expires_at'],
+            'expires_in_seconds' => $signed['expires_in_seconds'],
         ];
+    }
+
+    /**
+     * @return array{url: string, expires_at: string, expires_in_seconds: int}
+     */
+    public function authorizeRenditionFile(MediaAsset $asset, string $file, int $ttlSeconds): array
+    {
+        $renditionRoot = $this->renditionRoot($asset);
+        $normalized = $this->normalizeRenditionFile($file);
+        $key = rtrim($renditionRoot, '/').'/'.$normalized;
+
+        return $this->presignGetObject($key, $ttlSeconds);
     }
 
     public function deleteVideo(MediaAsset $asset): void
@@ -233,11 +255,56 @@ final class S3MediaProvider implements MediaProvider
 
     private function objectKey(MediaAsset $asset): string
     {
-        $stored = trim((string) ($asset->source_path ?: $asset->rendition_path ?: ''));
+        $stored = trim((string) ($asset->source_path ?? ''));
         if ($stored !== '') {
             return ltrim($stored, '/');
         }
 
         return 'media/'.$asset->id.'/'.ltrim((string) ($asset->original_name ?: 'source.mp4'), '/');
+    }
+
+    private function renditionRoot(MediaAsset $asset): string
+    {
+        $renditionPath = trim((string) ($asset->rendition_path ?? ''));
+        if ($renditionPath === '') {
+            throw new RuntimeException('Rendition path is required for playback authorization.');
+        }
+
+        return trim($renditionPath, '/');
+    }
+
+    private function normalizeRenditionFile(string $file): string
+    {
+        $clean = ltrim(trim($file), '/');
+        if ($clean === '' || str_contains($clean, "\0") || str_contains($clean, '\\')) {
+            throw new RuntimeException('Invalid rendition file path.');
+        }
+
+        $segments = explode('/', $clean);
+        if (in_array('', $segments, true) || in_array('.', $segments, true) || in_array('..', $segments, true)) {
+            throw new RuntimeException('Invalid rendition file path.');
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @return array{url: string, expires_at: string, expires_in_seconds: int}
+     */
+    private function presignGetObject(string $key, int $ttlSeconds): array
+    {
+        $ttl = max(30, min($ttlSeconds, 3600));
+        $client = $this->client();
+        $command = $client->getCommand('GetObject', [
+            'Bucket' => $this->bucket(),
+            'Key' => $key,
+        ]);
+        $presigned = $client->createPresignedRequest($command, "+{$ttl} seconds");
+
+        return [
+            'url' => (string) $presigned->getUri(),
+            'expires_at' => gmdate(DATE_ATOM, time() + $ttl),
+            'expires_in_seconds' => $ttl,
+        ];
     }
 }

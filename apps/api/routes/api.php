@@ -216,6 +216,7 @@ Route::prefix('admin')->group(function () {
         Route::get('media/orphans', [\App\Http\Controllers\API\AdminMediaController::class, 'orphans'])->middleware('explicit.permission:media.storage.view');
         Route::post('media/orphans/clean', [\App\Http\Controllers\API\AdminMediaController::class, 'cleanOrphans'])->middleware('explicit.permission:media.delete');
         Route::post('media/assets/{asset}/multipart/complete', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'completeMultipartUpload'])->middleware('explicit.permission:media.upload');
+        Route::post('media/multipart/begin', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'beginMultipartUpload'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
         Route::post('media/assets/{asset}/multipart/abort', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'abortMultipartUpload'])->middleware('explicit.permission:media.upload');
         Route::post('media/provider-status/probe', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'probeProvider'])->middleware('explicit.permission:media.view');
         Route::get('subscriptions/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'subscriptions'])->middleware('explicit.permission:subscriptions.view');
