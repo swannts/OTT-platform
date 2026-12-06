@@ -17,6 +17,9 @@ final class OperationsEventLogger
         'analytics.report.failed' => ['service' => 'analytics', 'severity' => 'error', 'summary' => 'Scheduled analytics report generation failed.'],
         'media.encryption.failed' => ['service' => 'media', 'severity' => 'error', 'summary' => 'Video encryption failed.'],
         'media.decryption.failed' => ['service' => 'media', 'severity' => 'warning', 'summary' => 'Video decryption failed.'],
+        'finance.reconciliation.stale_pending' => ['service' => 'finance', 'severity' => 'warning', 'summary' => 'Pending verified payments older than 1 hour detected during reconciliation check.'],
+        'content.scheduled.published' => ['service' => 'content', 'severity' => 'info', 'summary' => 'Scheduled content was published.'],
+        'content.scheduled.publish_failed' => ['service' => 'content', 'severity' => 'warning', 'summary' => 'Scheduled content publication failed.'],
     ];
 
     public function record(string $eventCode): void

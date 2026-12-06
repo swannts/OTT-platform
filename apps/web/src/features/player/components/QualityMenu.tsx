@@ -1,12 +1,19 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Settings, Check, Gauge, Layers, Sparkles } from 'lucide-react';
+import { Settings, Check, Gauge, Layers, Sparkles, Volume2, Subtitles } from 'lucide-react';
 import { VideoQuality } from '@/types';
 import { useLocaleText } from '@/providers';
 
 export interface HlsQualityItem {
   label: string;
+  selected: boolean;
+  select: () => void;
+}
+
+export interface TrackOptionItem {
+  label: string;
+  language?: string;
   selected: boolean;
   select: () => void;
 }
@@ -18,6 +25,8 @@ interface QualityMenuProps {
   selectedQualityUrl: string;
   onQualityChange: (url: string, urlType: string) => void;
   hlsQualities?: HlsQualityItem[];
+  audioTracks?: TrackOptionItem[];
+  captionTracks?: TrackOptionItem[];
 }
 
 const PLAYBACK_RATES = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -29,10 +38,12 @@ export default function QualityMenu({
   selectedQualityUrl,
   onQualityChange,
   hlsQualities = [],
+  audioTracks = [],
+  captionTracks = [],
 }: QualityMenuProps) {
   const tr = useLocaleText();
   const [isOpen, setIsOpen] = useState(false);
-  const [tab, setTab] = useState<'main' | 'speed' | 'quality'>('main');
+  const [tab, setTab] = useState<'main' | 'speed' | 'quality' | 'audio' | 'subtitles'>('main');
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close when clicking outside
@@ -51,6 +62,18 @@ export default function QualityMenu({
   const hasHlsQualities = hlsQualities.length > 1;
   const hasMultipleSources = qualities.length > 1;
   const showQualityOption = hasHlsQualities || hasMultipleSources;
+  const showAudioOption = audioTracks.length > 0;
+  const showSubtitleOption = captionTracks.length > 0;
+
+  const activeAudioLabel = useMemo(() => {
+    const active = audioTracks.find((track) => track.selected);
+    return active?.label || audioTracks[0]?.label || tr('Default');
+  }, [audioTracks, tr]);
+
+  const activeSubtitleLabel = useMemo(() => {
+    const active = captionTracks.find((track) => track.selected);
+    return active?.label || tr('Off');
+  }, [captionTracks, tr]);
 
   // Find active quality label to display in the main settings row
   const activeQualityLabel = useMemo(() => {
@@ -121,6 +144,40 @@ export default function QualityMenu({
                   </div>
                   <span className="text-[#E5B869] font-bold truncate max-w-[90px] text-right">
                     {activeQualityLabel} ›
+                  </span>
+                </button>
+              )}
+
+              {/* Audio Track Option */}
+              {showAudioOption && (
+                <button
+                  type="button"
+                  onClick={() => setTab('audio')}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center space-x-2">
+                    <Volume2 className="w-4 h-4 text-[#E5B869]" />
+                    <span>{tr("Audio Track")}</span>
+                  </div>
+                  <span className="text-[#E5B869] font-bold truncate max-w-[90px] text-right">
+                    {activeAudioLabel} ›
+                  </span>
+                </button>
+              )}
+
+              {/* Subtitle Track Option */}
+              {showSubtitleOption && (
+                <button
+                  type="button"
+                  onClick={() => setTab('subtitles')}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center space-x-2">
+                    <Subtitles className="w-4 h-4 text-[#E5B869]" />
+                    <span>{tr("Subtitles")}</span>
+                  </div>
+                  <span className="text-[#E5B869] font-bold truncate max-w-[90px] text-right">
+                    {activeSubtitleLabel} ›
                   </span>
                 </button>
               )}
@@ -246,6 +303,78 @@ export default function QualityMenu({
                     </div>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Audio Tracks Submenu */}
+          {tab === 'audio' && (
+            <div className="space-y-1" role="menu" aria-label={tr("Audio Tracks")}>
+              <button
+                type="button"
+                onClick={() => setTab('main')}
+                className="w-full text-left px-3 py-1.5 text-[11px] font-bold text-[#E5B869] hover:underline flex items-center space-x-1 cursor-pointer border-b border-white/10"
+              >
+                <span>{tr("‹ Back to Settings")}</span>
+              </button>
+              <div className="max-h-60 overflow-y-auto py-1 space-y-0.5">
+                {audioTracks.map((track, idx) => (
+                  <button
+                    key={`audio-${track.language || idx}-${idx}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={track.selected}
+                    onClick={() => {
+                      track.select();
+                      setIsOpen(false);
+                      setTab('main');
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      track.selected
+                        ? 'bg-[#E5B869]/20 text-[#E5B869] font-bold'
+                        : 'text-gray-300 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="truncate">{track.label}</span>
+                    {track.selected && <Check className="w-3.5 h-3.5 flex-shrink-0 ml-2" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Subtitles Submenu */}
+          {tab === 'subtitles' && (
+            <div className="space-y-1" role="menu" aria-label={tr("Subtitles")}>
+              <button
+                type="button"
+                onClick={() => setTab('main')}
+                className="w-full text-left px-3 py-1.5 text-[11px] font-bold text-[#E5B869] hover:underline flex items-center space-x-1 cursor-pointer border-b border-white/10"
+              >
+                <span>{tr("‹ Back to Settings")}</span>
+              </button>
+              <div className="max-h-60 overflow-y-auto py-1 space-y-0.5">
+                {captionTracks.map((track, idx) => (
+                  <button
+                    key={`sub-${track.language || idx}-${idx}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={track.selected}
+                    onClick={() => {
+                      track.select();
+                      setIsOpen(false);
+                      setTab('main');
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      track.selected
+                        ? 'bg-[#E5B869]/20 text-[#E5B869] font-bold'
+                        : 'text-gray-300 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="truncate">{track.label}</span>
+                    {track.selected && <Check className="w-3.5 h-3.5 flex-shrink-0 ml-2" />}
+                  </button>
+                ))}
               </div>
             </div>
           )}

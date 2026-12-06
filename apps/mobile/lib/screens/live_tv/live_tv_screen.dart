@@ -170,10 +170,96 @@ class LiveTvScreen extends StatelessWidget {
                         imageWidget: const EmptyStateWidget(),
                       ).paddingSymmetric(horizontal: 16)
                     : liveTVCont.content.value != null
-                        ? LiveCategoryListComponent(liveCategoryList: liveTVCont.content.value!.data.categoryData)
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (liveTVCont.schedules.isNotEmpty)
+                                _buildSchedulesBanner(liveTVCont),
+                              LiveCategoryListComponent(
+                                  liveCategoryList: liveTVCont
+                                      .content.value!.data.categoryData),
+                            ],
+                          )
                         : const Offstage();
           },
         ),
+      ),
+    );
+  }
+
+  Widget _buildSchedulesBanner(LiveTVController controller) {
+    final previewItems = controller.schedules.take(4).toList(growable: false);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Text('Now & Next', style: boldTextStyle(size: 16)),
+          SizedBox(
+            height: 86,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: previewItems.length,
+              separatorBuilder: (_, __) => 12.width,
+              itemBuilder: (context, index) {
+                final item = previewItems[index];
+                return Container(
+                  width: 220,
+                  padding: const EdgeInsets.all(10),
+                  decoration: boxDecorationDefault(
+                    color: cardDarkColor,
+                    borderRadius: radius(8),
+                    border: Border.all(
+                      color: item.isLiveNow ? appColorPrimary : borderColorDark,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: item.isLiveNow ? appColorPrimary : borderColorDark,
+                              borderRadius: radius(4),
+                            ),
+                            child: Text(
+                              item.isLiveNow ? 'NOW' : 'NEXT',
+                              style: boldTextStyle(size: 10, color: white),
+                            ),
+                          ),
+                          6.width,
+                          Expanded(
+                            child: Text(
+                              item.channelName,
+                              style: commonSecondaryTextStyle(size: 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        item.title,
+                        style: boldTextStyle(size: 13),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (item.formattedTimeRange.isNotEmpty)
+                        Text(
+                          item.formattedTimeRange,
+                          style: commonSecondaryTextStyle(size: 11),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

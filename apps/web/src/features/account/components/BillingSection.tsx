@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Crown, Clock, CheckCircle2, AlertTriangle, Film, Receipt, ChevronRight } from 'lucide-react';
+import { Crown, Clock, CheckCircle2, AlertTriangle, Film, Receipt, ChevronRight, Download, Printer } from 'lucide-react';
 import { Spinner } from '@/components/ui';
 import { useLanguage , useLocaleText} from '@/providers';
 import { accountApi } from '../api/account.client';
@@ -27,6 +27,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [cancelMessage, setCancelMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadData() {
@@ -66,6 +67,27 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
       setCancelMessage({ type: 'error', text: msg });
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleDownloadInvoice = async (type: 'subscription' | 'ppv', recordId: number | string) => {
+    const key = `${type}-${recordId}`;
+    setDownloadingKey(key);
+    try {
+      const res = type === 'subscription'
+        ? await accountApi.downloadSubscriptionInvoice(recordId)
+        : await accountApi.downloadPayPerViewInvoice(recordId);
+
+      if (res?.invoice_url) {
+        window.open(res.invoice_url, '_blank', 'noopener,noreferrer');
+      } else {
+        window.print();
+      }
+    } catch {
+      // Clean printable fallback when PDF generation is unavailable
+      window.print();
+    } finally {
+      setDownloadingKey(null);
     }
   };
 
@@ -185,6 +207,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
                       <th className="py-3 px-4">{tr("Amount")}</th>
                       <th className="py-3 px-4">{tr("Payment Method")}</th>
                       <th className="py-3 px-4 text-right">{tr("Status")}</th>
+                      <th className="py-3 px-4 text-right">{tr("Invoice")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-gray-300">
@@ -212,6 +235,20 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
                           >
                             {sub.status || 'Completed'}
                           </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            disabled={downloadingKey === `subscription-${sub.invoice_id ?? sub.id}`}
+                            onClick={() => void handleDownloadInvoice('subscription', sub.invoice_id ?? sub.id)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E5B869]/20 text-gray-200 hover:text-[#E5B869] border border-white/10 hover:border-[#E5B869]/40 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                            title={tr("Download or Print Invoice")}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {downloadingKey === `subscription-${sub.invoice_id ?? sub.id}` ? tr('Loading...') : tr('Invoice')}
+                            </span>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -242,11 +279,25 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
                           </p>
                         </div>
                       </div>
-                      <div className="text-right">
-                        <span className="font-bold text-white block">
-                          {ppv.currency || '$'}{ppv.amount || 0}
-                        </span>
-                        <span className="text-[10px] text-emerald-400 font-medium">{tr("Unlocked")}</span>
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <span className="font-bold text-white block">
+                            {ppv.currency || '$'}{ppv.amount || 0}
+                          </span>
+                          <span className="text-[10px] text-emerald-400 font-medium">{tr("Unlocked")}</span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={downloadingKey === `ppv-${ppv.invoice_id ?? ppv.id}`}
+                          onClick={() => void handleDownloadInvoice('ppv', ppv.invoice_id ?? ppv.id)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-[#E5B869]/20 text-gray-200 hover:text-[#E5B869] border border-white/10 hover:border-[#E5B869]/40 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                          title={tr("Download or Print Invoice")}
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>
+                            {downloadingKey === `ppv-${ppv.invoice_id ?? ppv.id}` ? tr('Loading...') : tr('Invoice')}
+                          </span>
+                        </button>
                       </div>
                     </div>
                   ))}

@@ -9,6 +9,7 @@ import 'package:swann_ott/utils/common_base.dart';
 
 import '../../../main.dart';
 import '../../../network/auth_apis.dart';
+import '../../../network/core_api.dart';
 import '../model/notification_model.dart';
 
 class NotificationScreenController extends BaseListController<NotificationData> {
@@ -76,6 +77,39 @@ class NotificationScreenController extends BaseListController<NotificationData> 
       ),
       isScrollControlled: true,
     );
+  }
+
+  Future<void> markAllAsRead() async {
+    if (isLoading.value || listContent.isEmpty) return;
+    setLoading(true);
+    try {
+      final response = await CoreServiceApis.markAllNotificationsRead();
+      for (final item in listContent) {
+        item.isAlreadyRead = 1;
+      }
+      listContent.refresh();
+      if (response.message.isNotEmpty) {
+        successSnackBar(response.message);
+      }
+    } catch (e) {
+      errorSnackBar(error: e.toString());
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  Future<void> markAsRead(NotificationData notification) async {
+    if (notification.notificationId.isEmpty || notification.isAlreadyRead == 1) {
+      return;
+    }
+    try {
+      await CoreServiceApis.markNotificationRead(notification.notificationId);
+      notification.isAlreadyRead = 1;
+      listContent.refresh();
+      if (appUnReadNotificationCount.value > 0) {
+        appUnReadNotificationCount(appUnReadNotificationCount.value - 1);
+      }
+    } catch (_) {}
   }
 
   Future<void> deleteNotification({

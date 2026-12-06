@@ -77,6 +77,20 @@ export interface VideoQuality {
   url_type: string;
 }
 
+export interface SubtitleTrack {
+  id?: string | number;
+  language?: string;
+  language_code?: string;
+  label?: string;
+  lang?: string;
+  subtitle_file?: string;
+  src?: string;
+  url?: string;
+  kind?: 'subtitles' | 'captions';
+  is_default?: boolean | number;
+  default?: boolean;
+}
+
 export interface PlaybackSession {
   session_id: string;
   expires_at: string;
@@ -123,6 +137,9 @@ export interface ContentDetails {
   more_items?: MediaItem[];
   video_qualities?: VideoQuality[];
   video_default_quality?: VideoQuality;
+  subtitles?: SubtitleTrack[];
+  tracks?: SubtitleTrack[];
+  subtitle_info?: SubtitleTrack[];
   playback_session?: PlaybackSession;
   seasons?: SeasonItem[];
   watched_time?: string | number;
@@ -382,6 +399,20 @@ export interface LiveCategory {
   name: string;
   channel_data?: LiveChannel[];
   channels?: LiveChannel[];
+}
+
+export interface LiveTvScheduleItem {
+  id: number | string;
+  channel_id: number | string;
+  channel_name?: string;
+  title: string;
+  title_bn?: string | null;
+  description?: string | null;
+  description_bn?: string | null;
+  program_type?: string | null;
+  status: string;
+  starts_at: string;
+  ends_at: string;
 }
 
 export interface BillingSubscriptionRecord {

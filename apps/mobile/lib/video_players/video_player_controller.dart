@@ -58,6 +58,8 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
   String? _playbackSessionId;
   Timer? _playbackHeartbeat;
   bool _isRefreshingPlayback = false;
+  DateTime? _rebufferStartTime;
+  Worker? _bufferingWorker;
 
   //endregion
 
@@ -86,6 +88,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     // Assign callbacks
     playerManager.onProgress = _onProgress;
     playerManager.onEvent = _onPlayerEvent;
+    _bufferingWorker = ever<bool>(playerManager.isBuffering, _handleBufferingChanged);
 
     // Get arguments
     if (Get.arguments is ContentModel) {
@@ -215,6 +218,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           isBuffering(false);
           errorMessage(locale.value.videoNotFound);
           stage(VideoPlayerStage.error);
+          _reportDiagnostics(eventType: 'startup_failed', errorCode: 'unknown_error');
         },
       );
 
@@ -253,6 +257,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       errorMessage(e.toString());
       isBuffering(false);
       stage(VideoPlayerStage.error);
+      _reportDiagnostics(eventType: 'startup_failed', errorCode: 'unknown_error');
     }
   }
 
@@ -318,6 +323,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         hasError(true);
         errorMessage('Playback access expired or was revoked. Please start playback again.');
         stage(VideoPlayerStage.error);
+        _reportDiagnostics(errorCode: 'license_error');
       }
     } finally {
       _isRefreshingPlayback = false;
@@ -549,6 +555,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         isBuffering(false);
         errorMessage(locale.value.videoNotFound);
         stage(VideoPlayerStage.error);
+        _reportDiagnostics(errorCode: 'network_error');
       },
     );
   }
@@ -622,7 +629,42 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       hasError(true);
       errorMessage('An error occurred while playing the video.');
       stage(VideoPlayerStage.error);
+      _reportDiagnostics(errorCode: 'decoder_error');
     }
+  }
+
+  void _handleBufferingChanged(bool buffering) {
+    if (!isInitialized.value || isFromDownloads) return;
+    if (buffering) {
+      _rebufferStartTime ??= DateTime.now();
+    } else if (_rebufferStartTime != null) {
+      final durationMs = DateTime.now().difference(_rebufferStartTime!).inMilliseconds;
+      _rebufferStartTime = null;
+      if (durationMs > 0) {
+        _reportDiagnostics(
+          eventType: 'rebuffered',
+          durationMs: durationMs,
+        );
+      }
+    }
+  }
+
+  void _reportDiagnostics({
+    String? errorCode,
+    String? eventType,
+    int? durationMs,
+  }) {
+    final sessionId = _playbackSessionId;
+    if (sessionId == null || sessionId.isEmpty || isFromDownloads) return;
+    unawaited(
+      CoreServiceApis.reportPlaybackDiagnostics(
+        sessionId: sessionId,
+        errorCode: errorCode,
+        eventType: eventType,
+        durationMs: durationMs,
+        quality: currentQuality.value.quality,
+      ).catchError((_) {}),
+    );
   }
 
   Future<void> _handleVideoEnd() async {
@@ -748,6 +790,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
 
     await _endPlaybackSession();
 
+    _bufferingWorker?.dispose();
     playerManager.dispose();
     adManager.dispose();
     thumbnailController.onClose();

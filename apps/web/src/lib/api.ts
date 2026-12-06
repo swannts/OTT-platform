@@ -30,6 +30,8 @@ import {
   LocalizedGenre,
   VideoQuality,
   PlaybackSession,
+  SubtitleTrack,
+  LiveTvScheduleItem,
 } from '@/types';
 import axios from 'axios';
 import { apiHttpClient, ApiRequestError, sessionHttpClient } from '@/lib/http/api-client';
@@ -601,6 +603,9 @@ class ApiClient {
       more_items: more,
       video_qualities: (raw?.video_qualities as ContentDetails['video_qualities']) || [],
       video_default_quality: (raw?.video_qualities as ContentDetails['video_qualities'])?.[0],
+      subtitles: Array.isArray(details.subtitle_info || details.subtitles || details.tracks || raw?.subtitle_info || raw?.subtitles || raw?.tracks)
+        ? ((details.subtitle_info || details.subtitles || details.tracks || raw?.subtitle_info || raw?.subtitles || raw?.tracks) as SubtitleTrack[])
+        : [],
       seasons,
       seo: seoObj,
       meta_title: seoObj.meta_title,
@@ -612,7 +617,7 @@ class ApiClient {
     };
   }
 
-  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession }> {
+  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[] }> {
     if (typeof window === 'undefined') {
       throw new Error('Playback authorization is available only in the browser.');
     }
@@ -620,13 +625,15 @@ class ApiClient {
     if (!profileId) {
       throw new Error('Select a viewing profile before playback.');
     }
-    const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession }>('/v3/playback/details', {
+    const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[]; tracks?: SubtitleTrack[]; subtitle_info?: SubtitleTrack[] }>('/v3/playback/details', {
       method: 'POST',
       body: JSON.stringify({ id, type, profile_id: profileId }),
     });
+    const rawSubtitles = result.subtitles || result.tracks || result.subtitle_info;
     return {
       video_qualities: Array.isArray(result.video_qualities) ? result.video_qualities : [],
       playback_session: result.playback_session,
+      subtitles: Array.isArray(rawSubtitles) ? rawSubtitles : [],
     };
   }
 
@@ -705,6 +712,13 @@ class ApiClient {
 
   async getLiveTvDetails(channelId: number | string): Promise<LiveTvPlaybackDetails> {
     return this.request<LiveTvPlaybackDetails>(`/v3/livetv-details?channel_id=${channelId}`);
+  }
+
+  async getLiveTvSchedules(channelId?: number | string, signal?: AbortSignal): Promise<LiveTvScheduleItem[]> {
+    const query = channelId !== undefined && channelId !== '' ? `?channel_id=${encodeURIComponent(String(channelId))}` : '';
+    const res = await this.request<LiveTvScheduleItem[] | { data?: LiveTvScheduleItem[] }>(`/v3/live-tv/schedules${query}`, { signal });
+    if (Array.isArray(res)) return res;
+    return Array.isArray(res?.data) ? res.data : [];
   }
 
   async search(query: string): Promise<SearchDataResult> {
@@ -799,6 +813,14 @@ class ApiClient {
     return this.request('/v3/subscription/cancel', {
       method: 'POST',
     });
+  }
+
+  async getSubscriptionInvoice(id: number | string): Promise<{ invoice_url?: string }> {
+    return this.request<{ invoice_url?: string }>(`/download-invoice/${encodeURIComponent(String(id))}`);
+  }
+
+  async getPayPerViewInvoice(id: number | string): Promise<{ invoice_url?: string }> {
+    return this.request<{ invoice_url?: string }>(`/pay-per-view-invoice/${encodeURIComponent(String(id))}`);
   }
 
   // ── Pay-Per-View ──────────────────────────────────────────────────────────

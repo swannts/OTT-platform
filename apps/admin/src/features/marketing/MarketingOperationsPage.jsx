@@ -186,6 +186,10 @@ export function MarketingOperationsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [scheduleTarget, setScheduleTarget] = useState(null);
+  const [scheduleForm, setScheduleForm] = useState({ scheduled_at: '', expires_at: '' });
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectNote, setRejectNote] = useState('');
 
   const canManage = hasPermission(user, 'marketing.campaigns.manage');
   const canApprove = hasPermission(user, 'marketing.campaigns.approve');
@@ -479,17 +483,17 @@ export function MarketingOperationsPage() {
     });
   };
 
-  const scheduleCampaign = async (campaign) => {
-    const scheduleValue = window.prompt('Schedule time (ISO format, e.g. 2026-12-01T09:00:00Z)');
-    if (!scheduleValue) return;
-    const expiryValue = window.prompt('Optional expiry time (ISO format), or leave blank');
-    await perform(() => marketingApi.schedule(campaign.id, { scheduled_at: scheduleValue, expires_at: expiryValue || null }), 'Campaign scheduled.');
+  const scheduleCampaign = (campaign) => {
+    setScheduleTarget(campaign);
+    setScheduleForm({
+      scheduled_at: campaign.scheduled_at ? new Date(campaign.scheduled_at).toISOString().slice(0, 16) : '',
+      expires_at: campaign.expires_at ? new Date(campaign.expires_at).toISOString().slice(0, 16) : '',
+    });
   };
 
-  const rejectCampaign = async (campaign) => {
-    const review_note = window.prompt('Why should this campaign be revised?');
-    if (!review_note) return;
-    await perform(() => marketingApi.reject(campaign.id, { review_note }), 'Campaign returned for revision.');
+  const rejectCampaign = (campaign) => {
+    setRejectTarget(campaign);
+    setRejectNote('');
   };
 
   if (!canManage) return <DashboardContent><Alert severity="error">You do not have permission to access marketing operations.</Alert></DashboardContent>;
@@ -619,6 +623,97 @@ export function MarketingOperationsPage() {
           </CardContent></Card>
         </Stack>}
       </Stack>
+
+      <Dialog open={Boolean(scheduleTarget)} onClose={() => !busy && setScheduleTarget(null)} fullWidth maxWidth="xs">
+        <Box
+          component="form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!scheduleTarget || !scheduleForm.scheduled_at) return;
+            const target = scheduleTarget;
+            const scheduledAtIso = new Date(`${scheduleForm.scheduled_at}:00Z`).toISOString();
+            const expiresAtIso = scheduleForm.expires_at ? new Date(`${scheduleForm.expires_at}:00Z`).toISOString() : null;
+            setScheduleTarget(null);
+            await perform(
+              () => marketingApi.schedule(target.id, { scheduled_at: scheduledAtIso, expires_at: expiresAtIso }),
+              'Campaign scheduled.'
+            );
+          }}
+        >
+          <DialogTitle>Schedule campaign</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                Choose the UTC publish window for <strong>{scheduleTarget?.name}</strong>.
+              </Typography>
+              <TextField
+                required
+                fullWidth
+                type="datetime-local"
+                label="Schedule time (UTC)"
+                InputLabelProps={{ shrink: true }}
+                value={scheduleForm.scheduled_at}
+                onChange={(event) => setScheduleForm({ ...scheduleForm, scheduled_at: event.target.value })}
+              />
+              <TextField
+                fullWidth
+                type="datetime-local"
+                label="Expiry time (UTC, optional)"
+                InputLabelProps={{ shrink: true }}
+                inputProps={{ min: scheduleForm.scheduled_at || undefined }}
+                value={scheduleForm.expires_at}
+                onChange={(event) => setScheduleForm({ ...scheduleForm, expires_at: event.target.value })}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setScheduleTarget(null)} disabled={busy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={busy || !scheduleForm.scheduled_at}>
+              {busy ? 'Scheduling…' : 'Schedule campaign'}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      <Dialog open={Boolean(rejectTarget)} onClose={() => !busy && setRejectTarget(null)} fullWidth maxWidth="xs">
+        <Box
+          component="form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!rejectTarget || !rejectNote.trim()) return;
+            const target = rejectTarget;
+            const review_note = rejectNote.trim();
+            setRejectTarget(null);
+            setRejectNote('');
+            await perform(() => marketingApi.reject(target.id, { review_note }), 'Campaign returned for revision.');
+          }}
+        >
+          <DialogTitle>Request campaign revision</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                Explain why <strong>{rejectTarget?.name}</strong> should be revised.
+              </Typography>
+              <TextField
+                autoFocus
+                required
+                fullWidth
+                multiline
+                minRows={3}
+                label="Revision note"
+                value={rejectNote}
+                onChange={(event) => setRejectNote(event.target.value)}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setRejectTarget(null)} disabled={busy}>Cancel</Button>
+            <Button type="submit" color="error" variant="contained" disabled={busy || !rejectNote.trim()}>
+              Return for revision
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
     </DashboardContent>
   );
 }

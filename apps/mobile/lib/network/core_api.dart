@@ -5,6 +5,7 @@ import 'package:swann_ott/configs.dart';
 import 'package:swann_ott/network/network_utils.dart';
 import 'package:swann_ott/screens/account_setting/model/account_setting_response.dart';
 import 'package:swann_ott/screens/auth/model/app_configuration_res.dart';
+import 'package:swann_ott/screens/auth/model/branding_config.dart';
 import 'package:swann_ott/screens/coming_soon/model/coming_soon_response.dart';
 import 'package:swann_ott/screens/content/model/content_model.dart';
 import 'package:swann_ott/screens/content/model/playback_authorization.dart';
@@ -13,6 +14,7 @@ import 'package:swann_ott/screens/home/model/dashboard_res_model.dart';
 import 'package:swann_ott/screens/home/model/notification_count_response_model.dart';
 import 'package:swann_ott/screens/live_tv/live_tv_details/model/live_tv_details_response.dart';
 import 'package:swann_ott/screens/live_tv/model/live_tv_dashboard_response.dart';
+import 'package:swann_ott/screens/live_tv/model/live_tv_schedule_model.dart';
 import 'package:swann_ott/screens/payment/model/pay_per_view_model.dart';
 import 'package:swann_ott/screens/payment/model/subscription_model.dart';
 import 'package:swann_ott/screens/profile/model/profile_detail_resp.dart';
@@ -1372,6 +1374,117 @@ class CoreServiceApis {
       ),
     );
     return castResponse.data;
+  }
+
+  static Future<BrandingConfig> getBrandingConfig() async {
+    try {
+      final raw = await getApiResponse(
+        APIEndPoints.branding,
+        manageApiVersion: true,
+      );
+      final map = _ensureMap(raw);
+      final data = _ensureMap(map['data']);
+      if (data.isEmpty) {
+        return BrandingConfig.fallback();
+      }
+      return BrandingConfig.fromJson(data);
+    } catch (_) {
+      return BrandingConfig.fallback();
+    }
+  }
+
+  static Future<BaseResponseModel> markAllNotificationsRead() async {
+    final response = BaseResponseModel.fromJson(
+      await getApiResponse(
+        APIEndPoints.notificationMarkAllRead,
+        request: const {},
+        method: HttpMethodType.POST,
+      ),
+    );
+    appUnReadNotificationCount(0);
+    setIntToLocal(SharedPreferenceConst.CACHE_UNREAD_NOTIFICATION_COUNT, 0);
+    return response;
+  }
+
+  static Future<BaseResponseModel> markNotificationRead(
+      String notificationId) async {
+    return BaseResponseModel.fromJson(
+      await getApiResponse(
+        '${APIEndPoints.notificationMarkRead}/$notificationId/mark-read',
+        request: const {},
+        method: HttpMethodType.POST,
+      ),
+    );
+  }
+
+  static Future<void> reportPlaybackDiagnostics({
+    required String sessionId,
+    String? errorCode,
+    String? eventType,
+    int? durationMs,
+    String? quality,
+  }) async {
+    if (sessionId.isEmpty) return;
+
+    final Map<String, dynamic> request = {
+      ApiRequestKeys.sessionIdKey: sessionId,
+    };
+    if (errorCode != null && errorCode.isNotEmpty) {
+      request['error_code'] = errorCode;
+    }
+    if (eventType != null && eventType.isNotEmpty) {
+      request['event_type'] = eventType;
+    }
+    if (durationMs != null && durationMs >= 0) {
+      request['duration_ms'] = durationMs.clamp(0, 120000);
+    }
+    if (quality != null && quality.isNotEmpty) {
+      final normalizedQuality = _normalizeDiagnosticQuality(quality);
+      if (normalizedQuality != null) {
+        request['quality'] = normalizedQuality;
+      }
+    }
+
+    await getApiResponse(
+      APIEndPoints.playbackDiagnostics,
+      request: request,
+      method: HttpMethodType.POST,
+      manageApiVersion: true,
+    );
+  }
+
+  static String? _normalizeDiagnosticQuality(String quality) {
+    final lower = quality.trim().toLowerCase();
+    const allowed = {'auto', '480p', '720p', '1080p', '1440p', '2160p'};
+    if (allowed.contains(lower)) return lower;
+    if (lower == 'default') return 'auto';
+    if (lower == '2k') return '1440p';
+    if (lower == '4k') return '2160p';
+    return null;
+  }
+
+  static Future<List<LiveTvScheduleItem>> getLiveTvSchedules({
+    String? channelId,
+  }) async {
+    final List<String> params = [];
+    if (channelId != null && channelId.trim().isNotEmpty) {
+      params.add('${ApiRequestKeys.channelKey}=${channelId.trim()}');
+    }
+
+    final raw = await getApiResponse(
+      getEndPoint(
+        endPoint: APIEndPoints.liveTvSchedules,
+        params: params,
+      ),
+      manageApiVersion: true,
+    );
+    final map = _ensureMap(raw);
+    final data = map['data'];
+    if (data is! List) return const [];
+    return data
+        .whereType<Map>()
+        .map((item) => LiveTvScheduleItem.fromJson(_ensureMap(item)))
+        .toList(growable: false);
   }
 }
 

@@ -7,6 +7,7 @@ import 'package:swann_ott/screens/content/model/content_model.dart';
 import 'package:swann_ott/utils/common_base.dart';
 import 'package:swann_ott/utils/common_functions.dart';
 import 'package:swann_ott/utils/constants.dart';
+import 'package:swann_ott/video_players/helper/player_manager.dart';
 import 'package:swann_ott/video_players/video_player_controller.dart';
 
 import '../utils/colors.dart';
@@ -25,7 +26,7 @@ class VideoSettingsDialog extends StatelessWidget {
       backgroundColor: appScreenBackgroundDark,
       child: SafeArea(
         child: DefaultTabController(
-          length: 2,
+          length: 3,
           initialIndex: 0,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -85,6 +86,7 @@ class VideoSettingsDialog extends StatelessWidget {
                       tabs: [
                         Tab(text: locale.value.quality),
                         Tab(text: locale.value.subtitle),
+                        Tab(text: locale.value.audio),
                       ],
                     );
                   },
@@ -103,6 +105,11 @@ class VideoSettingsDialog extends StatelessWidget {
                     SingleChildScrollView(
                       padding: const EdgeInsets.all(16),
                       child: _buildSubtitleTab(context),
+                    ),
+                    // Audio Tab
+                    SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: _buildAudioTab(context),
                     ),
                   ],
                 ),
@@ -199,6 +206,50 @@ class VideoSettingsDialog extends StatelessWidget {
         videoPlayerController.currentSubtitle(subtitle);
 
         await videoPlayerController.playerManager.setSubtitle(subtitle.subtitleFileURL);
+      },
+    );
+  }
+
+  Widget _buildAudioTab(BuildContext context) {
+    final tracks = videoPlayerController.playerManager.getAudioTracks();
+    final selected = videoPlayerController.playerManager.selectedAudioTrack.value;
+
+    return Obx(
+      () {
+        final currentSelected = videoPlayerController.playerManager.selectedAudioTrack.value ?? selected;
+        final currentTracks = videoPlayerController.playerManager.availableAudioTracks.isNotEmpty
+            ? videoPlayerController.playerManager.availableAudioTracks
+            : tracks;
+
+        return AnimatedWrap(
+          spacing: 16,
+          runSpacing: 16,
+          listAnimationType: commonListAnimationType,
+          itemCount: currentTracks.length,
+          itemBuilder: (context, index) {
+            final track = currentTracks[index];
+            final isSelected = currentSelected?.id == track.id || (currentSelected == null && index == 0);
+            return buildAudioOption(track, isSelected);
+          },
+        );
+      },
+    );
+  }
+
+  Widget buildAudioOption(AudioTrackOption track, bool isSelected) {
+    return SettingItemWidget(
+      padding: EdgeInsets.zero,
+      splashColor: appScreenBackgroundDark,
+      highlightColor: appScreenBackgroundDark,
+      hoverColor: appScreenBackgroundDark,
+      title: track.label,
+      titleTextStyle: commonSecondaryTextStyle(color: isSelected ? appColorPrimary : null),
+      trailing: isSelected
+          ? IconWidget(imgPath: Assets.iconsCheck, size: 20, color: appColorPrimary)
+          : const Offstage(),
+      onTap: () async {
+        Get.back();
+        await videoPlayerController.playerManager.setAudioTrack(track);
       },
     );
   }

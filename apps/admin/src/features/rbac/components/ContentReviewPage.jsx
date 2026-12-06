@@ -2,9 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import FormControl from '@mui/material/FormControl';
 import InputLabel from '@mui/material/InputLabel';
 import MenuItem from '@mui/material/MenuItem';
@@ -36,6 +41,8 @@ export function ContentReviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectNote, setRejectNote] = useState('');
   const canSubmit = hasPermission(user, 'content.submit');
   const canReview = hasPermission(user, 'content.review');
   const canApprove = hasPermission(user, 'content.approve');
@@ -96,7 +103,7 @@ export function ContentReviewPage() {
         {canSubmit && (
           <Card sx={{ p: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Content type</InputLabel><Select label="Content type" value={contentType} onChange={(event) => setContentType(event.target.value)}><MenuItem value="entertainment">Movies and series</MenuItem><MenuItem value="video">Standalone videos</MenuItem></Select></FormControl>
+              <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Content type</InputLabel><Select label="Content type" value={contentType} onChange={(event) => setContentType(event.target.value)}><MenuItem value="entertainment">Movies and series</MenuItem><MenuItem value="video">Standalone videos</MenuItem><MenuItem value="episode">Episodes</MenuItem></Select></FormControl>
               <TextField size="small" label="Catalog content ID" value={contentId} onChange={(event) => setContentId(event.target.value)} />
               <Button variant="contained" disabled={!contentId.trim()} onClick={() => run(async () => { await rbacApi.submitContent(contentId.trim(), { content_type: contentType }); setContentId(''); }, 'Content submitted for review.')}>Submit revision</Button>
             </Stack>
@@ -118,7 +125,7 @@ export function ContentReviewPage() {
               {canReview && <Tab value="in_review" label="Needs review" />}
               {canPublish && <Tab value="approved" label="Approved" />}
               </Tabs>
-              <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Catalog</InputLabel><Select label="Catalog" value={contentType} onChange={(event) => { setLoading(true); setContentType(event.target.value); }}><MenuItem value="entertainment">Movies and series</MenuItem><MenuItem value="video">Standalone videos</MenuItem></Select></FormControl>
+              <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Catalog</InputLabel><Select label="Catalog" value={contentType} onChange={(event) => { setLoading(true); setContentType(event.target.value); }}><MenuItem value="entertainment">Movies and series</MenuItem><MenuItem value="video">Standalone videos</MenuItem><MenuItem value="episode">Episodes</MenuItem></Select></FormControl>
             </Stack>
             <TableContainer>
               <Table>
@@ -134,7 +141,7 @@ export function ContentReviewPage() {
                       <TableCell>
                         <Stack direction="row" spacing={1}>
                           {row.status === 'in_review' && canApprove && <Button size="small" onClick={() => run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.')}>Approve</Button>}
-                          {row.status === 'in_review' && canReject && <Button size="small" color="error" onClick={() => { const note = window.prompt('Reason for rejection (required):'); if (note?.trim()) run(() => rbacApi.rejectContent(row.id, { note: note.trim() }), 'Revision rejected with feedback.'); }}>Reject</Button>}
+                          {row.status === 'in_review' && canReject && <Button size="small" color="error" onClick={() => { setRejectTarget(row); setRejectNote(''); }}>Reject</Button>}
                           {row.status === 'approved' && canPublish && <Button size="small" variant="contained" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</Button>}
                         </Stack>
                       </TableCell>
@@ -148,6 +155,47 @@ export function ContentReviewPage() {
           </Card>
         )}
       </Stack>
+
+      <Dialog open={Boolean(rejectTarget)} onClose={() => !loading && setRejectTarget(null)} fullWidth maxWidth="sm">
+        <Box
+          component="form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!rejectTarget || !rejectNote.trim()) return;
+            const target = rejectTarget;
+            const note = rejectNote.trim();
+            setRejectTarget(null);
+            setRejectNote('');
+            await run(() => rbacApi.rejectContent(target.id, { note }), 'Revision rejected with feedback.');
+          }}
+        >
+          <DialogTitle>Reject revision</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                Provide feedback for <strong>{rejectTarget?.content?.name || `Catalog item ${rejectTarget?.content_id}`}</strong> (Revision #{rejectTarget?.revision}).
+              </Typography>
+              <TextField
+                autoFocus
+                required
+                fullWidth
+                multiline
+                minRows={3}
+                label="Reason for rejection"
+                value={rejectNote}
+                onChange={(event) => setRejectNote(event.target.value)}
+                inputProps={{ maxLength: 1000 }}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setRejectTarget(null)} disabled={loading}>Cancel</Button>
+            <Button type="submit" color="error" variant="contained" disabled={loading || !rejectNote.trim()}>
+              Reject revision
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
     </DashboardContent>
   );
 }

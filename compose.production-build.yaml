@@ -26,3 +26,9 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set the public HTTPS API URL before building the customer website}
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
+
+  worker-image:
+    image: ${WORKER_IMAGE:-ott-worker:local}
+    build:
+      context: ./apps/worker
+      dockerfile: docker/Dockerfile.prod

@@ -2,6 +2,7 @@
 
 namespace Modules\Entertainment\Services;
 
+use App\Services\Media\DrmLicenseService;
 use App\Services\Media\MediaReadinessService;
 use App\Services\Playback\PlaybackDiagnosticRecorder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -18,6 +19,7 @@ class PlaybackAuthorizationAction
         private readonly MediaReadinessService $mediaReadiness,
         private readonly PlaybackDiagnosticRecorder $diagnostics,
         private readonly ContentMediaMetadataService $mediaMetadata,
+        private readonly DrmLicenseService $drm,
     ) {}
 
     /**
@@ -130,6 +132,7 @@ class PlaybackAuthorizationAction
                 'profile_id' => $result['profile']->id,
                 'playback_session' => $session,
                 'video_qualities' => $qualities,
+                'drm' => $this->drm->licenseForPlayback($user, $type, (string) $content->id, $session['session_id']),
             ],
             'message' => 'Playback authorized.',
         ];

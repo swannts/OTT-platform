@@ -14,7 +14,7 @@ import {
   PictureInPicture,
 } from 'lucide-react';
 import PlayerTimeline from './PlayerTimeline';
-import QualityMenu, { HlsQualityItem } from './QualityMenu';
+import QualityMenu, { HlsQualityItem, TrackOptionItem } from './QualityMenu';
 import { formatTime, formatRemainingTime } from '../utils/formatTime';
 import { VideoQuality } from '@/types';
 import { useLocaleText } from '@/providers';
@@ -39,6 +39,8 @@ interface PlayerControlsProps {
   selectedQualityUrl: string;
   onQualityChange: (url: string, urlType: string) => void;
   hlsQualities?: HlsQualityItem[];
+  audioTracks?: TrackOptionItem[];
+  captionTracks?: TrackOptionItem[];
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onTogglePip?: () => void;
@@ -66,6 +68,8 @@ export default function PlayerControls({
   selectedQualityUrl,
   onQualityChange,
   hlsQualities = [],
+  audioTracks = [],
+  captionTracks = [],
   isFullscreen,
   onToggleFullscreen,
   onTogglePip,
@@ -199,6 +203,8 @@ export default function PlayerControls({
             selectedQualityUrl={selectedQualityUrl}
             onQualityChange={onQualityChange}
             hlsQualities={hlsQualities}
+            audioTracks={audioTracks}
+            captionTracks={captionTracks}
           />
 
           {/* Picture in Picture */}

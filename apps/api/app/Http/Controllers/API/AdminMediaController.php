@@ -49,6 +49,7 @@ class AdminMediaController extends Controller
             'language' => ['sometimes', 'string', 'max:12'],
             'content_type' => ['sometimes', 'string', 'in:entertainment,episode,video'],
             'provider' => ['sometimes', 'string', 'in:local,bunny'],
+            'resolution' => ['sometimes', 'string', 'regex:/^(sd|hd|fhd|4k|uhd|\d{2,5}x\d{2,5})$/i'],
             'content_id' => ['sometimes', 'string', 'max:64'],
             'uploaded_from' => ['sometimes', 'date'],
             'uploaded_to' => ['sometimes', 'date', 'after_or_equal:uploaded_from'],
@@ -66,6 +67,22 @@ class AdminMediaController extends Controller
         }
         if (isset($filters['provider'])) $query->where('processing_provider', $filters['provider']);
         if (isset($filters['category'])) $query->where('category', $filters['category']);
+        if (isset($filters['resolution'])) {
+            $resolution = strtolower($filters['resolution']);
+            $heightExpr = "COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(provider_metadata, '$.height')) AS UNSIGNED), CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.Streams[0].height')) AS UNSIGNED), CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.Streams[1].height')) AS UNSIGNED))";
+            $widthExpr = "COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(provider_metadata, '$.width')) AS UNSIGNED), CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.Streams[0].width')) AS UNSIGNED), CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.Streams[1].width')) AS UNSIGNED))";
+            if (preg_match('/^(\d+)x(\d+)$/', $resolution, $matches) === 1) {
+                $query->whereRaw("{$widthExpr} = ? AND {$heightExpr} = ?", [(int) $matches[1], (int) $matches[2]]);
+            } else {
+                match ($resolution) {
+                    'sd' => $query->whereRaw("{$heightExpr} > 0 AND {$heightExpr} < 720"),
+                    'hd' => $query->whereRaw("{$heightExpr} >= 720 AND {$heightExpr} < 1080"),
+                    'fhd' => $query->whereRaw("{$heightExpr} >= 1080 AND {$heightExpr} < 2160"),
+                    '4k', 'uhd' => $query->whereRaw("{$heightExpr} >= 2160"),
+                    default => null,
+                };
+            }
+        }
         if (isset($filters['quality_status'])) $query->where('quality_status', $filters['quality_status']);
         if (!empty($filters['search'])) {
             $term = '%'.addcslashes($filters['search'], '%_\\').'%';
@@ -172,8 +189,13 @@ class AdminMediaController extends Controller
         $assets = MediaAsset::query();
         $totals = (clone $assets)->selectRaw('category, disk, SUM(size_bytes) AS bytes, COUNT(*) AS asset_count')
             ->groupBy('category', 'disk')->get();
+        $estimatedSourceBytes = (int) (clone $assets)->sum('size_bytes');
+        $localDiskBytes = $this->scanLocalPrivateDiskBytes();
+
         return response()->json(['data' => [
-            'source_bytes_estimated' => (int) (clone $assets)->sum('size_bytes'),
+            'source_bytes_estimated' => $estimatedSourceBytes,
+            'estimated_source_bytes' => $estimatedSourceBytes,
+            'local_disk_bytes' => $localDiskBytes,
             'by_category' => $totals->groupBy('category')->map(fn ($rows) => [
                 'bytes_estimated' => (int) $rows->sum('bytes'), 'assets' => (int) $rows->sum('asset_count'),
             ]),
@@ -184,8 +206,51 @@ class AdminMediaController extends Controller
                 ->get(['id', 'display_name', 'original_name', 'category', 'disk', 'size_bytes', 'status']),
             'unattached_assets' => (clone $assets)->whereDoesntHave('entertainments')->whereDoesntHave('episodes')->whereDoesntHave('videos')->count(),
             'incomplete_uploads' => MediaUploadSession::query()->where('status', 'uploading')->where('expires_at', '>', now())->count(),
-            'storage_source' => 'application metadata estimate; provider-reported usage is unavailable',
+            'storage_source' => 'application metadata and local private disk scan; external provider usage is unavailable',
         ]]);
+    }
+
+    private function scanLocalPrivateDiskBytes(): int
+    {
+        $disk = Storage::disk('private');
+        $total = 0;
+
+        MediaAsset::query()
+            ->where('disk', 'private')
+            ->select(['id', 'source_path', 'rendition_path'])
+            ->chunkById(200, function ($rows) use ($disk, &$total): void {
+                foreach ($rows as $asset) {
+                    $sourcePath = $asset->getRawOriginal('source_path');
+                    if (is_string($sourcePath) && $sourcePath !== '' && $disk->exists($sourcePath)) {
+                        $total += (int) $disk->size($sourcePath);
+                    }
+                    $renditionPath = $asset->getRawOriginal('rendition_path');
+                    if (is_string($renditionPath) && $renditionPath !== '') {
+                        if ($disk->exists($renditionPath)) {
+                            $total += (int) $disk->size($renditionPath);
+                        } else {
+                            foreach ($disk->allFiles(trim($renditionPath, '/')) as $file) {
+                                $total += (int) $disk->size($file);
+                            }
+                        }
+                    }
+                }
+            });
+
+        MediaAssetTrack::query()
+            ->where('disk', 'private')
+            ->whereNotNull('path')
+            ->select(['id', 'path'])
+            ->chunkById(200, function ($rows) use ($disk, &$total): void {
+                foreach ($rows as $track) {
+                    $trackPath = $track->getRawOriginal('path');
+                    if (is_string($trackPath) && $trackPath !== '' && $disk->exists($trackPath)) {
+                        $total += (int) $disk->size($trackPath);
+                    }
+                }
+            });
+
+        return $total;
     }
 
     public function archived(Request $request): JsonResponse

@@ -69,6 +69,85 @@ final class AdminContentRightsController extends Controller
         return response()->json(['data' => $this->contractPayload($after)]);
     }
 
+    public function deactivate(Request $request, int $contract, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorizePermission($request, 'content.schedule');
+        $data = $request->validate([
+            'status' => ['sometimes', Rule::in(['inactive', 'terminated'])],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+        $targetStatus = $data['status'] ?? 'inactive';
+
+        [$before, $after] = DB::transaction(function () use ($contract, $targetStatus, $request): array {
+            $before = DB::table('content_rights_contracts')->where('id', $contract)->lockForUpdate()->first();
+            abort_if(!$before, 404);
+            abort_unless($before->status === 'active', 409, 'Only active contracts can be deactivated.');
+            DB::table('content_rights_contracts')->where('id', $contract)->update([
+                'status' => $targetStatus,
+                'updated_by' => $request->user()->getKey(),
+                'updated_at' => now(),
+            ]);
+            return [$before, DB::table('content_rights_contracts')->find($contract)];
+        }, 3);
+
+        $audit->record(
+            $request->user(),
+            'content.rights_contract.deactivated',
+            'content_rights_contract',
+            $contract,
+            $this->contractPayload($before),
+            $this->contractPayload($after) + ['reason' => $data['reason'] ?? null]
+        );
+
+        return response()->json(['data' => $this->contractPayload($after)]);
+    }
+
+    public function replace(Request $request, int $contract, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorizePermission($request, 'content.schedule');
+        $data = $this->validateContract($request);
+
+        [$before, $newId] = DB::transaction(function () use ($contract, $data, $request): array {
+            $before = DB::table('content_rights_contracts')->where('id', $contract)->lockForUpdate()->first();
+            abort_if(!$before, 404);
+            $this->findContent($data['content_type'], $data['content_id'], true);
+            $this->assertNoTerritoryConflict($data, $contract);
+
+            if ($before->status === 'active') {
+                DB::table('content_rights_contracts')->where('id', $contract)->update([
+                    'status' => 'inactive',
+                    'updated_by' => $request->user()->getKey(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            $newId = DB::table('content_rights_contracts')->insertGetId($data + [
+                'status' => 'active',
+                'created_by' => $request->user()->getKey(),
+                'updated_by' => $request->user()->getKey(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return [$before, $newId];
+        }, 3);
+
+        $after = DB::table('content_rights_contracts')->find($newId);
+        $audit->record(
+            $request->user(),
+            'content.rights_contract.replaced',
+            'content_rights_contract',
+            $newId,
+            $this->contractPayload($before),
+            $this->contractPayload($after) + ['replaced_contract_id' => $contract]
+        );
+
+        return response()->json([
+            'data' => $this->contractPayload($after),
+            'replaced_contract_id' => $contract,
+        ], 201);
+    }
+
     public function uploadDocument(Request $request, int $contract, AdminAuditLogger $audit): JsonResponse
     {
         $this->authorizePermission($request, 'content.schedule');

@@ -59,6 +59,7 @@ export default function WatchPage() {
             ...data,
             video_qualities: playback.video_qualities,
             video_default_quality: playback.video_qualities[0],
+            subtitles: playback.subtitles && playback.subtitles.length > 0 ? playback.subtitles : data.subtitles,
             playback_session: playback.playback_session,
             has_content_access: playback.video_qualities.length > 0,
           });
@@ -117,6 +118,7 @@ export default function WatchPage() {
             videoUrl={streamUrl}
             urlType={urlType}
             qualities={content.video_qualities || []}
+            subtitles={content.subtitles || content.tracks || content.subtitle_info || []}
             playbackSessionId={content.playback_session?.session_id}
             hasAccess={content.has_content_access === true}
             initialTime={initialResumeTime}

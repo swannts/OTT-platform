@@ -14,6 +14,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
 Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
     Route::get('livetv-details', [LiveTVsController::class, 'liveTvDetailsV3']);
     Route::get('channel-list', [LiveTVsController::class, 'channelListV3']);
+    Route::get('live-tv/schedules', [LiveTVsController::class, 'publicSchedules']);
 });
 ?>
 

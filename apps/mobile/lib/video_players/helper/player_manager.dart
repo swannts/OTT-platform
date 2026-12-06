@@ -14,6 +14,7 @@ import 'package:pod_player/pod_player.dart';
 import 'package:swann_ott/ads/models/ad_config.dart';
 import 'package:swann_ott/components/app_dialog_widget.dart';
 import 'package:swann_ott/configs.dart';
+import 'package:swann_ott/main.dart';
 import 'package:swann_ott/network/network_utils.dart';
 import 'package:swann_ott/utils/cast/available_devices_for_cast.dart';
 import 'package:swann_ott/utils/cast/controller/fc_cast_controller.dart';
@@ -60,6 +61,11 @@ class PlayerManager {
   List<SubtitleEntry> _subtitles = [];
   final RxString currentSubtitle = ''.obs;
 
+  // --- Audio Tracks ---
+  Player? _mediaKitPlayer;
+  final RxList<AudioTrackOption> availableAudioTracks = <AudioTrackOption>[].obs;
+  final Rx<AudioTrackOption?> selectedAudioTrack = Rx<AudioTrackOption?>(null);
+
   // Thumbnail for loader
 
   // --- Casting ---
@@ -98,6 +104,8 @@ class PlayerManager {
 
     _loadedUrl = url;
     _loadedType = type;
+
+    _resetAudioTracks();
 
     if (isPlayInWebviewPlayer(type)) {
       await _cleanupPlayers(except: 'webview');
@@ -232,6 +240,75 @@ class PlayerManager {
 
     await play();
     podController!.addListener(_onPodUpdate);
+    refreshAudioTracks();
+  }
+
+  void attachMediaKitPlayer(Player? player) {
+    _mediaKitPlayer = player;
+    refreshAudioTracks();
+  }
+
+  void _resetAudioTracks() {
+    final defaultTrack = AudioTrackOption.defaultTrack(locale.value.defaultLabel);
+    availableAudioTracks.assignAll([defaultTrack]);
+    selectedAudioTrack(defaultTrack);
+  }
+
+  List<AudioTrackOption> getAudioTracks() {
+    refreshAudioTracks();
+    return availableAudioTracks.toList(growable: false);
+  }
+
+  void refreshAudioTracks() {
+    final defaultLabel = locale.value.defaultLabel;
+    final defaultOption = AudioTrackOption.defaultTrack(defaultLabel);
+
+    final player = _mediaKitPlayer;
+    if (player != null) {
+      final rawTracks = player.state.tracks.audio
+          .where((track) => track.id != 'auto' && track.id != 'no')
+          .toList(growable: false);
+
+      if (rawTracks.length > 1) {
+        final mapped = rawTracks.map((track) {
+          final titleParts = <String>[];
+          if ((track.title ?? '').trim().isNotEmpty) {
+            titleParts.add(track.title!.trim());
+          }
+          if ((track.language ?? '').trim().isNotEmpty) {
+            titleParts.add(track.language!.trim().toUpperCase());
+          }
+          final label = titleParts.isNotEmpty
+              ? titleParts.join(' • ')
+              : '${locale.value.audio} ${track.id}';
+          return AudioTrackOption(
+            id: track.id,
+            label: label,
+            language: track.language,
+            mediaKitTrack: track,
+          );
+        }).toList(growable: false);
+
+        availableAudioTracks.assignAll(mapped);
+        final activeId = player.state.track.audio.id;
+        final current = mapped.firstWhereOrNull((t) => t.id == activeId) ?? mapped.first;
+        selectedAudioTrack(current);
+        return;
+      }
+    }
+
+    // pod_player wraps video_player which does not expose multi-audio tracks;
+    // present a single Default track gracefully.
+    availableAudioTracks.assignAll([defaultOption]);
+    selectedAudioTrack(defaultOption);
+  }
+
+  Future<void> setAudioTrack(AudioTrackOption track) async {
+    selectedAudioTrack(track);
+    final player = _mediaKitPlayer;
+    if (player != null && track.mediaKitTrack != null) {
+      await player.setAudioTrack(track.mediaKitTrack!);
+    }
   }
 
   PlayVideoFrom _getPodVideoFrom(String type, String url) {
@@ -748,4 +825,23 @@ List<SubtitleEntry> getSubtitles(String content) {
   }
 
   return subtitles;
+}
+
+class AudioTrackOption {
+  final String id;
+  final String label;
+  final String? language;
+  final AudioTrack? mediaKitTrack;
+
+  const AudioTrackOption({
+    required this.id,
+    required this.label,
+    this.language,
+    this.mediaKitTrack,
+  });
+
+  factory AudioTrackOption.defaultTrack(String label) => AudioTrackOption(
+        id: 'default',
+        label: label,
+      );
 }

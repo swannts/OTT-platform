@@ -7,7 +7,9 @@ class APIEndPoints {
   static const String login = 'login';
   static const String logout = 'logout';
   static const String playbackDetails = 'playback/details';
+  static const String playbackDiagnostics = 'playback/diagnostics';
   static const String playbackSessions = 'playback/sessions';
+  static const String branding = 'branding';
   static const String deviceSessionRevoke = 'device-sessions/revoke';
   static const String deviceSessionsRevokeAll = 'device-sessions/revoke-all';
   static const String checkMobileNoExist = 'check-mobile-exists';
@@ -18,6 +20,8 @@ class APIEndPoints {
   static const String deleteUserAccount = 'delete-account';
 
   static const String notificationList = 'notification-list';
+  static const String notificationMarkAllRead = 'notification-mark-all-read';
+  static const String notificationMarkRead = 'notification';
   static const String deleteNotification = 'v3/delete-notification';
 
   //home choose service api
@@ -33,6 +37,7 @@ class APIEndPoints {
   static const String channelList = 'channel-list';
   static const String liveTvDashboard = 'livetv-dashboard';
   static const String liveTvDetails = 'livetv-details';
+  static const String liveTvSchedules = 'live-tv/schedules';
   static const String episodeList = 'episode-list';
   static const String movieDetails = 'movie-details';
   static const String saveRating = 'save-rating';
