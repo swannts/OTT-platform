@@ -58,6 +58,13 @@ class TrialEligibilityService
         if ($policy !== null && ! empty($policy->allowed_country_codes)) {
             $allowedCountries = json_decode((string) $policy->allowed_country_codes, true);
             $normalizedCountry = strtoupper(trim((string) $countryCode));
+            if (! is_array($allowedCountries) || $allowedCountries === []) {
+                return [
+                    'eligible' => false, 'trial_days' => $trialDays,
+                    'requires_payment_method' => $requiresPaymentMethod,
+                    'reason' => 'This trial offer has no valid eligible territories.', 'policy_id' => $policyId,
+                ];
+            }
             if (is_array($allowedCountries) && $allowedCountries !== []) {
                 $allowedUpper = array_map(static fn ($c): string => strtoupper(trim((string) $c)), $allowedCountries);
                 if ($normalizedCountry === '' || ! in_array($normalizedCountry, $allowedUpper, true)) {
@@ -73,10 +80,10 @@ class TrialEligibilityService
         }
 
         $perUserLimit = $policy !== null && isset($policy->per_user_limit) ? max(1, (int) $policy->per_user_limit) : 1;
-        $userTrialCount = Subscription::withTrashed()
-            ->where('user_id', $user->id)
-            ->where('is_trial', true)
-            ->count();
+        $userTrialCount = $policy !== null
+            ? DB::table('trial_redemptions')->where('policy_id', $policy->id)->where('user_id', $user->id)->count()
+                + $this->legacyTrialCount($policy, $user->id)
+            : Subscription::withTrashed()->where('user_id', $user->id)->where('is_trial', true)->count();
         if ($userTrialCount >= $perUserLimit) {
             return [
                 'eligible' => false,
@@ -88,11 +95,8 @@ class TrialEligibilityService
         }
 
         if ($policy !== null && isset($policy->max_redemptions) && (int) $policy->max_redemptions > 0) {
-            $totalTrialQuery = Subscription::withTrashed()->where('is_trial', true);
-            if ($policy->plan_id !== null) {
-                $totalTrialQuery->where('plan_id', $policy->plan_id);
-            }
-            if ($totalTrialQuery->count() >= (int) $policy->max_redemptions) {
+            if (DB::table('trial_redemptions')->where('policy_id', $policy->id)->count()
+                + $this->legacyTrialCount($policy) >= (int) $policy->max_redemptions) {
                 return [
                     'eligible' => false,
                     'trial_days' => $trialDays,
@@ -131,6 +135,15 @@ class TrialEligibilityService
             'reason' => null,
             'policy_id' => $policyId,
         ];
+    }
+
+    public function legacyTrialCount(object $policy, ?int $userId = null): int
+    {
+        return DB::table('subscriptions as s')->leftJoin('trial_redemptions as r', 'r.subscription_id', '=', 's.id')
+            ->where('s.is_trial', true)->whereNull('r.id')
+            ->when($policy->plan_id !== null, fn ($query) => $query->where('s.plan_id', $policy->plan_id))
+            ->when($userId !== null, fn ($query) => $query->where('s.user_id', $userId))
+            ->count();
     }
 
     private function checkEligibilityRule(User $user, Plan $plan, string $rule): ?string

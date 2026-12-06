@@ -20,6 +20,8 @@ use App\Services\Payments\PaymentFulfillmentService;
 use App\Services\Payments\PaymentGatewayCheckoutService;
 use App\Services\Payments\ProviderWebhookService;
 use App\Services\Payments\TrialEligibilityService;
+use App\Services\Payments\TrialEnrollmentService;
+use App\Support\Playback\TrustedCountryResolver;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
@@ -80,6 +82,17 @@ class WebPaymentApiController extends Controller
         });
 
         return ApiResponse::success(PlanResource::collection($plans), 'Plans retrieved successfully', 200);
+    }
+
+    public function createTrialEnrollment(Request $request, TrialEnrollmentService $enrollments)
+    {
+        $request->validate(['plan_id' => ['required']]);
+        $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
+        abort_unless($plan && (int) $plan->status === 1, 404, 'Invalid or inactive plan.');
+        $eligibility = $this->trialEligibility->evaluate($request->user(), $plan,
+            app(TrustedCountryResolver::class)->resolve($request), true);
+        abort_unless($eligibility['eligible'], 422, $eligibility['reason'] ?? 'This trial is unavailable.');
+        return ApiResponse::success($enrollments->create($request->user(), $plan), 'Trial enrollment created.', 200);
     }
 
     /**
@@ -481,13 +494,13 @@ class WebPaymentApiController extends Controller
         $useTrial = $request->has('use_trial') ? $request->boolean('use_trial') : true;
         $enrollTrialOnly = $request->boolean('enroll_trial_only');
         if ($useTrial) {
-            $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
-            $hasVerifiedPaymentMethod = app(\App\Services\Payments\SubscriptionCancellationService::class)
-                ->verifyTrialPaymentMethod($request->input('setup_intent_id'), (int) $user->id);
+            $countryCode = app(TrustedCountryResolver::class)->resolve($request);
+            $enrollmentId = app(TrialEnrollmentService::class)->verify($request->input('setup_intent_id'), $user, $plan);
+            $hasVerifiedPaymentMethod = $enrollmentId !== null;
             $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
 
             if ($eligibility['eligible']) {
-                $trial = $this->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
+                $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod, $enrollmentId);
                 if ($trial) {
                     return ApiResponse::success([
                         'success' => true,

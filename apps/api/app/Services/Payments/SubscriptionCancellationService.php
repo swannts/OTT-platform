@@ -111,31 +111,4 @@ class SubscriptionCancellationService
         return ['mode' => 'local_only', 'provider' => $gateway, 'external_id' => $reference];
     }
 
-    /**
-     * Verify a Stripe SetupIntent for trials that require a verified payment method.
-     */
-    public function verifyTrialPaymentMethod(?string $setupIntentId, int $userId): bool
-    {
-        $id = trim((string) $setupIntentId);
-        if ($id === '' || ! str_starts_with($id, 'seti_')) {
-            return false;
-        }
-
-        $secret = trim((string) (config('services.stripe.secret') ?: env('STRIPE_SECRET', '')));
-        if ($secret === '') {
-            return false;
-        }
-
-        try {
-            $intent = (new StripeClient($secret))->setupIntents->retrieve($id);
-            $metaUserId = (string) ($intent->metadata['user_id'] ?? '');
-            if ($metaUserId !== '' && $metaUserId !== (string) $userId) {
-                return false;
-            }
-
-            return ($intent->status ?? '') === 'succeeded' && ! empty($intent->payment_method);
-        } catch (\Throwable) {
-            return false;
-        }
-    }
 }

@@ -159,10 +159,16 @@ class PaymentFulfillmentService
         return $subscription;
     }
 
-    public function startEligibleTrial(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false): ?Subscription
+    public function startEligibleTrial(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false, ?string $enrollmentId = null): ?Subscription
     {
-        return DB::transaction(function () use ($user, $plan, $countryCode, $hasPaymentMethod): ?Subscription {
+        return DB::transaction(function () use ($user, $plan, $countryCode, $hasPaymentMethod, $enrollmentId): ?Subscription {
             DB::table('users')->where('id', $user->id)->lockForUpdate()->first();
+            // A policy row is the serialization point for its global redemption cap.
+            $policy = DB::table('trial_policies')->where('is_active', true)
+                ->where(function ($query) use ($plan): void {
+                    $query->where('plan_id', $plan->id)->orWhereNull('plan_id');
+                })->orderByRaw('CASE WHEN plan_id IS NOT NULL THEN 0 ELSE 1 END')
+                ->orderByDesc('id')->lockForUpdate()->first();
             $existingTrial = Subscription::query()->where('user_id', $user->id)
                 ->where('plan_id', $plan->id)
                 ->where('is_trial', true)
@@ -179,6 +185,27 @@ class PaymentFulfillmentService
             $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasPaymentMethod);
             if (! $eligibility['eligible']) {
                 return null;
+            }
+            if ((int) ($eligibility['policy_id'] ?? 0) !== (int) ($policy->id ?? 0)) {
+                return null;
+            }
+            if ($policy && $policy->max_redemptions !== null && (int) $policy->max_redemptions > 0
+                && DB::table('trial_redemptions')->where('policy_id', $policy->id)->count()
+                    + $this->trialEligibility->legacyTrialCount($policy) >= (int) $policy->max_redemptions) {
+                return null;
+            }
+            if ($policy && DB::table('trial_redemptions')->where('policy_id', $policy->id)
+                ->where('user_id', $user->id)->count() + $this->trialEligibility->legacyTrialCount($policy, $user->id)
+                    >= max(1, (int) ($policy->per_user_limit ?? 1))) {
+                return null;
+            }
+            if ((bool) ($policy->requires_payment_method ?? false)) {
+                $enrollment = $enrollmentId ? DB::table('trial_enrollments')->where('id', $enrollmentId)
+                    ->where('user_id', $user->id)->where('plan_id', $plan->id)
+                    ->whereNull('subscription_id')->where('expires_at', '>', now())->lockForUpdate()->first() : null;
+                if (! $enrollment || ! $hasPaymentMethod) {
+                    return null;
+                }
             }
 
             $trialDays = (int) ($eligibility['trial_days'] ?? $plan->trial_days ?? 0);
@@ -204,6 +231,15 @@ class PaymentFulfillmentService
                 'level' => $plan->level,
                 'plan_type' => json_encode($snapshot),
             ]);
+            DB::table('trial_redemptions')->insert([
+                'policy_id' => $policy->id ?? null, 'user_id' => $user->id, 'plan_id' => $plan->id,
+                'subscription_id' => $subscription->id, 'enrollment_id' => $enrollmentId,
+                'created_at' => now(),
+            ]);
+            if ($enrollmentId) {
+                DB::table('trial_enrollments')->where('id', $enrollmentId)
+                    ->whereNull('subscription_id')->update(['subscription_id' => $subscription->id, 'updated_at' => now()]);
+            }
             User::query()->whereKey($user->id)->update(['is_subscribe' => 1]);
             Cache::flush();
 

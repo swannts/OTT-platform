@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Models\User;
 use App\Models\VerifiedPayment;
+use App\Support\Playback\TrustedCountryResolver;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -38,13 +39,13 @@ class PaymentGatewayCheckoutService
             $useTrial = $request->has('use_trial') ? $request->boolean('use_trial') : true;
             $enrollTrialOnly = $request->boolean('enroll_trial_only');
             if ($useTrial) {
-                $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
-                $hasVerifiedPaymentMethod = app(SubscriptionCancellationService::class)
-                    ->verifyTrialPaymentMethod($request->input('setup_intent_id'), (int) $user->id);
+                $countryCode = app(TrustedCountryResolver::class)->resolve($request);
+                $enrollmentId = app(TrialEnrollmentService::class)->verify($request->input('setup_intent_id'), $user, $plan);
+                $hasVerifiedPaymentMethod = $enrollmentId !== null;
                 $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
 
                 if ($eligibility['eligible']) {
-                    $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
+                    $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod, $enrollmentId);
                     if ($trial) {
                         return [
                             'ok' => true,

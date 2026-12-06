@@ -424,6 +424,7 @@ Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
     Route::post('user/subscription/sync-in-app-purchase', [WebPaymentApiController::class, 'syncInAppPurchaseSubscription']);
     Route::post('subscription/cancel', [WebPaymentApiController::class, 'cancelSubscription']);
     Route::post('subscription/process-payment', [WebPaymentApiController::class, 'processSubscriptionPayment']);
+    Route::post('subscription/trial-enrollment', [WebPaymentApiController::class, 'createTrialEnrollment']);
     Route::post('subscription/verify-payment', [WebPaymentApiController::class, 'verifySubscriptionPayment']);
     Route::post('mobile/payment-intent', [WebPaymentApiController::class, 'createMobilePaymentIntent']);
     Route::post('mobile/verify-payment-intent', [WebPaymentApiController::class, 'verifyMobilePaymentIntent']);
