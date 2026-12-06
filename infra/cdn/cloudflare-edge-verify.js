@@ -8,7 +8,7 @@
  * Required Worker Bindings:
  * - CDN_KEY_RING: JSON array of `{ kid, secret, status, not_before?, not_after? }`
  * - MEDIA_ORIGIN_BUCKET (R2 binding) or PRIVATE_ORIGIN_URL + ORIGIN_AUTH_HEADER
- * - REVOKED_SESSIONS (optional KV namespace; key = `revoked:${sessionId}`)
+ * - REVOKED_SESSIONS (required KV namespace; key = `revoked:${sessionId}`)
  */
 export default {
   async fetch(request, env) {
@@ -22,11 +22,14 @@ export default {
       return new Response('Unauthorized or expired media token.', { status: 403 });
     }
 
-    if (env.REVOKED_SESSIONS) {
-      const revoked = await env.REVOKED_SESSIONS.get(`revoked:${sessionId}`);
-      if (revoked !== null) {
-        return new Response('Playback session revoked.', { status: 403 });
-      }
+    if (!env.REVOKED_SESSIONS) {
+      return new Response('Revocation store is unavailable.', { status: 503 });
+    }
+    let revoked;
+    try { revoked = await env.REVOKED_SESSIONS.get(`revoked:${sessionId}`); }
+    catch { return new Response('Revocation lookup failed.', { status: 503 }); }
+    if (revoked !== null) {
+      return new Response('Playback session revoked.', { status: 403 });
     }
 
     let keys;
