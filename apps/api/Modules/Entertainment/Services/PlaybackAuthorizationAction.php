@@ -116,7 +116,7 @@ class PlaybackAuthorizationAction
                     ])
                     : $bunnyAuthorization['manifest_url'];
             } else {
-                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, 'master.m3u8', $session['session_id']);
+                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, 'master.m3u8', $session['session_id'], 110, $maximumQuality);
             }
             $qualities = [[
                 'quality' => 'Auto',

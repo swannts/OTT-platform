@@ -16,6 +16,14 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
         'application/x-www-form-urlencoded',
     ];
 
+    private const ALLOWED_RESPONSE_CONTENT_TYPES = [
+        'application/octet-stream',
+        'application/json',
+        'text/plain',
+    ];
+
+    private const MAX_RESPONSE_BYTES = 262144;
+
     public function key(): string
     {
         return $this->resolvedProvider();
@@ -31,6 +39,16 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
     }
 
     public function validateUpstreamUrl(string $url): void
+    {
+        $this->resolveAndValidateUpstreamTarget($url);
+    }
+
+    /**
+     * Resolve and validate an upstream DRM URL, returning the pinned host, port, and public IP.
+     *
+     * @return array{host: string, port: int, ip: string}
+     */
+    private function resolveAndValidateUpstreamTarget(string $url): array
     {
         $trimmed = trim($url);
         $parts = parse_url($trimmed);
@@ -52,18 +70,28 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
             throw new InvalidArgumentException('DRM license URL host is missing.');
         }
 
+        $port = isset($parts['port']) ? (int) $parts['port'] : 443;
+        if ($port < 1 || $port > 65535) {
+            throw new InvalidArgumentException('DRM license URL port is invalid.');
+        }
+
         $allowedHosts = config('media.drm_allowed_hosts', []);
         if (is_string($allowedHosts)) {
             $allowedHosts = array_filter(array_map('trim', explode(',', $allowedHosts)));
         }
-        if (is_array($allowedHosts) && $allowedHosts !== []) {
-            $normalizedAllowed = array_map(
+        $normalizedAllowed = is_array($allowedHosts)
+            ? array_values(array_map(
                 static fn ($h): string => strtolower(rtrim(trim((string) $h), '.')),
                 array_filter($allowedHosts, static fn ($h): bool => is_string($h) && trim($h) !== '')
-            );
-            if ($normalizedAllowed !== [] && ! in_array($host, $normalizedAllowed, true)) {
-                throw new InvalidArgumentException('DRM license URL host is not in the configured allowlist.');
+            ))
+            : [];
+
+        if ($normalizedAllowed === []) {
+            if (app()->environment('production')) {
+                throw new InvalidArgumentException('DRM allowed hosts must be configured in production.');
             }
+        } elseif (! in_array($host, $normalizedAllowed, true)) {
+            throw new InvalidArgumentException('DRM license URL host is not in the configured allowlist.');
         }
 
         $ipLiteral = trim($host, '[]');
@@ -72,7 +100,7 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
                 throw new InvalidArgumentException('DRM license URL resolves to a disallowed IP address.');
             }
 
-            return;
+            return ['host' => $host, 'port' => $port, 'ip' => $ipLiteral];
         }
 
         $ips = [];
@@ -105,6 +133,8 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
                 throw new InvalidArgumentException('DRM license URL resolves to a disallowed IP address.');
             }
         }
+
+        return ['host' => $host, 'port' => $port, 'ip' => $ips[0]];
     }
 
     public function forwardLicenseRequest(array $claims, string $challengePayload, array $headers = []): array
@@ -115,7 +145,7 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
 
         $licenseUrl = $this->resolvedLicenseUrl();
         try {
-            $this->validateUpstreamUrl($licenseUrl);
+            $target = $this->resolveAndValidateUpstreamTarget($licenseUrl);
         } catch (InvalidArgumentException $exception) {
             throw new HttpException(503, $exception->getMessage());
         }
@@ -149,10 +179,18 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
             'X-DRM-Signature' => $signature,
         ], $sanitizedHeaders);
 
+        $options = [];
+        if (defined('CURLOPT_RESOLVE')) {
+            $options['curl'] = [
+                CURLOPT_RESOLVE => [sprintf('%s:%d:%s', $target['host'], $target['port'], $target['ip'])],
+            ];
+        }
+
         $response = Http::withHeaders($forwardHeaders)
             ->withoutRedirecting()
             ->connectTimeout(5)
             ->timeout(10)
+            ->withOptions($options)
             ->withBody($challengePayload, $contentType)
             ->post($licenseUrl);
 
@@ -160,10 +198,21 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
             throw new HttpException(503, 'Upstream DRM license server is unavailable.');
         }
 
+        $responseBody = $response->body();
+        if (strlen($responseBody) > self::MAX_RESPONSE_BYTES) {
+            throw new HttpException(502, 'Upstream DRM license response exceeded the maximum allowed size.');
+        }
+
+        $rawResponseContentType = (string) ($response->header('Content-Type') ?: 'application/octet-stream');
+        $normalizedResponseContentType = strtolower(trim(explode(';', $rawResponseContentType)[0]));
+        if (! in_array($normalizedResponseContentType, self::ALLOWED_RESPONSE_CONTENT_TYPES, true)) {
+            throw new HttpException(502, 'Upstream DRM license server returned an unsupported content type.');
+        }
+
         return [
             'status' => $response->status(),
-            'body' => $response->body(),
-            'content_type' => (string) ($response->header('Content-Type') ?: 'application/octet-stream'),
+            'body' => $responseBody,
+            'content_type' => $normalizedResponseContentType,
         ];
     }
 
@@ -183,6 +232,16 @@ final class WidevineFairPlayDrmProvider implements DrmProvider
         $url = is_string($fromSetting) && trim($fromSetting) !== ''
             ? trim($fromSetting)
             : (string) config('media.drm_license_url', '');
+
+        return trim($url);
+    }
+
+    public function resolvedCertificateUrl(): string
+    {
+        $fromSetting = Setting::get('drm_certificate_url');
+        $url = is_string($fromSetting) && trim($fromSetting) !== ''
+            ? trim($fromSetting)
+            : (string) config('media.drm_certificate_url', '');
 
         return trim($url);
     }

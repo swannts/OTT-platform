@@ -19,7 +19,7 @@ final class DrmLicenseService
     /**
      * Build DRM metadata or a short-lived signed entitlement token payload for playback authorization.
      *
-     * @return array{enabled: bool, provider: ?string, license_url: ?string, entitlement_token?: string, expires_at?: string, drm_systems: array{widevine: bool, fairplay: bool, playready: bool}}
+     * @return array{enabled: bool, provider: ?string, license_url: ?string, certificate_url: ?string, entitlement_token?: string, expires_at?: string, drm_systems: array{widevine: bool, fairplay: bool, playready: bool}}
      */
     public function licenseForPlayback(
         User $user,
@@ -33,6 +33,7 @@ final class DrmLicenseService
                 'enabled' => false,
                 'provider' => null,
                 'license_url' => null,
+                'certificate_url' => null,
                 'drm_systems' => [
                     'widevine' => false,
                     'fairplay' => false,
@@ -61,6 +62,7 @@ final class DrmLicenseService
             'enabled' => true,
             'provider' => $provider,
             'license_url' => url('/api/v3/playback/drm-license'),
+            'certificate_url' => $this->resolvedCertificateUrl(),
             'entitlement_token' => $encodedPayload.'.'.$signature,
             'expires_at' => $expiresAt->toIso8601String(),
             'drm_systems' => [
@@ -123,6 +125,16 @@ final class DrmLicenseService
         return is_string($fromSetting) && trim($fromSetting) !== ''
             ? trim($fromSetting)
             : (string) config('media.drm_license_url', '');
+    }
+
+    private function resolvedCertificateUrl(): ?string
+    {
+        $fromSetting = Setting::get('drm_certificate_url');
+        $url = is_string($fromSetting) && trim($fromSetting) !== ''
+            ? trim($fromSetting)
+            : trim((string) config('media.drm_certificate_url', ''));
+
+        return $url !== '' ? $url : null;
     }
 
     private function base64UrlEncode(string $value): string

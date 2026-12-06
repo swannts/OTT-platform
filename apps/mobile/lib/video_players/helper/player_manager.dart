@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:better_player_plus/better_player_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_chrome_cast/lib.dart';
@@ -16,6 +17,7 @@ import 'package:swann_ott/components/app_dialog_widget.dart';
 import 'package:swann_ott/configs.dart';
 import 'package:swann_ott/main.dart';
 import 'package:swann_ott/network/network_utils.dart';
+import 'package:swann_ott/screens/content/model/playback_authorization.dart';
 import 'package:swann_ott/utils/cast/available_devices_for_cast.dart';
 import 'package:swann_ott/utils/cast/controller/fc_cast_controller.dart';
 import 'package:swann_ott/utils/cast/flutter_chrome_cast_widget.dart';
@@ -28,6 +30,7 @@ class PlayerManager {
   // --- Controllers ---
   Timer? _hideTimer;
   PodPlayerController? podController;
+  BetterPlayerController? betterPlayerController;
   InAppWebViewController? webViewController;
 
   // Ad Player (MediaKit)
@@ -94,6 +97,7 @@ class PlayerManager {
     Duration? startAt,
     String? thumbnail,
     List<Duration> adBreaks = const [],
+    DrmConfig? drmConfig,
   }) async {
     if (isDisposed) return;
     log('URL ---- ${url}');
@@ -110,13 +114,134 @@ class PlayerManager {
     if (isPlayInWebviewPlayer(type)) {
       await _cleanupPlayers(except: 'webview');
       await _initWebView(url, type, startAt);
+    } else if (_shouldUseDrmPlayer(drmConfig, type)) {
+      await _cleanupPlayers(except: 'drm');
+      await _initBetterDrmPlayer(url, type, drmConfig!, startAt);
     } else if (isPlayInPodPlayer(type)) {
       await _cleanupPlayers(except: 'pod');
       await _initPodPlayer(url, type, qualities ?? [], startAt, isMuted.value);
     }
   }
 
+  bool _shouldUseDrmPlayer(DrmConfig? drmConfig, String type) {
+    if (drmConfig == null || !drmConfig.enabled) return false;
+    final licenseUrl = drmConfig.licenseUrl ?? '';
+    if (licenseUrl.isEmpty) return false;
+    return type != URLTypes.file;
+  }
+
+  Future<void> _initBetterDrmPlayer(
+    String url,
+    String type,
+    DrmConfig drmConfig,
+    Duration? startAt,
+  ) async {
+    isBuffering(true);
+    if (betterPlayerController != null) {
+      betterPlayerController!.removeEventsListener(_onBetterPlayerEvent);
+      betterPlayerController!.dispose(forceDispose: true);
+      betterPlayerController = null;
+    }
+
+    final drmHeaders = <String, String>{
+      if ((drmConfig.entitlementToken ?? '').isNotEmpty)
+        'X-DRM-Entitlement-Token': drmConfig.entitlementToken!,
+      if (apiToken.isNotEmpty) 'Authorization': 'Bearer $apiToken',
+    };
+
+    final useFairPlay = Platform.isIOS || Platform.isMacOS;
+    final drmType =
+        useFairPlay ? BetterPlayerDrmType.fairplay : BetterPlayerDrmType.widevine;
+
+    final dataSource = BetterPlayerDataSource(
+      BetterPlayerDataSourceType.network,
+      url,
+      videoFormat: type.toLowerCase() == 'hls'
+          ? BetterPlayerVideoFormat.hls
+          : (type.toLowerCase() == 'dash'
+              ? BetterPlayerVideoFormat.dash
+              : null),
+      headers: {'referer': DOMAIN_URL},
+      drmConfiguration: BetterPlayerDrmConfiguration(
+        drmType: drmType,
+        licenseUrl: drmConfig.licenseUrl,
+        certificateUrl: drmConfig.certificateUrl,
+        headers: drmHeaders,
+      ),
+    );
+
+    betterPlayerController = BetterPlayerController(
+      BetterPlayerConfiguration(
+        autoPlay: true,
+        startAt: startAt,
+        allowedScreenSleep: false,
+        controlsConfiguration: const BetterPlayerControlsConfiguration(
+          enablePlaybackSpeed: true,
+          enableSubtitles: true,
+          enableQualities: true,
+        ),
+      ),
+      betterPlayerDataSource: dataSource,
+    );
+
+    betterPlayerController!.addEventsListener(_onBetterPlayerEvent);
+    if (isMuted.value) {
+      await betterPlayerController!.setVolume(0.0);
+    }
+    isBuffering(false);
+    isPlaying(true);
+    hasStartedPlaying(true);
+  }
+
+  void _onBetterPlayerEvent(BetterPlayerEvent event) {
+    if (isDisposed || betterPlayerController == null) return;
+    switch (event.betterPlayerEventType) {
+      case BetterPlayerEventType.play:
+        isPlaying(true);
+        isBuffering(false);
+        hasStartedPlaying(true);
+        break;
+      case BetterPlayerEventType.pause:
+        isPlaying(false);
+        break;
+      case BetterPlayerEventType.bufferingStart:
+        isBuffering(true);
+        break;
+      case BetterPlayerEventType.bufferingEnd:
+        isBuffering(false);
+        break;
+      case BetterPlayerEventType.progress:
+        final pos = event.parameters?['progress'] as Duration? ??
+            betterPlayerController?.videoPlayerController?.value.position ??
+            Duration.zero;
+        final dur = event.parameters?['duration'] as Duration? ??
+            betterPlayerController?.videoPlayerController?.value.duration ??
+            Duration.zero;
+        currentPosition(pos);
+        currentVideoDuration(dur);
+        _updateSubtitle(pos);
+        onProgress?.call(pos, dur);
+        break;
+      case BetterPlayerEventType.finished:
+        isPlaying(false);
+        onEvent?.call('ended');
+        break;
+      case BetterPlayerEventType.exception:
+        isBuffering(false);
+        onEvent?.call('error');
+        break;
+      default:
+        break;
+    }
+  }
+
   Future<void> _cleanupPlayers({required String except}) async {
+    if (except != 'drm' && betterPlayerController != null) {
+      betterPlayerController?.removeEventsListener(_onBetterPlayerEvent);
+      betterPlayerController?.dispose(forceDispose: true);
+      betterPlayerController = null;
+    }
+
     if (except != 'pod' && podController != null) {
       podController?.removeListener(_onPodUpdate);
       if (podController!.isInitialised) {
@@ -324,7 +449,9 @@ class PlayerManager {
   // --- Playback Control ---
 
   Future<void> play() async {
-    if (podController?.isInitialised ?? false) {
+    if (betterPlayerController != null) {
+      await betterPlayerController!.play();
+    } else if (podController?.isInitialised ?? false) {
       podController!.play();
     } else if (webViewController != null) {
       await webViewController!.evaluateJavascript(source: "playVideo();");
@@ -333,7 +460,9 @@ class PlayerManager {
   }
 
   Future<void> pause() async {
-    if (podController?.isInitialised ?? false) {
+    if (betterPlayerController != null) {
+      await betterPlayerController!.pause();
+    } else if (podController?.isInitialised ?? false) {
       podController!.pause();
     } else if (webViewController != null) {
       await webViewController!.evaluateJavascript(source: "pauseVideo();");
@@ -342,7 +471,9 @@ class PlayerManager {
   }
 
   Future<void> stop() async {
-    if (podController?.isInitialised ?? false) {
+    if (betterPlayerController != null) {
+      await betterPlayerController?.pause();
+    } else if (podController?.isInitialised ?? false) {
       podController?.pause();
     } else if (webViewController != null) {
       await webViewController!.evaluateJavascript(source: "pauseVideo();");
@@ -360,7 +491,9 @@ class PlayerManager {
   }
 
   Future<void> seekTo(Duration position) async {
-    if (podController?.isInitialised ?? false) {
+    if (betterPlayerController != null) {
+      await betterPlayerController!.seekTo(position);
+    } else if (podController?.isInitialised ?? false) {
       await podController!.videoSeekTo(position);
     } else if (webViewController != null) {
       await webViewController!.evaluateJavascript(source: "seekTo(${position.inSeconds});");
@@ -370,6 +503,11 @@ class PlayerManager {
   Future<void> toggleMute() async {
     handleUserInteraction();
     isMuted(!isMuted.value);
+
+    if (betterPlayerController != null) {
+      await betterPlayerController!.setVolume(isMuted.value ? 0.0 : 1.0);
+      return;
+    }
 
     // Pod Player
     if (podController?.isInitialised ?? false) {

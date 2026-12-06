@@ -28,6 +28,7 @@ class AdminDrmController extends Controller
         $data = $request->validate([
             'drm_provider' => ['required', 'string', 'in:none,widevine,fairplay,playready'],
             'drm_license_url' => ['nullable', 'url', 'max:2048'],
+            'drm_certificate_url' => ['nullable', 'url', 'max:2048'],
         ]);
 
         $trimmedUrl = isset($data['drm_license_url']) ? trim($data['drm_license_url']) : '';
@@ -41,17 +42,33 @@ class AdminDrmController extends Controller
             }
         }
 
+        $trimmedCertUrl = isset($data['drm_certificate_url']) ? trim($data['drm_certificate_url']) : '';
+        if ($trimmedCertUrl !== '') {
+            try {
+                $drmProvider->validateUpstreamUrl($trimmedCertUrl);
+            } catch (InvalidArgumentException $exception) {
+                throw ValidationException::withMessages([
+                    'drm_certificate_url' => [$exception->getMessage()],
+                ]);
+            }
+        }
+
         $before = [
             'drm_provider' => $drmProvider->resolvedProvider(),
             'drm_license_url_configured' => $drmProvider->resolvedLicenseUrl() !== '',
+            'drm_certificate_url_configured' => $drmProvider->resolvedCertificateUrl() !== '',
         ];
 
         Setting::add('drm_provider', strtolower($data['drm_provider']), 'string');
         Setting::add('drm_license_url', $trimmedUrl, 'string');
+        if (array_key_exists('drm_certificate_url', $data)) {
+            Setting::add('drm_certificate_url', $trimmedCertUrl, 'string');
+        }
 
         $after = [
             'drm_provider' => $drmProvider->resolvedProvider(),
             'drm_license_url_configured' => $drmProvider->resolvedLicenseUrl() !== '',
+            'drm_certificate_url_configured' => $drmProvider->resolvedCertificateUrl() !== '',
         ];
 
         $audit->record($request->user(), 'media.drm.configured', 'setting', 0, $before, $after);
@@ -60,6 +77,7 @@ class AdminDrmController extends Controller
             'data' => [
                 'provider' => $drmProvider->resolvedProvider(),
                 'license_server_configured' => $drmProvider->resolvedLicenseUrl() !== '',
+                'certificate_url_configured' => $drmProvider->resolvedCertificateUrl() !== '',
                 'key_material_configured' => filled(config('media.drm_secret')),
             ],
         ]);
@@ -101,7 +119,7 @@ class AdminDrmController extends Controller
 
         $data = $request->validate([
             'entitlement_token' => [$hasHeaderToken ? 'sometimes' : 'required', 'nullable', 'string', 'max:4096'],
-            'challenge' => ['sometimes', 'nullable', 'string'],
+            'challenge' => ['sometimes', 'nullable', 'string', 'max:65536'],
         ]);
 
         $entitlementToken = $hasHeaderToken
@@ -117,6 +135,9 @@ class AdminDrmController extends Controller
 
         if ($hasChallengeInput) {
             $challengePayload = $data['challenge'];
+            if (strlen($challengePayload) > 65536) {
+                return response()->json(['message' => 'DRM challenge exceeds the maximum allowed size.'], 422);
+            }
         } else {
             if ($rawContentType !== 'application/octet-stream') {
                 return response()->json(['message' => 'A non-empty DRM challenge is required.'], 422);
@@ -124,6 +145,9 @@ class AdminDrmController extends Controller
             $challengePayload = (string) $request->getContent();
             if ($challengePayload === '') {
                 return response()->json(['message' => 'A non-empty DRM challenge is required.'], 422);
+            }
+            if (strlen($challengePayload) > 65536) {
+                return response()->json(['message' => 'DRM challenge exceeds the maximum allowed size.'], 422);
             }
         }
 

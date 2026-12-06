@@ -288,6 +288,15 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	if err := makePoster(ctx, source, outputDir); err != nil {
 		return failure("poster_generation_failed", err)
 	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("DRM_PACKAGING_ENABLED")), "true") {
+		if !h.reportProgress(request.JobID, processingToken, "packaging_drm", 92) {
+			_ = os.RemoveAll(outputDir)
+			return nil
+		}
+		if err := packageCommercialDRM(ctx, source, outputDir); err != nil {
+			return failure("drm_packager_unavailable", err)
+		}
+	}
 	if isObjectStorage(disk) {
 		if !h.reportProgress(request.JobID, processingToken, "uploading_renditions", 95) {
 			return nil
@@ -707,6 +716,44 @@ func runMediaCommand(parent context.Context, binary string, args ...string) erro
 	cmd.Stderr = nil // avoid logging source URLs, metadata, or provider credentials
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s process failed: %w", binary, err)
+	}
+	return nil
+}
+
+// packageCommercialDRM invokes Shaka Packager for CENC/CBCS packaging when
+// DRM_PACKAGING_ENABLED=true. Clear-key AES-128 HLS (prepareHLSKeyInfo) is kept
+// strictly separate and is never treated as commercial DRM.
+func packageCommercialDRM(ctx context.Context, source, outputDir string) error {
+	packagerBin := strings.TrimSpace(os.Getenv("SHAKA_PACKAGER_BIN"))
+	if packagerBin == "" {
+		packagerBin = "packager"
+	}
+	if _, err := exec.LookPath(packagerBin); err != nil {
+		return fmt.Errorf("shaka packager binary %q not available: %w", packagerBin, err)
+	}
+	keyHex := strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KEY_HEX"))
+	kidHex := strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KID_HEX"))
+	if len(keyHex) != 32 || len(kidHex) != 32 {
+		return errors.New("commercial DRM packaging requires 32-hex-char DRM_ENCRYPTION_KEY_HEX and DRM_ENCRYPTION_KID_HEX")
+	}
+	protectionSystems := strings.TrimSpace(os.Getenv("DRM_PROTECTION_SYSTEMS"))
+	if protectionSystems == "" {
+		protectionSystems = "Widevine,PlayReady"
+	}
+	mpdOut := filepath.Join(outputDir, "drm_manifest.mpd")
+	hlsOut := filepath.Join(outputDir, "drm_master.m3u8")
+	args := []string{
+		fmt.Sprintf("in=%s,stream=video,output=%s", source, filepath.Join(outputDir, "drm_video.mp4")),
+		fmt.Sprintf("in=%s,stream=audio,output=%s", source, filepath.Join(outputDir, "drm_audio.mp4")),
+		"--enable_raw_key_encryption",
+		"--keys", fmt.Sprintf("label=:key_id=%s:key=%s", kidHex, keyHex),
+		"--protection_systems", protectionSystems,
+		"--mpd_output", mpdOut,
+		"--hls_master_playlist_output", hlsOut,
+	}
+	cmd := exec.CommandContext(ctx, packagerBin, args...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("shaka packager failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

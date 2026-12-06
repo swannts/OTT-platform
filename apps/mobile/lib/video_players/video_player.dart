@@ -1,3 +1,4 @@
+import 'package:better_player_plus/better_player_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -242,6 +243,9 @@ class VideoPlayersComponent extends StatelessWidget {
   Widget _buildActivePlayer(BuildContext ctx, VideoPlayersController controller) {
     bool isLandscape = MediaQuery.of(ctx).orientation == Orientation.landscape;
     final type = controller.currentVideoType.toLowerCase();
+    if (controller.playerManager.betterPlayerController != null) {
+      return BetterPlayer(controller: controller.playerManager.betterPlayerController!);
+    }
     if (controller.playerManager.isPlayInWebviewPlayer(type)) {
       return Stack(
         alignment: Alignment.center,

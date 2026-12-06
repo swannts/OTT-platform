@@ -96,8 +96,8 @@ class PlaybackMediaController extends Controller
         PlaybackMediaUrlService $urls
     ): Response {
         $manifestBase = trim(dirname($relativeFile), '.');
-        $manifest = (string) preg_replace_callback('/URI="([^"]+)"/', function (array $match) use ($manifestBase, $assetId, $session, $urls): string {
-            return 'URI="'.$urls->sign($assetId, $this->joinRelative($manifestBase, $match[1]), $session->session_id).'"';
+        $manifest = (string) preg_replace_callback('/URI="([^"]+)"/', function (array $match) use ($manifestBase, $assetId, $session, $maximumQuality, $urls): string {
+            return 'URI="'.$urls->sign($assetId, $this->joinRelative($manifestBase, $match[1]), $session->session_id, 110, $maximumQuality).'"';
         }, $manifest);
         $lines = preg_split('/\r\n|\n|\r/', $manifest) ?: [];
         if ($maximumQuality !== null && basename($relativeFile) === 'master.m3u8') {
@@ -106,7 +106,7 @@ class PlaybackMediaController extends Controller
         foreach ($lines as &$line) {
             $trimmed = trim($line);
             if ($trimmed !== '' && ! str_starts_with($trimmed, '#')) {
-                $line = $urls->sign($assetId, $this->joinRelative($manifestBase, $trimmed), $session->session_id);
+                $line = $urls->sign($assetId, $this->joinRelative($manifestBase, $trimmed), $session->session_id, 110, $maximumQuality);
             }
         }
         unset($line);

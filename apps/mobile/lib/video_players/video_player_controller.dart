@@ -208,6 +208,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         startAt: startAt,
         thumbnail: videoModel.details.thumbnailImage,
         adBreaks: getAllAdBreaks(),
+        drmConfig: _drmConfig,
       )
           .then(
         (value) {
@@ -317,6 +318,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           startAt: playerManager.currentPosition.value,
           thumbnail: videoModel.details.thumbnailImage,
           adBreaks: getAllAdBreaks(),
+          drmConfig: _drmConfig,
         );
         await playerManager.play();
       }
@@ -548,6 +550,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       startAt: playerManager.currentPosition.value,
       thumbnail: videoModel.details.thumbnailImage,
       adBreaks: getAllAdBreaks(),
+      drmConfig: _drmConfig,
     )
         .then(
       (value) async {

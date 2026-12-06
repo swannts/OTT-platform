@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\URL;
 
 class CdnMediaUrlService
 {
-    public function sign(int $assetId, string $file, string $sessionId, int $ttlSeconds = 110): string
+    public function sign(int $assetId, string $file, string $sessionId, int $ttlSeconds = 110, ?int $maximumQuality = null): string
     {
         $activeSession = DB::table('playback_sessions')
             ->where('session_id', $sessionId)
@@ -22,6 +22,24 @@ class CdnMediaUrlService
 
         $ttl = max(30, min($ttlSeconds, 3600));
         $normalizedFile = ltrim($file, '/');
+
+        if ($maximumQuality !== null) {
+            if (preg_match('/(?:^|\/)(240|360|480|720|1080|1440|2160)p(?:[_\.-]|$)/i', $normalizedFile, $qualityMatch)
+                && isset($qualityMatch[1])
+                && (int) $qualityMatch[1] > $maximumQuality
+            ) {
+                throw new AuthorizationException('This plan does not allow the requested video quality.');
+            }
+
+            if (basename($normalizedFile) === 'master.m3u8') {
+                return URL::temporarySignedRoute(
+                    'playback.media',
+                    now()->addSeconds($ttl),
+                    ['assetId' => $assetId, 'file' => $normalizedFile, 'sessionId' => $sessionId]
+                );
+            }
+        }
+
         $provider = strtolower(trim((string) config('media.cdn_provider', env('MEDIA_CDN_PROVIDER', env('CDN_PROVIDER', '')))));
 
         if ($provider === 'cloudfront') {
@@ -73,21 +91,17 @@ class CdnMediaUrlService
         }
 
         $signature = '';
-        $signed = @openssl_sign($policy, $signature, $privateKey, OPENSSL_ALGO_SHA256);
-        if (! $signed && $this->allowCloudFrontSha1Fallback()) {
-            $signed = @openssl_sign($policy, $signature, $privateKey, OPENSSL_ALGO_SHA1);
-        }
-        if (! $signed) {
+        if (! @openssl_sign($policy, $signature, $privateKey, OPENSSL_ALGO_SHA1)) {
             return null;
         }
 
-        $encodedSignature = strtr(base64_encode($signature), ['+' => '-', '=' => '_', '/' => '~']);
+        $encodedPolicy = $this->cloudFrontBase64Encode($policy);
+        $encodedSignature = $this->cloudFrontBase64Encode($signature);
 
         return $resourceUrl
-            .'&Expires='.$expires
+            .'&Policy='.$encodedPolicy
             .'&Signature='.$encodedSignature
-            .'&Key-Pair-Id='.rawurlencode($keyPairId)
-            .'&kid='.rawurlencode($keyPairId);
+            .'&Key-Pair-Id='.rawurlencode($keyPairId);
     }
 
     private function signCloudflare(int $assetId, string $file, string $sessionId, int $ttl): ?string
@@ -118,6 +132,18 @@ class CdnMediaUrlService
      */
     private function resolveCloudFrontSigningKey(): array
     {
+        $ring = $this->parseKeyRing(config('media.cloudfront_key_ring', env('CLOUDFRONT_KEY_RING', '')));
+        foreach ($ring as $entry) {
+            if (! $this->isKeyEntryActive($entry)) {
+                continue;
+            }
+            $keyPairId = trim((string) ($entry['key_pair_id'] ?? $entry['kid'] ?? ''));
+            $privateKey = trim((string) ($entry['private_key'] ?? ''));
+            if ($keyPairId !== '' && $privateKey !== '') {
+                return [$keyPairId, $privateKey];
+            }
+        }
+
         $primaryId = trim((string) config('media.cloudfront_key_pair_id', env('CLOUDFRONT_KEY_PAIR_ID', '')));
         $primaryKey = trim((string) config('media.cloudfront_private_key', env('CLOUDFRONT_PRIVATE_KEY', '')));
         if ($primaryId !== '' && $primaryKey !== '') {
@@ -138,6 +164,18 @@ class CdnMediaUrlService
      */
     private function resolveCloudflareSigningKey(): array
     {
+        $ring = $this->parseKeyRing(config('media.cloudflare_cdn_key_ring', env('CLOUDFLARE_CDN_KEY_RING', '')));
+        foreach ($ring as $entry) {
+            if (! $this->isKeyEntryActive($entry)) {
+                continue;
+            }
+            $kid = trim((string) ($entry['kid'] ?? ''));
+            $secret = trim((string) ($entry['secret'] ?? ''));
+            if ($kid !== '' && $secret !== '') {
+                return [$kid, $secret];
+            }
+        }
+
         $primarySecret = trim((string) config('media.cloudflare_cdn_token_secret', env('CLOUDFLARE_CDN_TOKEN_SECRET', '')));
         if ($primarySecret !== '') {
             $primaryKid = trim((string) config('media.cloudflare_cdn_key_id', env('CLOUDFLARE_CDN_KEY_ID', 'v1')));
@@ -155,11 +193,67 @@ class CdnMediaUrlService
         return ['', ''];
     }
 
-    private function allowCloudFrontSha1Fallback(): bool
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function parseKeyRing(mixed $raw): array
     {
-        return filter_var(
-            config('media.cloudfront_allow_sha1_fallback', env('CLOUDFRONT_ALLOW_SHA1_FALLBACK', false)),
-            FILTER_VALIDATE_BOOLEAN
-        );
+        if (is_string($raw)) {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                return [];
+            }
+            $decoded = json_decode($trimmed, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        return array_values(array_filter($raw, static fn ($item): bool => is_array($item)));
+    }
+
+    /**
+     * @param  array<string, mixed>  $entry
+     */
+    private function isKeyEntryActive(array $entry): bool
+    {
+        $status = strtolower(trim((string) ($entry['status'] ?? 'active')));
+        if (in_array($status, ['retired', 'revoked', 'disabled'], true)) {
+            return false;
+        }
+
+        $now = time();
+        $notBefore = $this->parseTimestamp($entry['not_before'] ?? null);
+        if ($notBefore !== null && $now < $notBefore) {
+            return false;
+        }
+
+        $notAfter = $this->parseTimestamp($entry['not_after'] ?? null);
+        if ($notAfter !== null && $now > $notAfter) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function parseTimestamp(mixed $value): ?int
+    {
+        if (is_int($value) || is_float($value) || (is_string($value) && is_numeric(trim($value)))) {
+            return (int) $value;
+        }
+        if (is_string($value) && trim($value) !== '') {
+            $parsed = strtotime($value);
+
+            return $parsed !== false ? $parsed : null;
+        }
+
+        return null;
+    }
+
+    private function cloudFrontBase64Encode(string $value): string
+    {
+        return strtr(base64_encode($value), ['+' => '-', '=' => '_', '/' => '~']);
     }
 }

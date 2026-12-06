@@ -2,6 +2,7 @@ class DrmConfig {
   final bool enabled;
   final String? provider;
   final String? licenseUrl;
+  final String? certificateUrl;
   final String? entitlementToken;
   final String? expiresAt;
   final Map<String, bool> drmSystems;
@@ -10,6 +11,7 @@ class DrmConfig {
     required this.enabled,
     this.provider,
     this.licenseUrl,
+    this.certificateUrl,
     this.entitlementToken,
     this.expiresAt,
     this.drmSystems = const {},
@@ -31,6 +33,9 @@ class DrmConfig {
       provider: json['provider'] is String ? json['provider'] as String : null,
       licenseUrl:
           json['license_url'] is String ? json['license_url'] as String : null,
+      certificateUrl: json['certificate_url'] is String
+          ? json['certificate_url'] as String
+          : null,
       entitlementToken: json['entitlement_token'] is String
           ? json['entitlement_token'] as String
           : null,

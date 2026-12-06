@@ -87,7 +87,7 @@ class PlaybackSessionController extends Controller
                     return ApiResponse::error('Protected playback could not be renewed.', 503);
                 }
             } else {
-                $response['media_url'] = $mediaUrls->sign((int) $assetId, 'master.m3u8', $sessionId);
+                $response['media_url'] = $mediaUrls->sign((int) $assetId, 'master.m3u8', $sessionId, 110, $entitlements->maximumVideoQuality($request->user()));
             }
         }
         return ApiResponse::success($response, 'Playback session refreshed.', 200);
