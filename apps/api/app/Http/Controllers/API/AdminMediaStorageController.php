@@ -109,7 +109,7 @@ class AdminMediaStorageController extends Controller
                 'chunk_size' => max(1, (int) ceil(((int) $data['size_bytes']) / $partCount)),
                 'chunk_count' => $partCount,
                 'uploaded_chunks' => [],
-                'sha256' => isset($data['sha256']) ? strtolower((string) $data['sha256']) : null,
+                'expected_sha256' => isset($data['sha256']) ? strtolower((string) $data['sha256']) : null,
                 'status' => 'uploading',
                 'expires_at' => now()->addHours(4),
             ]);
@@ -224,6 +224,11 @@ class AdminMediaStorageController extends Controller
                 return ['state' => 'already_completed', 'asset' => $lockedAsset, 'session' => $session];
             }
 
+            if ($session->status === 'completing' && $session->completion_lease_expires_at
+                && $session->completion_lease_expires_at->isFuture()) {
+                abort(409, 'Upload completion is already in progress.');
+            }
+
             if ($session->expires_at && $session->expires_at->isPast()) {
                 return ['state' => 'expired', 'asset' => $lockedAsset, 'session' => $session];
             }
@@ -231,9 +236,11 @@ class AdminMediaStorageController extends Controller
             abort_unless(in_array($session->status, ['uploading', 'completing'], true), 409, 'Upload session is no longer active.');
             abort_unless(count($data['parts']) === (int) $session->chunk_count, 422, 'Uploaded part count does not match the initialized session.');
 
-            $session->forceFill(['status' => 'completing'])->save();
+            $token = (string) Str::uuid();
+            $session->forceFill(['status' => 'completing', 'completion_token' => $token,
+                'completion_lease_expires_at' => now()->addMinutes(15)])->save();
 
-            return ['state' => 'claimed', 'asset' => $lockedAsset, 'session' => $session];
+            return ['state' => 'claimed', 'asset' => $lockedAsset, 'session' => $session, 'token' => $token];
         }, 3);
 
         /** @var MediaAsset $lockedAsset */
@@ -246,7 +253,7 @@ class AdminMediaStorageController extends Controller
                 'data' => [
                     'asset_id' => $lockedAsset->id,
                     'status' => $lockedAsset->status,
-                    'processing_job_id' => $lockedAsset->latestProcessingJob?->id,
+                    'processing_job_id' => $session->completion_job_id,
                     'idempotent' => true,
                 ],
             ]);
@@ -279,13 +286,12 @@ class AdminMediaStorageController extends Controller
                 $verified = $provider->verifyCompletedObject($lockedAsset);
                 $completed = ['etag' => $verified['etag'] ?? ''];
             } catch (\Throwable) {
-                DB::transaction(function () use ($lockedAsset, $session): void {
-                    $session->forceFill(['status' => 'failed'])->save();
-                    $lockedAsset->forceFill([
-                        'status' => 'failed',
-                        'upload_status' => 'failed',
-                        'failure_code' => 'multipart_completion_failed',
-                    ])->save();
+                DB::transaction(function () use ($lockedAsset, $session, $claim): void {
+                    $owned = MediaUploadSession::query()->whereKey($session->id)->where('completion_token', $claim['token'])->lockForUpdate()->first();
+                    if (! $owned) return;
+                    // Remote completion may have succeeded while HEAD is temporarily
+                    // unavailable. Release the lease so the same session can recover.
+                    $owned->forceFill(['completion_token' => null, 'completion_lease_expires_at' => now()])->save();
                 }, 3);
 
                 return response()->json(['message' => 'Multipart upload completion failed at object storage.'], 502);
@@ -294,39 +300,48 @@ class AdminMediaStorageController extends Controller
 
         $actualLength = (int) ($verified['content_length'] ?? 0);
         if ($actualLength <= 0 || ($session->total_size > 0 && $actualLength !== (int) $session->total_size)) {
-            DB::transaction(function () use ($lockedAsset, $session): void {
-                $session->forceFill(['status' => 'failed'])->save();
-                $lockedAsset->forceFill([
-                    'status' => 'failed',
-                    'upload_status' => 'failed',
-                    'failure_code' => 'size_mismatch',
-                ])->save();
-            }, 3);
-
+            $this->failCompletedObject($provider, $lockedAsset, $session, $claim['token'], 'size_mismatch');
             return response()->json(['message' => 'Uploaded object size does not match the initialized upload session.'], 422);
+        }
+
+        // Multipart ETags are not content SHA-256 digests. Only a provider-reported
+        // full-object checksum may satisfy a caller-supplied SHA-256 expectation.
+        if ($session->expected_sha256) {
+            $digest = (string) ($verified['checksum_sha256'] ?? '');
+            $digestHex = $digest !== '' ? bin2hex(base64_decode($digest, true) ?: '') : '';
+            if (strtoupper((string) ($verified['checksum_type'] ?? '')) !== 'FULL_OBJECT') {
+                try {
+                    $digestHex = $provider->calculateObjectSha256($lockedAsset);
+                } catch (\Throwable) {
+                    return response()->json(['message' => 'Unable to verify the stored object checksum; retry completion.'], 503);
+                }
+            }
+            if (! hash_equals(strtolower((string) $session->expected_sha256), $digestHex)) {
+                $this->failCompletedObject($provider, $lockedAsset, $session, $claim['token'], 'checksum_mismatch');
+                return response()->json(['message' => 'Stored object SHA-256 does not match the expected checksum.'], 422);
+            }
         }
 
         if (! empty($data['expected_etag'])) {
             $normExpected = trim((string) $data['expected_etag'], '"');
             $normActual = trim((string) ($verified['etag'] ?? ''), '"');
             if ($normActual === '' || ! hash_equals($normExpected, $normActual)) {
-                DB::transaction(function () use ($lockedAsset, $session): void {
-                    $session->forceFill(['status' => 'failed'])->save();
-                    $lockedAsset->forceFill([
-                        'status' => 'failed',
-                        'upload_status' => 'failed',
-                        'failure_code' => 'checksum_mismatch',
-                    ])->save();
-                }, 3);
+                $this->failCompletedObject($provider, $lockedAsset, $session, $claim['token'], 'etag_mismatch');
 
                 return response()->json(['message' => 'Uploaded object checksum/ETag verification failed.'], 422);
             }
         }
 
         // Phase 3: Commit completion & queue transcode job.
-        $job = DB::transaction(function () use ($lockedAsset, $session, $providerKey, $actualLength): MediaProcessingJob {
-            $session->forceFill(['status' => 'completed'])->save();
-            $lockedAsset->forceFill([
+        $job = DB::transaction(function () use ($lockedAsset, $session, $claim, $providerKey, $actualLength): MediaProcessingJob {
+            $currentAsset = MediaAsset::query()->lockForUpdate()->findOrFail($lockedAsset->id);
+            abort_if($currentAsset->purging_at !== null || $currentAsset->deletion_state === 'deleting', 409);
+            $owned = MediaUploadSession::query()->whereKey($session->id)->where('completion_token', $claim['token'])
+                ->where('status', 'completing')->lockForUpdate()->first();
+            abort_unless($owned && (int) $owned->media_asset_id === (int) $lockedAsset->id
+                && $owned->provider === $providerKey && $owned->provider_video_id === $session->provider_video_id,
+                409, 'Upload completion ownership has changed.');
+            $currentAsset->forceFill([
                 'disk' => $providerKey,
                 'processing_provider' => $providerKey,
                 'size_bytes' => $actualLength,
@@ -335,26 +350,26 @@ class AdminMediaStorageController extends Controller
                 'failure_code' => null,
             ])->save();
 
-            return MediaProcessingJob::query()->create([
+            $job = MediaProcessingJob::query()->create([
                 'media_asset_id' => $lockedAsset->id,
-                'job_type' => 'transcode',
+                'multipart_session_id' => $owned->id,
+                'type' => 'transcode',
                 'status' => 'queued',
                 'priority' => 100,
                 'attempts' => 0,
                 'max_attempts' => 3,
-                'payload' => [
-                    'source_path' => $lockedAsset->getRawOriginal('source_path'),
-                    'disk' => $providerKey,
-                ],
+                'idempotency_key' => hash('sha256', 'multipart:'.$owned->id),
             ]);
+            $owned->forceFill(['status' => 'completed', 'completion_job_id' => $job->id,
+                'completion_token' => null, 'completion_lease_expires_at' => null])->save();
+            return $job;
         }, 3);
 
         $published = $events->publish('media.transcode.requested', [
+            'media_asset_id' => $lockedAsset->id,
             'job_id' => $job->id,
-            'asset_id' => $lockedAsset->id,
-            'disk' => $providerKey,
-            'source_path' => $lockedAsset->getRawOriginal('source_path'),
-        ], 100);
+            'priority' => 100,
+        ], 'media-job-'.$job->id, 100);
 
         if (! $published) {
             $job->forceFill([
@@ -407,7 +422,7 @@ class AdminMediaStorageController extends Controller
         $provider = $providers->for($providerKey);
         abort_unless($provider instanceof S3MediaProvider, 422, 'Multipart abort is only supported for S3/R2 providers.');
 
-        $session = DB::transaction(function () use ($request, $asset, $data, $providerKey): MediaUploadSession {
+        $claim = DB::transaction(function () use ($request, $asset, $data, $providerKey): array {
             $lockedAsset = MediaAsset::query()->lockForUpdate()->findOrFail($asset->id);
             $query = MediaUploadSession::query()
                 ->where('media_asset_id', $lockedAsset->id)
@@ -431,13 +446,25 @@ class AdminMediaStorageController extends Controller
                 abort(409, 'The multipart upload ID does not match the authorized upload session.');
             }
 
-            abort_unless(in_array($session->status, ['uploading', 'completing', 'cancelled'], true), 409, 'Completed uploads cannot be aborted.');
+            abort_unless(in_array($session->status, ['uploading', 'cancelled'], true), 409, 'Upload completion is in progress or already completed.');
 
-            return $session;
+            $wasUploading = $session->status === 'uploading';
+            if ($wasUploading) {
+                $session->forceFill(['status' => 'cancelled'])->save();
+            }
+
+            return [$session, $wasUploading];
         }, 3);
+        [$session, $wasUploading] = $claim;
 
-        if ($session->status !== 'cancelled') {
-            $provider->abortMultipartUpload($asset, $data['upload_id']);
+        if ($wasUploading) {
+            try {
+                $provider->abortMultipartUpload($asset, $data['upload_id']);
+            } catch (\Throwable $exception) {
+                MediaUploadSession::query()->whereKey($session->id)->where('status', 'cancelled')
+                    ->update(['status' => 'uploading']);
+                throw $exception;
+            }
             DB::transaction(function () use ($asset, $session): void {
                 $session->forceFill(['status' => 'cancelled'])->save();
                 $asset->forceFill([
@@ -478,5 +505,25 @@ class AdminMediaStorageController extends Controller
                 'checked_at' => now('UTC')->toIso8601String(),
             ],
         ]);
+    }
+
+    private function failCompletedObject(S3MediaProvider $provider, MediaAsset $asset, MediaUploadSession $session, string $token, string $code): void
+    {
+        DB::transaction(function () use ($asset, $session, $token, $code): void {
+            MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+            $owned = MediaUploadSession::query()->whereKey($session->id)->where('completion_token', $token)
+                ->where('status', 'completing')->lockForUpdate()->first();
+            abort_unless($owned, 409, 'Upload completion ownership has changed.');
+            $owned->forceFill(['status' => 'failed', 'completion_token' => null, 'completion_lease_expires_at' => null])->save();
+            MediaAsset::query()->whereKey($asset->id)->update([
+                'status' => 'failed', 'upload_status' => 'failed', 'failure_code' => $code,
+            ]);
+        }, 3);
+
+        // A failed delete remains discoverable by the expired-upload cleanup command.
+        try {
+            $provider->deleteVideo($asset);
+        } catch (\Throwable) {
+        }
     }
 }

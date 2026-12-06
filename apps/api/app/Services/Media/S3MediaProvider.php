@@ -170,7 +170,7 @@ final class S3MediaProvider implements MediaProvider
     }
 
     /**
-     * @return array{content_length: int, etag: string, content_type: string}
+     * @return array{content_length: int, etag: string, content_type: string, checksum_sha256: string, checksum_type: string}
      */
     public function verifyCompletedObject(MediaAsset $asset): array
     {
@@ -178,6 +178,7 @@ final class S3MediaProvider implements MediaProvider
             $head = $this->client()->headObject([
                 'Bucket' => $this->bucket(),
                 'Key' => $this->objectKey($asset),
+                'ChecksumMode' => 'ENABLED',
             ]);
         } catch (S3Exception $exception) {
             if ($this->isNotFoundException($exception, 'NoSuchKey')) {
@@ -190,7 +191,27 @@ final class S3MediaProvider implements MediaProvider
             'content_length' => (int) ($head['ContentLength'] ?? 0),
             'etag' => (string) ($head['ETag'] ?? ''),
             'content_type' => (string) ($head['ContentType'] ?? ''),
+            'checksum_sha256' => (string) ($head['ChecksumSHA256'] ?? ''),
+            'checksum_type' => (string) ($head['ChecksumType'] ?? ''),
         ];
+    }
+
+    /** Hash the actual stored object when the provider does not expose a full-object SHA-256. */
+    public function calculateObjectSha256(MediaAsset $asset): string
+    {
+        $response = $this->client()->getObject([
+            'Bucket' => $this->bucket(), 'Key' => $this->objectKey($asset),
+        ]);
+        $body = $response['Body'];
+        $hash = hash_init('sha256');
+        while (! $body->eof()) {
+            $chunk = $body->read(1024 * 1024);
+            if ($chunk === '') {
+                throw new RuntimeException('Stored object checksum read stopped before EOF.');
+            }
+            hash_update($hash, $chunk);
+        }
+        return hash_final($hash);
     }
 
     public function authorizePlayback(MediaAsset $asset, int $ttlSeconds): array
