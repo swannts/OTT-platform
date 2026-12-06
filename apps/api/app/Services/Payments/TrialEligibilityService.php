@@ -55,6 +55,54 @@ class TrialEligibilityService
             ];
         }
 
+        if ($policy !== null && ! empty($policy->allowed_country_codes)) {
+            $allowedCountries = json_decode((string) $policy->allowed_country_codes, true);
+            $normalizedCountry = strtoupper(trim((string) $countryCode));
+            if (is_array($allowedCountries) && $allowedCountries !== []) {
+                $allowedUpper = array_map(static fn ($c): string => strtoupper(trim((string) $c)), $allowedCountries);
+                if ($normalizedCountry === '' || ! in_array($normalizedCountry, $allowedUpper, true)) {
+                    return [
+                        'eligible' => false,
+                        'trial_days' => $trialDays,
+                        'requires_payment_method' => $requiresPaymentMethod,
+                        'reason' => 'This trial offer is not available in your region.',
+                        'policy_id' => $policyId,
+                    ];
+                }
+            }
+        }
+
+        $perUserLimit = $policy !== null && isset($policy->per_user_limit) ? max(1, (int) $policy->per_user_limit) : 1;
+        $userTrialCount = Subscription::withTrashed()
+            ->where('user_id', $user->id)
+            ->where('is_trial', true)
+            ->count();
+        if ($userTrialCount >= $perUserLimit) {
+            return [
+                'eligible' => false,
+                'trial_days' => $trialDays,
+                'requires_payment_method' => $requiresPaymentMethod,
+                'reason' => 'You have reached the maximum number of trial redemptions for this account.',
+                'policy_id' => $policyId,
+            ];
+        }
+
+        if ($policy !== null && isset($policy->max_redemptions) && (int) $policy->max_redemptions > 0) {
+            $totalTrialQuery = Subscription::withTrashed()->where('is_trial', true);
+            if ($policy->plan_id !== null) {
+                $totalTrialQuery->where('plan_id', $policy->plan_id);
+            }
+            if ($totalTrialQuery->count() >= (int) $policy->max_redemptions) {
+                return [
+                    'eligible' => false,
+                    'trial_days' => $trialDays,
+                    'requires_payment_method' => $requiresPaymentMethod,
+                    'reason' => 'This trial offer has reached its maximum redemption limit.',
+                    'policy_id' => $policyId,
+                ];
+            }
+        }
+
         $ruleRejection = $this->checkEligibilityRule($user, $plan, $rule);
         if ($ruleRejection !== null) {
             return [

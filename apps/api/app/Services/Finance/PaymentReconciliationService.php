@@ -26,8 +26,8 @@ class PaymentReconciliationService
         try {
             [$providerStatus, $providerAmount, $providerCurrency, $providerRefunded] = $this->fetchProviderPayment($payment);
             $statusMatches = $this->providerPaymentSucceeded($payment->gateway, $providerStatus);
-            $amountMatches = $providerAmount === (int) $payment->amount_minor;
-            $currencyMatches = strtoupper($providerCurrency) === strtoupper($payment->currency);
+            $amountMatches = $providerAmount === null ? null : $providerAmount === (int) $payment->amount_minor;
+            $currencyMatches = $providerCurrency === null ? null : strtoupper($providerCurrency) === strtoupper($payment->currency);
             $localRefunded = (int) RefundRequest::query()->where('verified_payment_id', $payment->id)
                 ->whereIn('status', ['processing', 'succeeded'])->sum('amount_minor');
             $refundMatches = $providerRefunded === null ? null : $providerRefunded === $localRefunded;
@@ -38,16 +38,20 @@ class PaymentReconciliationService
             if ($unfulfilledLocally) {
                 $result = 'mismatch';
                 $discrepancy = 'unfulfilled_locally';
-            } elseif (strtolower($providerStatus) === 'unknown' || $providerRefunded === null) {
+            } elseif (strtolower($providerStatus) === 'unknown' || $providerAmount === null || $providerCurrency === null || $providerRefunded === null) {
                 $result = 'unknown';
-                $discrepancy = strtolower($providerStatus) === 'unknown' ? 'unknown_provider_status' : 'unknown_refund_state';
+                $discrepancy = match (true) {
+                    strtolower($providerStatus) === 'unknown' => 'unknown_provider_status',
+                    $providerAmount === null || $providerCurrency === null => 'unverified_provider_amount',
+                    default => 'unknown_refund_state',
+                };
             } elseif (! $statusMatches) {
                 $result = 'mismatch';
                 $discrepancy = 'status_mismatch';
-            } elseif (! $amountMatches) {
+            } elseif ($amountMatches === false) {
                 $result = 'mismatch';
                 $discrepancy = 'amount_mismatch';
-            } elseif (! $currencyMatches) {
+            } elseif ($currencyMatches === false) {
                 $result = 'mismatch';
                 $discrepancy = 'currency_mismatch';
             } elseif ($refundMatches === false) {
@@ -63,7 +67,7 @@ class PaymentReconciliationService
                     'performed_by' => $performedBy,
                     'provider_status' => substr($providerStatus, 0, 32),
                     'provider_amount_minor' => $providerAmount,
-                    'provider_currency' => strtoupper(substr($providerCurrency, 0, 3)),
+                    'provider_currency' => $providerCurrency !== null ? strtoupper(substr($providerCurrency, 0, 3)) : null,
                     'provider_refunded_minor' => $providerRefunded,
                     'local_refunded_minor' => $localRefunded,
                     'amount_matches' => $amountMatches,
@@ -84,7 +88,7 @@ class PaymentReconciliationService
                 'fulfilled_locally' => $fulfilledLocally,
                 'provider_status' => $providerStatus,
                 'provider_amount_minor' => $providerAmount,
-                'provider_currency' => strtoupper($providerCurrency),
+                'provider_currency' => $providerCurrency !== null ? strtoupper($providerCurrency) : null,
                 'local_amount_minor' => (int) $payment->amount_minor,
                 'local_currency' => strtoupper($payment->currency),
                 'provider_refunded_minor' => $providerRefunded,
@@ -181,7 +185,7 @@ class PaymentReconciliationService
     }
 
     /**
-     * @return array{0: string, 1: int, 2: string, 3: ?int}
+     * @return array{0: string, 1: ?int, 2: ?string, 3: ?int}
      */
     private function fetchRevenueCatPayment(VerifiedPayment $payment): array
     {
@@ -199,29 +203,27 @@ class PaymentReconciliationService
             throw new RuntimeException('RevenueCat subscriber lookup failed.');
         }
 
-        $subscriber = $response->json('subscriber', []);
-        if (! is_array($subscriber)) {
-            return ['unknown', (int) $payment->amount_minor, strtoupper((string) $payment->currency), null];
+        $subscriber = $response->json('subscriber');
+        if (! is_array($subscriber) || $subscriber === []) {
+            return ['unknown', null, null, null];
         }
 
-        $currency = strtoupper((string) $payment->currency);
-        $amountMinor = (int) $payment->amount_minor;
         $subscriptions = is_array($subscriber['subscriptions'] ?? null) ? $subscriber['subscriptions'] : [];
         $nonSubscriptions = is_array($subscriber['non_subscriptions'] ?? null) ? $subscriber['non_subscriptions'] : [];
-        $entitlements = is_array($subscriber['entitlements'] ?? null) ? $subscriber['entitlements'] : [];
 
         foreach ($subscriptions as $sub) {
             if (! is_array($sub)) {
                 continue;
             }
             if ((string) ($sub['store_transaction_id'] ?? '') === $payment->provider_reference) {
+                [$rcAmount, $rcCurrency] = $this->extractRevenueCatMoney($sub);
                 if (! empty($sub['refunded_at'])) {
-                    return ['refunded', $amountMinor, $currency, $amountMinor];
+                    return ['refunded', $rcAmount, $rcCurrency, $rcAmount];
                 }
                 $expiresAt = ! empty($sub['expires_date']) ? Carbon::parse($sub['expires_date']) : null;
-                $status = ($expiresAt === null || $expiresAt->isFuture()) ? 'active' : 'expired';
+                $status = ($expiresAt === null || $expiresAt->isFuture()) ? 'active' : 'paid_expired';
 
-                return [$status, $amountMinor, $currency, 0];
+                return [$status, $rcAmount, $rcCurrency, 0];
             }
         }
 
@@ -230,27 +232,37 @@ class PaymentReconciliationService
                 continue;
             }
             foreach ($purchases as $purchase) {
-                if (is_array($purchase) && (string) ($purchase['store_transaction_id'] ?? '') === $payment->provider_reference) {
+                if (! is_array($purchase)) {
+                    continue;
+                }
+                $matchesTx = (string) ($purchase['store_transaction_id'] ?? '') === $payment->provider_reference
+                    || (string) ($purchase['id'] ?? '') === $payment->provider_reference;
+                if ($matchesTx) {
+                    [$rcAmount, $rcCurrency] = $this->extractRevenueCatMoney($purchase);
                     if (! empty($purchase['refunded_at'])) {
-                        return ['refunded', $amountMinor, $currency, $amountMinor];
+                        return ['refunded', $rcAmount, $rcCurrency, $rcAmount];
                     }
 
-                    return ['active', $amountMinor, $currency, 0];
+                    return ['active', $rcAmount, $rcCurrency, 0];
                 }
             }
         }
 
-        foreach ($entitlements as $entitlement) {
-            if (! is_array($entitlement)) {
-                continue;
-            }
-            $expiresAt = ! empty($entitlement['expires_date']) ? Carbon::parse($entitlement['expires_date']) : null;
-            if ($expiresAt === null || $expiresAt->isFuture()) {
-                return ['active', $amountMinor, $currency, 0];
-            }
-        }
+        return ['unknown', null, null, null];
+    }
 
-        return ['inactive', $amountMinor, $currency, 0];
+    /**
+     * @param  array<string, mixed>  $tx
+     * @return array{0: ?int, 1: ?string}
+     */
+    private function extractRevenueCatMoney(array $tx): array
+    {
+        $price = $tx['price_in_purchased_currency'] ?? ($tx['price']['amount'] ?? null);
+        $currency = $tx['currency'] ?? ($tx['price']['currency'] ?? null);
+        $amountMinor = is_numeric($price) ? (int) round(((float) $price) * 100) : null;
+        $currencyCode = is_string($currency) && trim($currency) !== '' ? strtoupper(trim($currency)) : null;
+
+        return [$amountMinor, $currencyCode];
     }
 
     private function localFulfillmentExists(VerifiedPayment $payment): bool
@@ -316,7 +328,7 @@ class PaymentReconciliationService
             'stripe' => $status === 'succeeded',
             'razorpay' => $status === 'captured',
             'paystack' => $status === 'success',
-            'revenuecat' => in_array($status, ['active', 'succeeded'], true),
+            'revenuecat' => in_array($status, ['active', 'paid_expired', 'succeeded'], true),
             default => false,
         };
     }

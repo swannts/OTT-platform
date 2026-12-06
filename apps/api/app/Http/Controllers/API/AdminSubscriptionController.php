@@ -283,10 +283,17 @@ class AdminSubscriptionController extends Controller
             'eligibility_rule' => ['sometimes', 'string', 'in:new_subscribers,all_users,winback'],
             'requires_payment_method' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
+            'allowed_country_codes' => ['sometimes', 'nullable', 'array', 'max:249'],
+            'allowed_country_codes.*' => ['string', 'size:2', 'regex:/^[A-Za-z]{2}$/'],
+            'max_redemptions' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'per_user_limit' => ['sometimes', 'integer', 'min:1', 'max:20'],
             'description' => ['nullable', 'string', 'max:2000'],
         ]);
 
         $now = now();
+        $allowedCountries = isset($data['allowed_country_codes'])
+            ? json_encode(array_values(array_unique(array_map('strtoupper', $data['allowed_country_codes']))), JSON_THROW_ON_ERROR)
+            : null;
         $id = DB::table('trial_policies')->insertGetId([
             'name' => trim($data['name']),
             'plan_id' => $data['plan_id'] ?? null,
@@ -294,6 +301,9 @@ class AdminSubscriptionController extends Controller
             'eligibility_rule' => $data['eligibility_rule'] ?? 'new_subscribers',
             'requires_payment_method' => (bool) ($data['requires_payment_method'] ?? true),
             'is_active' => (bool) ($data['is_active'] ?? true),
+            'allowed_country_codes' => $allowedCountries,
+            'max_redemptions' => $data['max_redemptions'] ?? null,
+            'per_user_limit' => (int) ($data['per_user_limit'] ?? 1),
             'description' => $data['description'] ?? null,
             'created_by' => $request->user()->getKey(),
             'updated_by' => $request->user()->getKey(),
@@ -317,6 +327,10 @@ class AdminSubscriptionController extends Controller
             'eligibility_rule' => ['sometimes', 'string', 'in:new_subscribers,all_users,winback'],
             'requires_payment_method' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
+            'allowed_country_codes' => ['sometimes', 'nullable', 'array', 'max:249'],
+            'allowed_country_codes.*' => ['string', 'size:2', 'regex:/^[A-Za-z]{2}$/'],
+            'max_redemptions' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'per_user_limit' => ['sometimes', 'integer', 'min:1', 'max:20'],
             'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
         ]);
 
@@ -341,6 +355,17 @@ class AdminSubscriptionController extends Controller
             if (array_key_exists('description', $data) && $data['description'] === null) {
                 $payload['description'] = null;
             }
+            if (array_key_exists('allowed_country_codes', $data)) {
+                $payload['allowed_country_codes'] = $data['allowed_country_codes'] !== null
+                    ? json_encode(array_values(array_unique(array_map('strtoupper', $data['allowed_country_codes']))), JSON_THROW_ON_ERROR)
+                    : null;
+            }
+            if (array_key_exists('max_redemptions', $data)) {
+                $payload['max_redemptions'] = $data['max_redemptions'];
+            }
+            if (array_key_exists('per_user_limit', $data)) {
+                $payload['per_user_limit'] = (int) $data['per_user_limit'];
+            }
 
             $payload['updated_by'] = $request->user()->getKey();
             $payload['updated_at'] = now();
@@ -355,25 +380,42 @@ class AdminSubscriptionController extends Controller
         return response()->json(['data' => $updated]);
     }
 
-    public function cancelAtPeriodEnd(Request $request, int $subscription, AdminAuditLogger $audit): JsonResponse
-    {
+    public function cancelAtPeriodEnd(
+        Request $request,
+        int $subscription,
+        AdminAuditLogger $audit,
+        \App\Services\Payments\SubscriptionCancellationService $cancellationService,
+    ): JsonResponse {
         abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.plans.update'), 403);
         $data = $request->validate([
             'reason' => ['sometimes', 'nullable', 'string', 'max:500'],
         ]);
 
-        $result = DB::transaction(function () use ($request, $subscription, $data, $audit): array {
+        abort_unless(
+            Schema::hasColumn('subscriptions', 'cancel_at_period_end'),
+            422,
+            'Subscription cancellation scheduling is not supported by the current schema.'
+        );
+
+        $snapshot = Subscription::query()->findOrFail($subscription);
+        if ((bool) $snapshot->cancel_at_period_end || $snapshot->status === 'cancelled') {
+            return response()->json([
+                'data' => $snapshot,
+                'provider_sync' => null,
+                'message' => 'Subscription is already scheduled for cancellation.',
+            ]);
+        }
+
+        // Perform external provider HTTP/SDK call outside any DB row lock.
+        $syncResult = $cancellationService->syncProviderCancelAtPeriodEnd($snapshot);
+        $providerSync = $syncResult['mode'].($syncResult['provider'] ? ':'.$syncResult['provider'] : '');
+
+        $result = DB::transaction(function () use ($request, $subscription, $data, $audit, $providerSync): array {
             $locked = Subscription::query()->lockForUpdate()->findOrFail($subscription);
-            $hasCancelCol = Schema::hasColumn('subscriptions', 'cancel_at_period_end');
-            abort_unless($hasCancelCol, 422, 'Subscription cancellation scheduling is not supported by the current schema.');
 
-            $alreadyScheduled = (bool) $locked->cancel_at_period_end;
-
-            if ($alreadyScheduled || $locked->status === 'cancelled') {
+            if ((bool) $locked->cancel_at_period_end || $locked->status === 'cancelled') {
                 return ['subscription' => $locked, 'changed' => false, 'provider_sync' => null];
             }
-
-            $providerSync = $this->syncProviderCancelAtPeriodEnd($locked);
 
             $before = $locked->only([
                 'status',

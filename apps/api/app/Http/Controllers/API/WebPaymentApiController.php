@@ -478,24 +478,30 @@ class WebPaymentApiController extends Controller
             return ApiResponse::error('Invalid or inactive plan.', 404);
         }
 
-        if ((int) ($plan->trial_days ?? 0) > 0) {
+        $useTrial = $request->has('use_trial') ? $request->boolean('use_trial') : true;
+        $enrollTrialOnly = $request->boolean('enroll_trial_only');
+        if ($useTrial) {
             $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
-            $trial = $this->startEligibleTrial($user, $plan, $countryCode, false);
-            if (! $trial) {
-                $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, false);
+            $hasVerifiedPaymentMethod = app(\App\Services\Payments\SubscriptionCancellationService::class)
+                ->verifyTrialPaymentMethod($request->input('setup_intent_id'), (int) $user->id);
+            $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
 
+            if ($eligibility['eligible']) {
+                $trial = $this->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
+                if ($trial) {
+                    return ApiResponse::success([
+                        'success' => true,
+                        'is_trial' => true,
+                        'trial_days' => (int) ($trial->duration ?: $eligibility['trial_days']),
+                        'subscription' => new SubscriptionResource($trial),
+                    ], 'Free trial activated successfully.', 200);
+                }
+            } elseif ($enrollTrialOnly || (float) ($plan->price ?? 0) <= 0) {
                 return ApiResponse::error(
                     $eligibility['reason'] ?? 'This account is not eligible for a free trial.',
                     422
                 );
             }
-
-            return ApiResponse::success([
-                'success' => true,
-                'is_trial' => true,
-                'trial_days' => (int) ($trial->duration ?: $plan->trial_days),
-                'subscription' => new SubscriptionResource($trial),
-            ], 'Free trial activated successfully.', 200);
         }
 
         $pricing = $this->checkoutPricing->calculateSubscription($plan, $request, (int) $user->id);
@@ -613,17 +619,34 @@ class WebPaymentApiController extends Controller
         $user = Auth::user();
         $subscription = Subscription::where('user_id', $user->id)
             ->where('status', 'active')
+            ->latest('id')
             ->first();
 
         if (! $subscription) {
             return ApiResponse::error('No active subscription found to cancel.', 404);
         }
 
-        $subscription->update(['status' => 'inactive']);
-        $user->update(['is_subscribe' => 0]);
+        $cancellationService = app(\App\Services\Payments\SubscriptionCancellationService::class);
+        $providerSync = $cancellationService->syncProviderCancelAtPeriodEnd($subscription);
+
+        DB::transaction(function () use ($subscription): void {
+            $locked = Subscription::query()->lockForUpdate()->find($subscription->id);
+            if (! $locked || $locked->status !== 'active') {
+                return;
+            }
+
+            if (Schema::hasColumn('subscriptions', 'cancel_at_period_end')) {
+                $locked->forceFill([
+                    'cancel_at_period_end' => true,
+                    'cancelled_at' => now(),
+                ])->save();
+            } else {
+                $locked->update(['status' => 'inactive']);
+            }
+        });
         Cache::flush();
 
-        return ApiResponse::success(null, 'Subscription cancelled successfully.', 200);
+        return ApiResponse::success(['provider_sync' => $providerSync], 'Subscription cancellation scheduled for period end.', 200);
     }
 
     /**

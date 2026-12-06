@@ -30,35 +30,40 @@ class PaymentGatewayCheckoutService
     {
         $purchaseType = $request->string('purchase_type')->toString();
         if ($purchaseType === 'subscription') {
-            $trialPlan = Plan::query()->whereKey($request->integer('plan_id'))->where('status', 1)->first();
-            if ($trialPlan && (int) ($trialPlan->trial_days ?? 0) > 0) {
-                $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
-                $trial = $this->fulfillment->startEligibleTrial($user, $trialPlan, $countryCode, false);
-                if (! $trial) {
-                    $eligibility = $this->trialEligibility->evaluate($user, $trialPlan, $countryCode, false);
+            $plan = Plan::with('planLimitation')->where('id', $request->integer('plan_id'))->where('status', 1)->first();
+            if (! $plan) {
+                return ['ok' => false, 'message' => 'Selected plan is invalid or inactive.', 'status' => 404];
+            }
 
+            $useTrial = $request->has('use_trial') ? $request->boolean('use_trial') : true;
+            $enrollTrialOnly = $request->boolean('enroll_trial_only');
+            if ($useTrial) {
+                $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
+                $hasVerifiedPaymentMethod = app(SubscriptionCancellationService::class)
+                    ->verifyTrialPaymentMethod($request->input('setup_intent_id'), (int) $user->id);
+                $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
+
+                if ($eligibility['eligible']) {
+                    $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
+                    if ($trial) {
+                        return [
+                            'ok' => true,
+                            'data' => [
+                                'purchase_type' => 'subscription',
+                                'is_trial' => true,
+                                'trial_days' => (int) ($trial->duration ?: $eligibility['trial_days']),
+                                'subscription' => new SubscriptionResource($trial),
+                            ],
+                            'message' => 'Free trial activated successfully.',
+                        ];
+                    }
+                } elseif ($enrollTrialOnly || (float) ($plan->price ?? 0) <= 0) {
                     return [
                         'ok' => false,
                         'message' => $eligibility['reason'] ?? 'This account is not eligible for a free trial.',
                         'status' => 422,
                     ];
                 }
-
-                return [
-                    'ok' => true,
-                    'data' => [
-                        'purchase_type' => 'subscription',
-                        'is_trial' => true,
-                        'trial_days' => (int) ($trial->duration ?: $trialPlan->trial_days),
-                        'subscription' => new SubscriptionResource($trial),
-                    ],
-                    'message' => 'Free trial activated successfully.',
-                ];
-            }
-
-            $plan = Plan::with('planLimitation')->where('id', $request->integer('plan_id'))->where('status', 1)->first();
-            if (! $plan) {
-                return ['ok' => false, 'message' => 'Selected plan is invalid or inactive.', 'status' => 404];
             }
             $pricing = $this->checkoutPricing->calculateSubscription($plan, $request, (int) $user->id);
             if (! $pricing['ok']) {
