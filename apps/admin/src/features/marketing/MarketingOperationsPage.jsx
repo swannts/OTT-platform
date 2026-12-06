@@ -166,6 +166,9 @@ export function MarketingOperationsPage() {
   const [bannerContentTypes, setBannerContentTypes] = useState([]);
   const [homepage, setHomepage] = useState(DEFAULT_HOMEPAGE);
   const [homepageRevisions, setHomepageRevisions] = useState([]);
+  const [homepageScheduleOpen, setHomepageScheduleOpen] = useState(false);
+  const [homepageScheduleAt, setHomepageScheduleAt] = useState('');
+  const [homepageDraftPreview, setHomepageDraftPreview] = useState(null);
   const [trendingSelection, setTrendingSelection] = useState([]);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogItems, setCatalogItems] = useState([]);
@@ -449,19 +452,54 @@ export function MarketingOperationsPage() {
     </form>
   );
 
+  const buildHomepagePayload = () => ({
+    ...homepage,
+    sections: homepage.sections.map((section) => (section.key === 'latest-movies'
+      ? { ...section, content_ids: trendingSelection.map((item) => item.id) }
+      : section)),
+  });
+
   const saveHomepage = (event) => {
     event.preventDefault();
-    const payload = {
-      ...homepage,
-      sections: homepage.sections.map((section) => section.key === 'latest-movies'
-        ? { ...section, content_ids: trendingSelection.map((item) => item.id) }
-        : section),
-    };
+    const payload = buildHomepagePayload();
     void perform(async () => {
       await marketingApi.updateHomepage(payload);
       const revisions = await marketingApi.homepageRevisions();
       setHomepageRevisions(revisions?.data || []);
-    }, 'Homepage layout saved. Changes will appear on the customer website shortly.');
+    }, 'Homepage layout published. Changes will appear on the customer website shortly.');
+  };
+
+  const saveHomepageDraft = () => {
+    const payload = buildHomepagePayload();
+    void perform(async () => {
+      await marketingApi.saveHomepageDraft(payload);
+      const revisions = await marketingApi.homepageRevisions();
+      setHomepageRevisions(revisions?.data || []);
+    }, 'Homepage draft saved without publishing.');
+  };
+
+  const previewHomepageDraft = () => {
+    const payload = buildHomepagePayload();
+    void perform(async () => {
+      const preview = await marketingApi.previewHomepageDraft(payload);
+      setHomepageDraftPreview(preview || payload);
+    }, 'Draft preview generated.');
+  };
+
+  const confirmScheduleHomepage = (event) => {
+    event.preventDefault();
+    if (!homepageScheduleAt) return;
+    const payload = {
+      ...buildHomepagePayload(),
+      scheduled_at: new Date(homepageScheduleAt).toISOString(),
+    };
+    void perform(async () => {
+      await marketingApi.scheduleHomepage(payload);
+      const revisions = await marketingApi.homepageRevisions();
+      setHomepageRevisions(revisions?.data || []);
+      setHomepageScheduleOpen(false);
+      setHomepageScheduleAt('');
+    }, 'Homepage publication scheduled.');
   };
 
   const rollbackHomepage = (revision) => {
@@ -619,10 +657,49 @@ export function MarketingOperationsPage() {
             <Grid container spacing={2}>
               <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Search results</Typography><Stack spacing={1}>{catalogItems.filter((item) => !trendingSelection.some((selectedItem) => String(selectedItem.id) === String(item.id))).map((item) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, py: '10px !important' }}><Typography variant="body2">{item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Button type="button" size="small" disabled={trendingSelection.length >= 30} onClick={() => setTrendingSelection((current) => [...current, item])}>Add</Button></CardContent></Card>)}{catalogItems.length === 0 && <Typography variant="body2" color="text.secondary">No matching published movies.</Typography>}</Stack></Grid>
               <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Selected Trending Now titles ({trendingSelection.length}/30)</Typography><Stack spacing={1}>{trendingSelection.map((item, index) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: '8px !important' }}><Typography variant="body2" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{index + 1}. {item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Stack direction="row" flexShrink={0}><Button type="button" size="small" disabled={index === 0} onClick={() => setTrendingSelection((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>↑</Button><Button type="button" size="small" disabled={index === trendingSelection.length - 1} onClick={() => setTrendingSelection((current) => { const next = [...current]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })}>↓</Button><Button type="button" size="small" color="error" onClick={() => setTrendingSelection((current) => current.filter((selectedItem) => String(selectedItem.id) !== String(item.id)))}>Remove</Button></Stack></CardContent></Card>)}{trendingSelection.length === 0 && <Typography variant="body2" color="text.secondary">No movies selected yet.</Typography>}</Stack></Grid>
-            </Grid><Typography variant="h6" sx={{ mt: 2 }}>Visitor preview</Typography><Card variant="outlined"><CardContent><Typography variant="subtitle2">Visible row order</Typography><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{homepage.sections.filter((section) => section.enabled).map((section) => <Chip key={section.key} color="primary" variant="outlined" label={section.title || section.key} />)}</Stack><Typography variant="subtitle2" sx={{ mt: 2 }}>{homepage.premium_card.title} · {homepage.premium_card.cta} → {homepage.premium_card.url}</Typography><Typography variant="body2" color="text.secondary">{homepage.premium_card.description}</Typography><Typography variant="caption" color="text.secondary">Preview reflects the current editor values; save to publish them to the visitor site.</Typography></CardContent></Card><Button type="submit" variant="contained" disabled={busy} sx={{ mt: 2 }}>Save homepage layout</Button></Stack></form>
+            </Grid><Typography variant="h6" sx={{ mt: 2 }}>Visitor preview</Typography><Card variant="outlined"><CardContent><Typography variant="subtitle2">Visible row order</Typography><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{homepage.sections.filter((section) => section.enabled).map((section) => <Chip key={section.key} color="primary" variant="outlined" label={section.title || section.key} />)}</Stack><Typography variant="subtitle2" sx={{ mt: 2 }}>{homepage.premium_card.title} · {homepage.premium_card.cta} → {homepage.premium_card.url}</Typography><Typography variant="body2" color="text.secondary">{homepage.premium_card.description}</Typography><Typography variant="caption" color="text.secondary">Preview reflects the current editor values; save or publish to update the visitor site.</Typography></CardContent></Card>
+            {homepageDraftPreview && (
+              <Alert severity="info" onClose={() => setHomepageDraftPreview(null)}>
+                <Typography variant="subtitle2">Draft preview ready</Typography>
+                <Typography variant="body2">
+                  {(homepageDraftPreview.sections || homepage.sections).filter((s) => s.enabled).length} visible section(s)
+                  {homepageDraftPreview.preview_url ? ` · Preview URL: ${homepageDraftPreview.preview_url}` : ''}
+                </Typography>
+              </Alert>
+            )}
+            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
+              <Button type="button" variant="outlined" disabled={busy} onClick={saveHomepageDraft}>Save draft</Button>
+              <Button type="button" variant="outlined" disabled={busy} onClick={previewHomepageDraft}>Preview draft</Button>
+              <Button type="button" variant="outlined" color="warning" disabled={busy} onClick={() => setHomepageScheduleOpen(true)}>Schedule publication</Button>
+              <Button type="submit" variant="contained" disabled={busy}>Publish now</Button>
+            </Stack></Stack></form>
           </CardContent></Card>
         </Stack>}
       </Stack>
+
+      <Dialog open={homepageScheduleOpen} onClose={() => !busy && setHomepageScheduleOpen(false)} fullWidth maxWidth="xs">
+        <Box component="form" onSubmit={confirmScheduleHomepage}>
+          <DialogTitle>Schedule homepage publication</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">Choose the date and time when this homepage layout should be published.</Typography>
+              <TextField
+                required
+                fullWidth
+                type="datetime-local"
+                label="Publish at"
+                value={homepageScheduleAt}
+                onChange={(event) => setHomepageScheduleAt(event.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setHomepageScheduleOpen(false)} disabled={busy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={busy || !homepageScheduleAt}>Schedule</Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
 
       <Dialog open={Boolean(scheduleTarget)} onClose={() => !busy && setScheduleTarget(null)} fullWidth maxWidth="xs">
         <Box

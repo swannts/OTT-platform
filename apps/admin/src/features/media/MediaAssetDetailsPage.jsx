@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
@@ -54,7 +54,17 @@ export function MediaAssetDetailsPage() {
   const [asset, setAsset] = useState(null);
   const [assetForm, setAssetForm] = useState({ display_name: '', description: '', category: 'video' });
   const [versions, setVersions] = useState([]);
+  const [renditions, setRenditions] = useState([]);
+  const [history, setHistory] = useState([]);
   const [preview, setPreview] = useState(null);
+  const videoRef = useRef(null);
+  const hlsRef = useRef(null);
+  const [qualityLevels, setQualityLevels] = useState([]);
+  const [selectedQuality, setSelectedQuality] = useState(-1);
+  const [subtitleTracks, setSubtitleTracks] = useState([]);
+  const [selectedSubtitle, setSelectedSubtitle] = useState(-1);
+  const [replacementDialogOpen, setReplacementDialogOpen] = useState(false);
+  const [replacementForm, setReplacementForm] = useState({ version_id: '', reason: '' });
   const [contentOptions, setContentOptions] = useState([]);
   const [contentSearch, setContentSearch] = useState('');
   const [selectedContent, setSelectedContent] = useState(null);
@@ -71,13 +81,17 @@ export function MediaAssetDetailsPage() {
     if (showLoading) setLoading(true);
     setError('');
     try {
-      const [assetResponse, versionsResponse] = await Promise.all([
+      const [assetResponse, versionsResponse, renditionsResponse, historyResponse] = await Promise.all([
         mediaApi.show(assetId),
         permissions.has('media.view') ? mediaApi.versions(assetId) : Promise.resolve({ data: [] }),
+        permissions.has('media.view') ? mediaApi.fetchRenditions(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        permissions.has('media.view') ? mediaApi.fetchAssetHistory(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
       ]);
       setAsset(assetResponse.data);
       setAssetForm({ display_name: assetResponse.data?.display_name || '', description: assetResponse.data?.description || '', category: assetResponse.data?.category || 'video' });
       setVersions(versionsResponse.data || []);
+      setRenditions(renditionsResponse.data || []);
+      setHistory(historyResponse.data || []);
     } catch (cause) {
       setError(cause.response?.data?.message || 'Asset details could not be loaded.');
     } finally {
@@ -107,6 +121,109 @@ export function MediaAssetDetailsPage() {
       .catch(() => { if (active) setPreview(null); });
     return () => { active = false; };
   }, [asset?.status, assetId, permissions]);
+
+  useEffect(() => {
+    if (!permissions.has('media.preview') || !assetId || !preview?.manifest_url) return undefined;
+    let delayMs = 90000;
+    if (preview.expires_at) {
+      delayMs = new Date(preview.expires_at).getTime() - Date.now() - 20000;
+    } else if (preview.ttl_seconds) {
+      delayMs = (Number(preview.ttl_seconds) - 20) * 1000;
+    }
+    const timer = window.setTimeout(() => {
+      mediaApi.preview(assetId)
+        .then((response) => { if (response?.data) setPreview(response.data); })
+        .catch(() => {});
+    }, Math.max(15000, delayMs));
+    return () => window.clearTimeout(timer);
+  }, [assetId, permissions, preview?.expires_at, preview?.manifest_url, preview?.ttl_seconds]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const manifestUrl = preview?.manifest_url;
+    if (!video || !manifestUrl) return undefined;
+
+    let cancelled = false;
+    const resumeTime = video.currentTime || 0;
+    const wasPlaying = !video.paused && !video.ended;
+
+    const cleanupHls = () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+
+    const restorePlayback = () => {
+      if (resumeTime > 0) {
+        try { video.currentTime = resumeTime; } catch { /* ignore seek errors */ }
+      }
+      if (wasPlaying) {
+        video.play().catch(() => {});
+      }
+    };
+
+    import('hls.js')
+      .then(({ default: Hls }) => {
+        if (cancelled) return;
+        cleanupHls();
+        if (Hls?.isSupported?.()) {
+          const hls = new Hls({ enableWorker: true });
+          hlsRef.current = hls;
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (cancelled) return;
+            setQualityLevels(
+              (hls.levels || []).map((level, index) => ({
+                index,
+                label: level.height ? `${level.height}p` : `Level ${index + 1}`,
+                bitrate: level.bitrate,
+              }))
+            );
+            setSelectedQuality(-1);
+            setSubtitleTracks(
+              (hls.subtitleTracks || []).map((sub, index) => ({
+                index,
+                label: sub.name || sub.lang || `Subtitle ${index + 1}`,
+              }))
+            );
+            setSelectedSubtitle(-1);
+            restorePlayback();
+          });
+          hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+            if (cancelled) return;
+            setSubtitleTracks(
+              (hls.subtitleTracks || []).map((sub, index) => ({
+                index,
+                label: sub.name || sub.lang || `Subtitle ${index + 1}`,
+              }))
+            );
+          });
+          hls.loadSource(manifestUrl);
+          hls.attachMedia(video);
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          setQualityLevels([]);
+          setSubtitleTracks([]);
+          video.src = manifestUrl;
+          restorePlayback();
+        } else {
+          setQualityLevels([]);
+          setSubtitleTracks([]);
+          video.src = manifestUrl;
+          restorePlayback();
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setQualityLevels([]);
+        setSubtitleTracks([]);
+        video.src = manifestUrl;
+      });
+
+    return () => {
+      cancelled = true;
+      cleanupHls();
+    };
+  }, [preview?.manifest_url]);
 
   useEffect(() => {
     if (!permissions.has('content.view') || contentSearch.trim().length < 2) {
@@ -167,6 +284,20 @@ export function MediaAssetDetailsPage() {
     setTrackToRemove(null);
   };
 
+  const submitReplacementProposal = async (event) => {
+    event.preventDefault();
+    if (!replacementForm.reason.trim()) return;
+    await perform(
+      () => mediaApi.proposeReplacement(asset.id, {
+        version_id: replacementForm.version_id ? Number(replacementForm.version_id) : undefined,
+        reason: replacementForm.reason.trim(),
+      }),
+      'Replacement request submitted for approval.'
+    );
+    setReplacementDialogOpen(false);
+    setReplacementForm({ version_id: '', reason: '' });
+  };
+
   const replacementSource = [...versions]
     .filter((version) => !version.archived)
     .sort((first, second) => Number(second.version) - Number(first.version))[0] || asset;
@@ -225,8 +356,67 @@ export function MediaAssetDetailsPage() {
           <Grid item xs={12} md={5} sx={{ minWidth: 0 }}>
             <Card sx={{ width: '100%', minWidth: 0 }}><CardContent sx={{ minWidth: 0 }}>
               <Typography variant="h6" sx={{ mb: 1.5 }}>Authorized preview</Typography>
-              {preview?.manifest_url ? <Box component="video" controls preload="metadata" src={preview.manifest_url} poster={preview.poster_url} sx={{ display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, bgcolor: 'common.black', borderRadius: 1.5, aspectRatio: '16 / 9' }} /> : <Alert severity="info" sx={{ minWidth: 0, '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere' } }}>{permissions.has('media.preview') ? 'A private preview is available after a rendition has been generated.' : 'Your role does not include preview permission.'}</Alert>}
-              {preview?.manifest_url && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Preview links expire after 2 minutes. HLS playback depends on browser support.</Typography>}
+              {preview?.manifest_url ? (
+                <Stack spacing={1.25}>
+                  <Box component="video" ref={videoRef} controls preload="metadata" poster={preview.poster_url} sx={{ display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, bgcolor: 'common.black', borderRadius: 1.5, aspectRatio: '16 / 9' }} />
+                  {(qualityLevels.length > 0 || subtitleTracks.length > 0) && (
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                      {qualityLevels.length > 0 && (
+                        <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          label="Quality"
+                          value={selectedQuality}
+                          onChange={(event) => {
+                            const next = Number(event.target.value);
+                            setSelectedQuality(next);
+                            if (hlsRef.current) hlsRef.current.currentLevel = next;
+                          }}
+                        >
+                          <MenuItem value={-1}>Auto</MenuItem>
+                          {qualityLevels.map((level) => (
+                            <MenuItem key={level.index} value={level.index}>
+                              {level.label}{level.bitrate ? ` (${Math.round(level.bitrate / 1000)} kbps)` : ''}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      )}
+                      {subtitleTracks.length > 0 && (
+                        <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          label="Subtitles"
+                          value={selectedSubtitle}
+                          onChange={(event) => {
+                            const next = Number(event.target.value);
+                            setSelectedSubtitle(next);
+                            if (hlsRef.current) {
+                              hlsRef.current.subtitleTrack = next;
+                              hlsRef.current.subtitleDisplay = next >= 0;
+                            }
+                          }}
+                        >
+                          <MenuItem value={-1}>Off</MenuItem>
+                          {subtitleTracks.map((sub) => (
+                            <MenuItem key={sub.index} value={sub.index}>{sub.label}</MenuItem>
+                          ))}
+                        </TextField>
+                      )}
+                    </Stack>
+                  )}
+                  {preview?.dash_url && (
+                    <Box sx={{ p: 1, bgcolor: 'background.neutral', borderRadius: 1 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">DASH manifest URL</Typography>
+                      <Typography variant="caption" sx={{ wordBreak: 'break-all' }}>{preview.dash_url}</Typography>
+                    </Box>
+                  )}
+                  <Typography variant="caption" color="text.secondary" display="block">Preview links expire after 2 minutes and refresh automatically before expiry.</Typography>
+                </Stack>
+              ) : (
+                <Alert severity="info" sx={{ minWidth: 0, '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere' } }}>{permissions.has('media.preview') ? 'A private preview is available after a rendition has been generated.' : 'Your role does not include preview permission.'}</Alert>
+              )}
             </CardContent></Card>
           </Grid>
         </Grid>
@@ -257,7 +447,10 @@ export function MediaAssetDetailsPage() {
         <Card><CardContent>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
             <Box><Typography variant="h6">Source versions</Typography><Typography variant="body2" color="text.secondary">Activation requires a ready, quality-approved source. Published titles require the publishing workflow.</Typography></Box>
-            {permissions.has('media.version.activate') && !asset?.is_active_version && <Button variant="outlined" disabled={busy || asset?.status !== 'ready' || asset?.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.activateVersion(asset.id), 'Version activated for draft content.')}>Activate this version</Button>}
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {permissions.has('media.update') && <Button variant="outlined" color="warning" disabled={busy} onClick={() => { setReplacementForm({ version_id: String(replacementSource?.id || ''), reason: '' }); setReplacementDialogOpen(true); }}>Propose replacement for published content</Button>}
+              {permissions.has('media.version.activate') && !asset?.is_active_version && <Button variant="outlined" disabled={busy || asset?.status !== 'ready' || asset?.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.activateVersion(asset.id), 'Version activated for draft content.')}>Activate this version</Button>}
+            </Stack>
           </Stack>
           <Table size="small"><TableHead><TableRow><TableCell>Version</TableCell><TableCell>Filename</TableCell><TableCell>Status</TableCell><TableCell>Quality</TableCell><TableCell>Uploaded</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>{versions.map((version) => <TableRow key={version.id} selected={version.is_active}>
@@ -341,6 +534,97 @@ export function MediaAssetDetailsPage() {
           description={track.kind === 'subtitle' ? 'Choose a WebVTT or SubRip subtitle file.' : 'Choose an audio track to add to this media asset.'}
           uploadLabel="Use this file"
         />
+
+        <Card><CardContent>
+          <Typography variant="h6" sx={{ mb: 1.5 }}>Rendition inventory</Typography>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Format</TableCell>
+                <TableCell>Profile / Resolution</TableCell>
+                <TableCell>Bitrate</TableCell>
+                <TableCell>Segments</TableCell>
+                <TableCell align="right">Tier size</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {renditions.map((rendition, index) => (
+                <TableRow key={rendition.id || `${rendition.format}-${rendition.profile}-${index}`}>
+                  <TableCell><Chip size="small" variant="outlined" label={String(rendition.format || rendition.protocol || 'HLS').toUpperCase()} /></TableCell>
+                  <TableCell>{rendition.profile || rendition.resolution || rendition.label || '—'}</TableCell>
+                  <TableCell>{rendition.bitrate ? `${Math.round(Number(rendition.bitrate) / 1000)} kbps` : '—'}</TableCell>
+                  <TableCell>{rendition.segment_count ?? rendition.segments ?? '—'}</TableCell>
+                  <TableCell align="right">{formatBytes(rendition.bytes ?? rendition.size_bytes)}</TableCell>
+                </TableRow>
+              ))}
+              {!renditions.length && (
+                <TableRow><TableCell colSpan={5}><Typography variant="body2" color="text.secondary">No rendition inventory records available.</Typography></TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </CardContent></Card>
+
+        <Card><CardContent>
+          <Typography variant="h6" sx={{ mb: 1.5 }}>Review &amp; audit history</Typography>
+          {history.length ? (
+            <Stack spacing={1.25}>
+              {history.map((entry, index) => (
+                <Box key={entry.id || index} sx={{ p: 1.5, borderLeft: 3, borderColor: 'primary.main', bgcolor: 'background.neutral', borderRadius: 1 }}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={0.5}>
+                    <Typography variant="subtitle2">{humanize(entry.action || entry.event || entry.type)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{entry.created_at ? new Date(entry.created_at).toLocaleString() : '—'}</Typography>
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">
+                    {entry.actor?.name || entry.actor_name || entry.user_name || 'System'}
+                    {entry.notes || entry.reason || entry.message ? ` — ${entry.notes || entry.reason || entry.message}` : ''}
+                  </Typography>
+                </Box>
+              ))}
+            </Stack>
+          ) : (
+            <Typography variant="body2" color="text.secondary">No review or audit history recorded for this asset yet.</Typography>
+          )}
+        </CardContent></Card>
+
+        <Dialog open={replacementDialogOpen} onClose={() => !busy && setReplacementDialogOpen(false)} fullWidth maxWidth="sm">
+          <DialogTitle>Propose replacement for published content</DialogTitle>
+          <form onSubmit={submitReplacementProposal}>
+            <DialogContent>
+              <Stack spacing={2} sx={{ pt: 1 }}>
+                <Typography variant="body2" color="text.secondary">
+                  Submitting a replacement request queues an approval workflow before live published content is updated.
+                </Typography>
+                <TextField
+                  select
+                  fullWidth
+                  label="Candidate version"
+                  value={replacementForm.version_id}
+                  onChange={(event) => setReplacementForm((current) => ({ ...current, version_id: event.target.value }))}
+                >
+                  {versions.filter((v) => !v.archived).map((version) => (
+                    <MenuItem key={version.id} value={String(version.id)}>
+                      v{version.version} · {version.original_name} ({humanize(version.status)} / {humanize(version.quality_status)})
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  fullWidth
+                  required
+                  multiline
+                  minRows={3}
+                  label="Reason for replacement"
+                  value={replacementForm.reason}
+                  onChange={(event) => setReplacementForm((current) => ({ ...current, reason: event.target.value }))}
+                  inputProps={{ maxLength: 2000 }}
+                />
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setReplacementDialogOpen(false)} disabled={busy}>Cancel</Button>
+              <Button type="submit" variant="contained" disabled={busy || !replacementForm.reason.trim()}>Submit proposal</Button>
+            </DialogActions>
+          </form>
+        </Dialog>
 
         <Dialog open={Boolean(trackToRemove)} onClose={() => setTrackToRemove(null)}>
           <DialogTitle>Remove media track?</DialogTitle>

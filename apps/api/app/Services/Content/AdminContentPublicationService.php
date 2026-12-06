@@ -11,6 +11,7 @@ use App\Support\Content\AdminContentSnapshot;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Episode\Models\Episode;
 use Modules\Video\Models\Video;
@@ -68,9 +69,14 @@ final class AdminContentPublicationService
                     'Attach a processed media asset or configure a playback source before publishing this '.$record->content_type.'.',
                 );
             }
-            if ($item->getAttribute('media_asset_id')) {
-                $asset = MediaAsset::query()->find($item->getAttribute('media_asset_id'));
+            if ($mediaAssetId = $item->getAttribute('media_asset_id')) {
+                $asset = MediaAsset::query()->find($mediaAssetId);
                 abort_unless($asset && app(MediaReadinessService::class)->inspect($asset)['ready'], 409, 'The attached media asset is not fully processed and ready for publication.');
+                if ($asset->quality_status !== 'approved') {
+                    throw ValidationException::withMessages([
+                        'media_asset_id' => ['The attached media asset must be QC-approved before publication.'],
+                    ]);
+                }
             }
 
             $item->forceFill(['status' => true])->save();

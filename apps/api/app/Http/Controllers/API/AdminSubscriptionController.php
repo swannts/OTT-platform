@@ -172,26 +172,252 @@ class AdminSubscriptionController extends Controller
     public function subscribers(Request $request): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.subscribers.view'), 403);
-        $query = Subscription::query()->with('plan:id,name,identifier')
-            ->select(['id', 'user_id', 'plan_id', 'name', 'identifier', 'status', 'start_date', 'end_date', 'amount', 'level'])
+        $request->validate([
+            'search' => ['sometimes', 'string', 'max:191'],
+            'status' => ['sometimes', 'string', 'max:32'],
+            'plan_id' => ['sometimes', 'integer'],
+            'from' => ['sometimes', 'date'],
+            'to' => ['sometimes', 'date', 'after_or_equal:from'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $columns = ['id', 'user_id', 'plan_id', 'name', 'identifier', 'status', 'start_date', 'end_date', 'amount', 'level', 'created_at'];
+        if (Schema::hasColumn('subscriptions', 'cancel_at_period_end')) {
+            $columns[] = 'cancel_at_period_end';
+        }
+
+        $query = Subscription::query()->with(['plan:id,name,identifier', 'user:id,email,first_name,last_name'])
+            ->select($columns)
             ->latest('id');
-        if ($request->filled('status')) $query->where('status', $request->string('status')->toString());
-        if ($request->filled('plan_id')) $query->where('plan_id', $request->integer('plan_id'));
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->string('status')->toString());
+        }
+        if ($request->filled('plan_id')) {
+            $query->where('plan_id', $request->integer('plan_id'));
+        }
+        if ($request->filled('from')) {
+            $query->whereDate('created_at', '>=', $request->date('from')->toDateString());
+        }
+        if ($request->filled('to')) {
+            $query->whereDate('created_at', '<=', $request->date('to')->toDateString());
+        }
+        if ($request->filled('search')) {
+            $search = trim($request->string('search')->toString());
+            $needle = '%'.addcslashes($search, '%_\\').'%';
+            $query->where(function ($builder) use ($search, $needle): void {
+                if (ctype_digit($search)) {
+                    $builder->where('user_id', (int) $search);
+                } else {
+                    $builder->whereRaw('1 = 0');
+                }
+                $builder->orWhereHas('user', fn ($userQuery) => $userQuery->where('email', 'like', $needle));
+            });
+        }
+
         $page = $query->paginate(min(max($request->integer('per_page', 25), 1), 100));
 
         return response()->json($page);
     }
 
+    public function subscriberDetail(Request $request, int $subscription): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.subscribers.view'), 403);
+        $record = Subscription::query()
+            ->with(['user:id,email,first_name,last_name', 'plan.planLimitation.limitation_data'])
+            ->findOrFail($subscription);
+
+        $userName = trim(implode(' ', array_filter([
+            $record->user?->first_name,
+            $record->user?->last_name,
+        ])));
+
+        $entitlements = $record->plan ? $this->planLimits($record->plan) : [];
+
+        return response()->json([
+            'data' => [
+                'subscription' => $record->only(array_values(array_filter([
+                    'id', 'user_id', 'plan_id', 'name', 'identifier', 'status',
+                    Schema::hasColumn('subscriptions', 'cancel_at_period_end') ? 'cancel_at_period_end' : null,
+                    Schema::hasColumn('subscriptions', 'cancelled_at') ? 'cancelled_at' : null,
+                    Schema::hasColumn('subscriptions', 'cancellation_reason') ? 'cancellation_reason' : null,
+                    'start_date', 'end_date', 'amount', 'discount_percentage', 'tax_amount',
+                    'total_amount', 'duration', 'type', 'level', 'is_trial', 'is_manual', 'created_at',
+                ]))),
+                'user' => $record->user ? [
+                    'id' => (int) $record->user->id,
+                    'email' => $record->user->email,
+                    'name' => $userName !== '' ? $userName : $record->user->email,
+                ] : null,
+                'entitlements' => $entitlements,
+            ],
+        ]);
+    }
+
+    public function trialPolicies(Request $request): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.view'), 403);
+        if (! Schema::hasTable('trial_policies')) {
+            return response()->json(['data' => []]);
+        }
+
+        $policies = DB::table('trial_policies')
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json(['data' => $policies]);
+    }
+
+    public function storeTrialPolicy(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.trials.manage'), 403);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'plan_id' => ['nullable', 'integer', 'exists:plan,id'],
+            'trial_days' => ['required', 'integer', 'min:0', 'max:90'],
+            'eligibility_rule' => ['sometimes', 'string', 'in:new_subscribers,all_users,winback'],
+            'requires_payment_method' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
+            'description' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $now = now();
+        $id = DB::table('trial_policies')->insertGetId([
+            'name' => trim($data['name']),
+            'plan_id' => $data['plan_id'] ?? null,
+            'trial_days' => (int) $data['trial_days'],
+            'eligibility_rule' => $data['eligibility_rule'] ?? 'new_subscribers',
+            'requires_payment_method' => (bool) ($data['requires_payment_method'] ?? true),
+            'is_active' => (bool) ($data['is_active'] ?? true),
+            'description' => $data['description'] ?? null,
+            'created_by' => $request->user()->getKey(),
+            'updated_by' => $request->user()->getKey(),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $policy = DB::table('trial_policies')->where('id', $id)->first();
+        $audit->record($request->user(), 'subscription.trial_policy.created', 'trial_policy', (int) $id, null, (array) $policy);
+
+        return response()->json(['data' => $policy], 201);
+    }
+
+    public function updateTrialPolicy(Request $request, int $policy, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.trials.manage'), 403);
+        $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
+            'plan_id' => ['sometimes', 'nullable', 'integer', 'exists:plan,id'],
+            'trial_days' => ['sometimes', 'required', 'integer', 'min:0', 'max:90'],
+            'eligibility_rule' => ['sometimes', 'string', 'in:new_subscribers,all_users,winback'],
+            'requires_payment_method' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $policy, $data, $audit): object {
+            $existing = DB::table('trial_policies')->where('id', $policy)->lockForUpdate()->first();
+            abort_if(! $existing, 404);
+            $before = (array) $existing;
+
+            $payload = array_filter([
+                'name' => isset($data['name']) ? trim($data['name']) : null,
+                'plan_id' => array_key_exists('plan_id', $data) ? $data['plan_id'] : null,
+                'trial_days' => array_key_exists('trial_days', $data) ? (int) $data['trial_days'] : null,
+                'eligibility_rule' => $data['eligibility_rule'] ?? null,
+                'requires_payment_method' => array_key_exists('requires_payment_method', $data) ? (bool) $data['requires_payment_method'] : null,
+                'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : null,
+                'description' => array_key_exists('description', $data) ? $data['description'] : null,
+            ], static fn ($value): bool => $value !== null);
+
+            if (array_key_exists('plan_id', $data) && $data['plan_id'] === null) {
+                $payload['plan_id'] = null;
+            }
+            if (array_key_exists('description', $data) && $data['description'] === null) {
+                $payload['description'] = null;
+            }
+
+            $payload['updated_by'] = $request->user()->getKey();
+            $payload['updated_at'] = now();
+
+            DB::table('trial_policies')->where('id', $policy)->update($payload);
+            $fresh = DB::table('trial_policies')->where('id', $policy)->first();
+            $audit->record($request->user(), 'subscription.trial_policy.updated', 'trial_policy', $policy, $before, (array) $fresh);
+
+            return $fresh;
+        });
+
+        return response()->json(['data' => $updated]);
+    }
+
+    public function cancelAtPeriodEnd(Request $request, int $subscription, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.plans.update'), 403);
+        $data = $request->validate([
+            'reason' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
+
+        $result = DB::transaction(function () use ($request, $subscription, $data, $audit): array {
+            $locked = Subscription::query()->lockForUpdate()->findOrFail($subscription);
+            $hasCancelCol = Schema::hasColumn('subscriptions', 'cancel_at_period_end');
+            $alreadyScheduled = $hasCancelCol
+                ? (bool) $locked->cancel_at_period_end
+                : $locked->status === 'cancel_at_period_end';
+
+            if ($alreadyScheduled || $locked->status === 'cancelled') {
+                return ['subscription' => $locked, 'changed' => false];
+            }
+
+            $before = $locked->only(array_values(array_filter([
+                'status',
+                $hasCancelCol ? 'cancel_at_period_end' : null,
+            ])));
+
+            if ($hasCancelCol) {
+                $locked->forceFill([
+                    'cancel_at_period_end' => true,
+                    'cancelled_at' => now(),
+                    'cancellation_reason' => $data['reason'] ?? null,
+                    'updated_by' => $request->user()->getKey(),
+                ])->save();
+            } else {
+                $locked->forceFill([
+                    'status' => 'cancel_at_period_end',
+                    'updated_by' => $request->user()->getKey(),
+                ])->save();
+            }
+
+            $after = $locked->only(array_values(array_filter([
+                'status',
+                $hasCancelCol ? 'cancel_at_period_end' : null,
+                Schema::hasColumn('subscriptions', 'cancelled_at') ? 'cancelled_at' : null,
+                Schema::hasColumn('subscriptions', 'cancellation_reason') ? 'cancellation_reason' : null,
+            ])));
+
+            $audit->record($request->user(), 'subscription.subscriber.cancel_at_period_end', 'subscription', (int) $locked->id, $before, $after);
+
+            return ['subscription' => $locked->fresh(), 'changed' => true];
+        });
+
+        return response()->json([
+            'data' => $result['subscription'],
+            'message' => $result['changed']
+                ? 'Subscription scheduled for cancellation at the end of the current billing period.'
+                : 'Subscription is already scheduled for cancellation.',
+        ]);
+    }
+
     public function performance(Request $request): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.view'), 403);
+        $includeFinancials = ExplicitPermission::allows($request->user(), 'finance.payments.view');
 
         $plans = Plan::query()->withCount([
             'subscriptions as active_subscribers_count' => fn ($query) => $query->where('status', 'active'),
         ])->orderBy('level')->get(['id', 'name', 'identifier', 'price', 'duration', 'duration_value', 'level', 'status']);
 
         $revenueByPlan = [];
-        if (Schema::hasTable('subscriptions_transactions')) {
+        if ($includeFinancials && Schema::hasTable('subscriptions_transactions')) {
             $revenueByPlan = DB::table('subscriptions_transactions as transactions')
                 ->join('subscriptions', 'subscriptions.id', '=', 'transactions.subscriptions_id')
                 ->where('transactions.payment_status', 'paid')
@@ -201,17 +427,21 @@ class AdminSubscriptionController extends Controller
                 ->groupBy('subscriptions.plan_id', 'transactions.currency_code')->get()->groupBy('plan_id');
         }
 
-        return response()->json(['data' => $plans->map(function (Plan $plan) use ($revenueByPlan): array {
-            $currencyGroups = $revenueByPlan[$plan->id] ?? collect();
-            $revenueByCurrency = $currencyGroups->mapWithKeys(fn ($row) => [($row->currency_code ?: 'UNRECORDED') => round((float) $row->gross_revenue, 2)]);
-            return [
+        return response()->json(['data' => $plans->map(function (Plan $plan) use ($revenueByPlan, $includeFinancials): array {
+            $row = [
                 'id' => $plan->id, 'name' => $plan->name, 'identifier' => $plan->identifier,
                 'price' => $plan->price, 'duration' => $plan->duration, 'duration_value' => $plan->duration_value,
                 'level' => $plan->level, 'status' => (bool) $plan->status,
                 'active_subscribers' => (int) $plan->active_subscribers_count,
-                'paid_transactions' => (int) $currencyGroups->sum('paid_transactions'),
-                'revenue_by_currency' => $revenueByCurrency,
             ];
+
+            if ($includeFinancials) {
+                $currencyGroups = $revenueByPlan[$plan->id] ?? collect();
+                $row['paid_transactions'] = (int) $currencyGroups->sum('paid_transactions');
+                $row['revenue_by_currency'] = $currencyGroups->mapWithKeys(fn ($entry) => [($entry->currency_code ?: 'UNRECORDED') => round((float) $entry->gross_revenue, 2)]);
+            }
+
+            return $row;
         })]);
     }
 

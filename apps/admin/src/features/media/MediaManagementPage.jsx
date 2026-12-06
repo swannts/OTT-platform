@@ -12,17 +12,29 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { MediaLibrary } from './components/MediaLibrary';
 import { MediaOverview } from './components/MediaOverview';
-import { AudioSubtitleAssets, MediaArchivePage, MediaProcessingQueue, MediaQualityQueue, MediaStoragePage } from './components/MediaOperationsSections';
+import {
+  AudioSubtitleAssets,
+  MediaAnalyticsPanel,
+  MediaArchivePage,
+  MediaArtworkPanel,
+  MediaProcessingQueue,
+  MediaQualityQueue,
+  MediaReplacementApprovals,
+  MediaStoragePage,
+} from './components/MediaOperationsSections';
 import { MediaUploadManager } from './components/MediaUploadManager';
 import { MediaProviderSettings } from './components/MediaProviderSettings';
 
 const TABS = [
   { id: 'overview', label: 'Overview', permission: 'media.view' },
   { id: 'library', label: 'Media library', permission: 'media.view' },
+  { id: 'artwork', label: 'Artwork', permission: 'media.view' },
   { id: 'uploads', label: 'Upload manager', permission: 'media.upload' },
   { id: 'processing', label: 'Processing queue', permission: 'media.view' },
   { id: 'quality', label: 'Quality control', permission: 'media.quality.review' },
+  { id: 'replacements', label: 'Replacement approvals', permission: 'media.quality.review' },
   { id: 'tracks', label: 'Audio and subtitles', permission: 'media.view' },
+  { id: 'analytics', label: 'Analytics', permission: 'media.view' },
   { id: 'storage', label: 'Storage', permission: 'media.storage.view' },
   { id: 'archive', label: 'Archive', permission: 'media.view' },
   { id: 'providers', label: 'Providers', permission: 'media.view' },
@@ -39,13 +51,18 @@ export function MediaManagementPage() {
   const canArchive = permissions.has('media.delete');
   const canManageProcessing = permissions.has('media.processing.manage');
   const canRestore = permissions.has('media.archive.restore');
+  const canUpload = permissions.has('media.upload');
+  const canApproveReplacements = permissions.has('media.quality.review');
 
   const content = {
     overview: <MediaOverview />,
     library: <MediaLibrary canDelete={canArchive} canRetry={canRetry} />,
+    artwork: <MediaArtworkPanel canUpload={canUpload} />,
     processing: <MediaProcessingQueue canManage={canManageProcessing} />,
     quality: <MediaQualityQueue />,
+    replacements: <MediaReplacementApprovals canApprove={canApproveReplacements} />,
     tracks: <AudioSubtitleAssets />,
+    analytics: <MediaAnalyticsPanel />,
     storage: <MediaStoragePage />,
     archive: <MediaArchivePage canRestore={canRestore} />,
     providers: <MediaProviderSettings />,

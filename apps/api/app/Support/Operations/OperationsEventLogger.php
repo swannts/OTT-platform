@@ -20,6 +20,8 @@ final class OperationsEventLogger
         'finance.reconciliation.stale_pending' => ['service' => 'finance', 'severity' => 'warning', 'summary' => 'Pending verified payments older than 1 hour detected during reconciliation check.'],
         'content.scheduled.published' => ['service' => 'content', 'severity' => 'info', 'summary' => 'Scheduled content was published.'],
         'content.scheduled.publish_failed' => ['service' => 'content', 'severity' => 'warning', 'summary' => 'Scheduled content publication failed.'],
+        'media.job.recovered' => ['service' => 'media', 'severity' => 'warning', 'summary' => 'Interrupted media processing job was re-queued for recovery.'],
+        'media.job.recovery_failed' => ['service' => 'media', 'severity' => 'error', 'summary' => 'Interrupted media processing job exceeded retry limit or could not be re-queued.'],
     ];
 
     public function record(string $eventCode): void

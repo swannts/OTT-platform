@@ -173,6 +173,16 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
+  const runBatchReconciliation = async () => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await financeApi.runBatchReconciliation();
+      setNotice(result?.message || `Batch reconciliation completed (${result?.checked ?? result?.processed ?? 0} checked).`);
+      await refresh();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
   const openInvoice = async (payment) => {
     const invoiceWindow = window.open('about:blank', '_blank');
     if (!invoiceWindow) { setError('Allow pop-ups to open the invoice.'); return; }
@@ -243,7 +253,13 @@ export function FinanceOperationsPage() {
           {failedEvents.length === 0 ? <Typography color="text.secondary">No failed or pending provider webhook events.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Provider</TableCell><TableCell>Event</TableCell><TableCell>Reference</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Failure</TableCell><TableCell>Last update</TableCell></TableRow></TableHead><TableBody>{failedEvents.map((event) => <TableRow key={event.id}><TableCell>{event.gateway}</TableCell><TableCell>{event.event_type}</TableCell><TableCell>{event.provider_reference || '—'}</TableCell><TableCell>{event.status}</TableCell><TableCell>{event.attempts}</TableCell><TableCell>{event.failure_code || '—'}</TableCell><TableCell>{new Date(event.updated_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table>}
         </CardContent></Card>}
         {canReconcile && <Grid container spacing={2}>
-          <Grid item xs={12} md={6}><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Reconciliation</Typography><Typography>Verified fulfillments missing a payment ledger: {reconciliation?.verified_fulfillments_missing_ledger ?? '—'}</Typography><Typography>Open disputes: {reconciliation?.open_disputes ?? '—'}</Typography><Typography>Provider checks compare verified amount, currency, and status. Refund matching is shown where the provider exposes refunded totals.</Typography></CardContent></Card></Grid>
+          <Grid item xs={12} md={6}><Card><CardContent>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }} spacing={1}>
+              <Typography variant="h6">Reconciliation</Typography>
+              <Button variant="outlined" size="small" disabled={busy} onClick={runBatchReconciliation}>Run batch provider reconciliation</Button>
+            </Stack>
+            <Typography>Verified fulfillments missing a payment ledger: {reconciliation?.verified_fulfillments_missing_ledger ?? '—'}</Typography><Typography>Open disputes: {reconciliation?.open_disputes ?? '—'}</Typography><Typography>Provider checks compare verified amount, currency, and status. Refund matching is shown where the provider exposes refunded totals.</Typography>
+          </CardContent></Card></Grid>
           <Grid item xs={12} md={6}><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Revenue report</Typography>{!report?.payments?.length ? <Typography color="text.secondary">No verified revenue in the selected period.</Typography> : report.payments.map((row) => <Stack key={`${row.settlement_day}-${row.gateway}-${row.currency}`} direction="row" justifyContent="space-between"><Typography variant="body2">{row.settlement_day} · {row.gateway} · {row.currency}</Typography><Typography variant="body2">Gross {row.gross_minor} minor units</Typography></Stack>)}<Typography variant="caption" color="text.secondary">Amounts are grouped by payment currency; this is a ledger report, not a provider payout statement.</Typography></CardContent></Card></Grid>
         </Grid>}
         {canReconcile && <Card><CardContent>

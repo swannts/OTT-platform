@@ -2,21 +2,28 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
+import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import Divider from '@mui/material/Divider';
+import Drawer from '@mui/material/Drawer';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -53,6 +60,14 @@ export function SubscriptionManagementPage() {
   const [coupons, setCoupons] = useState([]);
   const [performance, setPerformance] = useState([]);
   const [subscribers, setSubscribers] = useState([]);
+  const [subscriberMeta, setSubscriberMeta] = useState({ total: 0, per_page: 25 });
+  const [subscriberPage, setSubscriberPage] = useState(0);
+  const [subscriberFilters, setSubscriberFilters] = useState({ search: '', status: '', plan_id: '', start_date: '', end_date: '' });
+  const [appliedSubscriberFilters, setAppliedSubscriberFilters] = useState({ search: '', status: '', plan_id: '', start_date: '', end_date: '' });
+  const [selectedSubscriber, setSelectedSubscriber] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [trialPolicies, setTrialPolicies] = useState([]);
+  const [editingTrialPolicy, setEditingTrialPolicy] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -80,20 +95,34 @@ export function SubscriptionManagementPage() {
       subscriptionsApi.pricingOptions(),
     ]);
     const subscribersResponse = canViewSubscribers
-      ? await subscriptionsApi.subscribers({ per_page: 10 })
+      ? await subscriptionsApi.subscribers({
+        page: subscriberPage + 1,
+        per_page: 25,
+        ...(appliedSubscriberFilters.search ? { search: appliedSubscriberFilters.search } : {}),
+        ...(appliedSubscriberFilters.status ? { status: appliedSubscriberFilters.status } : {}),
+        ...(appliedSubscriberFilters.plan_id ? { plan_id: appliedSubscriberFilters.plan_id } : {}),
+        ...(appliedSubscriberFilters.start_date ? { start_date: appliedSubscriberFilters.start_date } : {}),
+        ...(appliedSubscriberFilters.end_date ? { end_date: appliedSubscriberFilters.end_date } : {}),
+      })
       : null;
     const couponsResponse = canManageCoupons
       ? await subscriptionsApi.coupons({ per_page: 100 })
       : null;
-    return { plansResponse, performanceResponse, pricingOptionsResponse, subscribersResponse, couponsResponse };
-  }, [canManageCoupons, canViewSubscribers]);
+    const trialPoliciesResponse = canManageTrials
+      ? await subscriptionsApi.trialPolicies({ per_page: 100 }).catch(() => ({ data: [] }))
+      : null;
+    return { plansResponse, performanceResponse, pricingOptionsResponse, subscribersResponse, couponsResponse, trialPoliciesResponse };
+  }, [appliedSubscriberFilters, canManageCoupons, canManageTrials, canViewSubscribers, subscriberPage]);
 
-  const applySubscriptions = useCallback(({ plansResponse, performanceResponse, pricingOptionsResponse, subscribersResponse, couponsResponse }) => {
+  const applySubscriptions = useCallback(({ plansResponse, performanceResponse, pricingOptionsResponse, subscribersResponse, couponsResponse, trialPoliciesResponse }) => {
     setPlans(plansResponse.data || []);
     setPricingOptions(pricingOptionsResponse.data || { countries: [], currencies: [] });
     setPerformance(performanceResponse.data || []);
     setSubscribers(subscribersResponse?.data || []);
+    if (subscribersResponse?.meta) setSubscriberMeta(subscribersResponse.meta);
+    else if (subscribersResponse?.total != null) setSubscriberMeta({ total: subscribersResponse.total, per_page: subscribersResponse.per_page || 25 });
     setCoupons(couponsResponse?.data || []);
+    setTrialPolicies(trialPoliciesResponse?.data || []);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -216,11 +245,76 @@ export function SubscriptionManagementPage() {
     finally { setBusy(false); }
   };
 
+  const openSubscriberDetail = async (subscriber) => {
+    setSelectedSubscriber(subscriber);
+    try {
+      const response = await subscriptionsApi.subscriber(subscriber.id);
+      if (response?.data) setSelectedSubscriber(response.data);
+    } catch {
+      // Keep list row summary if detail endpoint is unavailable
+    }
+  };
+
+  const confirmCancelAtPeriodEnd = async () => {
+    if (!cancelTarget) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await subscriptionsApi.cancelAtPeriodEnd(cancelTarget.id);
+      setNotice(`Subscription #${cancelTarget.id} scheduled for cancellation at period end.`);
+      setCancelTarget(null);
+      await refresh();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveTrialPolicy = async (event) => {
+    event.preventDefault();
+    if (!editingTrialPolicy) return;
+    setBusy(true); setError(''); setNotice('');
+    const payload = {
+      name: String(editingTrialPolicy.name || '').trim(),
+      trial_days: Number(editingTrialPolicy.trial_days || 0),
+      subscription_plan_id: editingTrialPolicy.subscription_plan_id ? Number(editingTrialPolicy.subscription_plan_id) : null,
+      first_subscription_only: Boolean(editingTrialPolicy.first_subscription_only),
+      status: Boolean(editingTrialPolicy.status),
+      description: editingTrialPolicy.description || null,
+    };
+    try {
+      if (editingTrialPolicy.id) await subscriptionsApi.updateTrialPolicy(editingTrialPolicy.id, payload);
+      else await subscriptionsApi.createTrialPolicy(payload);
+      setEditingTrialPolicy(null);
+      setNotice(editingTrialPolicy.id ? 'Trial policy updated.' : 'Trial policy created.');
+      await refresh();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const showPaidTransactions = performance.some((plan) => plan.paid_transactions !== undefined);
+  const showGrossRevenue = performance.some((plan) => plan.revenue_by_currency !== undefined);
+
   if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view subscriptions.</Alert></DashboardContent>;
 
   return (
     <DashboardContent>
-      <RbacPageHeader title="Subscriptions" description="Manage plans, subscriber activity, coupons, and entitlement rules." action={activeSection === 'plans' && canCreate ? <Button variant="contained" onClick={() => setEditing({ ...emptyPlan })}>Create plan</Button> : activeSection === 'coupons' && canManageCoupons ? <Button variant="contained" onClick={() => setEditingCoupon({ code: '', discount: '', discount_type: 'percentage', status: true, subscription_plan_ids: [] })}>Create coupon</Button> : null} />
+      <RbacPageHeader
+        title="Subscriptions"
+        description="Manage plans, subscriber activity, coupons, trial policies, and entitlement rules."
+        action={
+          activeSection === 'plans' && canCreate ? (
+            <Button variant="contained" onClick={() => setEditing({ ...emptyPlan })}>Create plan</Button>
+          ) : activeSection === 'coupons' && canManageCoupons ? (
+            <Button variant="contained" onClick={() => setEditingCoupon({ code: '', discount: '', discount_type: 'percentage', status: true, subscription_plan_ids: [] })}>Create coupon</Button>
+          ) : activeSection === 'trials' && canManageTrials ? (
+            <Button variant="contained" onClick={() => setEditingTrialPolicy({ name: '', trial_days: '7', subscription_plan_id: '', first_subscription_only: true, status: true, description: '' })}>Create trial policy</Button>
+          ) : null
+        }
+      />
       <Stack spacing={2}>
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}
@@ -230,6 +324,7 @@ export function SubscriptionManagementPage() {
             {canViewSubscribers && <Tab value="subscribers" label="Subscribers" />}
             <Tab value="performance" label="Performance" />
             {canManageCoupons && <Tab value="coupons" label="Coupons" />}
+            {canManageTrials && <Tab value="trials" label="Trial policies" />}
             <Tab value="entitlements" label="Entitlement simulator" />
           </Tabs>
         </Card>
@@ -249,21 +344,106 @@ export function SubscriptionManagementPage() {
         </CardContent></Card>
         </>}
         {activeSection === 'subscribers' && canViewSubscribers && <Card><CardContent>
-          <Typography variant="h6" sx={{ mb: 2 }}>Recent subscribers</Typography>
-          {loading || subscribers.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Account</TableCell><TableCell>Plan</TableCell><TableCell>Status</TableCell><TableCell>Started</TableCell><TableCell>Expires</TableCell></TableRow></TableHead>
-            <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={5} rows={3} /> : subscribers.map((subscriber) => <TableRow key={subscriber.id}><TableCell>#{subscriber.user_id}</TableCell><TableCell>{subscriber.name}</TableCell><TableCell>{subscriber.status}</TableCell><TableCell>{subscriber.start_date ? new Date(subscriber.start_date).toLocaleDateString() : '—'}</TableCell><TableCell>{subscriber.end_date ? new Date(subscriber.end_date).toLocaleDateString() : '—'}</TableCell></TableRow>)}</TableBody>
-          </Table> : <Typography color="text.secondary">No subscriber records found.</Typography>}
+          <Typography variant="h6" sx={{ mb: 2 }}>Subscribers</Typography>
+          <Grid
+            container
+            spacing={1.5}
+            component="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setSubscriberPage(0);
+              setAppliedSubscriberFilters({ ...subscriberFilters });
+            }}
+            sx={{ mb: 2 }}
+          >
+            <Grid item xs={12} md={3}>
+              <TextField fullWidth size="small" label="Search email or user ID" value={subscriberFilters.search} onChange={(event) => setSubscriberFilters((current) => ({ ...current, search: event.target.value }))} />
+            </Grid>
+            <Grid item xs={6} md={2}>
+              <TextField select fullWidth size="small" label="Status" value={subscriberFilters.status} onChange={(event) => setSubscriberFilters((current) => ({ ...current, status: event.target.value }))}>
+                <MenuItem value="">All</MenuItem>
+                {['active', 'trialing', 'cancelled', 'expired', 'past_due'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+              </TextField>
+            </Grid>
+            <Grid item xs={6} md={2}>
+              <TextField select fullWidth size="small" label="Plan" value={subscriberFilters.plan_id} onChange={(event) => setSubscriberFilters((current) => ({ ...current, plan_id: event.target.value }))}>
+                <MenuItem value="">All plans</MenuItem>
+                {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
+              </TextField>
+            </Grid>
+            <Grid item xs={6} md={2}>
+              <TextField fullWidth size="small" type="date" label="From date" InputLabelProps={{ shrink: true }} value={subscriberFilters.start_date} onChange={(event) => setSubscriberFilters((current) => ({ ...current, start_date: event.target.value }))} />
+            </Grid>
+            <Grid item xs={6} md={2}>
+              <TextField fullWidth size="small" type="date" label="To date" InputLabelProps={{ shrink: true }} value={subscriberFilters.end_date} onChange={(event) => setSubscriberFilters((current) => ({ ...current, end_date: event.target.value }))} />
+            </Grid>
+            <Grid item xs={12} md={1}>
+              <Button type="submit" variant="contained" fullWidth sx={{ height: 40 }}>Filter</Button>
+            </Grid>
+          </Grid>
+          {loading || subscribers.length > 0 ? (
+            <>
+              <Table size="small"><TableHead><TableRow><TableCell>Account</TableCell><TableCell>Plan</TableCell><TableCell>Status</TableCell><TableCell>Started</TableCell><TableCell>Expires</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+                <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} rows={3} /> : subscribers.map((subscriber) => <TableRow key={subscriber.id} hover>
+                  <TableCell>#{subscriber.user_id}{subscriber.email && <Typography variant="caption" color="text.secondary" display="block">{subscriber.email}</Typography>}</TableCell>
+                  <TableCell>{subscriber.name}</TableCell>
+                  <TableCell>
+                    <Chip size="small" label={subscriber.status} color={subscriber.status === 'active' ? 'success' : 'default'} />
+                    {subscriber.cancel_at_period_end && <Chip size="small" color="warning" variant="outlined" label="Cancels at period end" sx={{ ml: 0.75 }} />}
+                  </TableCell>
+                  <TableCell>{subscriber.start_date ? new Date(subscriber.start_date).toLocaleDateString() : '—'}</TableCell>
+                  <TableCell>{subscriber.end_date ? new Date(subscriber.end_date).toLocaleDateString() : '—'}</TableCell>
+                  <TableCell align="right">
+                    <Stack direction="row" justifyContent="flex-end" spacing={1}>
+                      <Button size="small" onClick={() => openSubscriberDetail(subscriber)}>Details</Button>
+                      {subscriber.status === 'active' && !subscriber.cancel_at_period_end && (
+                        <Button size="small" color="warning" disabled={busy} onClick={() => setCancelTarget(subscriber)}>Cancel at period end</Button>
+                      )}
+                    </Stack>
+                  </TableCell>
+                </TableRow>)}</TableBody>
+              </Table>
+              <TablePagination
+                component="div"
+                count={subscriberMeta.total || subscribers.length}
+                page={subscriberPage}
+                rowsPerPage={subscriberMeta.per_page || 25}
+                rowsPerPageOptions={[25]}
+                onPageChange={(_, nextPage) => setSubscriberPage(nextPage)}
+              />
+            </>
+          ) : <Typography color="text.secondary">No subscriber records found.</Typography>}
         </CardContent></Card>}
         {activeSection === 'performance' && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Plan comparison and performance</Typography>
-          {loading || performance.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Plan</TableCell><TableCell>Price</TableCell><TableCell>Entitlement level</TableCell><TableCell>Active subscribers</TableCell><TableCell>Paid transactions</TableCell><TableCell>Gross revenue</TableCell></TableRow></TableHead>
-            <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} /> : performance.map((plan) => <TableRow key={plan.id}><TableCell>{plan.name}</TableCell><TableCell>{plan.price} / {plan.duration_value} {plan.duration}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.active_subscribers}</TableCell><TableCell>{plan.paid_transactions}</TableCell><TableCell>{Object.entries(plan.revenue_by_currency || {}).map(([currency, amount]) => `${currency}: ${amount}`).join(' · ') || '—'}</TableCell></TableRow>)}</TableBody>
+          {loading || performance.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Plan</TableCell><TableCell>Price</TableCell><TableCell>Entitlement level</TableCell><TableCell>Active subscribers</TableCell>{showPaidTransactions && <TableCell>Paid transactions</TableCell>}{showGrossRevenue && <TableCell>Gross revenue</TableCell>}</TableRow></TableHead>
+            <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={4 + (showPaidTransactions ? 1 : 0) + (showGrossRevenue ? 1 : 0)} /> : performance.map((plan) => <TableRow key={plan.id}><TableCell>{plan.name}</TableCell><TableCell>{plan.price} / {plan.duration_value} {plan.duration}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.active_subscribers}</TableCell>{showPaidTransactions && <TableCell>{plan.paid_transactions}</TableCell>}{showGrossRevenue && <TableCell>{Object.entries(plan.revenue_by_currency || {}).map(([currency, amount]) => `${currency}: ${amount}`).join(' · ') || '—'}</TableCell>}</TableRow>)}</TableBody>
           </Table> : <Typography color="text.secondary">No subscription performance data yet.</Typography>}
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Amounts are grouped by recorded transaction currency. Older transactions without a stored currency are labeled UNRECORDED; no conversion is applied.</Typography>
         </CardContent></Card>}
         {activeSection === 'coupons' && canManageCoupons && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Coupons</Typography>
           {loading || coupons.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Code</TableCell><TableCell>Discount</TableCell><TableCell>Plans</TableCell><TableCell>Uses / cap</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} /> : coupons.map((coupon) => <TableRow key={coupon.id}><TableCell>{coupon.code}</TableCell><TableCell>{coupon.discount_type === 'percentage' ? `${coupon.discount}%` : coupon.discount}</TableCell><TableCell>{(coupon.subscription_plans || []).map((plan) => plan.name).join(', ')}</TableCell><TableCell>{coupon.redemptions_count ?? 0} / {coupon.max_redemptions ?? '∞'}<Typography display="block" variant="caption" color="text.secondary">{coupon.pending_reservations_count ?? 0} reserved · {coupon.per_user_limit ?? '∞'} per account</Typography></TableCell><TableCell>{coupon.status ? 'Active' : 'Inactive'}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end"><Button size="small" onClick={() => setEditingCoupon({ ...coupon, subscription_plan_ids: (coupon.subscription_plans || []).map((plan) => String(plan.id)) })}>Edit</Button>{Boolean(coupon.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archiveCoupon(coupon)}>Deactivate</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table> : <Typography color="text.secondary">No coupons found.</Typography>}
+        </CardContent></Card>}
+        {activeSection === 'trials' && canManageTrials && <Card><CardContent>
+          <Typography variant="h6" sx={{ mb: 2 }}>Trial policies</Typography>
+          {loading || trialPolicies.length > 0 ? (
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Policy</TableCell><TableCell>Trial days</TableCell><TableCell>Plan</TableCell><TableCell>Eligibility</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableBody>
+                {loading ? <SubscriptionTableSkeletonRows columns={6} rows={3} /> : trialPolicies.map((policy) => (
+                  <TableRow key={policy.id}>
+                    <TableCell><Typography variant="subtitle2">{policy.name}</Typography>{policy.description && <Typography variant="caption" color="text.secondary">{policy.description}</Typography>}</TableCell>
+                    <TableCell>{policy.trial_days} days</TableCell>
+                    <TableCell>{policy.plan_name || plans.find((p) => Number(p.id) === Number(policy.subscription_plan_id))?.name || 'All plans'}</TableCell>
+                    <TableCell>{policy.first_subscription_only ? 'First subscription only' : 'All eligible accounts'}</TableCell>
+                    <TableCell><Chip size="small" label={policy.status ? 'Active' : 'Inactive'} color={policy.status ? 'success' : 'default'} /></TableCell>
+                    <TableCell align="right"><Button size="small" onClick={() => setEditingTrialPolicy({ ...policy, trial_days: String(policy.trial_days ?? 7), subscription_plan_id: policy.subscription_plan_id ? String(policy.subscription_plan_id) : '' })}>Edit</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : <Typography color="text.secondary">No trial policies configured.</Typography>}
         </CardContent></Card>}
         {activeSection === 'entitlements' && <Card><CardContent sx={{ p: { xs: 2, md: 3 } }}>
           <Stack spacing={0.5} sx={{ mb: 2.5 }}>
@@ -362,6 +542,76 @@ export function SubscriptionManagementPage() {
           <TextField name="status" label="Status" select defaultValue={editingCoupon?.status ? 'true' : 'false'}><MenuItem value="true">Active</MenuItem><MenuItem value="false">Inactive</MenuItem></TextField>
         </Stack></DialogContent><DialogActions><Button onClick={() => setEditingCoupon(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></DialogActions></form>
       </Dialog>
+      <Dialog open={Boolean(cancelTarget)} onClose={() => !busy && setCancelTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Cancel subscription at period end?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            Subscriber #{cancelTarget?.user_id} ({cancelTarget?.name}) will retain access until {cancelTarget?.end_date ? new Date(cancelTarget.end_date).toLocaleDateString() : 'the end of the current billing period'} and will not be renewed.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelTarget(null)} disabled={busy}>Keep active</Button>
+          <Button color="warning" variant="contained" disabled={busy} onClick={confirmCancelAtPeriodEnd}>
+            {busy ? 'Scheduling…' : 'Cancel at period end'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(editingTrialPolicy)} onClose={() => !busy && setEditingTrialPolicy(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{editingTrialPolicy?.id ? 'Edit trial policy' : 'Create trial policy'}</DialogTitle>
+        <form onSubmit={saveTrialPolicy}>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <TextField required label="Policy name" value={editingTrialPolicy?.name ?? ''} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, name: event.target.value }))} />
+              <TextField required type="number" label="Trial days" value={editingTrialPolicy?.trial_days ?? '7'} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, trial_days: event.target.value }))} inputProps={{ min: 1, max: 90 }} />
+              <TextField select label="Target plan (optional)" value={editingTrialPolicy?.subscription_plan_id ?? ''} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, subscription_plan_id: event.target.value }))}>
+                <MenuItem value="">All plans</MenuItem>
+                {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
+              </TextField>
+              <TextField label="Description" multiline minRows={2} value={editingTrialPolicy?.description ?? ''} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, description: event.target.value }))} />
+              <FormControlLabel control={<Switch checked={Boolean(editingTrialPolicy?.first_subscription_only)} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, first_subscription_only: event.target.checked }))} />} label="First subscription only" />
+              <FormControlLabel control={<Switch checked={Boolean(editingTrialPolicy?.status)} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, status: event.target.checked }))} />} label="Active" />
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setEditingTrialPolicy(null)} disabled={busy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      <Drawer anchor="right" open={Boolean(selectedSubscriber)} onClose={() => setSelectedSubscriber(null)}>
+        <Box sx={{ width: { xs: 320, sm: 400 }, p: 3 }}>
+          <Stack spacing={2}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center">
+              <Typography variant="h6">Subscriber detail</Typography>
+              <Button size="small" onClick={() => setSelectedSubscriber(null)}>Close</Button>
+            </Stack>
+            <Divider />
+            {selectedSubscriber && (
+              <Stack spacing={1.5}>
+                {[
+                  ['Subscription ID', `#${selectedSubscriber.id}`],
+                  ['User ID', `#${selectedSubscriber.user_id}`],
+                  ['Email', selectedSubscriber.email || selectedSubscriber.user?.email || '—'],
+                  ['Plan', selectedSubscriber.name || selectedSubscriber.plan_name || '—'],
+                  ['Status', selectedSubscriber.status || '—'],
+                  ['Cancel at period end', selectedSubscriber.cancel_at_period_end ? 'Yes' : 'No'],
+                  ['Started', selectedSubscriber.start_date ? new Date(selectedSubscriber.start_date).toLocaleString() : '—'],
+                  ['Expires / Renews', selectedSubscriber.end_date ? new Date(selectedSubscriber.end_date).toLocaleString() : '—'],
+                  ['Gateway / Payment', selectedSubscriber.payment_gateway || selectedSubscriber.gateway || '—'],
+                  ['Amount', selectedSubscriber.amount != null ? `${selectedSubscriber.amount} ${selectedSubscriber.currency || ''}` : '—'],
+                ].map(([label, value]) => (
+                  <Box key={label}>
+                    <Typography variant="caption" color="text.secondary">{label}</Typography>
+                    <Typography variant="body2">{value}</Typography>
+                  </Box>
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+      </Drawer>
     </DashboardContent>
   );
 }

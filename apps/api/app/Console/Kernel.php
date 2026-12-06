@@ -38,13 +38,16 @@ class Kernel extends ConsoleKernel
         $schedule->command('swann:clean-latest-movies')->dailyAt('11:00')->description('Remove old movies from latest-movies list');
         $schedule->command('media:uploads-clean-expired')->name('media-upload-cleanup')->hourly()->withoutOverlapping()->description('Clean expired private media upload chunks');
         $schedule->command('media:bunny-reconcile --limit=50')->name('media-bunny-reconcile')->everyFiveMinutes()->withoutOverlapping()->description('Reconcile recent active Bunny Stream processing records');
+        $schedule->command('media:recover-interrupted-jobs')->name('media-recover-interrupted-jobs')->everyFiveMinutes()->withoutOverlapping()->description('Recover interrupted or queue-unavailable media processing jobs');
         $schedule->command('marketing:publish-scheduled')->name('marketing:publish-scheduled')->everyMinute()->withoutOverlapping()->description('Publish and expire approved marketing campaigns');
+        $schedule->command('marketing:publish-homepage')->name('marketing:publish-homepage')->everyMinute()->withoutOverlapping()->description('Publish scheduled homepage configurations');
         $schedule->command('content:publish-scheduled')->name('content:publish-scheduled')->everyFiveMinutes()->withoutOverlapping()->description('Publish approved scheduled catalog content');
         $schedule->command('analytics:generate-scheduled-reports')->name('analytics:generate-scheduled-reports')->everyMinute()->withoutOverlapping()->description('Generate due privacy-preserving analytics reports');
         $schedule->command('operations:prune-events')->name('operations:prune-events')->dailyAt('03:15')->withoutOverlapping();
         $schedule->command('content:expire-rights')->name('content:expire-rights')->dailyAt('00:15')->withoutOverlapping()->description('Expire past-due content rights contracts');
         $schedule->command('finance:reconcile-payments')->name('finance:reconcile-payments')->hourly()->withoutOverlapping()->description('Check stale pending verified payments');
         $schedule->command('media:purge-archived')->name('media:purge-archived')->dailyAt('03:45')->withoutOverlapping()->description('Purge expired archived unattached media assets');
+        $schedule->command('media:clean-orphans')->name('media:clean-orphans')->dailyAt('04:30')->withoutOverlapping()->description('Clean unreferenced local media files and expired upload sessions');
         $schedule->command('analytics:prune-events')->name('analytics:prune-events')->dailyAt('04:15')->withoutOverlapping()->description('Prune old diagnostic and visitor analytics events');
         $schedule->command('backup:run')->name('production-backup')->dailyAt('01:30')->withoutOverlapping();
         $schedule->command('backup:clean')->name('production-backup-cleanup')->dailyAt('02:15')->withoutOverlapping();

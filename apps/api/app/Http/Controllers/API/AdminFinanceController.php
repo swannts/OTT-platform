@@ -7,6 +7,7 @@ use App\Models\PaymentDispute;
 use App\Models\PaymentProviderEvent;
 use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
+use App\Services\Finance\PaymentReconciliationService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -95,46 +96,72 @@ class AdminFinanceController extends Controller
             ->download('receipt-'.$payment->id.'.pdf');
     }
 
-    public function reconcilePayment(Request $request, VerifiedPayment $payment, AdminAuditLogger $audit): JsonResponse
+    public function reconcilePayment(Request $request, VerifiedPayment $payment, AdminAuditLogger $audit, PaymentReconciliationService $reconciler): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.reconciliation.view'), 403);
         abort_unless($payment->fulfilled_at, 422, 'Only fulfilled payments can be reconciled.');
-        try {
-            [$providerStatus, $providerAmount, $providerCurrency, $providerRefunded] = $this->fetchProviderPayment($payment);
-            $statusMatches = $this->providerPaymentSucceeded($payment->gateway, $providerStatus);
-            $amountMatches = $providerAmount === (int) $payment->amount_minor;
-            $currencyMatches = strtoupper($providerCurrency) === strtoupper($payment->currency);
-            $localRefunded = (int) RefundRequest::query()->where('verified_payment_id', $payment->id)
-                ->whereIn('status', ['processing', 'succeeded'])->sum('amount_minor');
-            $refundMatches = $providerRefunded === null ? null : $providerRefunded === $localRefunded;
-            $result = $statusMatches && $amountMatches && $currencyMatches && ($refundMatches ?? true) ? 'matched' : 'mismatch';
-            $runId = DB::table('payment_reconciliation_runs')->insertGetId([
-                'verified_payment_id' => $payment->id, 'performed_by' => $request->user()->id,
-                'provider_status' => substr($providerStatus, 0, 32), 'provider_amount_minor' => $providerAmount,
-                'provider_currency' => strtoupper(substr($providerCurrency, 0, 3)),
-                'provider_refunded_minor' => $providerRefunded, 'local_refunded_minor' => $localRefunded,
-                'amount_matches' => $amountMatches, 'currency_matches' => $currencyMatches,
-                'status_matches' => $statusMatches, 'refunds_match' => $refundMatches, 'result' => $result,
-                'created_at' => now(), 'updated_at' => now(),
-            ]);
-            $audit->record($request->user(), 'finance.payment.reconciled', VerifiedPayment::class, $payment->id, null, [
-                'run_id' => $runId, 'result' => $result, 'refunds_match' => $refundMatches,
-            ], $result === 'matched' ? 'success' : 'failure');
-            return response()->json(['data' => [
-                'run_id' => $runId, 'result' => $result, 'provider_status' => $providerStatus,
-                'provider_amount_minor' => $providerAmount, 'provider_currency' => strtoupper($providerCurrency),
-                'local_amount_minor' => (int) $payment->amount_minor, 'local_currency' => strtoupper($payment->currency),
-                'refunds_match' => $refundMatches, 'local_refunded_minor' => $localRefunded,
-            ]]);
-        } catch (\Throwable $exception) {
-            Log::warning('Provider payment reconciliation failed.', ['payment_id' => $payment->id, 'gateway' => $payment->gateway, 'exception' => $exception::class]);
-            $runId = DB::table('payment_reconciliation_runs')->insertGetId([
-                'verified_payment_id' => $payment->id, 'performed_by' => $request->user()->id,
-                'result' => 'unavailable', 'failure_code' => $exception::class,
-                'created_at' => now(), 'updated_at' => now(),
-            ]);
-            return response()->json(['data' => ['run_id' => $runId, 'result' => 'unavailable', 'message' => 'Provider reconciliation could not be completed.']], 202);
+
+        $outcome = $reconciler->reconcile($payment, (int) $request->user()->id);
+        if ($outcome['result'] === 'unavailable') {
+            return response()->json([
+                'data' => [
+                    'run_id' => $outcome['run_id'],
+                    'result' => 'unavailable',
+                    'message' => $outcome['message'],
+                ],
+            ], 202);
         }
+
+        $audit->record($request->user(), 'finance.payment.reconciled', VerifiedPayment::class, $payment->id, null, [
+            'run_id' => $outcome['run_id'],
+            'result' => $outcome['result'],
+            'refunds_match' => $outcome['refunds_match'],
+        ], $outcome['result'] === 'matched' ? 'success' : 'failure');
+
+        return response()->json(['data' => $outcome]);
+    }
+
+    public function batchReconcile(Request $request, AdminAuditLogger $audit, PaymentReconciliationService $reconciler): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'finance.reconciliation.view'), 403);
+        $data = $request->validate([
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:25'],
+        ]);
+        $limit = (int) ($data['limit'] ?? 25);
+
+        $payments = VerifiedPayment::query()
+            ->where(function ($query): void {
+                $query->whereNull('fulfilled_at')
+                    ->orWhereNotExists(function ($runs): void {
+                        $runs->selectRaw('1')
+                            ->from('payment_reconciliation_runs as r')
+                            ->whereColumn('r.verified_payment_id', 'verified_payments.id')
+                            ->where('r.result', 'matched');
+                    });
+            })
+            ->latest('id')
+            ->limit($limit)
+            ->get();
+
+        $runs = [];
+        $summary = ['total' => $payments->count(), 'matched' => 0, 'mismatch' => 0, 'unavailable' => 0];
+        foreach ($payments as $payment) {
+            $outcome = $reconciler->reconcile($payment, (int) $request->user()->id);
+            $runs[] = $outcome;
+            $key = $outcome['result'];
+            if (isset($summary[$key])) {
+                $summary[$key]++;
+            }
+        }
+
+        $audit->record($request->user(), 'finance.payment.batch_reconciled', VerifiedPayment::class, 0, null, $summary);
+
+        return response()->json([
+            'data' => [
+                'summary' => $summary,
+                'runs' => $runs,
+            ],
+        ]);
     }
 
     public function refunds(Request $request): JsonResponse
@@ -443,37 +470,12 @@ class AdminFinanceController extends Controller
 
     private function fetchProviderPayment(VerifiedPayment $payment): array
     {
-        if ($payment->gateway === 'stripe') {
-            $stripe = new StripeClient((string) GetpaymentMethod('stripe_secretkey'));
-            $intent = $stripe->paymentIntents->retrieve($payment->provider_reference, ['expand' => ['latest_charge']]);
-            $latestCharge = $intent->latest_charge;
-            $refundAmount = is_object($latestCharge) ? (int) ($latestCharge->amount_refunded ?? 0) : null;
-            return [$intent->status, (int) ($intent->amount_received ?: $intent->amount), strtoupper((string) $intent->currency), $refundAmount];
-        }
-        if ($payment->gateway === 'razorpay') {
-            $api = new \Razorpay\Api\Api((string) GetpaymentMethod('razorpay_publickey'), (string) GetpaymentMethod('razorpay_secretkey'));
-            $data = $api->payment->fetch($payment->provider_reference);
-            return [(string) $data->status, (int) $data->amount, strtoupper((string) $data->currency), (int) ($data->amount_refunded ?? 0)];
-        }
-        if ($payment->gateway === 'paystack') {
-            $response = Http::withToken((string) GetpaymentMethod('paystack_secretkey'))
-                ->get('https://api.paystack.co/transaction/verify/'.rawurlencode($payment->provider_reference));
-            if (!$response->successful() || !($response->json('status') ?? false)) throw new \RuntimeException('Paystack verification failed.');
-            $data = $response->json('data', []);
-            return [(string) ($data['status'] ?? 'unknown'), (int) ($data['amount'] ?? 0), strtoupper((string) ($data['currency'] ?? '')), null];
-        }
-        throw new \RuntimeException('This payment provider cannot be reconciled through the configured API.');
+        return app(PaymentReconciliationService::class)->fetchProviderPayment($payment);
     }
 
     private function providerPaymentSucceeded(string $gateway, string $status): bool
     {
-        $status = strtolower($status);
-        return match ($gateway) {
-            'stripe' => $status === 'succeeded',
-            'razorpay' => $status === 'captured',
-            'paystack' => $status === 'success',
-            default => false,
-        };
+        return app(PaymentReconciliationService::class)->providerPaymentSucceeded($gateway, $status);
     }
 
     private function normalizeRefundStatus(string $gateway, string $providerStatus): string

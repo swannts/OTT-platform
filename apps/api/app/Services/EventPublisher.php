@@ -11,7 +11,7 @@ class EventPublisher
     /**
      * Publish an event to RabbitMQ topic exchange (ott.events)
      */
-    public static function publish(string $routingKey, array $payload, ?string $correlationId = null): bool
+    public static function publish(string $routingKey, array $payload, ?string $correlationId = null, ?int $priority = null): bool
     {
         try {
             $envelope = [
@@ -31,11 +31,12 @@ class EventPublisher
             $exchange = 'ott.events';
 
             $url = "http://{$rabbitmqHost}:{$rabbitmqPort}/api/exchanges/{$vhost}/{$exchange}/publish";
+            $properties = $priority !== null ? ['priority' => max(1, min(255, $priority))] : (object) [];
 
             $response = Http::withBasicAuth($user, $pass)
                 ->timeout(3)
                 ->post($url, [
-                    'properties' => (object)[],
+                    'properties' => $properties,
                     'routing_key' => $routingKey,
                     'payload' => json_encode($envelope),
                     'payload_encoding' => 'string',

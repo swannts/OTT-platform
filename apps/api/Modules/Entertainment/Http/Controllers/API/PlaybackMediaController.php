@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\MediaAsset;
 use App\Models\User;
+use App\Services\Media\BunnyStreamProvider;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -26,45 +28,9 @@ class PlaybackMediaController extends Controller
         string $file,
         PlaybackMediaUrlService $urls,
         PlaybackEntitlementService $entitlements
-    ): BinaryFileResponse|\Illuminate\Http\Response {
-        $session = DB::table('playback_sessions')
-            ->where('session_id', $request->query('sessionId'))
-            ->whereNull('ended_at')
-            ->where('expires_at', '>', now())
-            ->first();
-        abort_unless($session, 403, 'Playback session expired or revoked.');
+    ): BinaryFileResponse|Response {
+        [$session, $maximumQuality, $asset] = $this->authorizePlaybackRequest($request, $assetId, $entitlements);
 
-        $token = PersonalAccessToken::query()
-            ->whereKey($session->device_token_id)
-            ->where('tokenable_id', $session->user_id)
-            ->first();
-        abort_unless($token instanceof PersonalAccessToken, 403, 'Playback device was revoked.');
-        abort_unless(Device::query()
-            ->where('user_id', $session->user_id)
-            ->where('sanctum_token_id', $token->getKey())
-            ->where('active_profile', $session->profile_id)
-            ->exists(), 403, 'Playback device was revoked.');
-
-        $user = User::query()->findOrFail($session->user_id);
-        $user->withAccessToken($token);
-        $contentModel = match ($session->content_type) {
-            'movie', 'tvshow' => Entertainment::class,
-            'episode' => Episode::class,
-            'video' => Video::class,
-            default => null,
-        };
-        abort_unless($contentModel, 403, 'Unsupported playback content.');
-        $content = $contentModel::query()->whereKey($session->content_id)->first();
-        abort_unless($content && (int) $content->media_asset_id === $assetId, 403, 'Media is no longer assigned to this title.');
-
-        try {
-            $entitlements->authorize($user, (string) $content->id, $session->content_type, (int) $session->profile_id, $request);
-        } catch (AuthorizationException) {
-            abort(403, 'Playback entitlement expired or was revoked.');
-        }
-        $maximumQuality = $entitlements->maximumVideoQuality($user);
-
-        $asset = MediaAsset::query()->whereKey($assetId)->where('status', 'ready')->firstOrFail();
         abort_unless($asset->disk === 'private' && filled($asset->rendition_path), 404);
         $relativeFile = $this->normalizeRelativePath($file);
         if ($maximumQuality !== null) {
@@ -106,6 +72,81 @@ class PlaybackMediaController extends Controller
             'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    public function bunnyManifest(
+        Request $request,
+        int $assetId,
+        BunnyStreamProvider $bunny,
+        PlaybackEntitlementService $entitlements
+    ): Response {
+        [, $maximumQuality, $asset] = $this->authorizePlaybackRequest($request, $assetId, $entitlements);
+        abort_unless($asset->processing_provider === 'bunny', 404);
+
+        $maxHeight = $maximumQuality ?? 2160;
+        $ttl = (int) config('media_providers.bunny.playback_token_ttl', 300);
+
+        try {
+            $manifest = $bunny->authorizeFilteredMasterPlaylist($asset, $maxHeight, $ttl);
+        } catch (\Throwable) {
+            abort(503, 'Protected playback manifest is temporarily unavailable.');
+        }
+
+        return response($manifest, 200, [
+            'Content-Type' => 'application/vnd.apple.mpegurl',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * @return array{0: object, 1: ?int, 2: MediaAsset}
+     */
+    private function authorizePlaybackRequest(
+        Request $request,
+        int $assetId,
+        PlaybackEntitlementService $entitlements
+    ): array {
+        $session = DB::table('playback_sessions')
+            ->where('session_id', $request->query('sessionId'))
+            ->whereNull('ended_at')
+            ->where('expires_at', '>', now())
+            ->first();
+        abort_unless($session, 403, 'Playback session expired or revoked.');
+
+        $token = PersonalAccessToken::query()
+            ->whereKey($session->device_token_id)
+            ->where('tokenable_id', $session->user_id)
+            ->first();
+        abort_unless($token instanceof PersonalAccessToken, 403, 'Playback device was revoked.');
+        abort_unless(Device::query()
+            ->where('user_id', $session->user_id)
+            ->where('sanctum_token_id', $token->getKey())
+            ->where('active_profile', $session->profile_id)
+            ->exists(), 403, 'Playback device was revoked.');
+
+        $user = User::query()->findOrFail($session->user_id);
+        $user->withAccessToken($token);
+        $contentModel = match ($session->content_type) {
+            'movie', 'tvshow' => Entertainment::class,
+            'episode' => Episode::class,
+            'video' => Video::class,
+            default => null,
+        };
+        abort_unless($contentModel, 403, 'Unsupported playback content.');
+        $content = $contentModel::query()->whereKey($session->content_id)->first();
+        abort_unless($content && (int) $content->media_asset_id === $assetId, 403, 'Media is no longer assigned to this title.');
+
+        try {
+            $entitlements->authorize($user, (string) $content->id, $session->content_type, (int) $session->profile_id, $request);
+        } catch (AuthorizationException) {
+            abort(403, 'Playback entitlement expired or was revoked.');
+        }
+
+        $maximumQuality = $entitlements->maximumVideoQuality($user);
+        $asset = MediaAsset::query()->whereKey($assetId)->where('status', 'ready')->firstOrFail();
+
+        return [$session, $maximumQuality, $asset];
     }
 
     private function normalizeRelativePath(string $path): string

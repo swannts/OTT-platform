@@ -25,8 +25,62 @@ final class BunnyStreamProvider implements MediaProvider
             'uncompleted_video_deletion' => true, 'audio_track_mutation' => false,
             'subtitle_track_mutation' => false, 'processing_retry' => false,
             'processing_cancellation' => false, 'storage_analytics' => false,
-            'connection_probe' => false, 'commercial_drm' => false,
+            'connection_probe' => true, 'commercial_drm' => false,
         ];
+    }
+
+    /**
+     * Probe Bunny Stream API connectivity and return real status & latency.
+     *
+     * @return array{configured: bool, reachable: bool, http_status: ?int, latency_ms: ?int, checked_at: string}
+     */
+    public function probeConnection(): array
+    {
+        $checkedAt = now('UTC')->toIso8601String();
+        $enabled = (bool) config('media_providers.bunny.enabled');
+        $libraryId = trim((string) config('media_providers.bunny.library_id'));
+        $apiKey = trim((string) config('media_providers.bunny.api_key'));
+
+        if (! $enabled || $libraryId === '' || $apiKey === '') {
+            return [
+                'configured' => false,
+                'reachable' => false,
+                'http_status' => null,
+                'latency_ms' => null,
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        $baseUrl = rtrim((string) config('media_providers.bunny.api_base_url', 'https://video.bunnycdn.com/library'), '/');
+        $start = hrtime(true);
+
+        try {
+            $response = Http::withHeaders(['AccessKey' => $apiKey])
+                ->acceptJson()
+                ->connectTimeout(5)
+                ->timeout(5)
+                ->get($baseUrl.'/'.rawurlencode($libraryId));
+
+            $latencyMs = (int) round((hrtime(true) - $start) / 1_000_000);
+
+            return [
+                'configured' => true,
+                'reachable' => $response->successful(),
+                'http_status' => $response->status(),
+                'latency_ms' => $latencyMs,
+                'checked_at' => $checkedAt,
+            ];
+        } catch (\Throwable) {
+            $latencyMs = (int) round((hrtime(true) - $start) / 1_000_000);
+
+            return [
+                'configured' => true,
+                'reachable' => false,
+                'http_status' => null,
+                'latency_ms' => $latencyMs,
+                'checked_at' => $checkedAt,
+            ];
+        }
     }
 
     public function createVideo(MediaAsset $asset): array
@@ -75,6 +129,88 @@ final class BunnyStreamProvider implements MediaProvider
         $host = preg_replace('#^https?://#i', '', $host);
         $guid = rawurlencode((string) $asset->provider_video_id);
         return $this->signedCdnUrl($host, $key, '/'.$guid.'/playlist.m3u8', '/'.$guid.'/', $ttlSeconds);
+    }
+
+    /**
+     * Fetch the Bunny master playlist and filter variants to <= $maxHeight,
+     * rewriting allowed variant URIs with path-scoped bcdn_token URLs.
+     */
+    public function authorizeFilteredMasterPlaylist(MediaAsset $asset, int $maxHeight, int $ttlSeconds): string
+    {
+        $host = trim((string) config('media_providers.bunny.cdn_hostname'));
+        $key = trim((string) config('media_providers.bunny.token_auth_key'));
+        if ($host === '' || $key === '' || ! $asset->provider_video_id) {
+            throw new RuntimeException('Bunny CDN token authentication is not configured.');
+        }
+
+        $host = preg_replace('#^https?://#i', '', $host);
+        $guid = rawurlencode((string) $asset->provider_video_id);
+        $masterAuth = $this->signedCdnUrl($host, $key, '/'.$guid.'/playlist.m3u8', '/'.$guid.'/', 60);
+
+        $response = Http::connectTimeout(5)->timeout(10)->get($masterAuth['manifest_url']);
+        if (! $response->successful()) {
+            throw new RuntimeException('Unable to fetch Bunny master playlist.');
+        }
+
+        $lines = preg_split('/\r\n|\n|\r/', (string) $response->body()) ?: [];
+        $filtered = [];
+        $allowedVariants = 0;
+        $pendingStreamInf = null;
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+
+            if (str_starts_with($trimmed, '#EXT-X-STREAM-INF:')) {
+                if (preg_match('/RESOLUTION=\d+x(\d+)/i', $trimmed, $match) === 1 && (int) $match[1] <= $maxHeight) {
+                    $pendingStreamInf = $line;
+                } else {
+                    $pendingStreamInf = false;
+                }
+                continue;
+            }
+
+            if ($pendingStreamInf !== null) {
+                if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+                    if ($pendingStreamInf !== false) {
+                        $filtered[] = $pendingStreamInf;
+                        $filtered[] = $line;
+                    }
+                    continue;
+                }
+
+                if ($pendingStreamInf !== false) {
+                    $filtered[] = $pendingStreamInf;
+                    $filtered[] = $this->signBunnyVariantUri($host, $key, $guid, $trimmed, $ttlSeconds);
+                    $allowedVariants++;
+                }
+                $pendingStreamInf = null;
+                continue;
+            }
+
+            if (str_starts_with($trimmed, '#EXT-X-MEDIA:') && preg_match('/URI="([^"]+)"/', $line, $uriMatch) === 1) {
+                $signedUri = $this->signBunnyVariantUri($host, $key, $guid, $uriMatch[1], $ttlSeconds);
+                $line = str_replace('URI="'.$uriMatch[1].'"', 'URI="'.$signedUri.'"', $line);
+            }
+
+            $filtered[] = $line;
+        }
+
+        if ($allowedVariants === 0) {
+            throw new RuntimeException("No Bunny playlist variants satisfy maximum quality {$maxHeight}p.");
+        }
+
+        return implode("\n", $filtered);
+    }
+
+    private function signBunnyVariantUri(string $host, string $key, string $guid, string $uri, int $ttlSeconds): string
+    {
+        $parsed = parse_url($uri);
+        $path = ltrim((string) ($parsed['path'] ?? $uri), '/');
+        $variantDir = trim((string) dirname($path), './');
+        $tokenPath = $variantDir !== '' ? '/'.$guid.'/'.$variantDir.'/' : '/'.$guid.'/';
+        $fullPath = '/'.$guid.'/'.$path;
+
+        return $this->signedCdnUrl($host, $key, $fullPath, $tokenPath, $ttlSeconds)['url'];
     }
 
     public function authorizeFile(MediaAsset $asset, string $file, int $ttlSeconds): array

@@ -1,0 +1,95 @@
+name: CD - Build Production Images
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      push:
+        description: 'Push built images to container registry (requires registry secrets)'
+        type: boolean
+        required: false
+        default: false
+      image_tag:
+        description: 'Image tag override (defaults to git ref name or sha)'
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-images:
+    name: Build Application Images
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Determine image metadata and push eligibility
+        id: meta
+        env:
+          INPUT_PUSH: ${{ github.event.inputs.push || 'false' }}
+          INPUT_TAG: ${{ github.event.inputs.image_tag || '' }}
+          REGISTRY_USER: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASS: ${{ secrets.REGISTRY_PASSWORD }}
+          REGISTRY_HOST: ${{ vars.CONTAINER_REGISTRY || 'ghcr.io' }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="sha-${GITHUB_SHA::12}"
+          fi
+
+          OWNER_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          PREFIX="${REGISTRY_HOST}/${OWNER_LOWER}"
+
+          SHOULD_PUSH="false"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]] || [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${INPUT_PUSH}" == "true" ]]; then
+            if [ -n "$REGISTRY_USER" ] && [ -n "$REGISTRY_PASS" ]; then
+              SHOULD_PUSH="true"
+            else
+              echo "Registry credentials (REGISTRY_USERNAME / REGISTRY_PASSWORD) are not configured; skipping push."
+            fi
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "registry=${REGISTRY_HOST}" >> "$GITHUB_OUTPUT"
+          echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to container registry
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.meta.outputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Build production images via compose.production-build.yaml
+        env:
+          API_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-api:${{ steps.meta.outputs.tag }}
+          ADMIN_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-admin:${{ steps.meta.outputs.tag }}
+          WEB_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-web:${{ steps.meta.outputs.tag }}
+          WORKER_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-worker:${{ steps.meta.outputs.tag }}
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'https://api.example.com/api' }}
+          NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME || 'NOOR Islamic Cinema' }}
+        run: |
+          if [ "${{ steps.meta.outputs.should_push }}" == "true" ]; then
+            docker buildx bake -f compose.production-build.yaml --push
+          else
+            docker buildx bake -f compose.production-build.yaml
+          fi

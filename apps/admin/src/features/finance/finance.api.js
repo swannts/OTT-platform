@@ -14,6 +14,7 @@ export const financeApi = {
   failedEvents: () => axios.get(`${API}/failed-events`).then((response) => response.data.data),
   reconciliation: () => axios.get(`${API}/reconciliation`).then((response) => response.data.data),
   reconciliationHistory: () => axios.get(`${API}/reconciliation/history`).then((response) => response.data.data),
+  runBatchReconciliation: (payload = {}) => axios.post(`${API}/reconciliation/batch`, payload).then((response) => response.data.data),
   report: (params) => axios.get(`${API}/reports`, { params }).then((response) => response.data.data),
   reconcilePayment: (id) => axios.post(`${API}/payments/${id}/reconcile`).then((response) => response.data.data),
   invoice: (id) => axios.get(`${API}/payments/${id}/invoice`, { responseType: 'blob' }),

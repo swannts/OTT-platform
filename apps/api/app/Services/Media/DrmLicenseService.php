@@ -2,14 +2,15 @@
 
 namespace App\Services\Media;
 
+use App\Models\Setting;
 use App\Models\User;
 
 final class DrmLicenseService
 {
     public function isConfigured(): bool
     {
-        $provider = (string) config('media.drm_provider', 'none');
-        $licenseUrl = (string) config('media.drm_license_url', '');
+        $provider = $this->resolvedProvider();
+        $licenseUrl = $this->resolvedLicenseUrl();
         $secret = (string) config('media.drm_secret', '');
 
         return $provider !== '' && $provider !== 'none' && $licenseUrl !== '' && $secret !== '';
@@ -35,8 +36,8 @@ final class DrmLicenseService
             ];
         }
 
-        $provider = (string) config('media.drm_provider');
-        $licenseUrl = (string) config('media.drm_license_url');
+        $provider = $this->resolvedProvider();
+        $licenseUrl = $this->resolvedLicenseUrl();
         $secret = (string) config('media.drm_secret');
 
         $expiresAt = now('UTC')->addSeconds(max(30, min($ttlSeconds, 3600)));
@@ -59,6 +60,59 @@ final class DrmLicenseService
             'entitlement_token' => $encodedPayload.'.'.$signature,
             'expires_at' => $expiresAt->toIso8601String(),
         ];
+    }
+
+    /**
+     * Verify a short-lived DRM entitlement token and return its claims, or null if invalid/expired.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function verifyEntitlementToken(string $token): ?array
+    {
+        $secret = (string) config('media.drm_secret', '');
+        if ($secret === '' || ! str_contains($token, '.')) {
+            return null;
+        }
+
+        [$encodedPayload, $signature] = explode('.', $token, 2);
+        if ($encodedPayload === '' || $signature === '') {
+            return null;
+        }
+
+        $expectedSignature = $this->base64UrlEncode(hash_hmac('sha256', $encodedPayload, $secret, true));
+        if (! hash_equals($expectedSignature, $signature)) {
+            return null;
+        }
+
+        $decoded = base64_decode(strtr($encodedPayload, '-_', '+/'), true);
+        if (! is_string($decoded)) {
+            return null;
+        }
+
+        $claims = json_decode($decoded, true);
+        if (! is_array($claims) || (int) ($claims['exp'] ?? 0) < time()) {
+            return null;
+        }
+
+        return $claims;
+    }
+
+    private function resolvedProvider(): string
+    {
+        $fromSetting = Setting::get('drm_provider');
+
+        return is_string($fromSetting) && trim($fromSetting) !== ''
+            ? trim($fromSetting)
+            : (string) config('media.drm_provider', 'none');
+    }
+
+    private function resolvedLicenseUrl(): string
+    {
+        $fromSetting = Setting::get('drm_license_url');
+
+        return is_string($fromSetting) && trim($fromSetting) !== ''
+            ? trim($fromSetting)
+            : (string) config('media.drm_license_url', '');
     }
 
     private function base64UrlEncode(string $value): string
