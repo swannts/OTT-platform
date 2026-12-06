@@ -1,9 +1,7 @@
 name: CD - Build Production Images
 
+# Automatic triggers disabled for now; run manually via Actions -> Run workflow when ready.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       push:

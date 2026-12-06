@@ -1,20 +1,8 @@
 name: CI - API (Laravel)
 
+# Automatic triggers disabled for now; run manually via Actions -> Run workflow when ready.
 on:
-  push:
-    branches:
-      - main
-      - 'feat/**'
-    paths:
-      - 'apps/api/**'
-      - '.github/workflows/ci-api.yml'
-  pull_request:
-    branches:
-      - main
-      - 'feat/**'
-    paths:
-      - 'apps/api/**'
-      - '.github/workflows/ci-api.yml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
