@@ -14,7 +14,7 @@ final class PublishCdnSessionRevocations extends Command
 
     public function handle(): int
     {
-        if (config('media.cdn_provider') !== 'cloudflare') {
+        if (strtolower(trim((string) config('media.cdn_provider'))) !== 'cloudflare') {
             return self::SUCCESS;
         }
         // Close sessions for suspended accounts or users whose paid entitlement
@@ -67,10 +67,11 @@ final class PublishCdnSessionRevocations extends Command
             // Keep the marker long enough for the longest outstanding signed URL.
             $expires = max(now()->addMinutes(2)->timestamp, strtotime($row->session_expires_at) + 3600);
             try {
-                $response = Http::withToken($token)->timeout(10)->withBody('1', 'text/plain')
-                    ->put('https://api.cloudflare.com/client/v4/accounts/'.rawurlencode($account)
+                $response = Http::withToken($token)->timeout(10)
+                    ->send('PUT', 'https://api.cloudflare.com/client/v4/accounts/'.rawurlencode($account)
                         .'/storage/kv/namespaces/'.rawurlencode($namespace)
-                        .'/values/'.rawurlencode('revoked:'.$row->session_id).'?expiration='.$expires);
+                        .'/values/'.rawurlencode('revoked:'.$row->session_id).'?expiration='.$expires,
+                        ['body' => '1', 'headers' => ['Content-Type' => 'text/plain']]);
                 if ($response->successful() && $response->json('success') === true) {
                     DB::table('cdn_session_revocations')->where('id', $id)->update([
                         'delivered_at' => now(), 'updated_at' => now(),
