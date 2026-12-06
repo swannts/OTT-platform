@@ -102,12 +102,21 @@ class AdminFinanceController extends Controller
         abort_unless($payment->fulfilled_at, 422, 'Only fulfilled payments can be reconciled.');
 
         $outcome = $reconciler->reconcile($payment, (int) $request->user()->id);
-        if ($outcome['result'] === 'unavailable') {
+        if (in_array($outcome['result'], ['unavailable', 'unknown'], true)) {
+            $audit->record($request->user(), 'finance.payment.reconciled', VerifiedPayment::class, $payment->id, null, [
+                'run_id' => $outcome['run_id'],
+                'result' => $outcome['result'],
+                'refunds_match' => $outcome['refunds_match'] ?? null,
+                'discrepancy' => $outcome['discrepancy'] ?? null,
+            ], $outcome['result']);
+
             return response()->json([
                 'data' => [
                     'run_id' => $outcome['run_id'],
-                    'result' => 'unavailable',
-                    'message' => $outcome['message'],
+                    'result' => $outcome['result'],
+                    'discrepancy' => $outcome['discrepancy'] ?? null,
+                    'unknown_count' => $outcome['result'] === 'unknown' ? 1 : 0,
+                    'message' => $outcome['message'] ?? 'Provider reconciliation returned an unknown state.',
                 ],
             ], 202);
         }
@@ -116,6 +125,7 @@ class AdminFinanceController extends Controller
             'run_id' => $outcome['run_id'],
             'result' => $outcome['result'],
             'refunds_match' => $outcome['refunds_match'],
+            'discrepancy' => $outcome['discrepancy'] ?? null,
         ], $outcome['result'] === 'matched' ? 'success' : 'failure');
 
         return response()->json(['data' => $outcome]);
@@ -144,7 +154,7 @@ class AdminFinanceController extends Controller
             ->get();
 
         $runs = [];
-        $summary = ['total' => $payments->count(), 'matched' => 0, 'mismatch' => 0, 'unavailable' => 0];
+        $summary = ['total' => $payments->count(), 'matched' => 0, 'mismatch' => 0, 'unknown' => 0, 'unavailable' => 0];
         foreach ($payments as $payment) {
             $outcome = $reconciler->reconcile($payment, (int) $request->user()->id);
             $runs[] = $outcome;

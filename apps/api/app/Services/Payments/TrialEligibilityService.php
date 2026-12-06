@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Services\Payments;
+
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Modules\Subscriptions\Models\Plan;
+use Modules\Subscriptions\Models\Subscription;
+
+class TrialEligibilityService
+{
+    /**
+     * Evaluate whether a user is eligible for a trial on the given plan.
+     *
+     * @return array{
+     *     eligible: bool,
+     *     trial_days: int,
+     *     requires_payment_method: bool,
+     *     reason: ?string,
+     *     policy_id: ?int
+     * }
+     */
+    public function evaluate(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false): array
+    {
+        $policy = null;
+        if (Schema::hasTable('trial_policies')) {
+            $policy = DB::table('trial_policies')
+                ->where('is_active', true)
+                ->where(function ($query) use ($plan): void {
+                    $query->where('plan_id', $plan->id)
+                        ->orWhereNull('plan_id');
+                })
+                ->orderByRaw('CASE WHEN plan_id IS NOT NULL THEN 0 ELSE 1 END')
+                ->orderByDesc('id')
+                ->first();
+        }
+
+        $trialDays = $policy !== null
+            ? (int) $policy->trial_days
+            : (int) ($plan->trial_days ?? 0);
+        $rule = $policy !== null
+            ? (string) ($policy->eligibility_rule ?? 'new_subscribers')
+            : 'new_subscribers';
+        $requiresPaymentMethod = $policy !== null && (bool) ($policy->requires_payment_method ?? false);
+        $policyId = $policy !== null ? (int) $policy->id : null;
+
+        if ($trialDays <= 0) {
+            return [
+                'eligible' => false,
+                'trial_days' => 0,
+                'requires_payment_method' => $requiresPaymentMethod,
+                'reason' => 'This plan does not include a free trial.',
+                'policy_id' => $policyId,
+            ];
+        }
+
+        $ruleRejection = $this->checkEligibilityRule($user, $plan, $rule);
+        if ($ruleRejection !== null) {
+            return [
+                'eligible' => false,
+                'trial_days' => $trialDays,
+                'requires_payment_method' => $requiresPaymentMethod,
+                'reason' => $ruleRejection,
+                'policy_id' => $policyId,
+            ];
+        }
+
+        if ($requiresPaymentMethod && ! $hasPaymentMethod) {
+            return [
+                'eligible' => false,
+                'trial_days' => $trialDays,
+                'requires_payment_method' => true,
+                'reason' => 'A verified payment method is required for this trial.',
+                'policy_id' => $policyId,
+            ];
+        }
+
+        return [
+            'eligible' => true,
+            'trial_days' => $trialDays,
+            'requires_payment_method' => $requiresPaymentMethod,
+            'reason' => null,
+            'policy_id' => $policyId,
+        ];
+    }
+
+    private function checkEligibilityRule(User $user, Plan $plan, string $rule): ?string
+    {
+        return match ($rule) {
+            'new_subscribers' => Subscription::withTrashed()->where('user_id', $user->id)->exists()
+                ? 'This free trial is available only to accounts with no prior subscription.'
+                : null,
+            'winback' => $this->checkWinbackRule($user),
+            'all_users' => $this->checkAllUsersRule($user, $plan),
+            default => 'Trial eligibility rule is not supported.',
+        };
+    }
+
+    private function checkWinbackRule(User $user): ?string
+    {
+        $now = now();
+        $hasActive = Subscription::query()
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->where(function ($query) use ($now): void {
+                $query->whereNull('end_date')
+                    ->orWhere('end_date', '>=', $now);
+            })
+            ->exists();
+
+        $hasPriorEnded = Subscription::withTrashed()
+            ->where('user_id', $user->id)
+            ->where(function ($query) use ($now): void {
+                $query->whereIn('status', ['inactive', 'cancelled', 'expired'])
+                    ->orWhere(function ($expired) use ($now): void {
+                        $expired->whereNotNull('end_date')
+                            ->where('end_date', '<', $now);
+                    });
+            })
+            ->exists();
+
+        if ($hasActive || ! $hasPriorEnded) {
+            return 'This winback trial requires a prior expired or cancelled subscription and no active subscription.';
+        }
+
+        return null;
+    }
+
+    private function checkAllUsersRule(User $user, Plan $plan): ?string
+    {
+        $now = now();
+        $hasActiveSamePlanOrTrial = Subscription::query()
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->where(function ($query) use ($now): void {
+                $query->whereNull('end_date')
+                    ->orWhere('end_date', '>=', $now);
+            })
+            ->where(function ($query) use ($plan): void {
+                $query->where('plan_id', $plan->id)
+                    ->orWhere('is_trial', true);
+            })
+            ->exists();
+
+        if ($hasActiveSamePlanOrTrial) {
+            return 'You already have an active trial or subscription for this plan.';
+        }
+
+        return null;
+    }
+}

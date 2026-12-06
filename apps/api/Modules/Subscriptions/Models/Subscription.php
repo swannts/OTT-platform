@@ -34,6 +34,9 @@ class Subscription extends BaseModel
         'plan_type',
         'payment_id',
         'coupon_discount',
+        'cancel_at_period_end',
+        'cancelled_at',
+        'cancellation_reason',
     ];
 
     public function user()

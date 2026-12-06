@@ -31,7 +31,7 @@ class ReconcilePayments extends Command
             ->limit($limit)
             ->get();
 
-        $summary = ['checked' => $stalePending->count(), 'matched' => 0, 'mismatch' => 0, 'unavailable' => 0];
+        $summary = ['checked' => $stalePending->count(), 'matched' => 0, 'mismatch' => 0, 'unknown' => 0, 'unavailable' => 0];
 
         foreach ($stalePending as $payment) {
             $outcome = $reconciler->reconcile($payment, null);
@@ -52,10 +52,11 @@ class ReconcilePayments extends Command
         }
 
         $this->info(sprintf(
-            'Checked %d stale pending payments (matched: %d, mismatch: %d, unavailable: %d).',
+            'Checked %d stale pending payments (matched: %d, mismatch: %d, unknown: %d, unavailable: %d).',
             $summary['checked'],
             $summary['matched'],
             $summary['mismatch'],
+            $summary['unknown'],
             $summary['unavailable']
         ));
 

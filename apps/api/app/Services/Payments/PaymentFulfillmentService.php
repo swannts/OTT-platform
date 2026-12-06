@@ -20,6 +20,7 @@ class PaymentFulfillmentService
     public function __construct(
         private readonly CheckoutPricingService $checkoutPricing,
         private readonly CouponReservationService $couponReservations,
+        private readonly TrialEligibilityService $trialEligibility,
     ) {}
 
     public function fulfillVerifiedPayment(
@@ -158,17 +159,30 @@ class PaymentFulfillmentService
         return $subscription;
     }
 
-    public function startEligibleTrial(User $user, Plan $plan): ?Subscription
+    public function startEligibleTrial(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false): ?Subscription
     {
-        return DB::transaction(function () use ($user, $plan): ?Subscription {
+        return DB::transaction(function () use ($user, $plan, $countryCode, $hasPaymentMethod): ?Subscription {
             DB::table('users')->where('id', $user->id)->lockForUpdate()->first();
             $existingTrial = Subscription::query()->where('user_id', $user->id)
-                ->where('plan_id', $plan->id)->where('is_trial', true)->where('status', 'active')->first();
+                ->where('plan_id', $plan->id)
+                ->where('is_trial', true)
+                ->where('status', 'active')
+                ->where(function ($query): void {
+                    $query->whereNull('end_date')
+                        ->orWhere('end_date', '>=', now());
+                })
+                ->first();
             if ($existingTrial) {
                 return $existingTrial;
             }
 
-            if (Subscription::withTrashed()->where('user_id', $user->id)->exists()) {
+            $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasPaymentMethod);
+            if (! $eligibility['eligible']) {
+                return null;
+            }
+
+            $trialDays = (int) ($eligibility['trial_days'] ?? $plan->trial_days ?? 0);
+            if ($trialDays <= 0) {
                 return null;
             }
 
@@ -178,7 +192,7 @@ class PaymentFulfillmentService
                 'plan_id' => $plan->id,
                 'user_id' => $user->id,
                 'start_date' => $start,
-                'end_date' => $start->copy()->addDays((int) $plan->trial_days),
+                'end_date' => $start->copy()->addDays($trialDays),
                 'status' => 'active',
                 'is_trial' => true,
                 'amount' => $plan->price,
@@ -186,7 +200,7 @@ class PaymentFulfillmentService
                 'name' => $plan->name,
                 'identifier' => $plan->identifier,
                 'type' => 'trial',
-                'duration' => (int) $plan->trial_days,
+                'duration' => $trialDays,
                 'level' => $plan->level,
                 'plan_type' => json_encode($snapshot),
             ]);

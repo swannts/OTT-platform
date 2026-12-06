@@ -4,10 +4,13 @@ namespace App\Services\Finance;
 
 use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Modules\Frontend\Models\PayPerView;
+use Modules\Subscriptions\Models\Subscription;
 use RuntimeException;
 use Stripe\StripeClient;
 
@@ -28,7 +31,31 @@ class PaymentReconciliationService
             $localRefunded = (int) RefundRequest::query()->where('verified_payment_id', $payment->id)
                 ->whereIn('status', ['processing', 'succeeded'])->sum('amount_minor');
             $refundMatches = $providerRefunded === null ? null : $providerRefunded === $localRefunded;
-            $result = $statusMatches && $amountMatches && $currencyMatches && ($refundMatches ?? true) ? 'matched' : 'mismatch';
+            $fulfilledLocally = $this->localFulfillmentExists($payment);
+            $unfulfilledLocally = $statusMatches && ! $fulfilledLocally;
+
+            $discrepancy = null;
+            if ($unfulfilledLocally) {
+                $result = 'mismatch';
+                $discrepancy = 'unfulfilled_locally';
+            } elseif (strtolower($providerStatus) === 'unknown' || $providerRefunded === null) {
+                $result = 'unknown';
+                $discrepancy = strtolower($providerStatus) === 'unknown' ? 'unknown_provider_status' : 'unknown_refund_state';
+            } elseif (! $statusMatches) {
+                $result = 'mismatch';
+                $discrepancy = 'status_mismatch';
+            } elseif (! $amountMatches) {
+                $result = 'mismatch';
+                $discrepancy = 'amount_mismatch';
+            } elseif (! $currencyMatches) {
+                $result = 'mismatch';
+                $discrepancy = 'currency_mismatch';
+            } elseif ($refundMatches === false) {
+                $result = 'mismatch';
+                $discrepancy = 'refund_mismatch';
+            } else {
+                $result = 'matched';
+            }
 
             $runId = Schema::hasTable('payment_reconciliation_runs')
                 ? DB::table('payment_reconciliation_runs')->insertGetId([
@@ -53,6 +80,8 @@ class PaymentReconciliationService
                 'run_id' => $runId,
                 'verified_payment_id' => $payment->id,
                 'result' => $result,
+                'discrepancy' => $discrepancy,
+                'fulfilled_locally' => $fulfilledLocally,
                 'provider_status' => $providerStatus,
                 'provider_amount_minor' => $providerAmount,
                 'provider_currency' => strtoupper($providerCurrency),
@@ -144,35 +173,137 @@ class PaymentReconciliationService
             ];
         }
 
+        if ($payment->gateway === 'revenuecat') {
+            return $this->fetchRevenueCatPayment($payment);
+        }
+
         throw new RuntimeException('This payment provider cannot be reconciled through the configured API.');
+    }
+
+    /**
+     * @return array{0: string, 1: int, 2: string, 3: ?int}
+     */
+    private function fetchRevenueCatPayment(VerifiedPayment $payment): array
+    {
+        $secret = trim((string) (config('services.revenuecat.secret_key') ?: config('services.revenuecat.api_key') ?: env('REVENUECAT_SECRET_KEY', '')));
+        if ($secret === '') {
+            throw new RuntimeException('RevenueCat secret key is not configured.');
+        }
+
+        $response = Http::withToken($secret)
+            ->acceptJson()
+            ->timeout(10)
+            ->get('https://api.revenuecat.com/v1/subscribers/'.rawurlencode((string) $payment->user_id));
+
+        if (! $response->successful()) {
+            throw new RuntimeException('RevenueCat subscriber lookup failed.');
+        }
+
+        $subscriber = $response->json('subscriber', []);
+        if (! is_array($subscriber)) {
+            return ['unknown', (int) $payment->amount_minor, strtoupper((string) $payment->currency), null];
+        }
+
+        $currency = strtoupper((string) $payment->currency);
+        $amountMinor = (int) $payment->amount_minor;
+        $subscriptions = is_array($subscriber['subscriptions'] ?? null) ? $subscriber['subscriptions'] : [];
+        $nonSubscriptions = is_array($subscriber['non_subscriptions'] ?? null) ? $subscriber['non_subscriptions'] : [];
+        $entitlements = is_array($subscriber['entitlements'] ?? null) ? $subscriber['entitlements'] : [];
+
+        foreach ($subscriptions as $sub) {
+            if (! is_array($sub)) {
+                continue;
+            }
+            if ((string) ($sub['store_transaction_id'] ?? '') === $payment->provider_reference) {
+                if (! empty($sub['refunded_at'])) {
+                    return ['refunded', $amountMinor, $currency, $amountMinor];
+                }
+                $expiresAt = ! empty($sub['expires_date']) ? Carbon::parse($sub['expires_date']) : null;
+                $status = ($expiresAt === null || $expiresAt->isFuture()) ? 'active' : 'expired';
+
+                return [$status, $amountMinor, $currency, 0];
+            }
+        }
+
+        foreach ($nonSubscriptions as $purchases) {
+            if (! is_array($purchases)) {
+                continue;
+            }
+            foreach ($purchases as $purchase) {
+                if (is_array($purchase) && (string) ($purchase['store_transaction_id'] ?? '') === $payment->provider_reference) {
+                    if (! empty($purchase['refunded_at'])) {
+                        return ['refunded', $amountMinor, $currency, $amountMinor];
+                    }
+
+                    return ['active', $amountMinor, $currency, 0];
+                }
+            }
+        }
+
+        foreach ($entitlements as $entitlement) {
+            if (! is_array($entitlement)) {
+                continue;
+            }
+            $expiresAt = ! empty($entitlement['expires_date']) ? Carbon::parse($entitlement['expires_date']) : null;
+            if ($expiresAt === null || $expiresAt->isFuture()) {
+                return ['active', $amountMinor, $currency, 0];
+            }
+        }
+
+        return ['inactive', $amountMinor, $currency, 0];
+    }
+
+    private function localFulfillmentExists(VerifiedPayment $payment): bool
+    {
+        if (! $payment->fulfilled_at || ! $payment->fulfillment_type || ! $payment->fulfillment_id) {
+            return false;
+        }
+
+        return match ($payment->fulfillment_type) {
+            'subscription' => Subscription::query()->whereKey($payment->fulfillment_id)->exists(),
+            'pay_per_view' => PayPerView::query()->whereKey($payment->fulfillment_id)->exists(),
+            default => false,
+        };
     }
 
     private function fetchPaystackRefundTotal(string $secret, string $reference): ?int
     {
-        $response = Http::withToken($secret)
-            ->timeout(10)
-            ->get('https://api.paystack.co/refund', ['transaction' => $reference]);
-
-        if (! $response->successful() || ! ($response->json('status') ?? false)) {
-            return null;
-        }
-
-        $refunds = $response->json('data', []);
-        if (! is_array($refunds)) {
-            return null;
-        }
-
         $total = 0;
-        foreach ($refunds as $refund) {
-            if (! is_array($refund)) {
-                continue;
+        $page = 1;
+        $maxPages = 50;
+
+        do {
+            $response = Http::withToken($secret)
+                ->timeout(10)
+                ->get('https://api.paystack.co/refund', [
+                    'transaction' => $reference,
+                    'page' => $page,
+                    'perPage' => 100,
+                ]);
+
+            if (! $response->successful() || ! ($response->json('status') ?? false)) {
+                return null;
             }
-            $status = strtolower((string) ($refund['status'] ?? ''));
-            if (in_array($status, ['failed', 'reversed'], true)) {
-                continue;
+
+            $refunds = $response->json('data', []);
+            if (! is_array($refunds)) {
+                return null;
             }
-            $total += (int) ($refund['amount'] ?? 0);
-        }
+
+            foreach ($refunds as $refund) {
+                if (! is_array($refund)) {
+                    continue;
+                }
+                $status = strtolower((string) ($refund['status'] ?? ''));
+                if (! in_array($status, ['processed', 'success'], true)) {
+                    continue;
+                }
+                $total += (int) ($refund['amount'] ?? 0);
+            }
+
+            $pageCount = max(1, (int) ($response->json('meta.pageCount') ?? 1));
+            $page++;
+        } while ($page <= $pageCount && $page <= $maxPages);
 
         return $total;
     }
@@ -185,6 +316,7 @@ class PaymentReconciliationService
             'stripe' => $status === 'succeeded',
             'razorpay' => $status === 'captured',
             'paystack' => $status === 'success',
+            'revenuecat' => in_array($status, ['active', 'succeeded'], true),
             default => false,
         };
     }

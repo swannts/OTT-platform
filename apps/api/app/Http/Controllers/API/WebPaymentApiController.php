@@ -19,6 +19,7 @@ use App\Services\Payments\CouponReservationService;
 use App\Services\Payments\PaymentFulfillmentService;
 use App\Services\Payments\PaymentGatewayCheckoutService;
 use App\Services\Payments\ProviderWebhookService;
+use App\Services\Payments\TrialEligibilityService;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
@@ -56,6 +57,7 @@ class WebPaymentApiController extends Controller
         private readonly PaymentFulfillmentService $fulfillment,
         private readonly PaymentGatewayCheckoutService $gatewayCheckout,
         private readonly ProviderWebhookService $providerWebhooks,
+        private readonly TrialEligibilityService $trialEligibility,
     ) {
     }
 
@@ -477,15 +479,21 @@ class WebPaymentApiController extends Controller
         }
 
         if ((int) ($plan->trial_days ?? 0) > 0) {
-            $trial = $this->startEligibleTrial($user, $plan);
+            $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
+            $trial = $this->startEligibleTrial($user, $plan, $countryCode, false);
             if (! $trial) {
-                return ApiResponse::error('This free trial is available only to accounts with no prior subscription.', 409);
+                $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, false);
+
+                return ApiResponse::error(
+                    $eligibility['reason'] ?? 'This account is not eligible for a free trial.',
+                    422
+                );
             }
 
             return ApiResponse::success([
                 'success' => true,
                 'is_trial' => true,
-                'trial_days' => (int) $plan->trial_days,
+                'trial_days' => (int) ($trial->duration ?: $plan->trial_days),
                 'subscription' => new SubscriptionResource($trial),
             ], 'Free trial activated successfully.', 200);
         }
@@ -778,9 +786,9 @@ class WebPaymentApiController extends Controller
         return $this->fulfillment->activateUserSubscription($userId, $plan, $amount, $paymentType, $transactionId, $promotionId, $currency);
     }
 
-    private function startEligibleTrial(User $user, Plan $plan): ?Subscription
+    private function startEligibleTrial(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false): ?Subscription
     {
-        return $this->fulfillment->startEligibleTrial($user, $plan);
+        return $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasPaymentMethod);
     }
 
     private function activatePayPerViewAccess(int $userId, $content, string $type, float $amount, string $paymentType, string $transactionId): PayPerView

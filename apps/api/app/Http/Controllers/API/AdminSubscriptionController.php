@@ -3,17 +3,22 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Models\VerifiedPayment;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Modules\Subscriptions\Models\Plan;
 use Modules\Subscriptions\Models\Subscription;
+use Modules\Subscriptions\Models\SubscriptionTransactions;
 use Modules\Coupon\Models\Coupon;
+use Stripe\StripeClient;
 
 class AdminSubscriptionController extends Controller
 {
@@ -360,51 +365,175 @@ class AdminSubscriptionController extends Controller
         $result = DB::transaction(function () use ($request, $subscription, $data, $audit): array {
             $locked = Subscription::query()->lockForUpdate()->findOrFail($subscription);
             $hasCancelCol = Schema::hasColumn('subscriptions', 'cancel_at_period_end');
-            $alreadyScheduled = $hasCancelCol
-                ? (bool) $locked->cancel_at_period_end
-                : $locked->status === 'cancel_at_period_end';
+            abort_unless($hasCancelCol, 422, 'Subscription cancellation scheduling is not supported by the current schema.');
+
+            $alreadyScheduled = (bool) $locked->cancel_at_period_end;
 
             if ($alreadyScheduled || $locked->status === 'cancelled') {
-                return ['subscription' => $locked, 'changed' => false];
+                return ['subscription' => $locked, 'changed' => false, 'provider_sync' => null];
             }
 
-            $before = $locked->only(array_values(array_filter([
+            $providerSync = $this->syncProviderCancelAtPeriodEnd($locked);
+
+            $before = $locked->only([
                 'status',
-                $hasCancelCol ? 'cancel_at_period_end' : null,
-            ])));
+                'cancel_at_period_end',
+            ]);
 
-            if ($hasCancelCol) {
-                $locked->forceFill([
-                    'cancel_at_period_end' => true,
-                    'cancelled_at' => now(),
-                    'cancellation_reason' => $data['reason'] ?? null,
-                    'updated_by' => $request->user()->getKey(),
-                ])->save();
-            } else {
-                $locked->forceFill([
-                    'status' => 'cancel_at_period_end',
-                    'updated_by' => $request->user()->getKey(),
-                ])->save();
-            }
+            $locked->forceFill([
+                'cancel_at_period_end' => true,
+                'cancelled_at' => now(),
+                'cancellation_reason' => $data['reason'] ?? null,
+                'updated_by' => $request->user()->getKey(),
+            ])->save();
 
             $after = $locked->only(array_values(array_filter([
                 'status',
-                $hasCancelCol ? 'cancel_at_period_end' : null,
+                'cancel_at_period_end',
                 Schema::hasColumn('subscriptions', 'cancelled_at') ? 'cancelled_at' : null,
                 Schema::hasColumn('subscriptions', 'cancellation_reason') ? 'cancellation_reason' : null,
             ])));
+            $after['provider_sync'] = $providerSync;
 
             $audit->record($request->user(), 'subscription.subscriber.cancel_at_period_end', 'subscription', (int) $locked->id, $before, $after);
 
-            return ['subscription' => $locked->fresh(), 'changed' => true];
+            return ['subscription' => $locked->fresh(), 'changed' => true, 'provider_sync' => $providerSync];
         });
 
         return response()->json([
             'data' => $result['subscription'],
+            'provider_sync' => $result['provider_sync'],
             'message' => $result['changed']
                 ? 'Subscription scheduled for cancellation at the end of the current billing period.'
                 : 'Subscription is already scheduled for cancellation.',
         ]);
+    }
+
+    private function syncProviderCancelAtPeriodEnd(Subscription $subscription): string
+    {
+        $verifiedPayment = VerifiedPayment::query()
+            ->where('fulfillment_type', 'subscription')
+            ->where('fulfillment_id', $subscription->id)
+            ->latest('id')
+            ->first();
+
+        $transaction = SubscriptionTransactions::query()
+            ->where('subscriptions_id', $subscription->id)
+            ->latest('id')
+            ->first();
+
+        $gateway = strtolower((string) ($verifiedPayment?->gateway ?? $transaction?->payment_type ?? ''));
+        $details = [];
+        if (is_string($transaction?->other_transactions_details)) {
+            $decoded = json_decode($transaction->other_transactions_details, true);
+            if (is_array($decoded)) {
+                $details = $decoded;
+            }
+        } elseif (is_array($transaction?->other_transactions_details)) {
+            $details = $transaction->other_transactions_details;
+        }
+
+        $candidates = array_values(array_filter([
+            $verifiedPayment?->provider_reference,
+            $transaction?->transaction_id,
+            $details['subscription_id'] ?? null,
+            $details['subscription'] ?? null,
+            $details['subscription_code'] ?? null,
+        ], fn ($value) => is_string($value) && trim($value) !== ''));
+
+        if (
+            in_array($gateway, ['revenuecat', 'in_app_purchase'], true)
+            || collect($candidates)->contains(fn (string $ref) => str_starts_with($ref, 'rc_'))
+        ) {
+            abort(422, 'In-app / RevenueCat subscriptions cannot be cancelled server-side and must be managed through the app store.');
+        }
+
+        if ($gateway === 'stripe') {
+            $stripeSubId = collect($candidates)->first(fn (string $ref) => str_starts_with($ref, 'sub_'));
+            if (! $stripeSubId) {
+                return 'local_only';
+            }
+            $secret = trim((string) GetpaymentMethod('stripe_secretkey'));
+            if ($secret === '') {
+                abort(422, 'Stripe credentials are not configured for subscription cancellation.');
+            }
+            try {
+                (new StripeClient($secret))->subscriptions->update($stripeSubId, ['cancel_at_period_end' => true]);
+            } catch (\Throwable $exception) {
+                Log::warning('Stripe cancel-at-period-end sync failed.', [
+                    'subscription_id' => $subscription->id,
+                    'provider_subscription_id' => $stripeSubId,
+                    'exception' => $exception::class,
+                ]);
+                abort(422, 'Failed to synchronize cancellation with Stripe.');
+            }
+
+            return 'stripe';
+        }
+
+        if ($gateway === 'razorpay') {
+            $razorpaySubId = collect($candidates)->first(fn (string $ref) => str_starts_with($ref, 'sub_'));
+            if (! $razorpaySubId) {
+                return 'local_only';
+            }
+            $publicKey = trim((string) GetpaymentMethod('razorpay_publickey'));
+            $secret = trim((string) GetpaymentMethod('razorpay_secretkey'));
+            if ($publicKey === '' || $secret === '') {
+                abort(422, 'Razorpay credentials are not configured for subscription cancellation.');
+            }
+            try {
+                $api = new \Razorpay\Api\Api($publicKey, $secret);
+                $api->subscription->fetch($razorpaySubId)->cancel(['cancel_at_cycle_end' => 1]);
+            } catch (\Throwable $exception) {
+                Log::warning('Razorpay cancel-at-period-end sync failed.', [
+                    'subscription_id' => $subscription->id,
+                    'provider_subscription_id' => $razorpaySubId,
+                    'exception' => $exception::class,
+                ]);
+                abort(422, 'Failed to synchronize cancellation with Razorpay.');
+            }
+
+            return 'razorpay';
+        }
+
+        if ($gateway === 'paystack') {
+            $paystackSubCode = collect($candidates)->first(fn (string $ref) => str_starts_with($ref, 'SUB_'));
+            if (! $paystackSubCode) {
+                return 'local_only';
+            }
+            $secret = trim((string) GetpaymentMethod('paystack_secretkey'));
+            if ($secret === '') {
+                abort(422, 'Paystack credentials are not configured for subscription cancellation.');
+            }
+            $token = trim((string) ($details['email_token'] ?? $details['token'] ?? ''));
+            if ($token === '') {
+                $lookup = Http::withToken($secret)
+                    ->timeout(10)
+                    ->get('https://api.paystack.co/subscription/'.rawurlencode($paystackSubCode));
+                if ($lookup->successful() && ($lookup->json('status') ?? false)) {
+                    $token = trim((string) ($lookup->json('data.email_token') ?? ''));
+                }
+            }
+            $payload = ['code' => $paystackSubCode];
+            if ($token !== '') {
+                $payload['token'] = $token;
+            }
+            $response = Http::withToken($secret)
+                ->timeout(10)
+                ->post('https://api.paystack.co/subscription/disable', $payload);
+            if (! $response->successful() || ! ($response->json('status') ?? false)) {
+                Log::warning('Paystack cancel-at-period-end sync failed.', [
+                    'subscription_id' => $subscription->id,
+                    'provider_subscription_id' => $paystackSubCode,
+                    'http_status' => $response->status(),
+                ]);
+                abort(422, 'Failed to synchronize cancellation with Paystack.');
+            }
+
+            return 'paystack';
+        }
+
+        return 'local_only';
     }
 
     public function performance(Request $request): JsonResponse

@@ -20,6 +20,7 @@ class PaymentGatewayCheckoutService
         private readonly CheckoutPricingService $checkoutPricing,
         private readonly CouponReservationService $couponReservations,
         private readonly PaymentFulfillmentService $fulfillment,
+        private readonly TrialEligibilityService $trialEligibility,
     ) {}
 
     /**
@@ -31,9 +32,16 @@ class PaymentGatewayCheckoutService
         if ($purchaseType === 'subscription') {
             $trialPlan = Plan::query()->whereKey($request->integer('plan_id'))->where('status', 1)->first();
             if ($trialPlan && (int) ($trialPlan->trial_days ?? 0) > 0) {
-                $trial = $this->fulfillment->startEligibleTrial($user, $trialPlan);
+                $countryCode = $request->filled('country_code') ? (string) $request->input('country_code') : null;
+                $trial = $this->fulfillment->startEligibleTrial($user, $trialPlan, $countryCode, false);
                 if (! $trial) {
-                    return ['ok' => false, 'message' => 'This free trial is available only to accounts with no prior subscription.', 'status' => 409];
+                    $eligibility = $this->trialEligibility->evaluate($user, $trialPlan, $countryCode, false);
+
+                    return [
+                        'ok' => false,
+                        'message' => $eligibility['reason'] ?? 'This account is not eligible for a free trial.',
+                        'status' => 422,
+                    ];
                 }
 
                 return [
@@ -41,7 +49,7 @@ class PaymentGatewayCheckoutService
                     'data' => [
                         'purchase_type' => 'subscription',
                         'is_trial' => true,
-                        'trial_days' => (int) $trialPlan->trial_days,
+                        'trial_days' => (int) ($trial->duration ?: $trialPlan->trial_days),
                         'subscription' => new SubscriptionResource($trial),
                     ],
                     'message' => 'Free trial activated successfully.',

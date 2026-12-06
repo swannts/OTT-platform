@@ -33,6 +33,7 @@ class Kernel extends ConsoleKernel
         
         // Notification commands - run daily
         $schedule->command('subscriptions:notify')->dailyAt('09:00')->description('Send subscription expiry reminders');
+        $schedule->command('subscriptions:check')->name('subscriptions-check')->hourly()->withoutOverlapping()->description('Deactivate expired and cancel-at-period-end subscriptions');
         $schedule->command('reminder:notify')->dailyAt('10:00')->description('Send upcoming content reminders');
         $schedule->command('continuewatch:notify')->dailyAt('11:00')->description('Send continue watching reminders');
         $schedule->command('swann:clean-latest-movies')->dailyAt('11:00')->description('Remove old movies from latest-movies list');
