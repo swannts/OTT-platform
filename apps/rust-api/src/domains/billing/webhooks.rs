@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256, Sha512};
 use sqlx::{FromRow, MySqlPool};
 
 use crate::{
-    payments::{
+    domains::billing::payments::{
         fulfill_verified_payment, release_coupon_reservation, sync_revenuecat_subscription,
         verify_hmac_sha256_hex,
     },

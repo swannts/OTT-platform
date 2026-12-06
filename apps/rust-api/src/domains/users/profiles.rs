@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sqlx::{FromRow, MySqlPool};
 
 use crate::{
-    customer_auth::{
+    domains::auth::customer::{
         delete_account_data, extract_pin_string, pin_matches, plan_entitlement_integer_limit,
     },
     shared::{

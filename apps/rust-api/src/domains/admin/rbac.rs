@@ -65,8 +65,10 @@ pub fn router() -> Router<AppState> {
 }
 
 fn permission_catalog() -> HashMap<String, String> {
-    serde_json::from_str(include_str!("admin_permission_catalog.json"))
-        .expect("permission catalog generated from RbacRegistry")
+    serde_json::from_str(include_str!(
+        "../../../resources/admin_permission_catalog.json"
+    ))
+    .expect("permission catalog generated from RbacRegistry")
 }
 
 fn error_json(status: StatusCode, message: &str) -> Response {

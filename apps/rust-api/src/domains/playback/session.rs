@@ -1690,9 +1690,9 @@ async fn maximum_video_quality(pool: &MySqlPool, user_id: u64) -> Result<Option<
     .fetch_optional(pool)
     .await?;
 
-    Ok(plan_type
-        .flatten()
-        .and_then(|pt| crate::tv_auth::extract_integer_limit(&pt, "max-video-quality")))
+    Ok(plan_type.flatten().and_then(|pt| {
+        crate::domains::auth::tv_qr::extract_integer_limit(&pt, "max-video-quality")
+    }))
 }
 
 async fn concurrent_stream_limit(pool: &MySqlPool, user_id: u64) -> Result<i64, ApiError> {
@@ -1706,8 +1706,9 @@ async fn concurrent_stream_limit(pool: &MySqlPool, user_id: u64) -> Result<i64, 
     .await?;
 
     let limit = plan_type.flatten().and_then(|pt| {
-        crate::tv_auth::extract_integer_limit(&pt, "simultaneous-streams")
-            .or_else(|| crate::tv_auth::extract_integer_limit(&pt, "concurrent-streams"))
+        crate::domains::auth::tv_qr::extract_integer_limit(&pt, "simultaneous-streams").or_else(
+            || crate::domains::auth::tv_qr::extract_integer_limit(&pt, "concurrent-streams"),
+        )
     });
 
     Ok(limit.map(|l| l.min(10)).unwrap_or(1))

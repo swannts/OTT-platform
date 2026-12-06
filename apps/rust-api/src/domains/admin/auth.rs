@@ -212,9 +212,10 @@ async fn permissions(
         return Err(ApiError::BadRequest("invalid permission filters"));
     }
     // Generated from RbacRegistry; only recognized permissions can be returned.
-    let catalog: std::collections::HashMap<String, String> =
-        serde_json::from_str(include_str!("admin_permission_catalog.json"))
-            .expect("permission catalog generated from RbacRegistry");
+    let catalog: std::collections::HashMap<String, String> = serde_json::from_str(include_str!(
+        "../../../resources/admin_permission_catalog.json"
+    ))
+    .expect("permission catalog generated from RbacRegistry");
     let rows: Vec<PermissionRoleRow> = sqlx::query_as(
         "SELECT p.name AS permission_name, r.id AS role_id, r.name AS role_name, r.title AS role_title \
          FROM permissions p LEFT JOIN role_has_permissions rp ON rp.permission_id = p.id \

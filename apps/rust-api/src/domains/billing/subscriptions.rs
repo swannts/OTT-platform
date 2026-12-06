@@ -13,7 +13,7 @@ use sqlx::{FromRow, MySql, MySqlPool, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    payments::currency_multiplier,
+    domains::billing::payments::currency_multiplier,
     shared::{
         authenticate, get_setting, has_permission, ok_response, pagination_bounds,
         require_admin_permission,
