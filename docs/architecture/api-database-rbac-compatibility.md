@@ -9,6 +9,9 @@ and client rollout plan.
 ## API boundaries
 
 Laravel routes currently include legacy endpoints and versioned `/v3` routes.
+The opt-in Rust implementation in `apps/rust-api` is tracked route by route in
+`rust-api-migration-registry.md`; compilation is not evidence of response or
+authorization parity. Laravel remains the live API until owner verification.
 Some `/v3` routes are public and throttled; authenticated routes use Sanctum
 and API-device checks. Playback authorization, subscription/payment flows,
 webhooks, Flutter clients, and admin BFF calls depend on existing paths and
