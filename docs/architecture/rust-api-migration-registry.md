@@ -9,7 +9,7 @@ source-level implementation and compilation separately from runtime parity.
 - `resources/admin_permission_catalog.json` — generated RBAC permission catalog (outside `src/`)
 - `src/app/` — HTTP router assembly (`router.rs`)
 - `src/core/` — shared infrastructure (`auth.rs`, `rbac.rs`, `config.rs`, `error.rs`, `state.rs`)
-- `src/domains/` — bounded contexts (`auth/`, `users/`, `catalog/`, `cms/`, `billing/`, `playback/`, `media/`, `admin/`)
+- `src/domains/` — bounded contexts (`auth/`, `users/`, `catalog/`, `cms/`, `billing/`, `playback/`, `media/`, `admin/`), each structured with the **Controller → Service → Repository → Models** pattern (`controller.rs`, `service.rs`, `repository.rs`, `models.rs`, `mod.rs`)
 
 Status meanings: **DISCOVERED** is inventoried only; **IN_PROGRESS** is being
 implemented; **IMPLEMENTED** has source code; **COMPILE_VERIFIED** passed
