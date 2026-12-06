@@ -69,7 +69,7 @@ class RecoverInterruptedMediaJobs extends Command
                             $job->forceFill([
                                 'status' => 'queued',
                                 'stage' => 'recovery_queued',
-                                'attempts' => (int) $job->attempts + 1,
+                                'processing_token' => null,
                                 'failure_code' => null,
                                 'failure_message' => null,
                                 'completed_at' => null,
@@ -87,6 +87,7 @@ class RecoverInterruptedMediaJobs extends Command
 
                         $job->forceFill([
                             'status' => 'failed',
+                            'processing_token' => null,
                             'failure_code' => 'interrupted_max_attempts',
                             'failure_message' => 'Interrupted processing job exceeded maximum recovery attempts.',
                             'completed_at' => now('UTC'),
@@ -133,6 +134,8 @@ class RecoverInterruptedMediaJobs extends Command
                             if ($job && $job->status === 'queued') {
                                 $job->forceFill([
                                     'status' => 'failed',
+                                    'processing_token' => null,
+                                    'attempts' => (int) $job->attempts + 1,
                                     'failure_code' => 'queue_unavailable',
                                     'failure_message' => 'Recovery re-publish failed: queue unavailable.',
                                     'completed_at' => now('UTC'),

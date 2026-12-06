@@ -21,6 +21,7 @@ class MediaAsset extends Model
         'tracks' => 'array',
         'ready_at' => 'datetime',
         'archived_at' => 'datetime',
+        'purging_at' => 'datetime',
         'quality_reviewed_at' => 'datetime',
         'is_active_version' => 'boolean',
         'provider_metadata' => 'array',

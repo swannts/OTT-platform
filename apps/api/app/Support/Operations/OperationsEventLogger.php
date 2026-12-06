@@ -22,6 +22,7 @@ final class OperationsEventLogger
         'content.scheduled.publish_failed' => ['service' => 'content', 'severity' => 'warning', 'summary' => 'Scheduled content publication failed.'],
         'media.job.recovered' => ['service' => 'media', 'severity' => 'warning', 'summary' => 'Interrupted media processing job was re-queued for recovery.'],
         'media.job.recovery_failed' => ['service' => 'media', 'severity' => 'error', 'summary' => 'Interrupted media processing job exceeded retry limit or could not be re-queued.'],
+        'media.event.unrouted' => ['service' => 'media', 'severity' => 'error', 'summary' => 'A media event published to RabbitMQ was not routed to any queue.'],
     ];
 
     public function record(string $eventCode): void

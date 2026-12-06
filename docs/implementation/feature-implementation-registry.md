@@ -30,18 +30,18 @@
 | Asset Library Filters (resolution, provider, category) | `api`, `admin` | `testing-deferred` | `AdminMediaController::index()` resolution filter + `MediaLibrary.jsx` |
 | Centralized Artwork Management | `api`, `admin` | `testing-deferred` | `AdminMediaController::artworkIndex`, `uploadArtwork`, `MediaArtworkPanel` |
 | Detailed Rendition Inventory & Per-Tier Storage Accounting | `api`, `admin` | `testing-deferred` | `AdminMediaController::renditions`, `storage()` (`local_source_bytes`, `local_rendition_bytes`, `local_track_bytes`), `MediaAssetDetailsPage.jsx` |
-| Processing Queue Priority & Interrupted-Job Recovery | `api`, `admin` | `testing-deferred` | `AdminMediaController::updateJobPriority`, `EventPublisher` priority, `RecoverInterruptedMediaJobs` (`media:recover-interrupted-jobs`), `MediaProcessingQueue` |
+| Processing Queue Priority & Interrupted-Job Recovery | `api`, `admin`, `worker` | `testing-deferred` | `ott.media.processing.v2` (`x-max-priority: 255`) + legacy drain, `EventPublisher` unrouted detection, `RecoverInterruptedMediaJobs` |
 | Advanced Admin Media Preview (`hls.js`, quality/subtitles, DASH, token refresh) | `api`, `admin` | `testing-deferred` | `AdminMediaController::preview` / `previewFile` + `MediaAssetDetailsPage.jsx` |
 | Asset-Level Review & Audit History | `api`, `admin` | `testing-deferred` | `media_quality_reviews` table, `AdminMediaController::history`, `MediaAssetDetailsPage.jsx` |
 | Processing & Storage Analytics | `api`, `admin` | `testing-deferred` | `AdminMediaController::analytics` (DB-aggregated time-series/failure-code/duration metrics), `MediaAnalyticsPanel` |
-| Provider-Neutral Worker Transcode Storage (S3/R2) | `worker` | `blocked` | Go worker requires local `private` disk; S3/R2 worker adapter deferred until cloud bucket & credentials exist |
+| Provider-Neutral Worker Transcode Storage (S3/R2) | `worker` | `testing-deferred` | Go worker `internal/storage/s3.go` (AWS SigV4) + `media_transcode.go` download/upload/cleanup for `s3`/`r2`; live S3/R2 verification blocked on credentials |
 
 ## 3. Editorial and Quality Approval Workflows
 
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | Maker-Checker Review Queue (`entertainment`, `video`, `episode`) | `api`, `admin` | `testing-deferred` | `AdminContentWorkflowController`, `ContentReviewPage.jsx` |
-| Mandatory Media QC Approval Before Publication | `api` | `testing-deferred` | `AdminContentPublicationService::executePublish()` requires `quality_status === 'approved'` |
+| Mandatory Media QC Approval Before Publication | `api` | `testing-deferred` | Enforced in `AdminContentPublicationService`, `EntertainmentsController`, `EpisodesController`, `VideosController`, `ModuleTrait`, and `Import*Job` |
 | Published-Content Media Replacement Approval | `api`, `admin` | `testing-deferred` | `media_replacement_requests`, `AdminMediaController::proposeReplacement`/`approveReplacement`/`rejectReplacement`, `MediaReplacementApprovals` |
 | Scheduled Editorial Publication (`content.schedule`) | `api` | `testing-deferred` | `PublishScheduledContent` (`content:publish-scheduled` in `Kernel.php`) |
 | Accessible Rejection Dialog | `admin` | `testing-deferred` | Replaced `window.prompt()` with MUI `Dialog` in `ContentReviewPage.jsx` |
@@ -61,8 +61,8 @@
 | --- | --- | --- | --- |
 | Local `private` Disk Signed HLS Delivery | `api` | `testing-deferred` | `PlaybackMediaController`, `PlaybackMediaUrlService` |
 | Bunny CDN `bcdn_token` HS256 Signing | `api` | `testing-deferred` | `BunnyStreamProvider::authorizePlayback()` |
-| CDN Signed URL Adapter (`cloudfront` / `cloudflare`) | `api` | `testing-deferred` | `CdnMediaUrlService` (falls back to `playback.media` when unconfigured; live edge blocked on CDN keys/origin) |
-| Provider-Neutral S3/R2 Storage & Direct Multipart Upload Adapter | `api` | `testing-deferred` | `S3MediaProvider`, `MediaProviderManager`, `AdminMediaStorageController` (live uploads blocked on S3/R2 bucket & credentials) |
+| CDN Signed URL Adapter (`cloudfront` / `cloudflare`) | `api` | `testing-deferred` | `CdnMediaUrlService` (key rotation, SHA-256 CloudFront, active session check) wired into `PlaybackMediaUrlService`; live edge blocked on CDN keys/origin |
+| Provider-Neutral S3/R2 Storage & Direct Multipart Upload | `api`, `worker` | `testing-deferred` | `S3MediaProvider` (`rendition_path` playback only), `AdminMediaStorageController` (session-bound + headObject + `media.transcode.requested`), Go worker S3/R2; live verification blocked on credentials |
 | Live Cloud Origin Isolation, Proxy CIDRs & Edge Rotation | `infra` | `blocked` | Blocked on cloud bucket, CDN zone, origin keys, and `PLAYBACK_GEO_TRUSTED_PROXY_CIDRS` |
 
 ## 6. Commercial DRM Integration Architecture
@@ -70,8 +70,8 @@
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | DRM Config & Policy Management (`media.drm.configure`) | `api`, `admin` | `testing-deferred` | `AdminMediaController::drmConfiguration()`, `AdminDrmController::updateConfiguration()` |
-| DRM Provider Adapter & License Proxy Endpoint | `api` | `testing-deferred` | `DrmProvider`, `WidevineFairPlayDrmProvider`, `DrmLicenseService`, `POST /api/v3/playback/drm-license` |
-| Live Widevine / FairPlay / PlayReady License Issuance | `api`, `web`, `mobile` | `blocked` | Blocked on commercial DRM provider account, certs & test devices |
+| DRM Provider Adapter, License Proxy & Client Wiring | `api`, `web`, `mobile`, `worker` | `testing-deferred` | `WidevineFairPlayDrmProvider` (HTTPS/SSRF/no-redirect), `AdminDrmController::issueLicense` (account/device/session/entitlement revalidation), `apps/web` `hls.js` EME, `apps/mobile` `DrmConfig`, worker AES-128 HLS option |
+| Live Widevine / FairPlay / PlayReady Commercial License Issuance | `api`, `web`, `mobile`, `worker` | `blocked` | Blocked on commercial DRM provider account, CENC/FairPlay packaging keys/certs & test devices |
 
 ## 7. Playback Security and Entitlement Enforcement
 
@@ -85,10 +85,10 @@
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | Plans, Regional Pricing, Coupons, Refunds, Disputes, Webhooks | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController`, `AdminFinanceController`, `ProviderWebhookService` |
-| Subscriber Search/Filters, Detail Snapshot & Cancel-at-Period-End | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController::subscribers`, `subscriberDetail`, `cancelAtPeriodEnd`, `SubscriptionManagementPage.jsx` |
-| Explicit Trial Policy Controls (`trial_policies`) | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController::trialPolicies*`, `SubscriptionManagementPage.jsx` |
+| Subscriber Search/Filters, Detail Snapshot & Provider-Synced Cancel | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController::cancelAtPeriodEnd` (Stripe/Razorpay/Paystack sync), `User::subscriptionPackage()` `end_date` check, `subscriptions:check` scheduled |
+| Explicit Trial Policy Controls (`trial_policies`) | `api`, `admin` | `testing-deferred` | `TrialEligibilityService` enforced in `WebPaymentApiController`, `PaymentGatewayCheckoutService`, `PaymentFulfillmentService` |
 | Finance-Gated Performance Metrics | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController::performance()` gates revenue behind `finance.payments.view` |
-| Provider-Backed Payment Reconciliation (Single, Batch & Scheduled) | `api`, `admin` | `testing-deferred` | `PaymentReconciliationService`, Paystack refund check, `AdminFinanceController::batchReconcile`, `ReconcilePayments` (`finance:reconcile-payments`), `FinanceOperationsPage.jsx` |
+| Provider-Backed Payment Reconciliation (Single, Batch, Scheduled & RevenueCat) | `api`, `admin` | `testing-deferred` | `PaymentReconciliationService` (`unknown` vs `matched`/`mismatch`, Paystack refund pagination, local fulfillment check, RevenueCat support) |
 | Customer Web Downloadable/Printable Invoice Action | `web` | `testing-deferred` | `BillingSection.tsx` |
 | Gateway Sandbox / Live Payment Verification | `api`, `web`, `mobile` | `blocked` | Blocked on live/sandbox gateway credentials & IAP stores |
 
@@ -98,7 +98,8 @@
 | --- | --- | --- | --- |
 | TUS Upload, Webhook Verification, Reconciliation, Token Playback | `api`, `admin` | `testing-deferred` | `BunnyStreamProvider`, `BunnyStreamWebhookController`, `ReconcileBunnyMedia` |
 | Live Provider Connection Probe (`GET /library/{libraryId}`) | `api`, `admin` | `testing-deferred` | `BunnyStreamProvider::probeConnection()`, `AdminMediaStorageController::probeProvider`, `MediaProviderSettings.jsx` |
-| Track Mutation, Job Retry/Cancel, Storage Analytics, DRM | `api`, `admin` | `blocked` | Unsupported by Bunny Stream API / fail-closed `501` (`capabilities()` reports `false`) |
+| Subtitle Captions, Re-encode & Library Statistics | `api`, `admin` | `testing-deferred` | `BunnyStreamProvider::addCaption`, `deleteCaption`, `reencodeVideo`, `getStatistics` wired into `AdminMediaController` |
+| Audio Track Mutation, Processing Cancellation & Commercial DRM | `api`, `admin` | `blocked` | Unsupported by official Bunny Stream API (`capabilities()` reports `false`, returns `501`) |
 | Live Bunny API Verification | `api`, `admin` | `blocked` | Blocked on `BUNNY_STREAM_LIBRARY_ID`, API key & CDN hostname |
 
 ## 10. Live TV Operations and Monitoring
@@ -132,7 +133,7 @@
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | Expired Upload Cleanup & Operations Event Pruning | `api` | `testing-deferred` | `CleanExpiredMediaUploads`, `PruneOperationsEvents` |
-| Hardened Archived Media Asset Purge (`media:purge-archived`) | `api` | `testing-deferred` | `PurgeArchivedMedia` (locked transaction, active-ref/version-chain checks, Bunny remote delete, verified local file delete before `forceDelete()`) |
+| Durable Archived Media Purge (`media:purge-archived` & `purging_at`) | `api` | `testing-deferred` | `PurgeArchivedMedia` 3-phase lifecycle (`purging_at` claim -> external Bunny/disk delete -> `forceDelete()`), `restore()`/`attachToContent()` `purging_at` lock |
 | Orphan Media Scanner & Cleanup (`media:clean-orphans`) | `api`, `admin` | `testing-deferred` | `OrphanMediaService`, `CleanOrphanMediaFiles`, `AdminMediaController::orphans`/`cleanOrphans`, `MediaOrphanCleanup` |
 | Analytics & Diagnostic Event Pruning (`analytics:prune-events`) | `api` | `testing-deferred` | `PruneAnalyticsEvents` scheduled daily in `Kernel.php` |
 

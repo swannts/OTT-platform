@@ -44,4 +44,18 @@ class MediaReadinessService
         ];
         return ['ready' => !in_array(false, $checks, true), 'checks' => $checks];
     }
+
+    public function isApprovedForPublication(?int $mediaAssetId): bool
+    {
+        if (! $mediaAssetId) {
+            return false;
+        }
+
+        $asset = MediaAsset::query()->find($mediaAssetId);
+        if (! $asset) {
+            return false;
+        }
+
+        return $this->inspect($asset)['ready'] && $asset->quality_status === 'approved';
+    }
 }

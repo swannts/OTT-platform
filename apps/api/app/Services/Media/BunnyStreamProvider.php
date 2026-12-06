@@ -23,8 +23,8 @@ final class BunnyStreamProvider implements MediaProvider
             'processing_status' => true, 'metadata_and_renditions' => true,
             'thumbnail_authorization' => true, 'playback_authorization' => true,
             'uncompleted_video_deletion' => true, 'audio_track_mutation' => false,
-            'subtitle_track_mutation' => false, 'processing_retry' => false,
-            'processing_cancellation' => false, 'storage_analytics' => false,
+            'subtitle_track_mutation' => true, 'processing_retry' => true,
+            'processing_cancellation' => false, 'storage_analytics' => true,
             'connection_probe' => true, 'commercial_drm' => false,
         ];
     }
@@ -248,6 +248,64 @@ final class BunnyStreamProvider implements MediaProvider
         } catch (RequestException $exception) {
             if ($exception->response?->status() !== 404) throw $exception;
         }
+    }
+
+    public function addCaption(MediaAsset $asset, string $srclang, string $label, string $captionsContent): array
+    {
+        $guid = (string) $asset->provider_video_id;
+        if ($guid === '') {
+            throw new RuntimeException('The media asset has no Bunny video identifier.');
+        }
+
+        $lang = strtolower(trim($srclang));
+        $response = $this->request()->post('/videos/'.rawurlencode($guid).'/captions/'.rawurlencode($lang), [
+            'srclang' => $lang,
+            'label' => $label,
+            'captionsFile' => base64_encode($captionsContent),
+        ]);
+
+        return $response->json() ?? [];
+    }
+
+    public function deleteCaption(MediaAsset $asset, string $srclang): void
+    {
+        $guid = (string) $asset->provider_video_id;
+        if ($guid === '') {
+            throw new RuntimeException('The media asset has no Bunny video identifier.');
+        }
+
+        $lang = strtolower(trim($srclang));
+        try {
+            $this->request()->delete('/videos/'.rawurlencode($guid).'/captions/'.rawurlencode($lang));
+        } catch (RequestException $exception) {
+            if ($exception->response?->status() !== 404) {
+                throw $exception;
+            }
+        }
+    }
+
+    public function reencodeVideo(MediaAsset $asset): array
+    {
+        $guid = (string) $asset->provider_video_id;
+        if ($guid === '') {
+            throw new RuntimeException('The media asset has no Bunny video identifier.');
+        }
+
+        $response = $this->request()->post('/videos/'.rawurlencode($guid).'/reencode');
+
+        return $response->json() ?? [];
+    }
+
+    public function getStatistics(?string $videoGuid = null): array
+    {
+        $query = [];
+        if ($videoGuid !== null && trim($videoGuid) !== '') {
+            $query['videoGuid'] = trim($videoGuid);
+        }
+
+        $response = $this->request()->get('/statistics', $query);
+
+        return $response->json() ?? [];
     }
 
     private function request(): PendingRequest

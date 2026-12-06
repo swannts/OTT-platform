@@ -194,6 +194,7 @@ class AdminMediaController extends Controller
             ->groupBy('category', 'disk')->get();
         $estimatedSourceBytes = (int) (clone $assets)->sum('size_bytes');
         $localBreakdown = $this->scanLocalPrivateDiskBreakdown();
+        $bunnyStats = $this->fetchBunnyStatistics();
 
         return response()->json(['data' => [
             'source_bytes_estimated' => $estimatedSourceBytes,
@@ -212,7 +213,10 @@ class AdminMediaController extends Controller
                 ->get(['id', 'display_name', 'original_name', 'category', 'disk', 'size_bytes', 'status']),
             'unattached_assets' => (clone $assets)->whereDoesntHave('entertainments')->whereDoesntHave('episodes')->whereDoesntHave('videos')->count(),
             'incomplete_uploads' => MediaUploadSession::query()->where('status', 'uploading')->where('expires_at', '>', now())->count(),
-            'storage_source' => 'application metadata and local private disk scan; external provider usage is unavailable',
+            'provider_statistics' => $bunnyStats,
+            'storage_source' => $bunnyStats !== null
+                ? 'application metadata, local private disk scan, and Bunny Stream library statistics'
+                : 'application metadata and local private disk scan; external provider usage is unavailable',
         ]]);
     }
 
@@ -517,18 +521,21 @@ class AdminMediaController extends Controller
     public function restore(Request $request, int $assetId, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'media.archive.restore'), 403);
-        $asset = MediaAsset::withTrashed()->findOrFail($assetId);
-        abort_unless($asset->trashed(), 409, 'This asset is not archived.');
-        $disk = Storage::disk($asset->disk);
-        abort_unless($disk->exists($asset->source_path), 409, 'The retained source is missing; this asset cannot be restored.');
-        if ($asset->status === 'ready') abort_unless(filled($asset->rendition_path) && $disk->exists(trim($asset->rendition_path, '/').'/master.m3u8'), 409, 'The active rendition is missing; restore is unavailable.');
-        DB::transaction(function () use ($request, $asset, $audit): void {
-            $locked = MediaAsset::withTrashed()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
-            abort_unless($locked->trashed(), 409, 'This asset is no longer archived.');
+        DB::transaction(function () use ($request, $assetId, $audit): void {
+            $locked = MediaAsset::withTrashed()->whereKey($assetId)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->trashed(), 409, 'This asset is not archived.');
+            abort_if($locked->purging_at !== null, 409, 'Permanent deletion is already in progress for this asset.');
+            if ($locked->processing_provider !== 'bunny' && $locked->disk !== 'bunny-stream') {
+                $disk = Storage::disk($locked->disk ?: 'private');
+                abort_unless(filled($locked->source_path) && $disk->exists($locked->source_path), 409, 'The retained source is missing; this asset cannot be restored.');
+                if ($locked->status === 'ready') {
+                    abort_unless(filled($locked->rendition_path) && $disk->exists(trim($locked->rendition_path, '/').'/master.m3u8'), 409, 'The active rendition is missing; restore is unavailable.');
+                }
+            }
             $locked->forceFill(['archived_at' => null, 'archived_by' => null, 'archive_reason' => null, 'deleted_at' => null])->save();
             $audit->record($request->user(), 'media.asset.restored', MediaAsset::class, $locked->id, ['archived' => true], ['archived' => false]);
         });
-        return response()->json(['data' => ['id' => $asset->id, 'restored' => true, 'published' => false]]);
+        return response()->json(['data' => ['id' => $assetId, 'restored' => true, 'published' => false]]);
     }
 
     public function beginUpload(Request $request, FileUploadValidationService $uploads): JsonResponse
@@ -953,7 +960,23 @@ class AdminMediaController extends Controller
     public function retry(Request $request, MediaAsset $asset, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'media.transcode.retry'), 403);
-        abort_if($asset->processing_provider === 'bunny', 501, 'Bunny Stream owns this processing job. Refresh provider status or complete the provider-side recovery workflow instead of queueing a local transcode.');
+        if ($asset->processing_provider === 'bunny') {
+            abort_unless(in_array($asset->status, ['failed', 'ready'], true), 409, 'Only idle or failed Bunny media assets can be re-encoded.');
+            abort_unless(filled($asset->provider_video_id), 409, 'The media asset has no Bunny video identifier.');
+            $providerResponse = app(BunnyStreamProvider::class)->reencodeVideo($asset);
+            DB::transaction(function () use ($request, $asset, $audit, $providerResponse): void {
+                $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+                $previousStatus = $lockedAsset->status;
+                $lockedAsset->forceFill([
+                    'status' => 'processing',
+                    'failure_code' => null,
+                    'provider_status' => 'reencode_requested',
+                ])->save();
+                $audit->record($request->user(), 'media.transcode.retry_requested', MediaAsset::class, $lockedAsset->id,
+                    ['status' => $previousStatus], ['status' => 'processing', 'provider' => 'bunny', 'provider_response' => $providerResponse]);
+            });
+            return response()->json(['data' => ['asset_id' => $asset->id, 'status' => 'processing', 'provider' => 'bunny', 'queue_available' => true]], 202);
+        }
         $priorityData = $request->validate(['priority' => ['sometimes', 'integer', 'min:1', 'max:255']]);
         $priority = (int) ($priorityData['priority'] ?? 100);
         $job = DB::transaction(function () use ($request, $asset, $audit, $priority): MediaProcessingJob {
@@ -1001,7 +1024,41 @@ class AdminMediaController extends Controller
         $priority = (int) ($data['priority'] ?? 100);
         $permission = $data['kind'] === 'subtitle' ? 'media.subtitles.manage' : 'media.audio.manage';
         abort_unless(ExplicitPermission::allows($request->user(), $permission), 403);
-        abort_if($asset->processing_provider === 'bunny', 501, 'Track upload to Bunny Stream is not supported by the current provider adapter. No local-only track was created.');
+        if ($asset->processing_provider === 'bunny') {
+            abort_if($data['kind'] === 'audio', 501, 'Audio track upload to Bunny Stream is not supported by the current provider adapter. No local-only track was created.');
+            abort_unless(in_array($asset->status, ['uploaded', 'ready', 'failed'], true), 409, 'Wait for current media processing to finish before changing tracks.');
+            $role = $data['role'] ?? 'main';
+            $lang = strtolower($data['language']);
+            abort_if($asset->assetTracks()->where('kind', 'subtitle')->where('language', $lang)->where('role', $role)->exists(), 409, 'This track role and language already exists.');
+            abort_if($asset->assetTracks()->where('kind', 'subtitle')->count() >= 8, 422, 'The maximum number of tracks for this type has been reached.');
+            $file = $request->file('file');
+            $uploads->validate($file, 'subtitle');
+            $filename = basename(str_replace('\\', '/', $file->getClientOriginalName()));
+            $displayName = $data['display_name'] ?? pathinfo($filename, PATHINFO_FILENAME);
+            $captionsContent = (string) file_get_contents($file->getRealPath());
+            app(BunnyStreamProvider::class)->addCaption($asset, $lang, $displayName, $captionsContent);
+            $track = DB::transaction(function () use ($request, $asset, $data, $file, $filename, $displayName, $role, $lang, $audit): MediaAssetTrack {
+                $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+                if ((bool) ($data['is_default'] ?? false)) {
+                    $lockedAsset->assetTracks()->where('kind', 'subtitle')->update(['is_default' => false]);
+                }
+                $track = MediaAssetTrack::query()->create([
+                    'media_asset_id' => $lockedAsset->id, 'uploaded_by' => $request->user()->id,
+                    'kind' => 'subtitle', 'language' => $lang,
+                    'display_name' => $displayName, 'role' => $role,
+                    'is_default' => (bool) ($data['is_default'] ?? false), 'is_forced' => (bool) ($data['is_forced'] ?? false),
+                    'is_accessibility' => (bool) ($data['is_accessibility'] ?? false), 'is_original' => (bool) ($data['is_original'] ?? false),
+                    'is_dubbed' => (bool) ($data['is_dubbed'] ?? false), 'sort_order' => (int) ($data['sort_order'] ?? 0),
+                    'original_name' => $filename, 'disk' => 'bunny-stream', 'path' => "bunny://{$lockedAsset->provider_video_id}/captions/{$lang}",
+                    'mime_type' => $file->getMimeType() ?: 'application/octet-stream', 'size_bytes' => $file->getSize(),
+                ]);
+                $audit->record($request->user(), 'media.track.added', MediaAssetTrack::class, $track->id, null, [
+                    'media_asset_id' => $lockedAsset->id, 'kind' => 'subtitle', 'language' => $lang, 'provider' => 'bunny',
+                ]);
+                return $track;
+            });
+            return response()->json(['data' => [...$this->trackPayload($track), 'processing_queue' => 'provider_managed']], 201);
+        }
         abort_unless(in_array($asset->status, ['uploaded', 'ready', 'failed'], true), 409, 'Wait for current media processing to finish before changing tracks.');
         $role = $data['role'] ?? 'main';
         abort_if($asset->assetTracks()->where('kind', $data['kind'])->where('language', strtolower($data['language']))->where('role', $role)->exists(), 409, 'This track role and language already exists.');
@@ -1068,7 +1125,18 @@ class AdminMediaController extends Controller
         $record = $asset->assetTracks()->whereKey($track)->firstOrFail();
         $permission = $record->kind === 'subtitle' ? 'media.subtitles.manage' : 'media.audio.manage';
         abort_unless(ExplicitPermission::allows($request->user(), $permission), 403);
-        abort_if($asset->processing_provider === 'bunny', 501, 'Track removal from Bunny Stream is not supported by the current provider adapter.');
+        if ($asset->processing_provider === 'bunny') {
+            abort_if($record->kind === 'audio', 501, 'Audio track removal from Bunny Stream is not supported by the current provider adapter.');
+            app(BunnyStreamProvider::class)->deleteCaption($asset, (string) $record->language);
+            DB::transaction(function () use ($request, $record, $asset, $audit): void {
+                $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+                $lockedRecord = $lockedAsset->assetTracks()->whereKey($record->id)->lockForUpdate()->firstOrFail();
+                $before = ['media_asset_id' => $lockedAsset->id, 'kind' => $lockedRecord->kind, 'language' => $lockedRecord->language, 'role' => $lockedRecord->role];
+                $lockedRecord->delete();
+                $audit->record($request->user(), 'media.track.removed', MediaAssetTrack::class, $lockedRecord->id, $before, null);
+            });
+            return response()->json(['data' => ['deleted' => true, 'active_rendition_preserved' => true, 'processing_queue' => 'provider_managed']]);
+        }
         $priorityData = $request->validate(['priority' => ['sometimes', 'integer', 'min:1', 'max:255']]);
         $priority = (int) ($priorityData['priority'] ?? 100);
         [$job, $wasReady] = DB::transaction(function () use ($request, $record, $asset, $audit, $priority): array {
@@ -1136,7 +1204,9 @@ class AdminMediaController extends Controller
         abort_if((bool) $content->status, 409, 'Published content must use the reviewed replacement workflow.');
         abort_unless(in_array($asset->status, ['queued', 'processing', 'ready', 'failed'], true), 409, 'Asset cannot be attached in its current state.');
         DB::transaction(function () use ($request, $asset, $content, $contentModel, $contentType, $audit): void {
-            $lockedAsset = MediaAsset::query()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+            $lockedAsset = MediaAsset::withTrashed()->whereKey($asset->id)->lockForUpdate()->firstOrFail();
+            abort_if($lockedAsset->purging_at !== null, 409, 'Permanent deletion is already in progress for this asset.');
+            abort_if($lockedAsset->trashed(), 409, 'Archived assets must be restored before attaching to content.');
             abort_unless(in_array($lockedAsset->status, ['queued', 'processing', 'ready', 'failed'], true), 409);
             $lockedContent = $contentModel::query()->whereKey($content->getKey())->lockForUpdate()->firstOrFail();
             abort_if((bool) $lockedContent->status, 409, 'Published content must use the reviewed replacement workflow.');
@@ -1702,8 +1772,22 @@ class AdminMediaController extends Controller
                     'bytes' => $row['bytes'],
                 ])->values(),
                 'total_source_bytes' => (int) MediaAsset::query()->sum('size_bytes'),
+                'provider_statistics' => $this->fetchBunnyStatistics(),
             ],
         ]);
+    }
+
+    private function fetchBunnyStatistics(): ?array
+    {
+        if (! config('media_providers.bunny.enabled')) {
+            return null;
+        }
+
+        try {
+            return app(BunnyStreamProvider::class)->getStatistics();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function orphans(Request $request, OrphanMediaService $orphans): JsonResponse

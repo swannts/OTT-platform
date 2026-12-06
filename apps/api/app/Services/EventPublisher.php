@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\Operations\OperationsEventLogger;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -43,8 +44,14 @@ class EventPublisher
                 ]);
 
             if ($response->successful()) {
-                Log::info("[EventPublisher] Published {$routingKey} to RabbitMQ", ['id' => $envelope['id']]);
-                return true;
+                if ($response->json('routed') === true) {
+                    Log::info("[EventPublisher] Published {$routingKey} to RabbitMQ", ['id' => $envelope['id']]);
+                    return true;
+                }
+
+                Log::warning("[EventPublisher] RabbitMQ accepted {$routingKey} but did not route it to any queue.", ['id' => $envelope['id']]);
+                app(OperationsEventLogger::class)->record('media.event.unrouted');
+                return false;
             }
 
             Log::warning('[EventPublisher] RabbitMQ rejected event publication.', ['http_status' => $response->status()]);
