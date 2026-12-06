@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import VidstackPlayer from './VidstackPlayer';
 import LockedPlayer from './LockedPlayer';
-import { SubtitleTrack, VideoQuality } from '@/types';
+import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
 import { isYouTubeVideo } from '@/lib/youtube';
 import { getSavedProgress } from '../utils/playbackProgress';
 import { api } from '@/lib/api';
@@ -20,6 +20,7 @@ export interface VideoPlayerProps {
   subtitles?: SubtitleTrack[];
   tracks?: SubtitleTrack[];
   playbackSessionId?: string;
+  drm?: DrmConfig;
   hasAccess?: boolean;
   initialTime?: number;
   poster?: string;
@@ -37,6 +38,7 @@ export default function VideoPlayer({
   subtitles = [],
   tracks = [],
   playbackSessionId,
+  drm,
   hasAccess = true,
   initialTime = 0,
   poster,
@@ -213,6 +215,7 @@ export default function VideoPlayer({
         qualities={qualities}
         subtitles={subtitles}
         tracks={tracks}
+        drm={drm}
         initialTime={resumeTime}
         isQualitySwitch={isQualitySwitch}
         poster={poster}

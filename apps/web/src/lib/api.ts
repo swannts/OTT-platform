@@ -2,6 +2,7 @@ import {
   AuthResponse,
   LoginResponse,
   ContentDetails,
+  DrmConfig,
   LiveChannel,
   LiveTvPlaybackDetails,
   MediaItem,
@@ -145,6 +146,10 @@ class ApiClient {
     } catch {
       return null;
     }
+  }
+
+  public getBearerToken(): string | null {
+    return this.getToken();
   }
 
   public setToken(token: string) {
@@ -617,7 +622,7 @@ class ApiClient {
     };
   }
 
-  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[] }> {
+  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[]; drm?: DrmConfig }> {
     if (typeof window === 'undefined') {
       throw new Error('Playback authorization is available only in the browser.');
     }
@@ -625,7 +630,7 @@ class ApiClient {
     if (!profileId) {
       throw new Error('Select a viewing profile before playback.');
     }
-    const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[]; tracks?: SubtitleTrack[]; subtitle_info?: SubtitleTrack[] }>('/v3/playback/details', {
+    const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[]; tracks?: SubtitleTrack[]; subtitle_info?: SubtitleTrack[]; drm?: DrmConfig }>('/v3/playback/details', {
       method: 'POST',
       body: JSON.stringify({ id, type, profile_id: profileId }),
     });
@@ -634,6 +639,7 @@ class ApiClient {
       video_qualities: Array.isArray(result.video_qualities) ? result.video_qualities : [],
       playback_session: result.playback_session,
       subtitles: Array.isArray(rawSubtitles) ? rawSubtitles : [],
+      drm: result.drm,
     };
   }
 

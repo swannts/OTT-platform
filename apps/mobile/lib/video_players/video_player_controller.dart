@@ -8,6 +8,7 @@ import 'package:nb_utils/nb_utils.dart';
 import 'package:swann_ott/ads/managers/ad_manager.dart';
 import 'package:swann_ott/network/core_api.dart';
 import 'package:swann_ott/screens/content/model/content_model.dart';
+import 'package:swann_ott/screens/content/model/playback_authorization.dart';
 import 'package:swann_ott/utils/api_end_points.dart';
 import 'package:swann_ott/utils/colors.dart';
 import 'package:swann_ott/utils/common_base.dart';
@@ -56,6 +57,8 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
   RxString subtitleText = ''.obs;
   bool isFromDownloads = false;
   String? _playbackSessionId;
+  DrmConfig? _drmConfig;
+  DrmConfig? get drmConfig => _drmConfig;
   Timer? _playbackHeartbeat;
   bool _isRefreshingPlayback = false;
   DateTime? _rebufferStartTime;
@@ -287,6 +290,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         .map(VideoData.fromQualityJson)
         .toList(growable: false);
     _playbackSessionId = authorization.sessionId;
+    _drmConfig = authorization.drm;
     _startPlaybackHeartbeat();
   }
 

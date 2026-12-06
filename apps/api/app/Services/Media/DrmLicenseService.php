@@ -19,7 +19,7 @@ final class DrmLicenseService
     /**
      * Build DRM metadata or a short-lived signed entitlement token payload for playback authorization.
      *
-     * @return array{enabled: bool, provider: ?string, license_url: ?string, entitlement_token?: string, expires_at?: string}
+     * @return array{enabled: bool, provider: ?string, license_url: ?string, entitlement_token?: string, expires_at?: string, drm_systems: array{widevine: bool, fairplay: bool, playready: bool}}
      */
     public function licenseForPlayback(
         User $user,
@@ -33,11 +33,15 @@ final class DrmLicenseService
                 'enabled' => false,
                 'provider' => null,
                 'license_url' => null,
+                'drm_systems' => [
+                    'widevine' => false,
+                    'fairplay' => false,
+                    'playready' => false,
+                ],
             ];
         }
 
         $provider = $this->resolvedProvider();
-        $licenseUrl = $this->resolvedLicenseUrl();
         $secret = (string) config('media.drm_secret');
 
         $expiresAt = now('UTC')->addSeconds(max(30, min($ttlSeconds, 3600)));
@@ -56,9 +60,14 @@ final class DrmLicenseService
         return [
             'enabled' => true,
             'provider' => $provider,
-            'license_url' => $licenseUrl,
+            'license_url' => url('/api/v3/playback/drm-license'),
             'entitlement_token' => $encodedPayload.'.'.$signature,
             'expires_at' => $expiresAt->toIso8601String(),
+            'drm_systems' => [
+                'widevine' => $provider === 'widevine',
+                'fairplay' => $provider === 'fairplay',
+                'playready' => $provider === 'playready',
+            ],
         ];
     }
 
@@ -100,10 +109,11 @@ final class DrmLicenseService
     private function resolvedProvider(): string
     {
         $fromSetting = Setting::get('drm_provider');
-
-        return is_string($fromSetting) && trim($fromSetting) !== ''
+        $provider = is_string($fromSetting) && trim($fromSetting) !== ''
             ? trim($fromSetting)
             : (string) config('media.drm_provider', 'none');
+
+        return strtolower($provider);
     }
 
     private function resolvedLicenseUrl(): string

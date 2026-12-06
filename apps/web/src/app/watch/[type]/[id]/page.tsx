@@ -61,6 +61,7 @@ export default function WatchPage() {
             video_default_quality: playback.video_qualities[0],
             subtitles: playback.subtitles && playback.subtitles.length > 0 ? playback.subtitles : data.subtitles,
             playback_session: playback.playback_session,
+            drm: playback.drm,
             has_content_access: playback.video_qualities.length > 0,
           });
         } catch {
@@ -120,6 +121,7 @@ export default function WatchPage() {
             qualities={content.video_qualities || []}
             subtitles={content.subtitles || content.tracks || content.subtitle_info || []}
             playbackSessionId={content.playback_session?.session_id}
+            drm={content.drm}
             hasAccess={content.has_content_access === true}
             initialTime={initialResumeTime}
             poster={content.banner_image || content.poster_image}

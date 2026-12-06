@@ -1,3 +1,46 @@
+class DrmConfig {
+  final bool enabled;
+  final String? provider;
+  final String? licenseUrl;
+  final String? entitlementToken;
+  final String? expiresAt;
+  final Map<String, bool> drmSystems;
+
+  const DrmConfig({
+    required this.enabled,
+    this.provider,
+    this.licenseUrl,
+    this.entitlementToken,
+    this.expiresAt,
+    this.drmSystems = const {},
+  });
+
+  factory DrmConfig.fromJson(Map<String, dynamic> json) {
+    final rawSystems = json['drm_systems'] is Map
+        ? Map<String, dynamic>.from(json['drm_systems'] as Map)
+        : const <String, dynamic>{};
+    final parsedSystems = <String, bool>{};
+    for (final entry in rawSystems.entries) {
+      if (entry.value is bool) {
+        parsedSystems[entry.key] = entry.value as bool;
+      }
+    }
+
+    return DrmConfig(
+      enabled: json['enabled'] == true,
+      provider: json['provider'] is String ? json['provider'] as String : null,
+      licenseUrl:
+          json['license_url'] is String ? json['license_url'] as String : null,
+      entitlementToken: json['entitlement_token'] is String
+          ? json['entitlement_token'] as String
+          : null,
+      expiresAt:
+          json['expires_at'] is String ? json['expires_at'] as String : null,
+      drmSystems: parsedSystems,
+    );
+  }
+}
+
 /// Mobile contract returned by the protected playback authorization endpoint.
 ///
 /// This DTO stays independent of the content presentation models so its
@@ -7,12 +50,14 @@ class PlaybackAuthorization {
   final String expiresAt;
   final String? mediaUrl;
   final List<Map<String, dynamic>> videoQualities;
+  final DrmConfig? drm;
 
   const PlaybackAuthorization({
     required this.sessionId,
     required this.expiresAt,
     required this.videoQualities,
     this.mediaUrl,
+    this.drm,
   });
 
   factory PlaybackAuthorization.fromJson(Map<String, dynamic> json) {
@@ -33,6 +78,9 @@ class PlaybackAuthorization {
       throw const FormatException(
           'Playback authorization response is incomplete.');
     }
+    final rawDrm = json['drm'] is Map
+        ? Map<String, dynamic>.from(json['drm'] as Map)
+        : null;
     return PlaybackAuthorization(
       sessionId: sessionId,
       expiresAt: session['expires_at'] is String
@@ -42,6 +90,7 @@ class PlaybackAuthorization {
           ? session['media_url'] as String
           : null,
       videoQualities: qualities,
+      drm: rawDrm != null ? DrmConfig.fromJson(rawDrm) : null,
     );
   }
 }

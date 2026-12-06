@@ -91,10 +91,24 @@ export interface SubtitleTrack {
   default?: boolean;
 }
 
+export interface DrmConfig {
+  enabled: boolean;
+  provider?: string | null;
+  license_url?: string | null;
+  entitlement_token?: string;
+  expires_at?: string;
+  drm_systems?: {
+    widevine?: boolean;
+    fairplay?: boolean;
+    playready?: boolean;
+  };
+}
+
 export interface PlaybackSession {
   session_id: string;
   expires_at: string;
   media_url?: string;
+  drm?: DrmConfig;
 }
 
 export interface SeoMetadata {
@@ -141,6 +155,7 @@ export interface ContentDetails {
   tracks?: SubtitleTrack[];
   subtitle_info?: SubtitleTrack[];
   playback_session?: PlaybackSession;
+  drm?: DrmConfig;
   seasons?: SeasonItem[];
   watched_time?: string | number;
   seo?: SeoMetadata;
