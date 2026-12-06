@@ -60,6 +60,17 @@ class PlaybackAuthorizationAction
         }
 
         $mediaAsset = $assetState['asset'];
+        $drmManifest = null;
+        if ($this->drm->isConfigured()) {
+            // License metadata must never accompany an unencrypted manifest.
+            // Provider packaging must record protected manifest provenance first.
+            $drmMetadata = $mediaAsset?->metadata['drm'] ?? null;
+            if (! is_array($drmMetadata) || ($drmMetadata['protected'] ?? false) !== true
+                || ! in_array($drmMetadata['manifest'] ?? null, ['drm_master.m3u8'], true)) {
+                return ['ok' => false, 'message' => 'Commercial DRM packaging is unavailable for this title.', 'status' => 503];
+            }
+            $drmManifest = $drmMetadata['manifest'];
+        }
         $maximumQuality = $this->entitlements->maximumVideoQuality($user);
         $bunnyAuthorization = null;
         if ($mediaAsset?->processing_provider === 'bunny') {
@@ -116,7 +127,7 @@ class PlaybackAuthorizationAction
                     ])
                     : $bunnyAuthorization['manifest_url'];
             } else {
-                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, 'master.m3u8', $session['session_id'], 110, $maximumQuality);
+                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, $drmManifest ?? 'master.m3u8', $session['session_id'], 110, $maximumQuality);
             }
             $qualities = [[
                 'quality' => 'Auto',

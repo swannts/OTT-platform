@@ -100,7 +100,7 @@ class PlaybackMediaController extends Controller
             return 'URI="'.$urls->sign($assetId, $this->joinRelative($manifestBase, $match[1]), $session->session_id, 110, $maximumQuality).'"';
         }, $manifest);
         $lines = preg_split('/\r\n|\n|\r/', $manifest) ?: [];
-        if ($maximumQuality !== null && basename($relativeFile) === 'master.m3u8') {
+        if ($maximumQuality !== null && in_array(basename($relativeFile), ['master.m3u8', 'drm_master.m3u8'], true)) {
             $lines = $this->filterMasterQuality($lines, $maximumQuality);
         }
         foreach ($lines as &$line) {

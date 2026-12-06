@@ -87,7 +87,12 @@ class PlaybackSessionController extends Controller
                     return ApiResponse::error('Protected playback could not be renewed.', 503);
                 }
             } else {
-                $response['media_url'] = $mediaUrls->sign((int) $assetId, 'master.m3u8', $sessionId, 110, $entitlements->maximumVideoQuality($request->user()));
+                $drmManifest = app(\App\Services\Media\DrmLicenseService::class)->isConfigured()
+                    ? data_get($asset?->metadata, 'drm.manifest') : null;
+                if (app(\App\Services\Media\DrmLicenseService::class)->isConfigured() && $drmManifest !== 'drm_master.m3u8') {
+                    return ApiResponse::error('Commercial DRM packaging is unavailable for this title.', 503);
+                }
+                $response['media_url'] = $mediaUrls->sign((int) $assetId, $drmManifest ?: 'master.m3u8', $sessionId, 110, $entitlements->maximumVideoQuality($request->user()));
             }
         }
         return ApiResponse::success($response, 'Playback session refreshed.', 200);

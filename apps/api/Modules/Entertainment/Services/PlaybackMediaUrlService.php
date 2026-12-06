@@ -18,7 +18,7 @@ class PlaybackMediaUrlService
         $provider = strtolower(trim((string) config('media.cdn_provider', env('MEDIA_CDN_PROVIDER', env('CDN_PROVIDER', '')))));
 
         if (in_array($provider, ['cloudfront', 'cloudflare'], true)) {
-            if ($maximumQuality !== null && basename($normalizedFile) === 'master.m3u8') {
+            if ($maximumQuality !== null && in_array(basename($normalizedFile), ['master.m3u8', 'drm_master.m3u8'], true)) {
                 return URL::temporarySignedRoute(
                     'playback.media',
                     now()->addSeconds($ttl),
