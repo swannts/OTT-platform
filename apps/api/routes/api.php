@@ -112,6 +112,11 @@ Route::prefix('admin')->group(function () {
         Route::patch('notifications/{notification}/read', [\App\Http\Controllers\API\AdminNotificationsController::class, 'markRead']);
         Route::post('notifications/{notification}/archive', [\App\Http\Controllers\API\AdminNotificationsController::class, 'archive']);
         Route::post('notifications/{notification}/restore', [\App\Http\Controllers\API\AdminNotificationsController::class, 'restore']);
+        Route::prefix('notification-templates')->middleware('explicit.permission:marketing.notifications.manage')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminNotificationTemplateController::class, 'index']);
+            Route::get('/{template}', [\App\Http\Controllers\API\AdminNotificationTemplateController::class, 'show'])->whereNumber('template');
+            Route::put('/{template}', [\App\Http\Controllers\API\AdminNotificationTemplateController::class, 'update'])->whereNumber('template');
+        });
 
         Route::get('roles', [\App\Http\Controllers\API\AdminRoleManagementController::class, 'index']);
         Route::post('roles', [\App\Http\Controllers\API\AdminRoleManagementController::class, 'store']);

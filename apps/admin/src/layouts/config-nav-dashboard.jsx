@@ -124,6 +124,12 @@ export const navData = [
         icon: ICONS.blog,
         permission: 'marketing.campaigns.manage',
       },
+      {
+        title: 'Notification templates',
+        path: '/dashboard/notification-templates',
+        icon: ICONS.mail,
+        permission: 'marketing.notifications.manage',
+      },
     ],
   },
   {
