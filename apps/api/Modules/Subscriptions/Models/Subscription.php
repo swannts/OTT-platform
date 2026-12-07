@@ -46,7 +46,12 @@ class Subscription extends BaseModel
 
     public function subscription_transaction()
     {
-        return $this->hasOne(SubscriptionTransactions::class, 'subscriptions_id', 'id');
+        return $this->hasOne(SubscriptionTransactions::class, 'subscriptions_id', 'id')->latestOfMany();
+    }
+
+    public function subscription_transactions()
+    {
+        return $this->hasMany(SubscriptionTransactions::class, 'subscriptions_id', 'id')->orderBy('id');
     }
 
     public function plan()

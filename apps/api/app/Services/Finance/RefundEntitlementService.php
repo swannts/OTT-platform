@@ -6,6 +6,8 @@ use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Modules\Frontend\Models\PayPerView;
 use Modules\Subscriptions\Models\Subscription;
 
@@ -32,7 +34,7 @@ class RefundEntitlementService
         $syncedAt = now()->toIso8601String();
 
         if ($payment->fulfilled_at && ($fullRefund || (bool) $refund->revoke_entitlement)) {
-            $this->revoke($payment);
+            $this->revoke($payment, $refund);
             $action = 'finance.refund.entitlement_revoked';
         } else {
             $action = $payment->fulfilled_at
@@ -61,13 +63,51 @@ class RefundEntitlementService
         }
     }
 
-    private function revoke(VerifiedPayment $payment): void
+    private function revoke(VerifiedPayment $payment, RefundRequest $refund): void
     {
         if (! $payment->fulfillment_id) {
             return;
         }
 
         if ($payment->fulfillment_type === 'subscription') {
+            $period = DB::table('subscription_entitlement_periods')
+                ->where('verified_payment_id', $payment->id)->lockForUpdate()->first();
+            if ($period) {
+                if ($period->refunded_at !== null) {
+                    return;
+                }
+
+                $subscription = Subscription::query()->lockForUpdate()->find($period->subscription_id);
+                if (! $subscription) {
+                    return;
+                }
+
+                DB::table('users')->where('id', $period->user_id)->lockForUpdate()->first();
+                $currentEnd = Carbon::parse((string) $subscription->end_date, 'UTC')->utc();
+                $periodStart = Carbon::parse((string) $period->period_start_at, 'UTC')->utc();
+                $periodEnd = Carbon::parse((string) $period->period_end_at, 'UTC')->utc();
+                $remainingPeriodSeconds = max(0, $periodEnd->getTimestamp() - max(now('UTC')->getTimestamp(), $periodStart->getTimestamp()));
+                $adjustedEnd = $currentEnd->subSeconds($remainingPeriodSeconds);
+                DB::table('subscription_entitlement_periods')->where('id', $period->id)->update([
+                    'refund_request_id' => $refund->id,
+                    'refunded_at' => now('UTC'),
+                    'updated_at' => now('UTC'),
+                ]);
+                $subscription->forceFill([
+                    'end_date' => $adjustedEnd->toDateTimeString(),
+                    'status' => $adjustedEnd->isFuture() ? 'active' : 'inactive',
+                ])->save();
+
+                $hasActiveSubscription = Subscription::query()->where('user_id', $period->user_id)
+                    ->where('status', 'active')->where(function ($query): void {
+                        $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC'));
+                    })->exists();
+                User::query()->whereKey($period->user_id)->update(['is_subscribe' => $hasActiveSubscription ? 1 : 0]);
+
+                return;
+            }
+
+            // Historical fulfillments have no per-payment duration provenance; retain legacy full revoke behavior.
             Subscription::query()->whereKey($payment->fulfillment_id)->where('status', 'active')
                 ->update(['status' => 'cancelled', 'end_date' => now()]);
             $hasOtherActive = Subscription::query()->where('user_id', $payment->user_id)

@@ -872,7 +872,7 @@ class ApiClient {
   }
 
   async getSubscriptionInvoice(id: number | string): Promise<{ invoice_url?: string }> {
-    return this.request<{ invoice_url?: string }>(`/download-invoice/${encodeURIComponent(String(id))}`);
+    return this.request<{ invoice_url?: string }>(`/download-payment-invoice/${encodeURIComponent(String(id))}`);
   }
 
   async getPayPerViewInvoice(id: number | string): Promise<{ invoice_url?: string }> {

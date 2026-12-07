@@ -448,7 +448,7 @@ export interface LiveTvScheduleItem {
 }
 
 export interface BillingSubscriptionRecord {
-  id: number;
+  id: number | string;
   plan_name?: string;
   amount: number;
   currency?: string;
@@ -456,7 +456,10 @@ export interface BillingSubscriptionRecord {
   end_date?: string;
   status: string;
   payment_type?: string;
-  invoice_id?: number;
+  invoice_id?: number | string;
+  transaction_id?: string;
+  entitlement_start?: string;
+  entitlement_end?: string;
   [key: string]: unknown;
 }
 

@@ -14,6 +14,7 @@ use App\Http\Requests\API\Payments\VerifyPayPerViewPaymentRequest;
 use App\Http\Requests\API\Payments\VerifySubscriptionPaymentRequest;
 use App\Http\Responses\ApiResponse;
 use App\Models\User;
+use App\Models\VerifiedPayment;
 use App\Services\Payments\CheckoutPricingService;
 use App\Services\Payments\CouponReservationService;
 use App\Services\Payments\PaymentFulfillmentService;
@@ -698,25 +699,67 @@ class WebPaymentApiController extends Controller
     public function getBillingHistory(Request $request)
     {
         $user = Auth::user();
+        $payments = VerifiedPayment::query()->where('user_id', $user->id)
+            ->where('purchase_type', 'subscription')->whereNotNull('fulfilled_at')->latest('id')->get();
+        $subscriptions = collect();
+        foreach ($payments as $payment) {
+            $sub = Subscription::query()->with('plan')->where('user_id', $user->id)->find($payment->fulfillment_id);
+            if (! $sub) {
+                continue;
+            }
+            $transaction = SubscriptionTransactions::query()->where('user_id', $user->id)
+                ->where('transaction_id', $payment->provider_reference)->where('payment_type', $payment->gateway)->first();
+            $period = DB::table('subscription_entitlement_periods')->where('verified_payment_id', $payment->id)->first();
+            $refunded = DB::table('refund_requests')->where('verified_payment_id', $payment->id)->where('status', 'succeeded')->exists();
+            $subscriptions->push([
+                'id' => 'payment-'.$payment->id,
+                'type' => 'subscription',
+                'plan_name' => $sub->plan?->name ?? $sub->name ?? 'Standard Plan',
+                'amount' => $transaction?->amount ?? ((int) $payment->amount_minor / $this->currencyMultiplierForBilling((string) $payment->currency)),
+                'currency' => strtoupper((string) ($transaction?->currency_code ?? $payment->currency)),
+                'start_date' => $period->period_start_at ?? $transaction?->created_at ?? $sub->start_date,
+                'end_date' => $period->period_end_at ?? $sub->end_date,
+                'status' => $refunded ? 'refunded' : ($transaction?->payment_status ?? 'paid'),
+                'payment_type' => $payment->gateway,
+                'invoice_id' => $payment->id,
+                'transaction_id' => $payment->provider_reference,
+                'entitlement_start' => $period->period_start_at ?? null,
+                'entitlement_end' => $period->period_end_at ?? null,
+            ]);
+        }
 
-        $subscriptions = Subscription::with(['plan', 'subscription_transaction'])
-            ->where('user_id', $user->id)
-            ->latest('id')
-            ->get()
-            ->map(function ($sub) {
-                return [
-                    'id' => $sub->id,
-                    'type' => 'subscription',
-                    'plan_name' => $sub->plan?->name ?? 'Standard Plan',
-                    'amount' => $sub->subscription_transaction?->amount ?? $sub->plan?->price ?? 0,
-                    'currency' => strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
-                    'start_date' => $sub->start_date,
-                    'end_date' => $sub->end_date,
-                    'status' => $sub->status,
-                    'payment_type' => $sub->subscription_transaction?->payment_type ?? 'online',
-                    'invoice_id' => $sub->id,
-                ];
-            });
+        $legacyTransactions = SubscriptionTransactions::query()->with(['subscription.plan'])
+            ->where('user_id', $user->id)->whereNull('deleted_at')
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')->from('verified_payments as p')
+                    ->whereColumn('p.user_id', 'subscriptions_transactions.user_id')
+                    ->whereColumn('p.gateway', 'subscriptions_transactions.payment_type')
+                    ->whereColumn('p.provider_reference', 'subscriptions_transactions.transaction_id')
+                    ->where('p.purchase_type', 'subscription')->whereNotNull('p.fulfilled_at');
+            })->latest('id')->get();
+        foreach ($legacyTransactions as $transaction) {
+            $sub = $transaction->subscription;
+            if (! $sub) continue;
+            $subscriptions->push([
+                'id' => 'legacy-'.$transaction->id, 'type' => 'subscription',
+                'plan_name' => $sub->plan?->name ?? $sub->name ?? 'Standard Plan',
+                'amount' => $transaction->amount ?? 0,
+                'currency' => strtoupper((string) ($transaction->currency_code ?: GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
+                'start_date' => $transaction->created_at ?? $sub->start_date, 'end_date' => $sub->end_date,
+                'status' => $transaction->payment_status ?? $sub->status,
+                'payment_type' => $transaction->payment_type ?? 'online', 'invoice_id' => $sub->id,
+            ]);
+        }
+
+        $subscriptions = $subscriptions->merge(Subscription::query()->with('plan')
+            ->where('user_id', $user->id)->whereDoesntHave('subscription_transactions')->latest('id')->get()
+            ->map(fn ($sub) => [
+                'id' => 'subscription-'.$sub->id, 'type' => 'subscription', 'plan_name' => $sub->plan?->name ?? $sub->name ?? 'Standard Plan',
+                'amount' => $sub->total_amount ?? 0,
+                'currency' => strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
+                'start_date' => $sub->start_date, 'end_date' => $sub->end_date, 'status' => $sub->status,
+                'payment_type' => 'trial', 'invoice_id' => $sub->id,
+            ]));
 
         $ppv = PayperviewTransaction::where('user_id', $user->id)
             ->latest('id')
@@ -736,7 +779,7 @@ class WebPaymentApiController extends Controller
             });
 
         return ApiResponse::success([
-            'subscriptions' => $subscriptions,
+            'subscriptions' => $subscriptions->sortByDesc('start_date')->values(),
             'pay_per_view' => $ppv,
         ], 'Billing history retrieved successfully.', 200);
     }
@@ -884,5 +927,10 @@ class WebPaymentApiController extends Controller
     private function activatePayPerViewAccess(int $userId, $content, string $type, float $amount, string $paymentType, string $transactionId): PayPerView
     {
         return $this->fulfillment->activatePayPerViewAccess($userId, $content, $type, $amount, $paymentType, $transactionId);
+    }
+
+    private function currencyMultiplierForBilling(string $currency): int
+    {
+        return in_array(strtoupper($currency), ['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'], true) ? 1 : 100;
     }
 }

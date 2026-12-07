@@ -94,39 +94,33 @@ class SslcommerzValidationService
      */
     public function validateAndFulfill(string $tranId, ?string $valId = null): array
     {
-        return DB::transaction(function () use ($tranId, $valId): array {
-            $payment = VerifiedPayment::query()
-                ->where('gateway', 'sslcommerz')
-                ->where('provider_reference', $tranId)
-                ->lockForUpdate()
-                ->firstOrFail();
+        $payment = VerifiedPayment::query()
+            ->where('gateway', 'sslcommerz')
+            ->where('provider_reference', $tranId)
+            ->firstOrFail();
 
-            $currentStatus = (string) ($payment->gateway_metadata['status'] ?? self::STATE_PENDING);
-            if ($payment->fulfilled_at !== null || in_array($currentStatus, [self::STATE_FULFILLED, self::STATE_REFUNDED], true)) {
-                return [
-                    'status' => $currentStatus === self::STATE_REFUNDED ? self::STATE_REFUNDED : self::STATE_FULFILLED,
-                    'payment' => $payment,
-                    'fulfilled' => null,
-                ];
-            }
-            if ($currentStatus === self::STATE_RISK_REJECTED) {
-                return [
-                    'status' => self::STATE_RISK_REJECTED,
-                    'payment' => $payment,
-                    'fulfilled' => null,
-                    'message' => 'Payment was risk-rejected and requires authorized administrative resolution.',
-                ];
-            }
+        $currentStatus = (string) ($payment->gateway_metadata['status'] ?? self::STATE_PENDING);
+        if ($payment->fulfilled_at !== null || in_array($currentStatus, [self::STATE_FULFILLED, self::STATE_REFUNDED], true)) {
+            return ['status' => $currentStatus === self::STATE_REFUNDED ? self::STATE_REFUNDED : self::STATE_FULFILLED, 'payment' => $payment, 'fulfilled' => null];
+        }
+        if ($currentStatus === self::STATE_RISK_REJECTED) {
+            return ['status' => self::STATE_RISK_REJECTED, 'payment' => $payment, 'fulfilled' => null,
+                'message' => 'Payment was risk-rejected and requires authorized administrative resolution.'];
+        }
 
-            $sandbox = $this->resolvePaymentSandbox($payment);
-            $storeId = $this->resolvePaymentStoreId($payment);
-            $effectiveValId = trim((string) ($valId ?: $payment->val_id ?: ''));
-            $validation = $effectiveValId !== ''
-                ? $this->sslcommerz->validateTransaction($effectiveValId, $sandbox, $storeId)
-                : $this->extractFirstElement($this->sslcommerz->queryByTranId($tranId, $sandbox, $storeId));
+        // All provider I/O and evidence normalization happen before any DB transaction or row lock.
+        $sandbox = $this->resolvePaymentSandbox($payment);
+        $storeId = $this->resolvePaymentStoreId($payment);
+        if ($sandbox === null || $storeId === null) {
+            throw new RuntimeException('SSLCOMMERZ payment is missing its original merchant environment identity.');
+        }
+        $effectiveValId = trim((string) ($valId ?: $payment->val_id ?: ''));
+        $payload = $effectiveValId !== ''
+            ? $this->sslcommerz->validateTransaction($effectiveValId, $sandbox, $storeId)
+            : $this->extractFirstElement($this->sslcommerz->queryByTranId($tranId, $sandbox, $storeId));
+        $validation = SslcommerzPaymentValidationResult::fromProviderPayload($payload, $tranId, $effectiveValId);
 
-            return $this->processProviderPayload($payment, $validation, $effectiveValId);
-        }, 3);
+        return $this->applyValidationResult($payment, $validation, $sandbox, $storeId, (array) $payment->gateway_metadata);
     }
 
     /**
@@ -137,13 +131,15 @@ class SslcommerzValidationService
      */
     public function processProviderPayload(VerifiedPayment $payment, array $validation, string $valId = ''): array
     {
-        $tranId = (string) $payment->provider_reference;
-        $providerStatus = strtoupper(trim((string) ($validation['status'] ?? '')));
-        $validatedTranId = trim((string) ($validation['tran_id'] ?? ''));
+        $result = SslcommerzPaymentValidationResult::fromProviderPayload($validation, (string) $payment->provider_reference, $valId);
 
-        if ($validatedTranId !== '' && $validatedTranId !== $tranId) {
-            throw new RuntimeException('SSLCOMMERZ response transaction ID does not match expected payment.');
-        }
+        return $this->applyValidationResult($payment, $result, $this->resolvePaymentSandbox($payment), $this->resolvePaymentStoreId($payment), (array) $payment->gateway_metadata);
+    }
+
+    private function applyValidationResult(VerifiedPayment $payment, SslcommerzPaymentValidationResult $validation, ?bool $sandbox, ?string $storeId, array $expectedMetadata): array
+    {
+        $tranId = $validation->transactionId;
+        $providerStatus = $validation->status;
 
         if ($providerStatus === 'UNATTEMPTED') {
             $this->markPendingState($payment, 'Customer has not completed SSLCOMMERZ checkout yet.');
@@ -157,11 +153,8 @@ class SslcommerzValidationService
         }
 
         if (in_array($providerStatus, ['FAILED', 'CANCELLED', 'EXPIRED'], true)) {
-            if ($validatedTranId !== $tranId) {
-                throw new RuntimeException('SSLCOMMERZ failure/cancellation response missing matching tran_id.');
-            }
             $mapped = $providerStatus === 'CANCELLED' ? self::STATE_CANCELLED : self::STATE_FAILED;
-            $this->markNonFulfilledState($payment, $mapped, (string) ($validation['error'] ?? $providerStatus));
+            $this->markNonFulfilledState($payment, $mapped, (string) ($validation->error ?? $providerStatus));
 
             return [
                 'status' => $mapped,
@@ -171,22 +164,16 @@ class SslcommerzValidationService
             ];
         }
 
-        if (! in_array($providerStatus, ['VALID', 'VALIDATED'], true) || $validatedTranId !== $tranId) {
+        if (! in_array($providerStatus, ['VALID', 'VALIDATED'], true)) {
             throw new RuntimeException('SSLCOMMERZ validation did not confirm a valid matching transaction.');
         }
-
-        $currency = strtoupper(trim((string) ($validation['currency_type'] ?? $validation['currency'] ?? '')));
-        $rawAmount = $validation['currency_amount'] ?? $validation['amount'] ?? null;
-        if ($currency === '' || $rawAmount === null || $rawAmount === '') {
-            throw new RuntimeException('SSLCOMMERZ validation response is missing authoritative amount or currency.');
+        if ($sandbox === null || $storeId === null
+            || ! array_key_exists('sandbox', $expectedMetadata)
+            || trim((string) ($expectedMetadata['store_id'] ?? '')) === '') {
+            throw new RuntimeException('SSLCOMMERZ payment is missing its original merchant environment identity.');
         }
 
-        $amountMinor = self::decimalToMinor((string) $rawAmount);
-        $riskLevel = isset($validation['risk_level']) ? (int) $validation['risk_level'] : 0;
-        $bankTranId = trim((string) ($validation['bank_tran_id'] ?? ''));
-        $resolvedValId = $valId !== '' ? $valId : trim((string) ($validation['val_id'] ?? ''));
-
-        return DB::transaction(function () use ($payment, $tranId, $resolvedValId, $bankTranId, $riskLevel, $validation, $amountMinor, $currency, $providerStatus): array {
+        return DB::transaction(function () use ($payment, $validation, $sandbox, $storeId, $expectedMetadata, $tranId, $providerStatus): array {
             $row = VerifiedPayment::query()->lockForUpdate()->findOrFail($payment->id);
             $meta = is_array($row->gateway_metadata) ? $row->gateway_metadata : [];
             $existingStatus = (string) ($meta['status'] ?? self::STATE_PENDING);
@@ -199,45 +186,54 @@ class SslcommerzValidationService
                 ];
             }
 
-            if ($existingStatus === self::STATE_RISK_REJECTED) {
-                $row->forceFill([
-                    'val_id' => $resolvedValId !== '' ? $resolvedValId : $row->val_id,
-                    'bank_tran_id' => $bankTranId !== '' ? $bankTranId : $row->bank_tran_id,
-                    'gateway_metadata' => array_merge($meta, [
-                        'late_provider_valid_after_risk_reject' => true,
-                        'late_provider_validated_at' => now()->toIso8601String(),
-                    ]),
-                ])->save();
-
-                return [
-                    'status' => self::STATE_RISK_REJECTED,
-                    'payment' => $row->fresh(),
-                    'fulfilled' => null,
-                    'message' => 'Transaction was risk-rejected and cannot be automatically fulfilled.',
-                ];
+            if (in_array($existingStatus, [self::STATE_RISK_REJECTED, self::STATE_RISK_HELD], true)) {
+                return ['status' => $existingStatus, 'payment' => $row, 'fulfilled' => null,
+                    'message' => 'Payment remains held for authorized risk review.'];
+            }
+            if (in_array($existingStatus, [self::STATE_FAILED, self::STATE_CANCELLED], true)) {
+                return ['status' => $existingStatus, 'payment' => $row, 'fulfilled' => null,
+                    'message' => 'A newer local terminal payment decision prevents stale provider fulfillment.'];
             }
 
-            if ((int) $row->amount_minor !== $amountMinor || strtoupper((string) $row->currency) !== $currency) {
+            $latestMeta = is_array($row->gateway_metadata) ? $row->gateway_metadata : [];
+            if ($row->gateway !== 'sslcommerz' || (string) $row->provider_reference !== $tranId
+                || (int) $row->user_id !== (int) $payment->user_id
+                || (string) $row->purchase_type !== (string) $payment->purchase_type
+                || (int) $row->purchase_id !== (int) $payment->purchase_id
+                || (int) $row->amount_minor !== (int) $payment->amount_minor
+                || strtoupper((string) $row->currency) !== strtoupper((string) $payment->currency)
+                || (string) ($row->bank_tran_id ?? '') !== (string) ($payment->bank_tran_id ?? '')
+                || (string) ($latestMeta['store_id'] ?? '') !== (string) ($expectedMetadata['store_id'] ?? '')
+                || (array_key_exists('sandbox', $latestMeta) ? (bool) $latestMeta['sandbox'] : null) !== $sandbox
+                || (string) ($latestMeta['coupon_reservation'] ?? '') !== (string) ($expectedMetadata['coupon_reservation'] ?? '')
+                || (string) ($latestMeta['promotion_id'] ?? '') !== (string) ($expectedMetadata['promotion_id'] ?? '')
+                || (string) ($latestMeta['content_type'] ?? '') !== (string) ($expectedMetadata['content_type'] ?? '')
+                || trim((string) ($latestMeta['store_id'] ?? '')) !== trim((string) $storeId)) {
+                throw new RuntimeException('Payment merchant or transaction identity changed while provider validation was in flight.');
+            }
+
+            if ($validation->amountMinor === null || $validation->currency === null
+                || (int) $row->amount_minor !== $validation->amountMinor || strtoupper((string) $row->currency) !== $validation->currency) {
                 throw new RuntimeException('SSLCOMMERZ validated amount or currency does not match server record.');
             }
 
-            $nextStatus = $riskLevel >= 1 ? self::STATE_RISK_HELD : self::STATE_VERIFIED;
+            $nextStatus = $validation->riskLevel >= 1 ? self::STATE_RISK_HELD : self::STATE_VERIFIED;
             $updatedMeta = array_merge($meta, [
                 'status' => $nextStatus,
                 'validated_status' => $providerStatus,
-                'risk_title' => $validation['risk_title'] ?? null,
-                'tran_date' => $validation['tran_date'] ?? null,
+                'risk_title' => $validation->riskTitle,
+                'tran_date' => $validation->transactionDate,
             ]);
 
             $row->forceFill([
-                'val_id' => $resolvedValId !== '' ? $resolvedValId : $row->val_id,
-                'bank_tran_id' => $bankTranId !== '' ? $bankTranId : $row->bank_tran_id,
-                'risk_level' => $riskLevel,
-                'card_type' => isset($validation['card_type']) ? substr((string) $validation['card_type'], 0, 64) : $row->card_type,
+                'val_id' => $validation->validationId !== '' ? $validation->validationId : $row->val_id,
+                'bank_tran_id' => $validation->bankTransactionId !== '' ? $validation->bankTransactionId : $row->bank_tran_id,
+                'risk_level' => $validation->riskLevel,
+                'card_type' => isset($validation->raw['card_type']) ? substr((string) $validation->raw['card_type'], 0, 64) : $row->card_type,
                 'gateway_metadata' => $updatedMeta,
             ])->save();
 
-            if ($riskLevel >= 1) {
+            if ($validation->riskLevel >= 1) {
                 return [
                     'status' => self::STATE_RISK_HELD,
                     'payment' => $row->fresh(),
@@ -336,7 +332,7 @@ class SslcommerzValidationService
                 return;
             }
             $meta = $locked->gateway_metadata ?? [];
-            if (in_array($meta['status'] ?? '', self::NON_OVERRIDABLE_STATES, true)) {
+            if (in_array($meta['status'] ?? '', array_merge(self::NON_OVERRIDABLE_STATES, [self::STATE_FAILED, self::STATE_CANCELLED]), true)) {
                 return;
             }
             $locked->forceFill([

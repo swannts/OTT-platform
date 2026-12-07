@@ -255,8 +255,12 @@ class SslcommerzService
      *
      * @return array{status: string, refund_ref_id: ?string, error_reason: ?string, raw: array<string, mixed>}
      */
-    public function initiateRefund(string $bankTranId, float $refundAmount, string $remarks, string $refId, ?bool $sandbox = null, ?string $storeIdOverride = null): array
+    public function initiateRefund(string $bankTranId, string $merchantTranId, string $refundAmount, string $remarks, string $refId, ?bool $sandbox = null, ?string $storeIdOverride = null): array
     {
+        $refundAmount = trim($refundAmount);
+        if (preg_match('/^(?:0|[1-9]\d*)\.\d{2}$/', $refundAmount) !== 1) {
+            throw new RuntimeException('SSLCOMMERZ refund amount must be an exact two-decimal BDT amount.');
+        }
         [$storeId, $storePassword] = $this->credentials($sandbox, $storeIdOverride);
         if ($storeId === '' || $storePassword === '') {
             throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
@@ -267,7 +271,7 @@ class SslcommerzService
             ->timeout(20)
             ->get($this->baseUrl($sandbox).'/validator/api/merchantTransIDvalidationAPI.php', [
                 'bank_tran_id' => $bankTranId,
-                'refund_amount' => number_format($refundAmount, 2, '.', ''),
+                'refund_amount' => $refundAmount,
                 'refund_remarks' => substr(trim($remarks) ?: 'Customer refund', 0, 255),
                 'refe_id' => substr($refId, 0, 50),
                 'store_id' => $storeId,
@@ -284,13 +288,18 @@ class SslcommerzService
             throw new RuntimeException('SSLCOMMERZ refund returned an invalid response.');
         }
 
-        $status = strtolower((string) ($body['status'] ?? 'failed'));
-        if ($status === 'failed' || strtoupper((string) ($body['APIConnect'] ?? '')) === 'FAILED') {
+        $status = strtolower((string) ($body['status'] ?? ''));
+        if (strtoupper((string) ($body['APIConnect'] ?? '')) !== 'DONE'
+            || ! in_array($status, ['success', 'processing'], true)
+            || trim((string) ($body['bank_tran_id'] ?? '')) !== $bankTranId
+            || trim((string) ($body['trans_id'] ?? '')) !== $merchantTranId
+            || trim((string) ($body['refund_ref_id'] ?? '')) === '') {
             throw new RuntimeException((string) ($body['errorReason'] ?? 'SSLCOMMERZ refund failed.'));
         }
 
         return [
-            'status' => $status,
+            // The initiation API confirms submission only. Completion requires Refund Status API evidence.
+            'status' => 'processing',
             'refund_ref_id' => isset($body['refund_ref_id']) ? (string) $body['refund_ref_id'] : null,
             'error_reason' => isset($body['errorReason']) ? (string) $body['errorReason'] : null,
             'raw' => $body,
@@ -323,7 +332,32 @@ class SslcommerzService
             throw new RuntimeException('SSLCOMMERZ refund status query failed.');
         }
 
-        return (array) $response->json();
+        $body = $response->json();
+        if (! is_array($body)) {
+            throw new RuntimeException('SSLCOMMERZ refund status query returned invalid JSON.');
+        }
+
+        return $body;
+    }
+
+    /**
+     * Validate only fields SSLCOMMERZ documents in its Refund Status API response.
+     * That API does not return refund amount or currency.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public function refundIdentityMatches(array $response, string $refundRefId, string $merchantTranId, string $bankTranId): bool
+    {
+        return $this->refundReferenceStatusMatches($response, $refundRefId)
+            && trim((string) ($response['tran_id'] ?? '')) === $merchantTranId
+            && trim((string) ($response['bank_tran_id'] ?? '')) === $bankTranId;
+    }
+
+    /** @param array<string, mixed> $response */
+    public function refundReferenceStatusMatches(array $response, string $refundRefId): bool
+    {
+        return strtoupper(trim((string) ($response['APIConnect'] ?? ''))) === 'DONE'
+            && trim((string) ($response['refund_ref_id'] ?? '')) === $refundRefId;
     }
 
     public function validateBangladeshPhone(string $phone): string

@@ -265,6 +265,38 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
+  const manuallyReconcileRefund = async (refund) => {
+    const payload = {};
+    if (!refund.provider_refund_id) {
+      const providerRefundId = window.prompt('Enter the SSLCOMMERZ refund reference from the provider or bank evidence:');
+      if (!providerRefundId?.trim()) return;
+      payload.provider_refund_id = providerRefundId.trim();
+    }
+    const outcome = window.prompt('After checking the provider and bank evidence, enter "succeeded" or "failed".');
+    if (outcome === null) return;
+    const normalized = outcome.trim().toLowerCase();
+    if (!['succeeded', 'failed'].includes(normalized)) {
+      setError('Enter succeeded or failed to continue.');
+      return;
+    }
+    const evidenceReference = window.prompt('Enter the bank statement, settlement report, or provider support evidence reference:');
+    if (!evidenceReference?.trim()) return;
+    const note = window.prompt('Document how the evidence confirms the exact refund amount and currency (at least 20 characters):');
+    if (!note?.trim() || note.trim().length < 20) return;
+
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await financeApi.executeRefund(refund.id, {
+        ...payload,
+        manual_resolution: normalized === 'succeeded' ? 'confirm_succeeded' : 'confirm_failed',
+        evidence_reference: evidenceReference.trim(),
+        manual_reconciliation_note: note.trim(),
+      });
+      setNotice(result.message); await refresh();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
   const markRiskRejectedForRefund = async (payment) => {
     const note = window.prompt('Add the risk review note for this collected payment refund request:');
     if (note === null) return;
@@ -330,7 +362,7 @@ export function FinanceOperationsPage() {
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Refund requests</Typography>
           {refunds.length === 0 ? <Typography color="text.secondary">No refund requests.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Requester</TableCell><TableCell>Amount</TableCell><TableCell>Reason</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-            <TableBody>{refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{canApproveRefund && refund.status === 'pending' && <><Button size="small" color="error" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</Button><Button size="small" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</Button></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && <Button size="small" disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</Button>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <Button size="small" disabled={busy} onClick={() => checkRefundStatus(refund)}>Check status</Button>}</Stack></TableCell></TableRow>)}</TableBody>
+            <TableBody>{refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}{refund.failure_code === 'provider_refund_evidence_incomplete' && <Typography variant="caption" display="block" color="warning.main">Evidence needs review</Typography>}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{canApproveRefund && refund.status === 'pending' && <><Button size="small" color="error" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</Button><Button size="small" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</Button></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && !(refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source))) && <Button size="small" disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</Button>}{canApproveRefund && refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source)) && <Button size="small" color="warning" disabled={busy} onClick={() => manuallyReconcileRefund(refund)}>Reconcile with evidence</Button>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <Button size="small" disabled={busy} onClick={() => checkRefundStatus(refund)}>Check status</Button>}</Stack></TableCell></TableRow>)}</TableBody>
           </Table>}
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>

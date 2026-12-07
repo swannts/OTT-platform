@@ -376,6 +376,7 @@ Route::middleware(['auth:sanctum', 'checkApiDevice', 'throttle:api'])->group(fun
     Route::get('unlocked-content', [PayPerViewPaymentController::class, 'allUnlockVideos']);
 
     Route::get('download-invoice/{id}', [InvoiceController::class, 'download']);
+    Route::get('download-payment-invoice/{paymentId}', [InvoiceController::class, 'downloadPaymentInvoice']);
     Route::get('pay-per-view-invoice/{id}', [InvoiceController::class, 'downloadPayPerViewInvoice']);
 
 

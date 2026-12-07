@@ -92,7 +92,8 @@ class PaymentFulfillmentService
                     $gateway,
                     $providerReference,
                     $promotionId,
-                    strtoupper($currency)
+                    strtoupper($currency),
+                    (int) $receipt->id
                 );
                 if ($promotionId || $couponReservationToken) {
                     $this->couponReservations->consume($couponReservationToken, (int) $promotionId, $userId, (int) $fulfillment->id);
@@ -124,33 +125,65 @@ class PaymentFulfillmentService
         string $paymentType,
         string $transactionId,
         ?int $promotionId = null,
-        string $currency = 'USD'
+        string $currency = 'USD',
+        ?int $verifiedPaymentId = null
     ): Subscription {
-        Subscription::where('user_id', $userId)
-            ->where('status', 'active')
+        // Serialize all paid activations for this account so independently verified renewals add up.
+        $customer = DB::table('users')->where('id', $userId)->lockForUpdate()->first();
+        if (! $customer) {
+            throw new RuntimeException('Subscription customer no longer exists.');
+        }
+
+        $now = Carbon::now('UTC');
+        $current = Subscription::query()->where('user_id', $userId)->where('status', 'active')
+            ->whereNotNull('end_date')->where('end_date', '>', $now)
+            ->orderByDesc('id')->lockForUpdate()->first();
+        $samePlanRenewal = $current
+            && $verifiedPaymentId !== null
+            && $amount > 0
+            && (int) $current->plan_id === (int) $plan->id
+            && ! (bool) $current->is_trial;
+
+        // Keep existing upgrade/downgrade behavior. Only same-plan paid renewals are stacked.
+        Subscription::query()->where('user_id', $userId)->where('status', 'active')
+            ->when($samePlanRenewal, fn ($query) => $query->where('id', '!=', $current->id))
             ->update(['status' => 'inactive']);
 
-        $startDate = now()->toDateTimeString();
+        $startDate = $samePlanRenewal
+            ? Carbon::parse((string) $current->end_date, 'UTC')->utc()->toDateTimeString()
+            : $now->toDateTimeString();
         $endDate = $this->calculatePlanExpirationDate($startDate, $plan->duration, (int) ($plan->duration_value ?? 1));
         $limitationData = PlanResource::collection([$plan]);
 
-        $subscription = Subscription::create([
-            'plan_id' => $plan->id,
-            'user_id' => $userId,
-            'start_date' => $startDate,
-            'end_date' => $endDate,
-            'status' => 'active',
-            'amount' => $plan->price,
-            'discount_percentage' => $plan->discount_percentage,
-            'total_amount' => $amount,
-            'name' => $plan->name,
-            'identifier' => $plan->identifier,
-            'type' => $plan->duration,
-            'duration' => $plan->duration_value,
-            'level' => $plan->level,
-            'plan_type' => json_encode($limitationData),
-            'coupon_id' => $promotionId,
-        ]);
+        if ($samePlanRenewal) {
+            $subscription = $current;
+            $subscription->forceFill([
+                'end_date' => $endDate,
+                'status' => 'active',
+                'cancel_at_period_end' => false,
+                'cancelled_at' => null,
+                'cancellation_reason' => null,
+            ])->save();
+        } else {
+            $subscription = Subscription::create([
+                'plan_id' => $plan->id,
+                'user_id' => $userId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'status' => 'active',
+                'is_trial' => false,
+                'amount' => $plan->price,
+                'discount_percentage' => $plan->discount_percentage,
+                'total_amount' => $amount,
+                'name' => $plan->name,
+                'identifier' => $plan->identifier,
+                'type' => $plan->duration,
+                'duration' => $plan->duration_value,
+                'level' => $plan->level,
+                'plan_type' => json_encode($limitationData),
+                'coupon_id' => $promotionId,
+            ]);
+        }
 
         SubscriptionTransactions::create([
             'subscriptions_id' => $subscription->id,
@@ -162,8 +195,23 @@ class PaymentFulfillmentService
             'transaction_id' => $transactionId,
         ]);
 
+        if ($verifiedPaymentId !== null) {
+            $start = Carbon::parse($startDate, 'UTC')->utc();
+            $end = Carbon::parse($endDate, 'UTC')->utc();
+            DB::table('subscription_entitlement_periods')->insert([
+                'verified_payment_id' => $verifiedPaymentId,
+                'subscription_id' => $subscription->id,
+                'user_id' => $userId,
+                'duration_seconds' => max(0, $end->getTimestamp() - $start->getTimestamp()),
+                'period_start_at' => $start->toDateTimeString(),
+                'period_end_at' => $end->toDateTimeString(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
         User::where('id', $userId)->update(['is_subscribe' => 1]);
-        Cache::flush();
+        DB::afterCommit(static fn () => Cache::flush());
 
         return $subscription;
     }
@@ -250,7 +298,7 @@ class PaymentFulfillmentService
                     ->whereNull('subscription_id')->update(['subscription_id' => $subscription->id, 'updated_at' => now()]);
             }
             User::query()->whereKey($user->id)->update(['is_subscribe' => 1]);
-            Cache::flush();
+            DB::afterCommit(static fn () => Cache::flush());
 
             return $subscription;
         }, 3);
@@ -330,7 +378,7 @@ class PaymentFulfillmentService
 
     private function calculatePlanExpirationDate(string $startDate, ?string $duration, int $durationValue): string
     {
-        $startAt = Carbon::parse($startDate);
+        $startAt = Carbon::parse($startDate, 'UTC')->utc();
         $endAt = match ($duration) {
             'month' => $startAt->addMonths($durationValue),
             'year' => $startAt->addYears($durationValue),
