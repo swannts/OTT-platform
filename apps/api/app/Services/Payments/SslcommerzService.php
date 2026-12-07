@@ -65,20 +65,26 @@ class SslcommerzService
 
         $activeStoreId = trim((string) (
             Setting::get($envPrefix.'store_id')
-            ?: ($sandbox === $this->isSandbox() ? Setting::get('sslcommerz_store_id') : '')
             ?: config($sandbox ? 'sslcommerz.sandbox_store_id' : 'sslcommerz.live_store_id', '')
-            ?: config('sslcommerz.store_id', '')
         ));
 
         $activePassword = $this->decryptSettingPassword($envPrefix.'store_password');
-        if ($activePassword === '' && $sandbox === $this->isSandbox()) {
-            $activePassword = $this->decryptSettingPassword('sslcommerz_store_password');
-        }
         if ($activePassword === '') {
-            $activePassword = trim((string) (
-                config($sandbox ? 'sslcommerz.sandbox_store_password' : 'sslcommerz.live_store_password', '')
-                ?: config('sslcommerz.store_password', '')
-            ));
+            $activePassword = trim((string) config($sandbox ? 'sslcommerz.sandbox_store_password' : 'sslcommerz.live_store_password', ''));
+        }
+
+        // Legacy single-account credentials are pinned to the environment they were
+        // configured for. A sandbox/live toggle must never carry them to the other side.
+        if ($sandbox === (bool) config('sslcommerz.sandbox', true)) {
+            $legacyStoreId = trim((string) (Setting::get('sslcommerz_store_id') ?: config('sslcommerz.store_id', '')));
+            $legacyPassword = $this->decryptSettingPassword('sslcommerz_store_password');
+            if ($legacyPassword === '') {
+                $legacyPassword = trim((string) config('sslcommerz.store_password', ''));
+            }
+            if ($activeStoreId === '' && $activePassword === '') {
+                $activeStoreId = $legacyStoreId;
+                $activePassword = $legacyPassword;
+            }
         }
 
         $requestedStoreId = $storeIdOverride !== null ? trim($storeIdOverride) : '';

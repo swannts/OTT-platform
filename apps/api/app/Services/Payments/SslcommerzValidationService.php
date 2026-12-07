@@ -94,38 +94,39 @@ class SslcommerzValidationService
      */
     public function validateAndFulfill(string $tranId, ?string $valId = null): array
     {
-        $payment = VerifiedPayment::query()
-            ->where('gateway', 'sslcommerz')
-            ->where('provider_reference', $tranId)
-            ->firstOrFail();
+        return DB::transaction(function () use ($tranId, $valId): array {
+            $payment = VerifiedPayment::query()
+                ->where('gateway', 'sslcommerz')
+                ->where('provider_reference', $tranId)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $sandbox = $this->resolvePaymentSandbox($payment);
-        $storeId = $this->resolvePaymentStoreId($payment);
-        $currentStatus = (string) ($payment->gateway_metadata['status'] ?? self::STATE_PENDING);
+            $currentStatus = (string) ($payment->gateway_metadata['status'] ?? self::STATE_PENDING);
+            if ($payment->fulfilled_at !== null || in_array($currentStatus, [self::STATE_FULFILLED, self::STATE_REFUNDED], true)) {
+                return [
+                    'status' => $currentStatus === self::STATE_REFUNDED ? self::STATE_REFUNDED : self::STATE_FULFILLED,
+                    'payment' => $payment,
+                    'fulfilled' => null,
+                ];
+            }
+            if ($currentStatus === self::STATE_RISK_REJECTED) {
+                return [
+                    'status' => self::STATE_RISK_REJECTED,
+                    'payment' => $payment,
+                    'fulfilled' => null,
+                    'message' => 'Payment was risk-rejected and requires authorized administrative resolution.',
+                ];
+            }
 
-        if ($payment->fulfilled_at !== null || in_array($currentStatus, [self::STATE_FULFILLED, self::STATE_REFUNDED], true)) {
-            return [
-                'status' => $currentStatus === self::STATE_REFUNDED ? self::STATE_REFUNDED : self::STATE_FULFILLED,
-                'payment' => $payment,
-                'fulfilled' => null,
-            ];
-        }
+            $sandbox = $this->resolvePaymentSandbox($payment);
+            $storeId = $this->resolvePaymentStoreId($payment);
+            $effectiveValId = trim((string) ($valId ?: $payment->val_id ?: ''));
+            $validation = $effectiveValId !== ''
+                ? $this->sslcommerz->validateTransaction($effectiveValId, $sandbox, $storeId)
+                : $this->extractFirstElement($this->sslcommerz->queryByTranId($tranId, $sandbox, $storeId));
 
-        if ($currentStatus === self::STATE_RISK_REJECTED) {
-            return [
-                'status' => self::STATE_RISK_REJECTED,
-                'payment' => $payment,
-                'fulfilled' => null,
-                'message' => 'Payment was risk-rejected and requires authorized administrative resolution.',
-            ];
-        }
-
-        $effectiveValId = trim((string) ($valId ?: $payment->val_id ?: ''));
-        $validation = $effectiveValId !== ''
-            ? $this->sslcommerz->validateTransaction($effectiveValId, $sandbox, $storeId)
-            : $this->extractFirstElement($this->sslcommerz->queryByTranId($tranId, $sandbox, $storeId));
-
-        return $this->processProviderPayload($payment, $validation, $effectiveValId);
+            return $this->processProviderPayload($payment, $validation, $effectiveValId);
+        }, 3);
     }
 
     /**
@@ -308,7 +309,7 @@ class SslcommerzValidationService
             }
 
             if (in_array($providerStatus, ['VALID', 'VALIDATED'], true)) {
-                $result = $this->processProviderPayload($payment, $payload);
+                $result = $this->validateAndFulfill($tranId);
 
                 return $result['status'];
             }

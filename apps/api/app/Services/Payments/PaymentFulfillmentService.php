@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Models\User;
+use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -33,8 +34,7 @@ class PaymentFulfillmentService
         string $currency,
         ?int $promotionId = null,
         ?string $contentType = null,
-        ?string $couponReservationToken = null,
-        bool $allowRiskResolution = false
+        ?string $couponReservationToken = null
     ): Subscription|PayPerView {
         return DB::transaction(function () use (
             $gateway,
@@ -46,8 +46,7 @@ class PaymentFulfillmentService
             $currency,
             $promotionId,
             $contentType,
-            $couponReservationToken,
-            $allowRiskResolution
+            $couponReservationToken
         ): Subscription|PayPerView {
             $receipt = VerifiedPayment::query()->firstOrCreate(
                 ['gateway' => $gateway, 'provider_reference' => $providerReference],
@@ -79,7 +78,7 @@ class PaymentFulfillmentService
             if ($metaStatus === 'refunded') {
                 throw new RuntimeException('Cannot fulfill a refunded payment.');
             }
-            if (in_array($metaStatus, ['risk_held', 'risk_rejected'], true) && ! $allowRiskResolution) {
+            if (in_array($metaStatus, ['risk_held', 'risk_rejected'], true)) {
                 throw new RuntimeException("Cannot automatically fulfill payment in state [{$metaStatus}].");
             }
 
@@ -254,6 +253,43 @@ class PaymentFulfillmentService
             Cache::flush();
 
             return $subscription;
+        }, 3);
+    }
+
+    /** Fulfill only from the explicitly authorized administrative risk-review path. */
+    public function fulfillAfterRiskReview(VerifiedPayment $payment): Subscription|PayPerView
+    {
+        return DB::transaction(function () use ($payment): Subscription|PayPerView {
+            $locked = VerifiedPayment::query()->lockForUpdate()->findOrFail($payment->id);
+            $meta = is_array($locked->gateway_metadata) ? $locked->gateway_metadata : [];
+            if (! in_array((string) ($meta['status'] ?? ''), ['risk_held', 'risk_rejected'], true)
+                || $locked->gateway !== 'sslcommerz'
+                || ! in_array(strtoupper((string) ($meta['validated_status'] ?? '')), ['VALID', 'VALIDATED'], true)
+                || trim((string) ($locked->val_id ?? '')) === ''
+                || trim((string) ($locked->bank_tran_id ?? '')) === '') {
+                throw new RuntimeException('Risk review cannot fulfill a payment without independent SSLCOMMERZ validation evidence.');
+            }
+
+            $refundInFlight = RefundRequest::query()->where('verified_payment_id', $locked->id)
+                ->whereIn('status', ['pending', 'approved', 'processing', 'succeeded'])->exists();
+            if ($refundInFlight) {
+                throw new RuntimeException('A payment with an active refund request cannot be risk-review fulfilled.');
+            }
+
+            $locked->forceFill(['gateway_metadata' => array_merge($meta, ['status' => 'verified'])])->save();
+
+            return $this->fulfillVerifiedPayment(
+                (string) $locked->gateway,
+                (string) $locked->provider_reference,
+                (int) $locked->user_id,
+                (string) $locked->purchase_type,
+                (int) $locked->purchase_id,
+                (int) $locked->amount_minor,
+                strtoupper((string) $locked->currency),
+                ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
+                (string) ($meta['content_type'] ?? ''),
+                ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
+            );
         }, 3);
     }
 

@@ -100,11 +100,7 @@ class RecoverPendingSslcommerzPayments extends Command
                     continue;
                 }
 
-                $sandbox = $validator->resolvePaymentSandbox($payment);
-                $storeId = $validator->resolvePaymentStoreId($payment);
-                $raw = $sslcommerz->queryByTranId((string) $payment->provider_reference, $sandbox, $storeId);
-                $payload = $validator->extractFirstElement($raw);
-                $result = $validator->processProviderPayload($payment, $payload);
+                $result = $validator->validateAndFulfill((string) $payment->provider_reference);
 
                 if ($result['status'] === SslcommerzValidationService::STATE_FULFILLED) {
                     $fulfilled++;

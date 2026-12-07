@@ -6,6 +6,7 @@ use App\Models\PaymentDispute;
 use App\Models\RefundRequest;
 use App\Models\User;
 use App\Models\VerifiedPayment;
+use App\Services\Finance\RefundEntitlementService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -119,12 +120,8 @@ class ProviderWebhookService
             return;
         }
 
-        $local->forceFill([
-            'status' => $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
-            'provider_refund_id' => $refund['id'] ?? $local->provider_refund_id,
-            'executed_at' => $local->executed_at ?? now(),
-            'failure_code' => $refund['failure_reason'] ?? null,
-        ])->save();
+        $this->syncRefundState($local, $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
+            isset($refund['id']) ? (string) $refund['id'] : null, $refund['failure_reason'] ?? null);
     }
 
     /**
@@ -173,11 +170,8 @@ class ProviderWebhookService
             if (! $local) {
                 return;
             }
-            $local->forceFill([
-                'status' => $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
-                'provider_refund_id' => $refund['id'] ?? $local->provider_refund_id,
-                'executed_at' => $local->executed_at ?? now(),
-            ])->save();
+            $this->syncRefundState($local, $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
+                isset($refund['id']) ? (string) $refund['id'] : null);
 
             return;
         }
@@ -265,11 +259,8 @@ class ProviderWebhookService
             return;
         }
 
-        $local->forceFill([
-            'status' => $this->mapRefundStatus((string) ($data['status'] ?? $eventType)),
-            'provider_refund_id' => isset($data['id']) ? (string) $data['id'] : $local->provider_refund_id,
-            'executed_at' => $local->executed_at ?? now(),
-        ])->save();
+        $this->syncRefundState($local, $this->mapRefundStatus((string) ($data['status'] ?? $eventType)),
+            isset($data['id']) ? (string) $data['id'] : null);
     }
 
     /**
@@ -409,9 +400,28 @@ class ProviderWebhookService
     private function mapRefundStatus(string $status): string
     {
         return match (strtolower($status)) {
-            'succeeded', 'processed', 'success' => 'succeeded',
+            'succeeded', 'processed', 'success', 'refunded' => 'succeeded',
             'failed', 'canceled', 'cancelled', 'rejected', 'needs-attention' => 'failed',
             default => 'processing',
         };
+    }
+
+    private function syncRefundState(RefundRequest $refund, string $nextStatus, ?string $providerRefundId = null, ?string $failureCode = null): void
+    {
+        DB::transaction(function () use ($refund, $nextStatus, $providerRefundId, $failureCode): void {
+            $locked = RefundRequest::query()->lockForUpdate()->findOrFail($refund->id);
+            if ($locked->status !== 'succeeded') {
+                $locked->forceFill([
+                    'status' => $nextStatus,
+                    'provider_refund_id' => $providerRefundId ?: $locked->provider_refund_id,
+                    'executed_at' => $locked->executed_at ?? now(),
+                    'failure_code' => $failureCode,
+                ])->save();
+            }
+
+            if ($locked->status === 'succeeded') {
+                app(RefundEntitlementService::class)->sync($locked);
+            }
+        }, 3);
     }
 }

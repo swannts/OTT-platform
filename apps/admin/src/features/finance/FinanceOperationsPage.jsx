@@ -175,7 +175,23 @@ export function FinanceOperationsPage() {
 
   const executeRefund = async (refund) => {
     setBusy(true); setError(''); setNotice('');
-    try { const result = await financeApi.executeRefund(refund.id); setNotice(result.message); await refresh(); }
+    try {
+      const payload = {};
+      if (refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && !refund.provider_refund_id) {
+        const providerRefundId = window.prompt('SSLCOMMERZ refund submission is uncertain. If the provider gave you a refund reference, enter it here so its status can be verified. Leave blank only if provider reconciliation confirms no refund was submitted:');
+        if (providerRefundId === null) return;
+        if (providerRefundId.trim()) {
+          payload.provider_refund_id = providerRefundId.trim();
+        } else {
+          const note = window.prompt('Enter the evidence and reason for the controlled resubmission:');
+          if (!note?.trim()) return;
+          payload.confirm_resubmit = true;
+          payload.reconciliation_note = note.trim();
+        }
+      }
+      const result = await financeApi.executeRefund(refund.id, payload);
+      setNotice(result.message); await refresh();
+    }
     catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   };
@@ -249,6 +265,18 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
+  const markRiskRejectedForRefund = async (payment) => {
+    const note = window.prompt('Add the risk review note for this collected payment refund request:');
+    if (note === null) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await financeApi.riskReview(payment.verified_payment_id, { decision: 'mark_for_refund', note: note.trim() || null });
+      setNotice('Refund request created for independent approval.');
+      await refresh();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
   if (!canAccess) return <DashboardContent><Alert severity="error">You do not have permission to access finance operations.</Alert></DashboardContent>;
 
   return (
@@ -287,14 +315,14 @@ export function FinanceOperationsPage() {
             <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
             <TextField size="small" label="Search reference or customer" value={search} onChange={(event) => { setLoading(true); setError(''); setSearch(event.target.value); }} />
             <TextField size="small" select label="Gateway" value={gateway} onChange={(event) => { setLoading(true); setError(''); setGateway(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
-            <TextField size="small" select label="Status" value={status} onChange={(event) => { setLoading(true); setError(''); setStatus(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
+            <TextField size="small" select label="Status" value={status} onChange={(event) => { setLoading(true); setError(''); setStatus(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
             {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
           </Stack>
           {loading ? <Typography color="text.secondary">Loading transactions…</Typography> : payments.length === 0 ? <Typography color="text.secondary">No payment records matched these filters.</Typography> : (
             <Table size="small"><TableHead><TableRow><TableCell>Reference</TableCell><TableCell>Customer</TableCell><TableCell>Purchase</TableCell><TableCell>Gateway</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell>Source</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>{payments.map((payment) => <TableRow key={`${payment.source}-${payment.source_id}`} hover>
                 <TableCell>{payment.provider_reference || `record-${payment.source_id}`}</TableCell><TableCell>{payment.user_name || `#${payment.user_id}`}<Typography display="block" variant="caption" color="text.secondary">{payment.user_email}</Typography></TableCell><TableCell>{payment.purchase_type}</TableCell><TableCell>{payment.gateway}</TableCell><TableCell>{money(payment.amount, payment.currency)}</TableCell><TableCell>{payment.status}</TableCell><TableCell>{payment.source.replaceAll('_', ' ')}</TableCell>
-                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><Button size="small" onClick={() => openPayment(payment)}>Details</Button>{payment.verified_payment_id && canViewInvoices && <Button size="small" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</Button>}{payment.refundable && canRequestRefund && <Button size="small" onClick={() => setRefundTarget(payment)}>Request refund</Button>}{payment.verified_payment_id && canReconcile && <Button size="small" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</Button>}</Stack></TableCell>
+                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><Button size="small" onClick={() => openPayment(payment)}>Details</Button>{payment.verified_payment_id && canViewInvoices && <Button size="small" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</Button>}{payment.risk_refund_action && canApproveRefund && <Button size="small" color="warning" disabled={busy} onClick={() => markRiskRejectedForRefund(payment)}>Mark for refund</Button>}{payment.refundable && canRequestRefund && <Button size="small" onClick={() => setRefundTarget(payment)}>Request refund</Button>}{payment.verified_payment_id && canReconcile && <Button size="small" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</Button>}</Stack></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           )}
