@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { PostCreateView } from 'src/sections/blog/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Create a new post | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <PostCreateView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

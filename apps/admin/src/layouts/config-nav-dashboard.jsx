@@ -41,9 +41,14 @@ const ICONS = {
 
 export const navData = [
   {
-    subheader: 'OTT platform',
+    subheader: 'Overview',
     items: [
       { title: 'Overview', path: paths.dashboard.root, icon: ICONS.dashboard },
+    ],
+  },
+  {
+    subheader: 'Content management',
+    items: [
       {
         title: 'Catalog',
         path: '/dashboard/catalog',
@@ -68,42 +73,73 @@ export const navData = [
         icon: ICONS.lock,
         permission: 'content.view',
       },
+    ],
+  },
+  {
+    subheader: 'Media management',
+    items: [
       {
         title: 'Media library',
         path: '/dashboard/media',
         icon: ICONS.blog,
         permission: 'media.view',
       },
+    ],
+  },
+  {
+    subheader: 'Customers',
+    items: [
+      { title: 'Customer accounts', path: '/dashboard/customers', icon: ICONS.user, permission: 'admin.users.view' },
+      { title: 'Customer support', path: '/dashboard/support', icon: ICONS.chat, permissions: ['support.accounts.view', 'support.tickets.manage'] },
+    ],
+  },
+  {
+    subheader: 'Subscriptions',
+    items: [
       {
         title: 'Subscriptions',
         path: '/dashboard/subscriptions',
         icon: ICONS.invoice,
         permission: 'subscriptions.view',
       },
+    ],
+  },
+  {
+    subheader: 'Finance',
+    items: [
       {
         title: 'Finance',
         path: '/dashboard/finance',
         icon: ICONS.invoice,
         permission: 'finance.payments.view',
       },
+    ],
+  },
+  {
+    subheader: 'Marketing',
+    items: [
       {
         title: 'Marketing',
         path: '/dashboard/marketing',
         icon: ICONS.blog,
         permission: 'marketing.campaigns.manage',
       },
-      {
-        title: 'Customer support',
-        path: '/dashboard/support',
-        icon: ICONS.user,
-        permissions: ['support.accounts.view', 'support.tickets.manage'],
-      },
+    ],
+  },
+  {
+    subheader: 'Analytics',
+    items: [
       {
         title: 'Analytics',
         path: '/dashboard/analytics',
         icon: ICONS.analytics,
         permissions: ['analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view', 'analytics.revenue.view', 'analytics.playback.view'],
       },
+    ],
+  },
+  {
+    subheader: 'Technical operations',
+    items: [
       {
         title: 'Operations & reports',
         path: '/dashboard/operations',
@@ -116,6 +152,11 @@ export const navData = [
         icon: ICONS.calendar,
         permissions: ['operations.livetv.view', 'operations.livetv.schedule.manage', 'operations.livetv.takedown'],
       },
+    ],
+  },
+  {
+    subheader: 'Access and security',
+    items: [
       {
         title: 'Roles',
         path: '/dashboard/access/roles',

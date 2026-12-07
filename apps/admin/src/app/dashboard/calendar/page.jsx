@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { CalendarView } from 'src/sections/calendar/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Calendar | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <CalendarView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

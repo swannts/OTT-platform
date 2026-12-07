@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { OrderListView } from 'src/sections/order/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Order list | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <OrderListView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

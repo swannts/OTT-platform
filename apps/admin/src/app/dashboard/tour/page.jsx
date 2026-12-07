@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { TourListView } from 'src/sections/tour/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Tour list | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <TourListView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }
