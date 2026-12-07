@@ -80,6 +80,7 @@ final class RbacRegistry
             'support.accounts.view' => 'View support-authorized customer account information.',
             'support.payments.view' => 'View masked payment summaries for support investigations.',
             'support.tickets.manage' => 'Manage support tickets and internal notes.',
+            'support.sla.manage' => 'Configure support response and resolution targets.',
             'support.playback.view' => 'Investigate customer playback failures.',
             'support.devices.view' => 'View registered customer devices.',
             'support.sessions.revoke' => 'Revoke customer sessions through approved workflows.',

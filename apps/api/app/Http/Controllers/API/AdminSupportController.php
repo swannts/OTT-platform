@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\User;
+use App\Services\Support\SupportSlaService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +23,7 @@ class AdminSupportController extends Controller
         $open = (clone $tickets)->whereNotIn('status', ['resolved', 'closed'])->count();
         $resolvedDurations = DB::table('support_tickets')->whereNotNull('resolved_at')
             ->selectRaw('TIMESTAMPDIFF(SECOND, created_at, resolved_at) as duration_seconds')->pluck('duration_seconds')->filter();
-        $responseDurations = DB::table('support_tickets')->whereNotNull('first_response_at')
+        $responseDurations = DB::table('support_tickets')->where('first_response_source', 'external_logged')->whereNotNull('first_response_at')
             ->selectRaw('TIMESTAMPDIFF(SECOND, created_at, first_response_at) as duration_seconds')->pluck('duration_seconds')->filter();
 
         return response()->json(['data' => [
@@ -32,7 +33,59 @@ class AdminSupportController extends Controller
             'resolved_last_7_days' => (clone $tickets)->where('status', 'resolved')->where('resolved_at', '>=', now()->subDays(7))->count(),
             'median_resolution_seconds' => $this->median($resolvedDurations->map(fn ($v) => (int) $v)->all()),
             'median_first_response_seconds' => $this->median($responseDurations->map(fn ($v) => (int) $v)->all()),
+            'unconfigured_sla_tickets' => (clone $tickets)->whereNull('sla_first_response_minutes')->whereNotIn('status', ['resolved', 'closed'])->count(),
+            'unverified_response_history' => (clone $tickets)->whereNotNull('first_response_at')->whereNull('first_response_source')->count(),
+            'response_sla_breaches' => (clone $tickets)->whereNotNull('sla_first_response_minutes')->where(function ($query): void {
+                $query->where(function ($pending): void { $pending->whereNull('first_response_at')->where('first_response_due_at', '<', now()); })
+                    ->orWhere(function ($recorded): void { $recorded->where('first_response_source', 'external_logged')->whereColumn('first_response_at', '>', 'first_response_due_at'); });
+            })->count(),
+            'resolution_sla_breaches' => (clone $tickets)->whereNotNull('sla_resolution_minutes')->where(function ($query): void {
+                $query->where(function ($pending): void { $pending->whereNull('resolved_at')->whereNotIn('status', ['resolved', 'closed'])->where('resolution_due_at', '<', now()); })
+                    ->orWhereColumn('resolved_at', '>', 'resolution_due_at');
+            })->count(),
         ]]);
+    }
+
+    public function slaPolicies(Request $request): JsonResponse
+    {
+        $this->authorizeSupport($request, 'support.tickets.manage');
+        $this->authorizeSupport($request, 'support.sla.manage');
+
+        return response()->json(['data' => DB::table('support_sla_policies')->orderBy('category')->orderBy('priority')->get()]);
+    }
+
+    public function saveSlaPolicy(Request $request, string $category, string $priority, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorizeSupport($request, 'support.tickets.manage');
+        $this->authorizeSupport($request, 'support.sla.manage');
+        abort_unless(in_array($category, ['account', 'billing', 'playback', 'device', 'subscription', 'general'], true), 404);
+        abort_unless(in_array($priority, ['low', 'normal', 'high', 'urgent'], true), 404);
+        $data = $request->validate([
+            'first_response_minutes' => ['required', 'integer', 'min:1', 'max:10080'],
+            'resolution_minutes' => ['required', 'integer', 'min:1', 'max:10080'],
+            'is_active' => ['required', 'boolean'],
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+        abort_if((int) $data['resolution_minutes'] < (int) $data['first_response_minutes'], 422, 'Resolution target must be at least as long as the first-response target.');
+
+        $policy = DB::transaction(function () use ($category, $priority, $data, $request, $audit): object {
+            $before = DB::table('support_sla_policies')->where(compact('category', 'priority'))->first();
+            $now = now();
+            $id = $before?->id ?? (string) Str::uuid7();
+            DB::table('support_sla_policies')->upsert([[
+                'id' => $id, 'category' => $category, 'priority' => $priority,
+                'first_response_minutes' => (int) $data['first_response_minutes'],
+                'resolution_minutes' => (int) $data['resolution_minutes'], 'is_active' => (bool) $data['is_active'],
+                'updated_by' => $request->user()->id, 'created_at' => $before?->created_at ?? $now, 'updated_at' => $now,
+            ]], ['category', 'priority'], ['first_response_minutes', 'resolution_minutes', 'is_active', 'updated_by', 'updated_at']);
+            $after = DB::table('support_sla_policies')->where(compact('category', 'priority'))->first();
+            $audit->record($request->user(), $before ? 'support.sla_policy.updated' : 'support.sla_policy.created', 'support_sla_policy', $after->id,
+                $before ? (array) $before : null, ['category' => $category, 'priority' => $priority, 'first_response_minutes' => (int) $data['first_response_minutes'], 'resolution_minutes' => (int) $data['resolution_minutes'], 'is_active' => (bool) $data['is_active'], 'reason' => trim($data['reason'])]);
+
+            return $after;
+        });
+
+        return response()->json(['data' => $policy]);
     }
 
     public function customers(Request $request, AdminAuditLogger $audit): JsonResponse
@@ -155,7 +208,7 @@ class AdminSupportController extends Controller
         return response()->json(['data' => $result]);
     }
 
-    public function tickets(Request $request): JsonResponse
+    public function tickets(Request $request, SupportSlaService $sla): JsonResponse
     {
         $this->authorizeSupport($request, 'support.tickets.manage');
         $filters = $request->validate([
@@ -165,10 +218,11 @@ class AdminSupportController extends Controller
             'category' => ['sometimes', 'in:account,billing,playback,device,subscription,general'],
             'assigned_to' => ['sometimes', 'regex:/^(unassigned|[1-9][0-9]*)$/'],
             'escalated' => ['sometimes', 'in:0,1'],
+            'sla' => ['sometimes', 'in:breached,unconfigured,unverified'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
-        $query = DB::table('support_tickets')->select(['id', 'public_id', 'customer_id', 'subject', 'category', 'priority', 'status', 'escalation_target', 'assigned_to', 'created_at']);
+        $query = DB::table('support_tickets')->select(['id', 'public_id', 'customer_id', 'subject', 'category', 'priority', 'status', 'escalation_target', 'assigned_to', 'created_at', 'first_response_at', 'first_response_source', 'resolved_at', 'sla_first_response_minutes', 'sla_resolution_minutes', 'first_response_due_at', 'resolution_due_at']);
         if (! empty($filters['search'])) {
             $term = trim($filters['search']);
             $query->where(function ($searchQuery) use ($term): void {
@@ -197,8 +251,34 @@ class AdminSupportController extends Controller
                 ? $query->whereNotNull('support_tickets.escalation_target')
                 : $query->whereNull('support_tickets.escalation_target');
         }
+        if (($filters['sla'] ?? null) === 'unconfigured') {
+            $query->whereNull('sla_first_response_minutes')->whereNotIn('status', ['resolved', 'closed']);
+        } elseif (($filters['sla'] ?? null) === 'unverified') {
+            $query->whereNotNull('first_response_at')->whereNull('first_response_source');
+        } elseif (($filters['sla'] ?? null) === 'breached') {
+            $query->where(function ($slaQuery): void {
+                $slaQuery->where(function ($response): void {
+                    $response->whereNotNull('sla_first_response_minutes')->where(function ($state): void {
+                        $state->where(function ($pending): void { $pending->whereNull('first_response_at')->where('first_response_due_at', '<', now()); })
+                            ->orWhere(function ($recorded): void { $recorded->where('first_response_source', 'external_logged')->whereColumn('first_response_at', '>', 'first_response_due_at'); });
+                    });
+                })->orWhere(function ($resolution): void {
+                    $resolution->whereNotNull('sla_resolution_minutes')->where(function ($state): void {
+                        $state->where(function ($pending): void { $pending->whereNull('resolved_at')->whereNotIn('status', ['resolved', 'closed'])->where('resolution_due_at', '<', now()); })
+                            ->orWhereColumn('resolved_at', '>', 'resolution_due_at');
+                    });
+                });
+            });
+        }
 
-        return response()->json($query->orderByDesc('support_tickets.created_at')->paginate($filters['per_page'] ?? 25));
+        $page = $query->orderByDesc('support_tickets.created_at')->paginate($filters['per_page'] ?? 25);
+        $page->getCollection()->transform(function (object $ticket) use ($sla): object {
+            $ticket->sla = $sla->status($ticket);
+
+            return $ticket;
+        });
+
+        return response()->json($page);
     }
 
     public function assignees(Request $request): JsonResponse
@@ -213,7 +293,7 @@ class AdminSupportController extends Controller
         return response()->json(['data' => $users]);
     }
 
-    public function createTicket(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function createTicket(Request $request, AdminAuditLogger $audit, SupportSlaService $sla): JsonResponse
     {
         $this->authorizeSupport($request, 'support.tickets.manage');
         $data = $request->validate(['customer_id' => ['required', 'integer', 'exists:users,id'], 'subject' => ['required', 'string', 'max:180'], 'description' => ['required', 'string', 'max:10000'], 'category' => ['sometimes', 'in:account,billing,playback,device,subscription,general'], 'priority' => ['sometimes', 'in:low,normal,high,urgent'], 'assigned_to' => ['nullable', 'integer', 'exists:users,id']]);
@@ -221,12 +301,15 @@ class AdminSupportController extends Controller
         if (! empty($data['assigned_to'])) {
             $this->assertSupportAssignee((int) $data['assigned_to']);
         }
-        $ticket = DB::transaction(function () use ($data, $request, $audit): object {
+        $ticket = DB::transaction(function () use ($data, $request, $audit, $sla): object {
+            $createdAt = now();
+            $category = $data['category'] ?? 'general';
+            $priority = $data['priority'] ?? 'normal';
             $id = DB::table('support_tickets')->insertGetId([
                 'public_id' => (string) Str::uuid(), 'customer_id' => $data['customer_id'], 'created_by' => $request->user()->id,
                 'assigned_to' => $data['assigned_to'] ?? null, 'subject' => trim($data['subject']), 'description' => trim($data['description']),
-                'category' => $data['category'] ?? 'general', 'priority' => $data['priority'] ?? 'normal', 'status' => 'open',
-                'created_at' => now(), 'updated_at' => now(),
+                'category' => $category, 'priority' => $priority, 'status' => 'open',
+                ...$sla->snapshot($category, $priority, $createdAt), 'created_at' => $createdAt, 'updated_at' => $createdAt,
             ]);
             $audit->record($request->user(), 'support.ticket.created', 'support_ticket', $id, null, ['customer_id' => $data['customer_id'], 'status' => 'open']);
 
@@ -236,30 +319,40 @@ class AdminSupportController extends Controller
         return response()->json(['data' => $ticket], 201);
     }
 
-    public function showTicket(Request $request, int $ticket, AdminAuditLogger $audit): JsonResponse
+    public function showTicket(Request $request, int $ticket, AdminAuditLogger $audit, SupportSlaService $sla): JsonResponse
     {
         $this->authorizeSupport($request, 'support.tickets.manage');
         $item = DB::table('support_tickets')->where('id', $ticket)->first();
         abort_if(! $item, 404);
+        $item->sla = $sla->status($item);
         $item->notes = DB::table('support_ticket_notes')->where('ticket_id', $ticket)->orderBy('id')->get(['id', 'author_id', 'note', 'is_internal', 'created_at']);
         $audit->record($request->user(), 'support.ticket.viewed', 'support_ticket', $ticket, null, ['note_count' => $item->notes->count()]);
 
         return response()->json(['data' => $item]);
     }
 
-    public function updateTicket(Request $request, int $ticket, AdminAuditLogger $audit): JsonResponse
+    public function updateTicket(Request $request, int $ticket, AdminAuditLogger $audit, SupportSlaService $sla): JsonResponse
     {
         $this->authorizeSupport($request, 'support.tickets.manage');
-        $data = $request->validate(['status' => ['sometimes', 'in:open,in_progress,waiting_customer,escalated,resolved,closed'], 'priority' => ['sometimes', 'in:low,normal,high,urgent'], 'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id']]);
+        $data = $request->validate(['status' => ['sometimes', 'in:open,in_progress,waiting_customer,escalated,resolved,closed'], 'priority' => ['sometimes', 'in:low,normal,high,urgent'], 'category' => ['sometimes', 'in:account,billing,playback,device,subscription,general'], 'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id']]);
         if (array_key_exists('assigned_to', $data) && $data['assigned_to'] !== null) {
             $this->assertSupportAssignee((int) $data['assigned_to']);
         }
         abort_if(! $data, 422);
-        $result = DB::transaction(function () use ($ticket, $data, $request, $audit): object {
+        $result = DB::transaction(function () use ($ticket, $data, $request, $audit, $sla): object {
             $row = DB::table('support_tickets')->where('id', $ticket)->lockForUpdate()->first();
             abort_if(! $row, 404);
-            $before = ['status' => $row->status, 'priority' => $row->priority, 'assigned_to' => $row->assigned_to];
+            $before = [
+                'status' => $row->status, 'category' => $row->category, 'priority' => $row->priority,
+                'assigned_to' => $row->assigned_to, 'sla_policy_id' => $row->sla_policy_id,
+                'sla_first_response_minutes' => $row->sla_first_response_minutes,
+                'sla_resolution_minutes' => $row->sla_resolution_minutes,
+                'first_response_due_at' => $row->first_response_due_at, 'resolution_due_at' => $row->resolution_due_at,
+            ];
             $updates = $data;
+            if (isset($data['category']) || isset($data['priority'])) {
+                $updates = array_merge($updates, $sla->snapshot($data['category'] ?? $row->category, $data['priority'] ?? $row->priority, \Illuminate\Support\Carbon::parse($row->created_at)));
+            }
             if (($data['status'] ?? null) === 'resolved') {
                 $updates['resolved_at'] = now();
             }
@@ -270,7 +363,10 @@ class AdminSupportController extends Controller
             DB::table('support_tickets')->where('id', $ticket)->update($updates);
             $audit->record($request->user(), 'support.ticket.updated', 'support_ticket', $ticket, $before, $updates);
 
-            return DB::table('support_tickets')->find($ticket);
+            $result = DB::table('support_tickets')->find($ticket);
+            $result->sla = $sla->status($result);
+
+            return $result;
         });
 
         return response()->json(['data' => $result]);
@@ -283,17 +379,40 @@ class AdminSupportController extends Controller
         $result = DB::transaction(function () use ($ticket, $data, $request, $audit): object {
             $row = DB::table('support_tickets')->where('id', $ticket)->lockForUpdate()->first();
             abort_if(! $row, 404);
-            $first = $row->first_response_at ? null : now();
             $noteId = DB::table('support_ticket_notes')->insertGetId(['ticket_id' => $ticket, 'author_id' => $request->user()->id, 'note' => trim($data['note']), 'is_internal' => true, 'created_at' => now(), 'updated_at' => now()]);
-            if ($first) {
-                DB::table('support_tickets')->where('id', $ticket)->update(['first_response_at' => $first, 'updated_at' => now()]);
-            }
             $audit->record($request->user(), 'support.ticket.note_added', 'support_ticket', $ticket, null, ['note_id' => $noteId, 'internal' => true]);
 
             return DB::table('support_ticket_notes')->find($noteId);
         });
 
         return response()->json(['data' => $result], 201);
+    }
+
+    public function logFirstResponse(Request $request, int $ticket, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorizeSupport($request, 'support.tickets.manage');
+        $data = $request->validate([
+            'channel' => ['required', 'in:email,phone,live_chat,other'],
+            'summary' => ['required', 'string', 'min:3', 'max:2000'],
+        ]);
+        $result = DB::transaction(function () use ($ticket, $data, $request, $audit): object {
+            $row = DB::table('support_tickets')->where('id', $ticket)->lockForUpdate()->first();
+            abort_if(! $row, 404);
+            abort_if($row->first_response_source === 'external_logged', 409, 'A first response has already been logged for this ticket.');
+            $respondedAt = now();
+            $noteId = DB::table('support_ticket_notes')->insertGetId([
+                'ticket_id' => $ticket, 'author_id' => $request->user()->id,
+                'note' => '[External response logged via '.$data['channel'].'] '.trim($data['summary']),
+                'is_internal' => true, 'created_at' => $respondedAt, 'updated_at' => $respondedAt,
+            ]);
+            DB::table('support_tickets')->where('id', $ticket)->update(['first_response_at' => $respondedAt, 'first_response_source' => 'external_logged', 'updated_at' => $respondedAt]);
+            $audit->record($request->user(), 'support.ticket.response_logged', 'support_ticket', $ticket,
+                ['first_response_at' => $row->first_response_at, 'first_response_source' => $row->first_response_source], ['first_response_at' => $respondedAt, 'first_response_source' => 'external_logged', 'channel' => $data['channel'], 'note_id' => $noteId]);
+
+            return DB::table('support_tickets')->find($ticket);
+        });
+
+        return response()->json(['data' => $result]);
     }
 
     public function escalate(Request $request, int $ticket, AdminAuditLogger $audit): JsonResponse

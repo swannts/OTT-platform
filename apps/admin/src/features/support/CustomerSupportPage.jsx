@@ -8,9 +8,11 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
 import Grid from '@mui/material/Grid';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Table from '@mui/material/Table';
@@ -44,6 +46,7 @@ function Metric({ label, value }) {
 export function CustomerSupportPage() {
   const { user } = useAuthContext();
   const canTickets = hasPermission(user, 'support.tickets.manage');
+  const canManageSla = hasPermission(user, 'support.sla.manage');
   const canAccounts = hasPermission(user, 'support.accounts.view');
   const canPayments = hasPermission(user, 'support.payments.view');
   const canDevices = hasPermission(user, 'support.devices.view');
@@ -58,8 +61,10 @@ export function CustomerSupportPage() {
   const [ticketRowsPerPage, setTicketRowsPerPage] = useState(25);
   const [ticketLoading, setTicketLoading] = useState(true);
   const [ticketSearch, setTicketSearch] = useState('');
-  const [ticketFilters, setTicketFilters] = useState({ search: '', status: '', priority: '', category: '', assigned_to: '', escalated: '' });
+  const [ticketFilters, setTicketFilters] = useState({ search: '', status: '', priority: '', category: '', assigned_to: '', escalated: '', sla: '' });
   const [assignees, setAssignees] = useState([]);
+  const [slaPolicies, setSlaPolicies] = useState([]);
+  const [slaForm, setSlaForm] = useState({ category: 'general', priority: 'normal', first_response_minutes: '', resolution_minutes: '', is_active: true, reason: '' });
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [customers, setCustomers] = useState([]);
   const [customer, setCustomer] = useState(null);
@@ -77,13 +82,14 @@ export function CustomerSupportPage() {
     if (canTickets) {
       tasks.push(supportApi.overview().then((value) => { result.overview = value; }));
       tasks.push(supportApi.assignees().then((value) => { result.assignees = value; }));
+      if (canManageSla) tasks.push(supportApi.slaPolicies().then((value) => { result.slaPolicies = value; }));
     }
     if (canAccounts && search.trim().length >= 2) {
       tasks.push(supportApi.customers(search.trim()).then((value) => { result.customers = value.data || []; }));
     }
     await Promise.all(tasks);
     return result;
-  }, [canAccounts, canTickets, search]);
+  }, [canAccounts, canManageSla, canTickets, search]);
 
   const fetchTickets = useCallback(() => {
     const filters = Object.fromEntries(Object.entries(ticketFilters).filter(([, value]) => value !== ''));
@@ -93,6 +99,7 @@ export function CustomerSupportPage() {
   const applySupport = useCallback((result) => {
     setOverview(result.overview || null);
     setAssignees(result.assignees || []);
+    setSlaPolicies(result.slaPolicies || []);
     setCustomers(result.customers || []);
   }, []);
 
@@ -201,10 +208,43 @@ export function CustomerSupportPage() {
     if (created) formElement.reset();
   };
 
+  const saveSlaPolicy = async (event) => {
+    event.preventDefault();
+    const saved = await run(async () => {
+      await supportApi.saveSlaPolicy(slaForm.category, slaForm.priority, {
+        first_response_minutes: Number(slaForm.first_response_minutes),
+        resolution_minutes: Number(slaForm.resolution_minutes),
+        is_active: slaForm.is_active,
+        reason: slaForm.reason.trim(),
+      });
+      setSlaPolicies(await supportApi.slaPolicies());
+    }, 'SLA policy saved. Existing ticket deadlines remain unchanged.');
+    if (saved) setSlaForm((current) => ({ ...current, reason: '' }));
+  };
+
+  const editSlaPolicy = (policy) => setSlaForm({
+    category: policy.category, priority: policy.priority,
+    first_response_minutes: policy.first_response_minutes, resolution_minutes: policy.resolution_minutes,
+    is_active: Boolean(policy.is_active), reason: '',
+  });
+
   const addNote = async (event) => {
     event.preventDefault(); const formElement = event.currentTarget; const form = new FormData(formElement); const note = String(form.get('note') || '').trim();
     if (!note || !selectedTicket) return;
     const saved = await run(async () => { await supportApi.addNote(selectedTicket.id, note); setSelectedTicket(await supportApi.ticket(selectedTicket.id)); }, 'Internal note added.');
+    if (saved) formElement.reset();
+  };
+
+  const logFirstResponse = async (event) => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const saved = await run(async () => {
+      await supportApi.logFirstResponse(selectedTicket.id, {
+        channel: form.get('channel'), summary: String(form.get('summary') || '').trim(),
+      });
+      await openTicket(selectedTicket.id);
+    }, 'External response recorded. This action logs a response already sent; it does not send a customer message.');
     if (saved) formElement.reset();
   };
 
@@ -228,12 +268,35 @@ export function CustomerSupportPage() {
         <Grid item xs={6} md={3}><Metric label="Resolved in 7 days" value={overview?.resolved_last_7_days} /></Grid>
         <Grid item xs={6} md={3}><Metric label="Median first response (sec)" value={overview?.median_first_response_seconds} /></Grid>
         <Grid item xs={6} md={3}><Metric label="Median resolution (sec)" value={overview?.median_resolution_seconds} /></Grid>
+        <Grid item xs={6} md={3}><Metric label="Response SLA breaches" value={overview?.response_sla_breaches} /></Grid>
+        <Grid item xs={6} md={3}><Metric label="Resolution SLA breaches" value={overview?.resolution_sla_breaches} /></Grid>
+        <Grid item xs={6} md={3}><Metric label="Open without SLA" value={overview?.unconfigured_sla_tickets} /></Grid>
+        <Grid item xs={6} md={3}><Metric label="Unverified legacy responses" value={overview?.unverified_response_history} /></Grid>
       </Grid>}
       <Tabs value={tab} variant="standard" onChange={(_, value) => setTab(value)} sx={{ mb: 2 }}>
         {canTickets && <Tab label="Ticket inbox" />}{canAccounts && <Tab label="Customer 360°" />}
       </Tabs>
 
       {canTickets && tab === 0 && <Stack spacing={2}>
+        {canManageSla && <Card sx={{ border: 1, borderColor: 'divider', boxShadow: 'none' }}><CardContent>
+          <Typography variant="h6">Support SLA policies</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Targets use elapsed calendar time (24/7, not business hours). A policy applies to new tickets and when category or priority changes; existing ticket deadlines stay as snapshots.</Typography>
+          <Stack component="form" onSubmit={saveSlaPolicy} spacing={1.5} sx={{ mb: 2 }}>
+            <Grid container spacing={1.25}>
+              <Grid item xs={12} sm={6} md={2}><TextField select label="Category" size="small" fullWidth value={slaForm.category} onChange={(event) => setSlaForm((current) => ({ ...current, category: event.target.value }))}>{['account', 'billing', 'playback', 'device', 'subscription', 'general'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Grid>
+              <Grid item xs={12} sm={6} md={2}><TextField select label="Priority" size="small" fullWidth value={slaForm.priority} onChange={(event) => setSlaForm((current) => ({ ...current, priority: event.target.value }))}>{['low', 'normal', 'high', 'urgent'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Grid>
+              <Grid item xs={12} sm={6} md={2}><TextField label="First response (minutes)" type="number" size="small" fullWidth inputProps={{ min: 1, max: 10080 }} value={slaForm.first_response_minutes} onChange={(event) => setSlaForm((current) => ({ ...current, first_response_minutes: event.target.value }))} /></Grid>
+              <Grid item xs={12} sm={6} md={2}><TextField label="Resolution (minutes)" type="number" size="small" fullWidth inputProps={{ min: 1, max: 10080 }} value={slaForm.resolution_minutes} onChange={(event) => setSlaForm((current) => ({ ...current, resolution_minutes: event.target.value }))} /></Grid>
+              <Grid item xs={12} sm={6} md={2}><FormControlLabel control={<Switch checked={slaForm.is_active} onChange={(event) => setSlaForm((current) => ({ ...current, is_active: event.target.checked }))} />} label="Active" /></Grid>
+              <Grid item xs={12} sm={6} md={2}><Button type="submit" variant="contained" disabled={busy} fullWidth sx={{ minHeight: 40 }}>Save policy</Button></Grid>
+              <Grid item xs={12}><TextField label="Change reason" size="small" fullWidth required inputProps={{ maxLength: 500, minLength: 5 }} value={slaForm.reason} onChange={(event) => setSlaForm((current) => ({ ...current, reason: event.target.value }))} /></Grid>
+            </Grid>
+          </Stack>
+          <TableContainer><Table size="small"><TableHead><TableRow>{['Category', 'Priority', 'First response', 'Resolution', 'Status', ''].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
+            {slaPolicies.map((policy) => <TableRow key={policy.id}><TableCell>{policy.category}</TableCell><TableCell>{policy.priority}</TableCell><TableCell>{policy.first_response_minutes} min</TableCell><TableCell>{policy.resolution_minutes} min</TableCell><TableCell><Chip size="small" color={policy.is_active ? 'success' : 'default'} label={policy.is_active ? 'Active' : 'Inactive'} /></TableCell><TableCell><Button size="small" onClick={() => editSlaPolicy(policy)}>Edit</Button></TableCell></TableRow>)}
+            {slaPolicies.length === 0 && <TableRow><TableCell colSpan={6}>No policies configured. Tickets will be marked as not configured.</TableCell></TableRow>}
+          </TableBody></Table></TableContainer>
+        </CardContent></Card>}
         <Card sx={{ border: 1, borderColor: 'divider', boxShadow: 'none' }}><CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
           <Stack spacing={0.5} sx={{ mb: 2.5 }}>
             <Typography variant="h6">Create support ticket</Typography>
@@ -265,22 +328,23 @@ export function CustomerSupportPage() {
               <Grid item xs={6} sm={3} md={2}><TextField select size="small" label="Priority" value={ticketFilters.priority} onChange={(event) => updateTicketFilter('priority', event.target.value)} fullWidth><MenuItem value="">All priorities</MenuItem>{['low', 'normal', 'high', 'urgent'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Grid>
               <Grid item xs={6} sm={3} md={2}><TextField select size="small" label="Category" value={ticketFilters.category} onChange={(event) => updateTicketFilter('category', event.target.value)} fullWidth><MenuItem value="">All categories</MenuItem>{['account', 'billing', 'playback', 'device', 'subscription', 'general'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Grid>
               <Grid item xs={6} sm={3} md={2}><TextField select size="small" label="Assignee" value={ticketFilters.assigned_to} onChange={(event) => updateTicketFilter('assigned_to', event.target.value)} fullWidth><MenuItem value="">Anyone</MenuItem><MenuItem value="unassigned">Unassigned</MenuItem>{assignees.map((a) => <MenuItem key={a.id} value={String(a.id)}>{a.name || a.email}</MenuItem>)}</TextField></Grid>
+              <Grid item xs={6} sm={3} md={2}><TextField select size="small" label="SLA" value={ticketFilters.sla} onChange={(event) => updateTicketFilter('sla', event.target.value)} fullWidth><MenuItem value="">All SLA states</MenuItem><MenuItem value="breached">Breached</MenuItem><MenuItem value="unconfigured">Not configured</MenuItem><MenuItem value="unverified">Unverified history</MenuItem></TextField></Grid>
             </Grid>
             <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center">
               <TextField select size="small" label="Escalation" value={ticketFilters.escalated} onChange={(event) => updateTicketFilter('escalated', event.target.value)} sx={{ minWidth: { xs: 150, sm: 190 } }}><MenuItem value="">All tickets</MenuItem><MenuItem value="1">Escalated only</MenuItem><MenuItem value="0">Not escalated</MenuItem></TextField>
               <Stack direction="row" spacing={1}>
-                <Button type="button" size="small" onClick={() => { setTicketSearch(''); setTicketLoading(true); setTicketPage(0); setTicketFilters({ search: '', status: '', priority: '', category: '', assigned_to: '', escalated: '' }); }}>Reset filters</Button>
+                <Button type="button" size="small" onClick={() => { setTicketSearch(''); setTicketLoading(true); setTicketPage(0); setTicketFilters({ search: '', status: '', priority: '', category: '', assigned_to: '', escalated: '', sla: '' }); }}>Reset filters</Button>
                 <Button type="submit" variant="contained" size="small" startIcon={<Iconify icon="solar:magnifer-linear" />}>Search tickets</Button>
               </Stack>
             </Stack>
           </Stack>
           <TableContainer>
-            <Table size="small" sx={{ minWidth: 850 }}><TableHead><TableRow>{['Ticket', 'Customer', 'Subject', 'Priority', 'Status', 'Escalation', 'Created'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead>
+            <Table size="small" sx={{ minWidth: 1000 }}><TableHead><TableRow>{['Ticket', 'Customer', 'Subject', 'Priority', 'Status', 'Escalation', 'SLA', 'Created'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead>
               <TableBody>{tickets.map((ticket) => <TableRow key={ticket.id} hover onClick={() => openTicket(ticket.id)} sx={{ cursor: 'pointer' }}>
-                <TableCell>#{ticket.id}</TableCell><TableCell>#{ticket.customer_id}</TableCell><TableCell>{ticket.subject}</TableCell><TableCell><Chip size="small" color={ticket.priority === 'urgent' ? 'error' : ticket.priority === 'high' ? 'warning' : 'default'} label={ticket.priority} /></TableCell><TableCell><Chip size="small" variant="outlined" color={ticket.status === 'escalated' ? 'error' : ticket.status === 'resolved' ? 'success' : ticket.status === 'waiting_customer' ? 'warning' : 'default'} label={ticket.status.replaceAll('_', ' ')} /></TableCell><TableCell>{ticket.escalation_target?.replaceAll('_', ' ') || '—'}</TableCell><TableCell>{dateText(ticket.created_at)}</TableCell>
+                <TableCell>#{ticket.id}</TableCell><TableCell>#{ticket.customer_id}</TableCell><TableCell>{ticket.subject}</TableCell><TableCell><Chip size="small" color={ticket.priority === 'urgent' ? 'error' : ticket.priority === 'high' ? 'warning' : 'default'} label={ticket.priority} /></TableCell><TableCell><Chip size="small" variant="outlined" color={ticket.status === 'escalated' ? 'error' : ticket.status === 'resolved' ? 'success' : ticket.status === 'waiting_customer' ? 'warning' : 'default'} label={ticket.status.replaceAll('_', ' ')} /></TableCell><TableCell>{ticket.escalation_target?.replaceAll('_', ' ') || '—'}</TableCell><TableCell><Stack spacing={0.25}><Chip size="small" color={ticket.sla?.response === 'overdue' || ticket.sla?.response === 'breached' || ticket.sla?.resolution === 'overdue' || ticket.sla?.resolution === 'breached' ? 'error' : 'default'} label={`Response: ${ticket.sla?.response?.replaceAll('_', ' ') || '—'}`} /><Typography variant="caption" color="text.secondary">Resolve: {ticket.sla?.resolution?.replaceAll('_', ' ') || '—'}</Typography></Stack></TableCell><TableCell>{dateText(ticket.created_at)}</TableCell>
               </TableRow>)}
-                {!ticketLoading && tickets.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}><Typography variant="subtitle2">No tickets match these filters</Typography><Typography variant="body2" color="text.secondary">Try a different search or reset your filters.</Typography></TableCell></TableRow>}
-                {ticketLoading && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}><Typography variant="body2" color="text.secondary">Loading tickets…</Typography></TableCell></TableRow>}
+                {!ticketLoading && tickets.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}><Typography variant="subtitle2">No tickets match these filters</Typography><Typography variant="body2" color="text.secondary">Try a different search or reset your filters.</Typography></TableCell></TableRow>}
+                {ticketLoading && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}><Typography variant="body2" color="text.secondary">Loading tickets…</Typography></TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>
@@ -288,9 +352,15 @@ export function CustomerSupportPage() {
         </CardContent></Card>
         {selectedTicket && <Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="h6">Ticket #{selectedTicket.id}: {selectedTicket.subject}</Typography><Chip label={selectedTicket.status} /></Stack>
           <Typography variant="body2" sx={{ my: 1, whiteSpace: 'pre-wrap' }}>{selectedTicket.description}</Typography>
+          <Alert severity={selectedTicket.sla?.response === 'overdue' || selectedTicket.sla?.response === 'breached' || selectedTicket.sla?.resolution === 'overdue' || selectedTicket.sla?.resolution === 'breached' ? 'warning' : 'info'} sx={{ mb: 2 }}>
+            SLA uses elapsed calendar time. First response: {selectedTicket.sla?.response?.replaceAll('_', ' ') || '—'} (due {dateText(selectedTicket.first_response_due_at)}); resolution: {selectedTicket.sla?.resolution?.replaceAll('_', ' ') || '—'} (due {dateText(selectedTicket.resolution_due_at)}).
+          </Alert>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mb: 2 }}>
             <TextField label="Status" select size="small" value={selectedTicket.status} onChange={(e) => run(async () => { await supportApi.updateTicket(selectedTicket.id, { status: e.target.value }); await openTicket(selectedTicket.id); }, 'Ticket status updated.')} sx={{ minWidth: 180 }}>
               {['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'].map((s) => <MenuItem key={s} value={s}>{s.replace('_', ' ')}</MenuItem>)}
+            </TextField>
+            <TextField label="Category" select size="small" value={selectedTicket.category} onChange={(e) => run(async () => { await supportApi.updateTicket(selectedTicket.id, { category: e.target.value }); await openTicket(selectedTicket.id); }, 'Ticket category and SLA snapshot updated.')} sx={{ minWidth: 170 }}>
+              {['account', 'billing', 'playback', 'device', 'subscription', 'general'].map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
             </TextField>
             <TextField label="Priority" select size="small" value={selectedTicket.priority} onChange={(e) => run(async () => { await supportApi.updateTicket(selectedTicket.id, { priority: e.target.value }); await openTicket(selectedTicket.id); }, 'Priority updated.')} sx={{ minWidth: 140 }}>
               {['low', 'normal', 'high', 'urgent'].map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
@@ -302,6 +372,12 @@ export function CustomerSupportPage() {
           </Stack>
           <Typography variant="subtitle2">Internal notes</Typography>
           {(selectedTicket.notes || []).map((note) => <Alert key={note.id} severity="info" sx={{ my: 1 }}><Typography variant="caption">Staff #{note.author_id} · {dateText(note.created_at)}</Typography><br />{note.note}</Alert>)}
+          {selectedTicket.sla?.response === 'unverified_history' && <Alert severity="warning" sx={{ mb: 1 }}>A legacy response timestamp exists, but the system cannot verify whether it was an external customer response. Record a new response after sending it to establish a verified first response.</Alert>}
+          {selectedTicket.sla?.response !== 'met' && selectedTicket.sla?.response !== 'breached' && selectedTicket.first_response_source !== 'external_logged' && <Stack component="form" onSubmit={logFirstResponse} direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ my: 2 }}>
+            <TextField name="channel" label="Response channel" select defaultValue="email" size="small" sx={{ minWidth: 180 }}><MenuItem value="email">Email</MenuItem><MenuItem value="phone">Phone</MenuItem><MenuItem value="live_chat">Live chat</MenuItem><MenuItem value="other">Other</MenuItem></TextField>
+            <TextField name="summary" label="Summary of response already sent" required inputProps={{ minLength: 3, maxLength: 2000 }} size="small" fullWidth />
+            <Button type="submit" variant="outlined" disabled={busy}>Log sent response</Button>
+          </Stack>}
           <Stack component="form" onSubmit={addNote} direction="row" spacing={1}><TextField name="note" required multiline label="Add internal note" fullWidth size="small" /><Button type="submit" variant="contained" disabled={busy}>Add note</Button></Stack>
           <Stack component="form" onSubmit={escalate} direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mt: 2 }}>
             <TextField name="target" label="Escalate to" select defaultValue="technical_operations" size="small" sx={{ minWidth: 210 }}><MenuItem value="finance">Finance</MenuItem><MenuItem value="technical_operations">Technical Operations</MenuItem></TextField>

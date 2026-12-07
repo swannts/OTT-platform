@@ -337,6 +337,8 @@ Route::prefix('admin')->group(function () {
 
         Route::prefix('support')->group(function (): void {
             Route::get('overview', [\App\Http\Controllers\API\AdminSupportController::class, 'overview'])->middleware('explicit.permission:support.tickets.manage');
+            Route::get('sla-policies', [\App\Http\Controllers\API\AdminSupportController::class, 'slaPolicies'])->middleware('explicit.permission:support.sla.manage');
+            Route::put('sla-policies/{category}/{priority}', [\App\Http\Controllers\API\AdminSupportController::class, 'saveSlaPolicy'])->middleware('explicit.permission:support.sla.manage');
             Route::get('customers', [\App\Http\Controllers\API\AdminSupportController::class, 'customers'])->middleware('explicit.permission:support.accounts.view');
             Route::get('customers/{customer}', [\App\Http\Controllers\API\AdminSupportController::class, 'customer'])->whereNumber('customer')->middleware('explicit.permission:support.accounts.view');
             Route::get('customers/{customer}/payments', [\App\Http\Controllers\API\AdminSupportController::class, 'payments'])->whereNumber('customer')->middleware('explicit.permission:support.payments.view');
@@ -350,6 +352,7 @@ Route::prefix('admin')->group(function () {
             Route::get('tickets/{ticket}', [\App\Http\Controllers\API\AdminSupportController::class, 'showTicket'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::patch('tickets/{ticket}', [\App\Http\Controllers\API\AdminSupportController::class, 'updateTicket'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::post('tickets/{ticket}/notes', [\App\Http\Controllers\API\AdminSupportController::class, 'addNote'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/first-response', [\App\Http\Controllers\API\AdminSupportController::class, 'logFirstResponse'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::post('tickets/{ticket}/escalate', [\App\Http\Controllers\API\AdminSupportController::class, 'escalate'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
         });
     });

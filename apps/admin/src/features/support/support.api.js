@@ -4,6 +4,8 @@ const API = '/api/admin/support';
 
 export const supportApi = {
   overview: () => axios.get(`${API}/overview`).then((r) => r.data.data),
+  slaPolicies: () => axios.get(`${API}/sla-policies`).then((r) => r.data.data),
+  saveSlaPolicy: (category, priority, data) => axios.put(`${API}/sla-policies/${category}/${priority}`, data).then((r) => r.data.data),
   customers: (search) => axios.get(`${API}/customers`, { params: { search, per_page: 25 } }).then((r) => r.data),
   customer: (id) => axios.get(`${API}/customers/${id}`).then((r) => r.data.data),
   payments: (id) => axios.get(`${API}/customers/${id}/payments`).then((r) => r.data.data),
@@ -17,5 +19,6 @@ export const supportApi = {
   createTicket: (data) => axios.post(`${API}/tickets`, data).then((r) => r.data.data),
   updateTicket: (id, data) => axios.patch(`${API}/tickets/${id}`, data).then((r) => r.data.data),
   addNote: (id, note) => axios.post(`${API}/tickets/${id}/notes`, { note }).then((r) => r.data.data),
+  logFirstResponse: (id, data) => axios.post(`${API}/tickets/${id}/first-response`, data).then((r) => r.data.data),
   escalate: (id, data) => axios.post(`${API}/tickets/${id}/escalate`, data).then((r) => r.data.data),
 };
