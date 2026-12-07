@@ -96,12 +96,27 @@ Route::prefix('admin')->group(function () {
         Route::post('logout', [\App\Http\Controllers\API\AdminApiController::class, 'logout']);
         Route::get('dashboard', [\App\Http\Controllers\API\AdminApiController::class, 'dashboard'])->middleware('explicit.permission:admin.dashboard.view');
 
+        Route::prefix('customers')->middleware('explicit.permission:admin.users.view')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminCustomerController::class, 'index']);
+            Route::get('/{customer}', [\App\Http\Controllers\API\AdminCustomerController::class, 'show'])->whereNumber('customer');
+            Route::patch('/{customer}', [\App\Http\Controllers\API\AdminCustomerController::class, 'update'])->whereNumber('customer')->middleware('explicit.permission:admin.users.update');
+            Route::patch('/{customer}/status', [\App\Http\Controllers\API\AdminCustomerController::class, 'setStatus'])->whereNumber('customer')->middleware('explicit.permission:admin.users.suspend');
+            Route::post('/{customer}/password-reset', [\App\Http\Controllers\API\AdminCustomerController::class, 'sendPasswordReset'])->whereNumber('customer')->middleware('explicit.permission:admin.users.update');
+            Route::get('/{customer}/notes', [\App\Http\Controllers\API\AdminCustomerController::class, 'notes'])->whereNumber('customer');
+            Route::post('/{customer}/notes', [\App\Http\Controllers\API\AdminCustomerController::class, 'addNote'])->whereNumber('customer')->middleware('explicit.permission:admin.users.update');
+        });
+
         Route::get('notifications/counts', [\App\Http\Controllers\API\AdminNotificationsController::class, 'counts']);
         Route::get('notifications', [\App\Http\Controllers\API\AdminNotificationsController::class, 'index']);
         Route::post('notifications/mark-all-read', [\App\Http\Controllers\API\AdminNotificationsController::class, 'markAllRead']);
         Route::patch('notifications/{notification}/read', [\App\Http\Controllers\API\AdminNotificationsController::class, 'markRead']);
         Route::post('notifications/{notification}/archive', [\App\Http\Controllers\API\AdminNotificationsController::class, 'archive']);
         Route::post('notifications/{notification}/restore', [\App\Http\Controllers\API\AdminNotificationsController::class, 'restore']);
+        Route::prefix('notification-templates')->middleware('explicit.permission:marketing.notifications.manage')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminNotificationTemplateController::class, 'index']);
+            Route::get('/{template}', [\App\Http\Controllers\API\AdminNotificationTemplateController::class, 'show'])->whereNumber('template');
+            Route::put('/{template}', [\App\Http\Controllers\API\AdminNotificationTemplateController::class, 'update'])->whereNumber('template');
+        });
 
         Route::get('roles', [\App\Http\Controllers\API\AdminRoleManagementController::class, 'index']);
         Route::post('roles', [\App\Http\Controllers\API\AdminRoleManagementController::class, 'store']);

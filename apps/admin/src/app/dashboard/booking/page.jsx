@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { OverviewBookingView } from 'src/sections/overview/booking/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Booking | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <OverviewBookingView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

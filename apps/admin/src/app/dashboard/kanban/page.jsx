@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { KanbanView } from 'src/sections/kanban/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Kanban | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <KanbanView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

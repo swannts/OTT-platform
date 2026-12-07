@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { OverviewCourseView } from 'src/sections/overview/course/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Course | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <OverviewCourseView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

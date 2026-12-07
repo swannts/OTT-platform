@@ -18,6 +18,7 @@ final class RbacRegistry
             'admin.users.create' => 'Create customer accounts.',
             'admin.users.update' => 'Update customer accounts.',
             'admin.users.suspend' => 'Suspend or reactivate customer accounts.',
+            'admin.users.ban' => 'Permanently restrict customer accounts through an audited ban action.',
             'admin.staff.view' => 'View administrative staff accounts.',
             'admin.staff.invite' => 'Invite staff into the administrative platform.',
             'admin.staff.roles.update' => 'Assign and revoke staff administrative roles.',
@@ -116,6 +117,7 @@ final class RbacRegistry
             'platform_admin' => [
                 'admin.access', 'admin.dashboard.view', 'admin.users.view', 'admin.users.create',
                 'admin.users.update', 'admin.users.suspend', 'content.view', 'subscriptions.view',
+                'admin.users.ban',
                 'operations.livetv.view', 'analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view',
                 'analytics.playback.view', 'operations.health.view', 'settings.general.manage', 'audit.view',
                 'admin.staff.view',

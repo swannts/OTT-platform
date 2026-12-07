@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { ProductListView } from 'src/sections/product/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Product list | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <ProductListView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

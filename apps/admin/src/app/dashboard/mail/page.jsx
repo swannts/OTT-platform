@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { MailView } from 'src/sections/mail/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Mail | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <MailView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }

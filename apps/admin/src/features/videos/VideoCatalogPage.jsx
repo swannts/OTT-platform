@@ -47,6 +47,7 @@ import { videoCatalogApi } from './videoCatalog.api';
 const emptyForm = {
   name: '', name_bn: '', short_desc: '', description: '', description_bn: '', poster_url: '',
   poster_tv_url: '', thumbnail_url: '', duration: '', release_date: '', access: 'free', plan_id: '',
+  media_asset_id: '',
   IMDb_rating: '', content_rating: '', is_restricted: false, price: '', available_for: '',
   purchase_type: 'rental', access_duration: '', discount: '',
 };
@@ -203,7 +204,9 @@ export function VideoCatalogPage() {
   const canDelete = hasPermission(user, 'content.delete');
   const canSubmit = hasPermission(user, 'content.submit');
   const canAccessMedia = hasPermission(user, 'media.view') || hasPermission(user, 'media.upload');
+  const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
   const [videos, setVideos] = useState([]);
+  const [mediaAssets, setMediaAssets] = useState([]);
   const [plans, setPlans] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [filters, setFilters] = useState({ search: '', status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' });
@@ -242,6 +245,18 @@ export function VideoCatalogPage() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  useEffect(() => {
+    if (!canAttachMedia) return undefined;
+    let active = true;
+    Promise.all([
+      videoCatalogApi.listMediaAssets({ category: 'standalone_video', status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' }),
+      videoCatalogApi.listMediaAssets({ category: 'video', status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' }),
+    ])
+      .then((responses) => { if (active) setMediaAssets(responses.flatMap((response) => response.data || [])); })
+      .catch(() => { if (active) setMediaAssets([]); });
+    return () => { active = false; };
+  }, [canAttachMedia]);
+
   const openCreate = () => { setEditing(null); setForm(emptyForm); setEditorOpen(true); };
   const openEdit = (video) => {
     if (video.status !== 'draft') return;
@@ -261,7 +276,8 @@ export function VideoCatalogPage() {
     setSaving(true);
     setError('');
     setNotice('');
-    const payload = { ...form, plan_id: form.plan_id || null, price: form.price || null, available_for: form.available_for || null, access_duration: form.access_duration || null, discount: form.discount || null, purchase_type: form.access === 'pay-per-view' ? form.purchase_type : null, IMDb_rating: form.IMDb_rating || null };
+    const { media_asset_id: selectedAsset, ...editableFields } = form;
+    const payload = { ...editableFields, ...(canAttachMedia ? { media_asset_id: selectedAsset ? Number(selectedAsset) : null } : {}), plan_id: form.plan_id || null, price: form.price || null, available_for: form.available_for || null, access_duration: form.access_duration || null, discount: form.discount || null, purchase_type: form.access === 'pay-per-view' ? form.purchase_type : null, IMDb_rating: form.IMDb_rating || null };
     try {
       if (editing) await videoCatalogApi.update(editing.id, payload);
       else await videoCatalogApi.create(payload);
@@ -384,7 +400,7 @@ export function VideoCatalogPage() {
 
         {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
-        <Alert severity="info">For playback, upload the source in Media library, open its asset details, and attach this draft video. Reviewers can approve it after artwork and playback are ready. If the media workspace is unavailable to your role, ask an administrator for access.</Alert>
+        <Alert severity="info">Link a ready source asset in the draft editor. Reviewers can approve the video after its artwork, access rules and playback source are ready. Upload and processing remain in Media library.</Alert>
 
         <Grid container spacing={1.5}>
           {[
@@ -487,6 +503,7 @@ export function VideoCatalogPage() {
                 <Grid item xs={12}><TextField fullWidth label="Short description" value={form.short_desc} onChange={updateForm('short_desc')} multiline minRows={2} inputProps={{ maxLength: 1000 }} /></Grid>
                 <Grid item xs={12} md={6}><TextField fullWidth label="Description" value={form.description} onChange={updateForm('description')} multiline minRows={4} /></Grid>
                 <Grid item xs={12} md={6}><TextField fullWidth label="Description in Bangla" value={form.description_bn} onChange={updateForm('description_bn')} multiline minRows={4} /></Grid>
+                {canAttachMedia && <Grid item xs={12}><FormControl fullWidth><InputLabel>Ready source asset</InputLabel><Select label="Ready source asset" value={form.media_asset_id} onChange={updateForm('media_asset_id')}><MenuItem value="">No source asset linked</MenuItem>{form.media_asset_id && !mediaAssets.some((asset) => String(asset.id) === String(form.media_asset_id)) && <MenuItem value={String(form.media_asset_id)}>Currently linked asset #{form.media_asset_id}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · {asset.processing_provider || 'local'} · {asset.id}</MenuItem>)}</Select></FormControl><Typography variant="caption" color="text.secondary">Only ready video source assets are available. Linking a source does not publish the catalog draft.</Typography></Grid>}
                 <ArtworkField label="Poster" value={form.poster_url} onChange={updateForm('poster_url')} onUpload={(file) => uploadArtwork('poster_url', file)} uploading={artworkUploading.poster_url} disabled={editing ? !canUpdate : !canCreate} />
                 <ArtworkField label="Thumbnail" value={form.thumbnail_url} onChange={updateForm('thumbnail_url')} onUpload={(file) => uploadArtwork('thumbnail_url', file)} uploading={artworkUploading.thumbnail_url} disabled={editing ? !canUpdate : !canCreate} />
                 <ArtworkField label="TV poster" value={form.poster_tv_url} onChange={updateForm('poster_tv_url')} onUpload={(file) => uploadArtwork('poster_tv_url', file)} uploading={artworkUploading.poster_tv_url} disabled={editing ? !canUpdate : !canCreate} />

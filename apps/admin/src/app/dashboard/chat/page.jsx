@@ -1,11 +1,5 @@
-import { CONFIG } from 'src/config-global';
+import { notFound } from 'next/navigation';
 
-import { ChatView } from 'src/sections/chat/view';
-
-// ----------------------------------------------------------------------
-
-export const metadata = { title: `Chat | Dashboard - ${CONFIG.site.name}` };
-
-export default function Page() {
-  return <ChatView />;
+export default function UnavailableTemplatePage() {
+  notFound();
 }
