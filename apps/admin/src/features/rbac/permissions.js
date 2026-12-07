@@ -34,6 +34,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/finance': 'finance.payments.view',
     '/dashboard/marketing': 'marketing.campaigns.manage',
     '/dashboard/support': 'support.tickets.manage',
+    '/dashboard/settings/general': 'settings.general.manage',
   };
   return routePermissions[normalizedPath] || null;
 }

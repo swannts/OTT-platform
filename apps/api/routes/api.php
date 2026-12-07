@@ -96,6 +96,11 @@ Route::prefix('admin')->group(function () {
         Route::post('logout', [\App\Http\Controllers\API\AdminApiController::class, 'logout']);
         Route::get('dashboard', [\App\Http\Controllers\API\AdminApiController::class, 'dashboard'])->middleware('explicit.permission:admin.dashboard.view');
 
+        Route::prefix('settings/general')->middleware('explicit.permission:settings.general.manage')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminGeneralSettingsController::class, 'show']);
+            Route::put('/', [\App\Http\Controllers\API\AdminGeneralSettingsController::class, 'update']);
+        });
+
         Route::prefix('customers')->middleware('explicit.permission:admin.users.view')->group(function (): void {
             Route::get('/', [\App\Http\Controllers\API\AdminCustomerController::class, 'index']);
             Route::get('/{customer}', [\App\Http\Controllers\API\AdminCustomerController::class, 'show'])->whereNumber('customer');

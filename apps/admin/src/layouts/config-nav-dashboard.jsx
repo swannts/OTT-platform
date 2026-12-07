@@ -189,4 +189,15 @@ export const navData = [
       },
     ],
   },
+  {
+    subheader: 'Platform configuration',
+    items: [
+      {
+        title: 'General settings',
+        path: '/dashboard/settings/general',
+        icon: ICONS.parameter,
+        permission: 'settings.general.manage',
+      },
+    ],
+  },
 ];
