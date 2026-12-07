@@ -72,6 +72,35 @@ class AdminContentWorkflowTest extends TestCase
         $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$pendingId}/approve", [])->assertStatus(409);
     }
 
+    public function test_historical_entertainment_review_remains_publishable_after_snapshot_expansion(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $publisher = User::factory()->create();
+        $publisher->assignRole('content_manager');
+        $contentId = $this->createContent();
+
+        $submissionId = $this->actingAs($editor, 'sanctum')
+            ->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertCreated()->json('data.id');
+
+        $submission = DB::table('admin_content_review_submissions')->where('id', $submissionId)->first();
+        $legacySnapshot = json_decode($submission->snapshot, true, 512, JSON_THROW_ON_ERROR);
+        unset($legacySnapshot['genre_ids'], $legacySnapshot['talent_ids']);
+        ksort($legacySnapshot);
+        $legacyJson = json_encode($legacySnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        DB::table('admin_content_review_submissions')->where('id', $submissionId)->update([
+            'snapshot' => $legacyJson,
+            'snapshot_hash' => hash('sha256', $legacyJson),
+        ]);
+
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$submissionId}/approve", [])->assertOk();
+        $this->actingAs($publisher, 'sanctum')->postJson("/api/admin/content/reviews/{$submissionId}/publish")->assertOk();
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'status' => 1]);
+    }
+
     public function test_operational_api_requires_the_domain_permission(): void
     {
         $reviewer = User::factory()->create();

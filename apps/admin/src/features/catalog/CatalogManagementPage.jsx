@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -58,6 +59,7 @@ const emptyEntertainmentForm = {
   description_bn: '',
   poster_url: '',
   thumbnail_url: '',
+  media_asset_id: '',
   trailer_url: '',
   duration: '',
   release_date: '',
@@ -72,6 +74,8 @@ const emptyEntertainmentForm = {
   IMDb_rating: '',
   content_rating: '',
   is_restricted: false,
+  genre_ids: [],
+  talent_ids: [],
 };
 
 const emptySeasonForm = {
@@ -93,6 +97,7 @@ const emptyEpisodeForm = {
   short_desc: '',
   description: '',
   poster_url: '',
+  media_asset_id: '',
   duration: '',
   release_date: '',
   access: 'free',
@@ -145,11 +150,15 @@ export function CatalogManagementPage() {
   const canUpdate = hasPermission(user, 'content.update');
   const canDelete = hasPermission(user, 'content.delete');
   const canSubmit = hasPermission(user, 'content.submit');
+  const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
 
   const [tab, setTab] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [plans, setPlans] = useState([]);
+  const [mediaAssets, setMediaAssets] = useState([]);
+  const [genreAssignmentOptions, setGenreAssignmentOptions] = useState([]);
+  const [talentAssignmentOptions, setTalentAssignmentOptions] = useState([]);
 
   // Movies & TV Shows state
   const [entFilters, setEntFilters] = useState({ search: '', type: '', status: '' });
@@ -228,7 +237,17 @@ export function CatalogManagementPage() {
     catalogApi.listEntertainments({ type: 'tvshow', per_page: 100 })
       .then((res) => setShowOptions(res?.data || []))
       .catch(() => setShowOptions([]));
-  }, [canView]);
+    Promise.all([
+      catalogApi.listGenres({ per_page: 100 }),
+      catalogApi.listCastCrew({ per_page: 100 }),
+    ]).then(([genres, talent]) => {
+      setGenreAssignmentOptions(genres?.data || []);
+      setTalentAssignmentOptions(talent?.data || []);
+    }).catch(() => { setGenreAssignmentOptions([]); setTalentAssignmentOptions([]); });
+    if (canAttachMedia) catalogApi.listMediaAssets({ status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })
+      .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category)))
+      .catch(() => setMediaAssets([]));
+  }, [canAttachMedia, canView]);
 
   const loadEntertainments = useCallback(async () => {
     if (!canView) return;
@@ -330,33 +349,24 @@ export function CatalogManagementPage() {
     setEntDialogOpen(true);
   };
 
-  const openEditEnt = (item) => {
-    setEditingEnt(item);
-    setEntForm({
-      name: item.name || '',
-      name_bn: item.name_bn || '',
-      type: item.type || 'movie',
-      short_description: item.short_description || '',
-      description: item.description || '',
-      description_bn: item.description_bn || '',
-      poster_url: item.poster_url || '',
-      thumbnail_url: item.thumbnail_url || '',
-      trailer_url: item.trailer_url || '',
-      duration: item.duration || '',
-      release_date: item.release_date ? String(item.release_date).slice(0, 10) : '',
-      language: item.language || '',
-      movie_access: item.movie_access || 'free',
-      plan_id: item.plan_id ?? '',
-      price: item.price ?? '',
-      purchase_type: item.purchase_type || 'rental',
-      available_for: item.available_for ?? '',
-      access_duration: item.access_duration ?? '',
-      discount: item.discount ?? '',
-      IMDb_rating: item.IMDb_rating ?? '',
-      content_rating: item.content_rating || '',
-      is_restricted: Boolean(item.is_restricted),
-    });
-    setEntDialogOpen(true);
+  const openEditEnt = async (item) => {
+    try {
+      const detail = await catalogApi.getEntertainment(item.id);
+      setGenreAssignmentOptions((current) => [...new Map([...current, ...(detail.genres || [])].map((option) => [option.id, option])).values()]);
+      setTalentAssignmentOptions((current) => [...new Map([...current, ...(detail.talents || [])].map((option) => [option.id, option])).values()]);
+      setEditingEnt(item);
+      setEntForm({
+        name: detail.name || '', name_bn: detail.name_bn || '', type: detail.type || 'movie',
+        short_description: detail.short_description || '', description: detail.description || '', description_bn: detail.description_bn || '',
+        poster_url: detail.poster_url || '', thumbnail_url: detail.thumbnail_url || '', media_asset_id: detail.media_asset_id || '',
+        trailer_url: detail.trailer_url || '', duration: detail.duration || '', release_date: detail.release_date ? String(detail.release_date).slice(0, 10) : '',
+        language: detail.language || '', movie_access: detail.movie_access || 'free', plan_id: detail.plan_id ?? '', price: detail.price ?? '',
+        purchase_type: detail.purchase_type || 'rental', available_for: detail.available_for ?? '', access_duration: detail.access_duration ?? '',
+        discount: detail.discount ?? '', IMDb_rating: detail.IMDb_rating ?? '', content_rating: detail.content_rating || '',
+        is_restricted: Boolean(detail.is_restricted), genre_ids: detail.genre_ids || [], talent_ids: detail.talent_ids || [],
+      });
+      setEntDialogOpen(true);
+    } catch (cause) { setError(firstError(cause, 'Could not load catalog metadata for editing.')); }
   };
 
   const saveEntertainment = async (event) => {
@@ -365,8 +375,12 @@ export function CatalogManagementPage() {
     setError('');
     setNotice('');
     try {
+      const { media_asset_id: selectedMediaAssetId, ...editableFields } = entForm;
       const payload = {
-        ...entForm,
+        ...editableFields,
+        ...(canAttachMedia ? { media_asset_id: selectedMediaAssetId ? Number(selectedMediaAssetId) : null } : {}),
+        genre_ids: entForm.genre_ids,
+        talent_ids: entForm.talent_ids,
         plan_id: entForm.movie_access === 'paid' && entForm.plan_id ? Number(entForm.plan_id) : null,
         price: entForm.movie_access === 'pay-per-view' && entForm.price !== '' ? Number(entForm.price) : null,
         purchase_type: entForm.movie_access === 'pay-per-view' ? entForm.purchase_type : null,
@@ -475,6 +489,7 @@ export function CatalogManagementPage() {
       short_desc: ep.short_desc || '',
       description: ep.description || '',
       poster_url: ep.poster_url || '',
+      media_asset_id: ep.media_asset_id || '',
       duration: ep.duration || '',
       release_date: ep.release_date ? String(ep.release_date).slice(0, 10) : '',
       access: ep.access || 'free',
@@ -497,8 +512,10 @@ export function CatalogManagementPage() {
     setError('');
     setNotice('');
     try {
+      const { media_asset_id: selectedMediaAssetId, ...editableFields } = episodeForm;
       const payload = {
-        ...episodeForm,
+        ...editableFields,
+        ...(canAttachMedia ? { media_asset_id: selectedMediaAssetId ? Number(selectedMediaAssetId) : null } : {}),
         episode_number: episodeForm.episode_number !== '' ? Number(episodeForm.episode_number) : null,
         plan_id: episodeForm.access === 'paid' && episodeForm.plan_id ? Number(episodeForm.plan_id) : null,
         price: episodeForm.access === 'pay-per-view' && episodeForm.price !== '' ? Number(episodeForm.price) : null,
@@ -1129,8 +1146,11 @@ export function CatalogManagementPage() {
               <Grid item xs={12}><TextField fullWidth label="Short description" multiline minRows={2} value={entForm.short_description} onChange={(e) => setEntForm({ ...entForm, short_description: e.target.value })} /></Grid>
               <Grid item xs={12} md={6}><TextField fullWidth label="Description" multiline minRows={3} value={entForm.description} onChange={(e) => setEntForm({ ...entForm, description: e.target.value })} /></Grid>
               <Grid item xs={12} md={6}><TextField fullWidth label="Description in Bangla" multiline minRows={3} value={entForm.description_bn} onChange={(e) => setEntForm({ ...entForm, description_bn: e.target.value })} /></Grid>
+              <Grid item xs={12} md={6}><Autocomplete multiple options={genreAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} value={genreAssignmentOptions.filter((option) => entForm.genre_ids.includes(option.id))} onChange={(_event, values) => setEntForm({ ...entForm, genre_ids: values.map((value) => value.id) })} renderInput={(params) => <TextField {...params} label="Genres" placeholder="Select genres" />} /></Grid>
+              <Grid item xs={12} md={6}><Autocomplete multiple options={talentAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => `${option.name}${option.type ? ` · ${humanize(option.type)}` : ''}`} value={talentAssignmentOptions.filter((option) => entForm.talent_ids.includes(option.id))} onChange={(_event, values) => setEntForm({ ...entForm, talent_ids: values.map((value) => value.id) })} renderInput={(params) => <TextField {...params} label="Cast and crew" placeholder="Select people" />} /></Grid>
               <Grid item xs={12} md={4}><TextField fullWidth label="Poster URL" value={entForm.poster_url} onChange={(e) => setEntForm({ ...entForm, poster_url: e.target.value })} /></Grid>
               <Grid item xs={12} md={4}><TextField fullWidth label="Thumbnail URL" value={entForm.thumbnail_url} onChange={(e) => setEntForm({ ...entForm, thumbnail_url: e.target.value })} /></Grid>
+              {canAttachMedia && <Grid item xs={12} md={4}><FormControl fullWidth><InputLabel>Source media asset</InputLabel><Select label="Source media asset" value={entForm.media_asset_id} onChange={(e) => setEntForm({ ...entForm, media_asset_id: e.target.value })}><MenuItem value="">No source asset</MenuItem>{entForm.media_asset_id && !mediaAssets.some((asset) => String(asset.id) === String(entForm.media_asset_id)) && <MenuItem value={String(entForm.media_asset_id)}>Currently linked asset #{entForm.media_asset_id}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Select></FormControl></Grid>}
               <Grid item xs={12} md={4}><TextField fullWidth label="Trailer URL" value={entForm.trailer_url} onChange={(e) => setEntForm({ ...entForm, trailer_url: e.target.value })} /></Grid>
               <Grid item xs={6} md={4}><TextField fullWidth label="Duration" placeholder="01:45:00" value={entForm.duration} onChange={(e) => setEntForm({ ...entForm, duration: e.target.value })} /></Grid>
               <Grid item xs={6} md={4}><TextField fullWidth type="number" label="IMDb rating" inputProps={{ min: 0, max: 10, step: '0.1' }} value={entForm.IMDb_rating} onChange={(e) => setEntForm({ ...entForm, IMDb_rating: e.target.value })} /></Grid>
@@ -1245,6 +1265,7 @@ export function CatalogManagementPage() {
               <Grid item xs={6} md={4}><TextField fullWidth label="Duration" placeholder="00:45:00" value={episodeForm.duration} onChange={(e) => setEpisodeForm({ ...episodeForm, duration: e.target.value })} /></Grid>
               <Grid item xs={12} md={4}><TextField fullWidth type="date" label="Release date" InputLabelProps={{ shrink: true }} value={episodeForm.release_date} onChange={(e) => setEpisodeForm({ ...episodeForm, release_date: e.target.value })} /></Grid>
               <Grid item xs={12}><TextField fullWidth label="Poster URL" value={episodeForm.poster_url} onChange={(e) => setEpisodeForm({ ...episodeForm, poster_url: e.target.value })} /></Grid>
+              {canAttachMedia && <Grid item xs={12}><FormControl fullWidth><InputLabel>Source media asset</InputLabel><Select label="Source media asset" value={episodeForm.media_asset_id} onChange={(e) => setEpisodeForm({ ...episodeForm, media_asset_id: e.target.value })}><MenuItem value="">No source asset</MenuItem>{episodeForm.media_asset_id && !mediaAssets.some((asset) => String(asset.id) === String(episodeForm.media_asset_id)) && <MenuItem value={String(episodeForm.media_asset_id)}>Currently linked asset #{episodeForm.media_asset_id}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Select></FormControl></Grid>}
               <Grid item xs={12}><TextField fullWidth label="Short description" multiline minRows={2} value={episodeForm.short_desc} onChange={(e) => setEpisodeForm({ ...episodeForm, short_desc: e.target.value })} /></Grid>
               <Grid item xs={12}><TextField fullWidth label="Description" multiline minRows={3} value={episodeForm.description} onChange={(e) => setEpisodeForm({ ...episodeForm, description: e.target.value })} /></Grid>
               <Grid item xs={12} md={4}>

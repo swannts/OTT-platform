@@ -105,8 +105,25 @@ class AdminContentWorkflowController extends Controller
             abort_if((string) $record->submitted_by === (string) $request->user()->getKey(), 403, 'Reviewers cannot approve their own submission.');
             $model = $this->contentModel($record->content_type);
             $item = $model::query()->lockForUpdate()->findOrFail($record->content_id);
-            $snapshot = json_encode($this->snapshot($item, $record->content_type), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            $currentSnapshot = $this->snapshot($item, $record->content_type);
+            $submittedSnapshot = $record->snapshot ?? [];
+            // Pre-assignment review records predate genre/talent IDs in catalog snapshots.
+            // Preserve approval of unchanged historical submissions while enforcing the
+            // expanded integrity check for submissions created with the new fields.
+            $legacyEntertainmentSnapshot = $record->content_type === 'entertainment' && ! array_key_exists('genre_ids', $submittedSnapshot);
+            if ($legacyEntertainmentSnapshot) {
+                unset($currentSnapshot['genre_ids'], $currentSnapshot['talent_ids']);
+            }
+            $snapshot = json_encode($currentSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             abort_unless(hash_equals($record->snapshot_hash, hash('sha256', $snapshot)), 409, 'Content changed after submission; submit a new revision for review.');
+
+            if ($legacyEntertainmentSnapshot) {
+                $approvedSnapshot = $this->snapshot($item, $record->content_type);
+                $record->forceFill([
+                    'snapshot' => $approvedSnapshot,
+                    'snapshot_hash' => hash('sha256', json_encode($approvedSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+                ]);
+            }
 
             $record->forceFill([
                 'status' => 'approved', 'reviewed_by' => $request->user()->getKey(),

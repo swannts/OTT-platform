@@ -2,6 +2,7 @@
 
 namespace App\Support\Content;
 
+use Illuminate\Support\Facades\DB;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Episode\Models\Episode;
 use Modules\Video\Models\Video;
@@ -23,6 +24,8 @@ final class AdminContentSnapshot
             $value = $attributes[$field] ?? null;
             $snapshot[$field.'_sha256'] = $value ? hash('sha256', (string) $value) : null;
         }
+        $snapshot['genre_ids'] = DB::table('entertainment_gener_mapping')->where('entertainment_id', $item->getKey())->whereNull('deleted_at')->orderBy('genre_id')->pluck('genre_id')->all();
+        $snapshot['talent_ids'] = DB::table('entertainment_talent_mapping')->where('entertainment_id', $item->getKey())->whereNull('deleted_at')->orderBy('talent_id')->pluck('talent_id')->all();
         ksort($snapshot);
         return $snapshot;
     }

@@ -4,6 +4,7 @@ const API = '/api/admin';
 
 export const catalogApi = {
   listEntertainments: (params) => axios.get(`${API}/entertainments`, { params }).then((r) => r.data),
+  getEntertainment: (id) => axios.get(`${API}/entertainments/${encodeURIComponent(id)}`).then((r) => r.data.data),
   createEntertainment: (data) => axios.post(`${API}/entertainments`, data).then((r) => r.data),
   updateEntertainment: (id, data) => axios.patch(`${API}/entertainments/${encodeURIComponent(id)}`, data).then((r) => r.data),
   deleteEntertainment: (id) => axios.delete(`${API}/entertainments/${encodeURIComponent(id)}`).then((r) => r.data),
@@ -37,4 +38,5 @@ export const catalogApi = {
     }
     return axios.post(`${API}/catalog/import`, body).then((r) => r.data);
   },
+  listMediaAssets: (params = {}) => axios.get(`${API}/media/assets`, { params }).then((r) => r.data),
 };

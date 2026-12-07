@@ -119,8 +119,10 @@ class AdminVideoCatalogController extends Controller
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'content.create'), 403);
         $data = $this->validatedData($request);
+        $this->authorizeMediaAssetAssignment($request, $data);
         $this->validateAccessRequirements($data);
         $video = DB::transaction(function () use ($request, $data, $audit): Video {
+            $this->assertReadyMediaAsset($data['media_asset_id'] ?? null);
             $video = new Video();
             $video->forceFill($data + [
                 'type' => 'video', 'status' => false,
@@ -149,10 +151,12 @@ class AdminVideoCatalogController extends Controller
         abort_unless($video->type === 'video', 404);
         abort_if((bool) $video->status, 409, 'Published videos must be changed through a reviewed content revision.');
         $data = $this->validatedData($request, true);
+        $this->authorizeMediaAssetAssignment($request, $data);
         $this->validateAccessRequirements($data, $video);
 
         DB::transaction(function () use ($request, $video, $data, $audit): void {
             $locked = Video::query()->whereKey($video->getKey())->lockForUpdate()->firstOrFail();
+            if (array_key_exists('media_asset_id', $data)) $this->assertReadyMediaAsset($data['media_asset_id']);
             abort_if((bool) $locked->status, 409, 'This video was published while you were editing it.');
             $reviewStatus = AdminContentReviewSubmission::query()
                 ->where('content_type', 'video')->where('content_id', (string) $locked->getKey())
@@ -203,6 +207,7 @@ class AdminVideoCatalogController extends Controller
             'poster_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'poster_tv_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'thumbnail_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
+            'media_asset_id' => ['sometimes', 'nullable', 'integer', Rule::exists('media_assets', 'id')->where('status', 'ready')->whereIn('category', ['standalone_video', 'video'])->whereNull('deleted_at')],
             'duration' => ['sometimes', 'nullable', 'string', 'max:32'],
             'release_date' => ['sometimes', 'nullable', 'date'],
             'access' => [$partial ? 'sometimes' : 'required', 'string', Rule::in(['free', 'paid', 'pay-per-view'])],
@@ -216,6 +221,23 @@ class AdminVideoCatalogController extends Controller
             'discount' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:99'],
             'available_for' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:3650'],
         ]);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function authorizeMediaAssetAssignment(Request $request, array $data): void
+    {
+        if (array_key_exists('media_asset_id', $data)) {
+            abort_unless(ExplicitPermission::allows($request->user(), 'media.update'), 403,
+                'Media update permission is required to attach a source asset to a standalone video.');
+        }
+    }
+
+    private function assertReadyMediaAsset(mixed $assetId): void
+    {
+        if ($assetId === null) return;
+        $asset = DB::table('media_assets')->where('id', $assetId)->where('status', 'ready')
+            ->whereIn('category', ['standalone_video', 'video'])->whereNull('deleted_at')->lockForUpdate()->first();
+        abort_unless($asset, 422, 'Choose a ready standalone video source asset.');
     }
 
     /** @param array<string,mixed> $data */

@@ -79,6 +79,10 @@ class AdminCatalogController extends Controller
         abort_unless(ExplicitPermission::allows($request->user(), 'content.create'), 403);
 
         $data = $this->validatedEntertainmentData($request);
+        $this->authorizeMediaAssetAssignment($request, $data);
+        $genreIds = $data['genre_ids'] ?? [];
+        $talentIds = $data['talent_ids'] ?? [];
+        unset($data['genre_ids'], $data['talent_ids']);
         $this->validateAccessRequirements(
             $data['movie_access'] ?? 'free',
             $data['plan_id'] ?? null,
@@ -88,7 +92,8 @@ class AdminCatalogController extends Controller
             $data['access_duration'] ?? null,
         );
 
-        $entertainment = DB::transaction(function () use ($request, $data, $audit): Entertainment {
+        $entertainment = DB::transaction(function () use ($request, $data, $genreIds, $talentIds, $audit): Entertainment {
+            $this->assertReadyMediaAsset($data['media_asset_id'] ?? null);
             $entertainment = new Entertainment();
             $slug = $data['slug'] ?? Str::slug(trim($data['name']));
             $entertainment->forceFill($data + [
@@ -98,6 +103,7 @@ class AdminCatalogController extends Controller
                 'updated_by' => $request->user()->getKey(),
             ]);
             $entertainment->save();
+            $this->syncEntertainmentAssignments($entertainment, $genreIds, $talentIds, (int) $request->user()->getKey());
 
             $audit->record(
                 $request->user(),
@@ -118,7 +124,16 @@ class AdminCatalogController extends Controller
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'content.view'), 403);
 
-        return response()->json(['data' => $this->entertainmentPayload($entertainment->load('plan:id,name,level'))]);
+        return response()->json(['data' => $this->entertainmentPayload($entertainment->load('plan:id,name,level')) + [
+            'genre_ids' => DB::table('entertainment_gener_mapping')->where('entertainment_id', $entertainment->getKey())->whereNull('deleted_at')->orderBy('genre_id')->pluck('genre_id')->all(),
+            'talent_ids' => DB::table('entertainment_talent_mapping')->where('entertainment_id', $entertainment->getKey())->whereNull('deleted_at')->orderBy('talent_id')->pluck('talent_id')->all(),
+            'genres' => DB::table('entertainment_gener_mapping as mapping')->join('genres', 'genres.id', '=', 'mapping.genre_id')
+                ->where('mapping.entertainment_id', $entertainment->getKey())->whereNull('mapping.deleted_at')->whereNull('genres.deleted_at')
+                ->orderBy('genres.name')->get(['genres.id', 'genres.name', 'genres.name_bn', 'genres.status']),
+            'talents' => DB::table('entertainment_talent_mapping as mapping')->join('cast_crew', 'cast_crew.id', '=', 'mapping.talent_id')
+                ->where('mapping.entertainment_id', $entertainment->getKey())->whereNull('mapping.deleted_at')->whereNull('cast_crew.deleted_at')
+                ->orderBy('cast_crew.name')->get(['cast_crew.id', 'cast_crew.name', 'cast_crew.type', 'cast_crew.status']),
+        ]]);
     }
 
     public function updateEntertainment(Request $request, Entertainment $entertainment, AdminAuditLogger $audit): JsonResponse
@@ -127,6 +142,10 @@ class AdminCatalogController extends Controller
         abort_if((bool) $entertainment->status, 409, 'Published content must be changed through a reviewed content revision.');
 
         $data = $this->validatedEntertainmentData($request, true);
+        $this->authorizeMediaAssetAssignment($request, $data);
+        $genreIds = $data['genre_ids'] ?? null;
+        $talentIds = $data['talent_ids'] ?? null;
+        unset($data['genre_ids'], $data['talent_ids']);
         $this->validateAccessRequirements(
             $data['movie_access'] ?? $entertainment->movie_access ?? 'free',
             $data['plan_id'] ?? $entertainment->plan_id,
@@ -136,13 +155,22 @@ class AdminCatalogController extends Controller
             $data['access_duration'] ?? $entertainment->access_duration,
         );
 
-        DB::transaction(function () use ($request, $entertainment, $data, $audit): void {
+        DB::transaction(function () use ($request, $entertainment, $data, $genreIds, $talentIds, $audit): void {
             $locked = Entertainment::query()->whereKey($entertainment->getKey())->lockForUpdate()->firstOrFail();
+            if (array_key_exists('media_asset_id', $data)) $this->assertReadyMediaAsset($data['media_asset_id']);
             abort_if((bool) $locked->status, 409, 'This content was published while you were editing it.');
             $this->abortIfReviewLocked('entertainment', (string) $locked->getKey());
 
             $before = $this->entertainmentAuditSummary($locked);
             $locked->forceFill($data + ['updated_by' => $request->user()->getKey()])->save();
+            if ($genreIds !== null || $talentIds !== null) {
+                $this->syncEntertainmentAssignments(
+                    $locked,
+                    $genreIds ?? DB::table('entertainment_gener_mapping')->where('entertainment_id', $locked->getKey())->whereNull('deleted_at')->pluck('genre_id')->all(),
+                    $talentIds ?? DB::table('entertainment_talent_mapping')->where('entertainment_id', $locked->getKey())->whereNull('deleted_at')->pluck('talent_id')->all(),
+                    (int) $request->user()->getKey(),
+                );
+            }
 
             $audit->record(
                 $request->user(),
@@ -353,6 +381,7 @@ class AdminCatalogController extends Controller
         abort_unless(ExplicitPermission::allows($request->user(), 'content.create'), 403);
 
         $data = $this->validatedEpisodeData($request);
+        $this->authorizeMediaAssetAssignment($request, $data);
         $this->validateAccessRequirements(
             $data['access'] ?? 'free',
             $data['plan_id'] ?? null,
@@ -363,6 +392,7 @@ class AdminCatalogController extends Controller
         );
 
         $episode = DB::transaction(function () use ($request, $data, $audit): Episode {
+            $this->assertReadyMediaAsset($data['media_asset_id'] ?? null);
             $episode = new Episode();
             $episode->forceFill($data + [
                 'status' => false,
@@ -392,6 +422,7 @@ class AdminCatalogController extends Controller
         abort_if((bool) $episode->status, 409, 'Published episodes must be changed through a reviewed content revision.');
 
         $data = $this->validatedEpisodeData($request, true);
+        $this->authorizeMediaAssetAssignment($request, $data);
         $this->validateAccessRequirements(
             $data['access'] ?? $episode->access ?? 'free',
             $data['plan_id'] ?? $episode->plan_id,
@@ -403,6 +434,7 @@ class AdminCatalogController extends Controller
 
         DB::transaction(function () use ($request, $episode, $data, $audit): void {
             $locked = Episode::query()->whereKey($episode->getKey())->lockForUpdate()->firstOrFail();
+            if (array_key_exists('media_asset_id', $data)) $this->assertReadyMediaAsset($data['media_asset_id']);
             abort_if((bool) $locked->status, 409, 'This episode was published while you were editing it.');
             $this->abortIfReviewLocked('episode', (string) $locked->getKey());
 
@@ -785,6 +817,11 @@ class AdminCatalogController extends Controller
             'poster_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'poster_tv_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'thumbnail_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
+            'media_asset_id' => ['sometimes', 'nullable', 'integer', Rule::exists('media_assets', 'id')->where('status', 'ready')->whereIn('category', ['movie', 'episode', 'video', 'standalone_video'])->whereNull('deleted_at')],
+            'genre_ids' => ['sometimes', 'array', 'max:50'],
+            'genre_ids.*' => ['required', 'string', 'distinct', Rule::exists('genres', 'id')->whereNull('deleted_at')],
+            'talent_ids' => ['sometimes', 'array', 'max:100'],
+            'talent_ids.*' => ['required', 'string', 'distinct', Rule::exists('cast_crew', 'id')->whereNull('deleted_at')],
             'trailer_url_type' => ['sometimes', 'nullable', 'string', 'max:64'],
             'trailer_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'duration' => ['sometimes', 'nullable', 'string', 'max:32'],
@@ -842,6 +879,7 @@ class AdminCatalogController extends Controller
             'description_bn' => ['sometimes', 'nullable', 'string', 'max:30000'],
             'short_desc' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'poster_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
+            'media_asset_id' => ['sometimes', 'nullable', 'integer', Rule::exists('media_assets', 'id')->where('status', 'ready')->whereIn('category', ['movie', 'episode', 'video', 'standalone_video'])->whereNull('deleted_at')],
             'poster_tv_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'trailer_url_type' => ['sometimes', 'nullable', 'string', 'max:64'],
             'trailer_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
@@ -881,6 +919,43 @@ class AdminCatalogController extends Controller
                 422,
                 'Pay-per-view content needs a price, purchase type, availability window, and rental duration when applicable.',
             );
+        }
+    }
+
+    /** @param array<string, mixed> $data */
+    private function authorizeMediaAssetAssignment(Request $request, array $data): void
+    {
+        if (array_key_exists('media_asset_id', $data)) {
+            abort_unless(ExplicitPermission::allows($request->user(), 'media.update'), 403,
+                'Media update permission is required to attach a source asset to catalog content.');
+        }
+    }
+
+    private function assertReadyMediaAsset(mixed $assetId): void
+    {
+        if ($assetId === null) return;
+        $asset = DB::table('media_assets')->where('id', $assetId)->where('status', 'ready')
+            ->whereIn('category', ['movie', 'episode', 'video', 'standalone_video'])->whereNull('deleted_at')->lockForUpdate()->first();
+        abort_unless($asset, 422, 'Choose a ready media asset that supports this catalog content.');
+    }
+
+    /** @param array<int, string> $genreIds @param array<int, string> $talentIds */
+    private function syncEntertainmentAssignments(Entertainment $item, array $genreIds, array $talentIds, int $actorId): void
+    {
+        DB::table('entertainment_gener_mapping')->where('entertainment_id', $item->getKey())->delete();
+        DB::table('entertainment_talent_mapping')->where('entertainment_id', $item->getKey())->delete();
+        $now = now();
+        if ($genreIds !== []) {
+            DB::table('entertainment_gener_mapping')->insert(array_map(static fn (string $genreId): array => [
+                'entertainment_id' => $item->getKey(), 'genre_id' => $genreId, 'created_by' => $actorId,
+                'updated_by' => $actorId, 'created_at' => $now, 'updated_at' => $now,
+            ], $genreIds));
+        }
+        if ($talentIds !== []) {
+            DB::table('entertainment_talent_mapping')->insert(array_map(static fn (string $talentId): array => [
+                'entertainment_id' => $item->getKey(), 'talent_id' => $talentId, 'created_by' => $actorId,
+                'updated_by' => $actorId, 'created_at' => $now, 'updated_at' => $now,
+            ], $talentIds));
         }
     }
 
@@ -1070,7 +1145,10 @@ class AdminCatalogController extends Controller
     /** @return array<string, mixed> */
     private function entertainmentAuditSummary(Entertainment $item): array
     {
-        return $item->only(['name', 'type', 'movie_access', 'plan_id', 'release_date', 'status', 'media_asset_id']);
+        return $item->only(['name', 'type', 'movie_access', 'plan_id', 'release_date', 'status', 'media_asset_id']) + [
+            'genre_ids' => DB::table('entertainment_gener_mapping')->where('entertainment_id', $item->getKey())->whereNull('deleted_at')->orderBy('genre_id')->pluck('genre_id')->all(),
+            'talent_ids' => DB::table('entertainment_talent_mapping')->where('entertainment_id', $item->getKey())->whereNull('deleted_at')->orderBy('talent_id')->pluck('talent_id')->all(),
+        ];
     }
 
     /** @return array<string, mixed> */
