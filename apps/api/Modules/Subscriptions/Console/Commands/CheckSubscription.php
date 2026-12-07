@@ -5,8 +5,6 @@ namespace Modules\Subscriptions\Console\Commands;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Modules\Subscriptions\Models\Subscription;
-use Symfony\Component\Console\Input\InputArgument;
-use Symfony\Component\Console\Input\InputOption;
 
 class CheckSubscription extends Command
 {
@@ -15,14 +13,14 @@ class CheckSubscription extends Command
      *
      * @var string
      */
-    protected $name = 'checkSubscriptions';
+    protected $signature = 'subscriptions:check';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Command description.';
+    protected $description = 'Deactivate expired subscriptions and sync user subscription flags.';
 
     /**
      * Create a new command instance.
@@ -77,29 +75,5 @@ class CheckSubscription extends Command
             });
 
         return self::SUCCESS;
-    }
-
-    /**
-     * Get the console command arguments.
-     *
-     * @return array
-     */
-    protected function getArguments()
-    {
-        return [
-            ['example', InputArgument::REQUIRED, 'An example argument.'],
-        ];
-    }
-
-    /**
-     * Get the console command options.
-     *
-     * @return array
-     */
-    protected function getOptions()
-    {
-        return [
-            ['example', null, InputOption::VALUE_OPTIONAL, 'An example option.', null],
-        ];
     }
 }
