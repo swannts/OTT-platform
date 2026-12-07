@@ -309,7 +309,7 @@ class PaymentGatewayCheckoutService
 
         try {
             if ($gateway === 'sslcommerz') {
-                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
+                return $this->verifySslcommerzPayment($user, $input, 'subscription');
             }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));

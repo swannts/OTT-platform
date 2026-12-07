@@ -203,7 +203,12 @@ class AdminFinanceController extends Controller
                 return $existing;
             }
             $payment = VerifiedPayment::query()->lockForUpdate()->findOrFail($data['verified_payment_id']);
-            abort_unless($payment->fulfilled_at && $payment->fulfillment_type, 422, 'Only a verified and fulfilled payment can be refunded.');
+            $meta = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
+            $isFulfilled = (bool) ($payment->fulfilled_at && $payment->fulfillment_type);
+            $isCollectedRiskRejected = $payment->gateway === 'sslcommerz'
+                && ($meta['status'] ?? '') === 'risk_rejected'
+                && trim((string) ($payment->bank_tran_id ?? '')) !== '';
+            abort_unless($isFulfilled || $isCollectedRiskRejected, 422, 'Only a verified fulfilled payment or collected risk-rejected payment can be refunded.');
             abort_unless(in_array($payment->gateway, ['sslcommerz', 'stripe', 'razorpay', 'paystack'], true), 422, 'Refunds are not supported for this payment provider.');
 
             $reserved = RefundRequest::query()->where('verified_payment_id', $payment->id)
@@ -273,7 +278,13 @@ class AdminFinanceController extends Controller
             });
 
             if ($wasProcessing && $refund->payment?->gateway === 'sslcommerz') {
-                $reconciled = $this->reconcileInFlightSslcommerzRefund($refund, $forceRevokeOnPartial, $audit);
+                $reconciled = $this->reconcileInFlightSslcommerzRefund(
+                    $refund,
+                    $forceRevokeOnPartial,
+                    $request->boolean('confirm_resubmit', false),
+                    $audit,
+                    $request->user()
+                );
                 if ($reconciled !== null) {
                     return $reconciled;
                 }
@@ -282,18 +293,22 @@ class AdminFinanceController extends Controller
             try {
                 $result = $this->createProviderRefund($refund);
                 $status = $this->normalizeRefundStatus($refund->payment->gateway, $result['status'] ?? 'pending');
-                $refund->forceFill([
-                    'status' => $status,
-                    'provider_refund_id' => $result['id'] ?? $refund->provider_refund_id,
-                    'executed_at' => now(),
-                    'failure_code' => null,
-                    'failure_message' => null,
-                ])->save();
-                if ($status === 'succeeded') {
-                    $this->applyRefundEntitlementPolicy($refund, $forceRevokeOnPartial, $audit, $request->user());
-                }
-                $audit->record($request->user(), 'finance.refund.executed', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => $status, 'provider_refund_id' => $refund->provider_refund_id]);
-                return response()->json(['data' => $refund->fresh(), 'message' => $status === 'succeeded' ? 'Refund completed.' : 'Refund submitted to the provider.'], $status === 'succeeded' ? 200 : 202);
+                DB::transaction(function () use ($refund, $status, $result, $forceRevokeOnPartial, $audit, $request): void {
+                    $lockedRefund = RefundRequest::query()->with('payment')->lockForUpdate()->findOrFail($refund->id);
+                    $lockedRefund->forceFill([
+                        'status' => $status,
+                        'provider_refund_id' => $result['id'] ?? $lockedRefund->provider_refund_id,
+                        'executed_at' => now(),
+                        'failure_code' => null,
+                        'failure_message' => null,
+                    ])->save();
+                    if ($status === 'succeeded') {
+                        $this->applyRefundEntitlementPolicy($lockedRefund, $forceRevokeOnPartial, $audit, $request->user());
+                    }
+                    $audit->record($request->user(), 'finance.refund.executed', RefundRequest::class, $lockedRefund->id, ['status' => 'approved'], ['status' => $status, 'provider_refund_id' => $lockedRefund->provider_refund_id]);
+                }, 3);
+                $refund->refresh();
+                return response()->json(['data' => $refund, 'message' => $status === 'succeeded' ? 'Refund completed.' : 'Refund submitted to the provider.'], $status === 'succeeded' ? 200 : 202);
             } catch (\Throwable $exception) {
                 Log::warning('Provider refund execution needs reconciliation.', ['refund_id' => $refund->id, 'gateway' => $refund->payment->gateway, 'exception' => $exception::class]);
                 $audit->record($request->user(), 'finance.refund.execution_uncertain', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => 'processing'], 'failure');
@@ -597,12 +612,24 @@ class AdminFinanceController extends Controller
         $saveSetting('sslcommerz_payment_method', $data['enabled'] ? '1' : '0');
         $saveSetting('sslcommerz_sandbox', $data['sandbox'] ? '1' : '0');
 
-        $rotateCredential = function (string $idKey, string $pwKey, string $prevIdKey, string $prevPwKey, ?string $newId, ?string $newPw) use ($saveSetting): void {
-            $oldId = trim((string) (\App\Models\Setting::get($idKey) ?: \App\Models\Setting::get('sslcommerz_store_id') ?: ''));
-            $oldPw = (string) (\App\Models\Setting::get($pwKey) ?: \App\Models\Setting::get('sslcommerz_store_password') ?: '');
-            if ($newId !== null && $oldId !== '' && trim($newId) !== $oldId && $oldPw !== '') {
+        $rotateCredential = function (string $envPrefix, string $idKey, string $pwKey, string $prevIdKey, string $prevPwKey, ?string $newId, ?string $newPw) use ($saveSetting): void {
+            $oldId = trim((string) (\App\Models\Setting::get($idKey) ?: ''));
+            $oldEncryptedPw = trim((string) (\App\Models\Setting::get($pwKey) ?: ''));
+            if ($newId !== null && $oldId !== '' && trim($newId) !== $oldId && $oldEncryptedPw !== '') {
                 $saveSetting($prevIdKey, $oldId);
-                $saveSetting($prevPwKey, $oldPw);
+                $saveSetting($prevPwKey, $oldEncryptedPw);
+
+                $historyKey = $envPrefix.'credential_history';
+                $rawHistory = trim((string) (\App\Models\Setting::get($historyKey) ?: ''));
+                $history = [];
+                if ($rawHistory !== '') {
+                    $decoded = json_decode(Crypt::decryptString($rawHistory), true);
+                    if (is_array($decoded)) {
+                        $history = $decoded;
+                    }
+                }
+                $history[$oldId] = Crypt::decryptString($oldEncryptedPw);
+                $saveSetting($historyKey, Crypt::encryptString((string) json_encode($history)));
             }
             if ($newId !== null) {
                 $saveSetting($idKey, trim($newId));
@@ -615,6 +642,7 @@ class AdminFinanceController extends Controller
         if (array_key_exists('store_id', $data) || filled($data['store_password'] ?? null)) {
             $envPrefix = $data['sandbox'] ? 'sslcommerz_sandbox_' : 'sslcommerz_live_';
             $rotateCredential(
+                $envPrefix,
                 $envPrefix.'store_id',
                 $envPrefix.'store_password',
                 $envPrefix.'previous_store_id',
@@ -630,10 +658,10 @@ class AdminFinanceController extends Controller
             }
         }
         if (array_key_exists('sandbox_store_id', $data) || filled($data['sandbox_store_password'] ?? null)) {
-            $rotateCredential('sslcommerz_sandbox_store_id', 'sslcommerz_sandbox_store_password', 'sslcommerz_sandbox_previous_store_id', 'sslcommerz_sandbox_previous_store_password', $data['sandbox_store_id'] ?? null, $data['sandbox_store_password'] ?? null);
+            $rotateCredential('sslcommerz_sandbox_', 'sslcommerz_sandbox_store_id', 'sslcommerz_sandbox_store_password', 'sslcommerz_sandbox_previous_store_id', 'sslcommerz_sandbox_previous_store_password', $data['sandbox_store_id'] ?? null, $data['sandbox_store_password'] ?? null);
         }
         if (array_key_exists('live_store_id', $data) || filled($data['live_store_password'] ?? null)) {
-            $rotateCredential('sslcommerz_live_store_id', 'sslcommerz_live_store_password', 'sslcommerz_live_previous_store_id', 'sslcommerz_live_previous_store_password', $data['live_store_id'] ?? null, $data['live_store_password'] ?? null);
+            $rotateCredential('sslcommerz_live_', 'sslcommerz_live_store_id', 'sslcommerz_live_store_password', 'sslcommerz_live_previous_store_id', 'sslcommerz_live_previous_store_password', $data['live_store_id'] ?? null, $data['live_store_password'] ?? null);
         }
 
         $audit->record($request->user(), 'finance.sslcommerz.settings_updated', 'setting', 'sslcommerz', null, [
@@ -658,18 +686,22 @@ class AdminFinanceController extends Controller
         $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id, $sandbox, $storeId);
         $providerStatus = (string) ($providerData['status'] ?? 'unknown');
 
-        if (strtolower($providerStatus) !== 'unknown' && $refund->status !== 'succeeded') {
+        if (strtolower($providerStatus) !== 'unknown') {
             $nextStatus = $this->normalizeRefundStatus('sslcommerz', $providerStatus);
-            if ($nextStatus !== $refund->status) {
-                $refund->forceFill([
-                    'status' => $nextStatus,
-                    'executed_at' => $nextStatus === 'succeeded' ? ($refund->executed_at ?? now()) : $refund->executed_at,
-                ])->save();
-
-                if ($nextStatus === 'succeeded') {
-                    $this->applyRefundEntitlementPolicy($refund, false, $audit, $request->user());
+            DB::transaction(function () use ($refund, $nextStatus, $audit, $request): void {
+                $lockedRefund = RefundRequest::query()->with('payment')->lockForUpdate()->findOrFail($refund->id);
+                if ($lockedRefund->status !== 'succeeded' && $nextStatus !== $lockedRefund->status) {
+                    $lockedRefund->forceFill([
+                        'status' => $nextStatus,
+                        'executed_at' => $nextStatus === 'succeeded' ? ($lockedRefund->executed_at ?? now()) : $lockedRefund->executed_at,
+                    ])->save();
                 }
-            }
+
+                if ($lockedRefund->status === 'succeeded' && empty($lockedRefund->payment?->gateway_metadata['refund_entitlement_synced_at'])) {
+                    $this->applyRefundEntitlementPolicy($lockedRefund, false, $audit, $request->user());
+                }
+            }, 3);
+            $refund->refresh();
         }
 
         return response()->json([
@@ -727,7 +759,8 @@ class AdminFinanceController extends Controller
                     strtoupper((string) $locked->currency),
                     ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
                     (string) ($meta['content_type'] ?? ''),
-                    ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
+                    ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null,
+                    true
                 );
 
                 $locked->forceFill([
@@ -744,10 +777,14 @@ class AdminFinanceController extends Controller
 
                 $audit->record($request->user(), 'finance.payment.risk_rejected', VerifiedPayment::class, $locked->id, ['status' => $currentStatus], ['status' => 'risk_rejected', 'note' => $data['note'] ?? null]);
             } else {
+                if ($data['decision'] === 'mark_for_refund') {
+                    abort_if(trim((string) ($locked->bank_tran_id ?? '')) === '', 422, 'A collected bank_tran_id is required to mark a risk-rejected payment for refund.');
+                }
                 $locked->forceFill([
                     'gateway_metadata' => array_merge($meta, $auditMeta, [
                         'status' => 'risk_rejected',
                         'risk_refund_required' => $data['decision'] === 'mark_for_refund',
+                        'risk_refund_eligible' => $data['decision'] === 'mark_for_refund',
                     ]),
                 ])->save();
 
@@ -790,7 +827,7 @@ class AdminFinanceController extends Controller
         return response()->json(['data' => $result]);
     }
 
-    private function reconcileInFlightSslcommerzRefund(RefundRequest $refund, bool $forceRevokeOnPartial, AdminAuditLogger $audit): ?JsonResponse
+    private function reconcileInFlightSslcommerzRefund(RefundRequest $refund, bool $forceRevokeOnPartial, bool $confirmResubmit, AdminAuditLogger $audit, $actor = null): ?JsonResponse
     {
         $payment = $refund->payment;
         $validator = app(\App\Services\Payments\SslcommerzValidationService::class);
@@ -802,13 +839,16 @@ class AdminFinanceController extends Controller
             $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id, $sandbox, $storeId);
             $nextStatus = $this->normalizeRefundStatus('sslcommerz', (string) ($providerData['status'] ?? 'processing'));
             if ($nextStatus !== 'processing') {
-                $refund->forceFill([
-                    'status' => $nextStatus,
-                    'executed_at' => $nextStatus === 'succeeded' ? ($refund->executed_at ?? now()) : $refund->executed_at,
-                ])->save();
-                if ($nextStatus === 'succeeded') {
-                    $this->applyRefundEntitlementPolicy($refund, $forceRevokeOnPartial, $audit);
-                }
+                DB::transaction(function () use ($refund, $nextStatus, $forceRevokeOnPartial, $audit, $actor): void {
+                    $lockedRefund = RefundRequest::query()->with('payment')->lockForUpdate()->findOrFail($refund->id);
+                    $lockedRefund->forceFill([
+                        'status' => $nextStatus,
+                        'executed_at' => $nextStatus === 'succeeded' ? ($lockedRefund->executed_at ?? now()) : $lockedRefund->executed_at,
+                    ])->save();
+                    if ($nextStatus === 'succeeded') {
+                        $this->applyRefundEntitlementPolicy($lockedRefund, $forceRevokeOnPartial, $audit, $actor);
+                    }
+                }, 3);
 
                 return response()->json(['data' => $refund->fresh(), 'message' => 'Reconciled existing SSLCOMMERZ refund status.'], $nextStatus === 'succeeded' ? 200 : 409);
             }
@@ -818,7 +858,18 @@ class AdminFinanceController extends Controller
 
         $tranData = $validator->extractFirstElement($sslcommerz->queryByTranId((string) $payment->provider_reference, $sandbox, $storeId));
         if (! empty($tranData['refund_status']) || (isset($tranData['refund_amount']) && (string) $tranData['refund_amount'] !== '' && (string) $tranData['refund_amount'] !== '0')) {
-            return response()->json(['data' => $refund->fresh(), 'message' => 'Provider shows an existing refund activity; reconcile before re-submitting.'], 409);
+            return response()->json(['data' => $refund->fresh(), 'message' => 'Provider shows existing refund activity; reconcile before re-submitting.'], 409);
+        }
+
+        if (! $confirmResubmit) {
+            if ($actor) {
+                $audit->record($actor, 'finance.refund.resubmission_blocked_uncertain', RefundRequest::class, $refund->id, ['status' => 'processing'], ['provider_refund_id' => null]);
+            }
+
+            return response()->json([
+                'data' => $refund->fresh(),
+                'message' => 'Previous refund submission outcome is uncertain and no provider_refund_id was recorded. Verify with SSLCOMMERZ or pass confirm_resubmit=true to resubmit.',
+            ], 409);
         }
 
         return null;
@@ -826,8 +877,7 @@ class AdminFinanceController extends Controller
 
     private function applyRefundEntitlementPolicy(RefundRequest $refund, bool $forceRevokeOnPartial, AdminAuditLogger $audit, $actor = null): void
     {
-        $refund->loadMissing('payment');
-        $payment = $refund->payment;
+        $payment = VerifiedPayment::query()->lockForUpdate()->find($refund->verified_payment_id);
         if (! $payment) {
             return;
         }
@@ -839,6 +889,26 @@ class AdminFinanceController extends Controller
 
         $isFullRefund = $totalRefundedMinor >= (int) $payment->amount_minor;
         $meta = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
+        $syncedAt = now()->toIso8601String();
+
+        if (! $payment->fulfilled_at) {
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($meta, [
+                    'status' => $isFullRefund ? 'refunded' : ($meta['status'] ?? 'risk_rejected'),
+                    'refunded_minor' => $totalRefundedMinor,
+                    'refund_entitlement_synced_at' => $syncedAt,
+                ]),
+            ])->save();
+            if ($actor) {
+                $audit->record($actor, 'finance.refund.unfulfilled_payment_refunded', VerifiedPayment::class, $payment->id, null, [
+                    'refund_id' => $refund->id,
+                    'total_refunded_minor' => $totalRefundedMinor,
+                    'full_refund' => $isFullRefund,
+                ]);
+            }
+
+            return;
+        }
 
         if ($isFullRefund || $forceRevokeOnPartial) {
             $this->revokeRefundedEntitlement($payment);
@@ -846,6 +916,7 @@ class AdminFinanceController extends Controller
                 'gateway_metadata' => array_merge($meta, [
                     'status' => $isFullRefund ? 'refunded' : ($meta['status'] ?? 'fulfilled'),
                     'refunded_minor' => $totalRefundedMinor,
+                    'refund_entitlement_synced_at' => $syncedAt,
                 ]),
             ])->save();
             if ($actor) {
@@ -859,6 +930,7 @@ class AdminFinanceController extends Controller
             $payment->forceFill([
                 'gateway_metadata' => array_merge($meta, [
                     'partial_refunded_minor' => $totalRefundedMinor,
+                    'refund_entitlement_synced_at' => $syncedAt,
                 ]),
             ])->save();
             if ($actor) {

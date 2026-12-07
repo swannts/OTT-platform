@@ -185,13 +185,17 @@ class SslcommerzValidationService
         $bankTranId = trim((string) ($validation['bank_tran_id'] ?? ''));
         $resolvedValId = $valId !== '' ? $valId : trim((string) ($validation['val_id'] ?? ''));
 
-        $locked = DB::transaction(function () use ($payment, $resolvedValId, $bankTranId, $riskLevel, $validation, $amountMinor, $currency, $providerStatus): VerifiedPayment {
+        return DB::transaction(function () use ($payment, $tranId, $resolvedValId, $bankTranId, $riskLevel, $validation, $amountMinor, $currency, $providerStatus): array {
             $row = VerifiedPayment::query()->lockForUpdate()->findOrFail($payment->id);
             $meta = is_array($row->gateway_metadata) ? $row->gateway_metadata : [];
             $existingStatus = (string) ($meta['status'] ?? self::STATE_PENDING);
 
             if ($row->fulfilled_at !== null || in_array($existingStatus, [self::STATE_FULFILLED, self::STATE_REFUNDED], true)) {
-                return $row;
+                return [
+                    'status' => $existingStatus === self::STATE_REFUNDED ? self::STATE_REFUNDED : self::STATE_FULFILLED,
+                    'payment' => $row,
+                    'fulfilled' => null,
+                ];
             }
 
             if ($existingStatus === self::STATE_RISK_REJECTED) {
@@ -204,7 +208,12 @@ class SslcommerzValidationService
                     ]),
                 ])->save();
 
-                return $row;
+                return [
+                    'status' => self::STATE_RISK_REJECTED,
+                    'payment' => $row->fresh(),
+                    'fulfilled' => null,
+                    'message' => 'Transaction was risk-rejected and cannot be automatically fulfilled.',
+                ];
             }
 
             if ((int) $row->amount_minor !== $amountMinor || strtoupper((string) $row->currency) !== $currency) {
@@ -212,70 +221,56 @@ class SslcommerzValidationService
             }
 
             $nextStatus = $riskLevel >= 1 ? self::STATE_RISK_HELD : self::STATE_VERIFIED;
+            $updatedMeta = array_merge($meta, [
+                'status' => $nextStatus,
+                'validated_status' => $providerStatus,
+                'risk_title' => $validation['risk_title'] ?? null,
+                'tran_date' => $validation['tran_date'] ?? null,
+            ]);
+
             $row->forceFill([
                 'val_id' => $resolvedValId !== '' ? $resolvedValId : $row->val_id,
                 'bank_tran_id' => $bankTranId !== '' ? $bankTranId : $row->bank_tran_id,
                 'risk_level' => $riskLevel,
                 'card_type' => isset($validation['card_type']) ? substr((string) $validation['card_type'], 0, 64) : $row->card_type,
-                'gateway_metadata' => array_merge($meta, [
-                    'status' => $nextStatus,
-                    'validated_status' => $providerStatus,
-                    'risk_title' => $validation['risk_title'] ?? null,
-                    'tran_date' => $validation['tran_date'] ?? null,
+                'gateway_metadata' => $updatedMeta,
+            ])->save();
+
+            if ($riskLevel >= 1) {
+                return [
+                    'status' => self::STATE_RISK_HELD,
+                    'payment' => $row->fresh(),
+                    'fulfilled' => null,
+                    'message' => 'Payment is held for risk verification before activation.',
+                ];
+            }
+
+            $fulfilled = $this->fulfillment->fulfillVerifiedPayment(
+                'sslcommerz',
+                $tranId,
+                (int) $row->user_id,
+                (string) $row->purchase_type,
+                (int) $row->purchase_id,
+                (int) $row->amount_minor,
+                strtoupper((string) $row->currency),
+                ! empty($updatedMeta['promotion_id']) ? (int) $updatedMeta['promotion_id'] : null,
+                (string) ($updatedMeta['content_type'] ?? ''),
+                ! empty($updatedMeta['coupon_reservation']) ? (string) $updatedMeta['coupon_reservation'] : null
+            );
+
+            $row->refresh();
+            $row->forceFill([
+                'gateway_metadata' => array_merge($row->gateway_metadata ?? $updatedMeta, [
+                    'status' => self::STATE_FULFILLED,
                 ]),
             ])->save();
 
-            return $row;
+            return [
+                'status' => self::STATE_FULFILLED,
+                'payment' => $row->fresh(),
+                'fulfilled' => $fulfilled,
+            ];
         }, 3);
-
-        $lockedStatus = (string) ($locked->gateway_metadata['status'] ?? self::STATE_PENDING);
-        if ($locked->fulfilled_at !== null || in_array($lockedStatus, [self::STATE_FULFILLED, self::STATE_REFUNDED], true)) {
-            return ['status' => $lockedStatus === self::STATE_REFUNDED ? self::STATE_REFUNDED : self::STATE_FULFILLED, 'payment' => $locked, 'fulfilled' => null];
-        }
-
-        if ($lockedStatus === self::STATE_RISK_REJECTED) {
-            return [
-                'status' => self::STATE_RISK_REJECTED,
-                'payment' => $locked,
-                'fulfilled' => null,
-                'message' => 'Transaction was risk-rejected and cannot be automatically fulfilled.',
-            ];
-        }
-
-        if ($riskLevel >= 1) {
-            return [
-                'status' => self::STATE_RISK_HELD,
-                'payment' => $locked,
-                'fulfilled' => null,
-                'message' => 'Payment is held for risk verification before activation.',
-            ];
-        }
-
-        $meta = $locked->gateway_metadata ?? [];
-        $fulfilled = $this->fulfillment->fulfillVerifiedPayment(
-            'sslcommerz',
-            $tranId,
-            (int) $locked->user_id,
-            (string) $locked->purchase_type,
-            (int) $locked->purchase_id,
-            (int) $locked->amount_minor,
-            strtoupper((string) $locked->currency),
-            ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
-            (string) ($meta['content_type'] ?? ''),
-            ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
-        );
-
-        $locked->forceFill([
-            'gateway_metadata' => array_merge($locked->gateway_metadata ?? [], [
-                'status' => 'fulfilled',
-            ]),
-        ])->save();
-
-        return [
-            'status' => 'fulfilled',
-            'payment' => $locked->fresh(),
-            'fulfilled' => $fulfilled,
-        ];
     }
 
     /**

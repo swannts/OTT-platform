@@ -70,32 +70,43 @@ class SslcommerzService
             ?: config('sslcommerz.store_id', '')
         ));
 
-        $previousStoreId = trim((string) (
-            Setting::get($envPrefix.'previous_store_id')
-            ?: Setting::get('sslcommerz_previous_store_id')
-            ?: ''
-        ));
-
-        if ($storeIdOverride !== null && $storeIdOverride !== '' && $storeIdOverride === $previousStoreId) {
-            $prevPass = $this->decryptSettingPassword($envPrefix.'previous_store_password')
-                ?: $this->decryptSettingPassword('sslcommerz_previous_store_password');
-            if ($prevPass !== '') {
-                return [$previousStoreId, $prevPass];
-            }
+        $activePassword = $this->decryptSettingPassword($envPrefix.'store_password');
+        if ($activePassword === '' && $sandbox === $this->isSandbox()) {
+            $activePassword = $this->decryptSettingPassword('sslcommerz_store_password');
         }
-
-        $storePassword = $this->decryptSettingPassword($envPrefix.'store_password');
-        if ($storePassword === '' && $sandbox === $this->isSandbox()) {
-            $storePassword = $this->decryptSettingPassword('sslcommerz_store_password');
-        }
-        if ($storePassword === '') {
-            $storePassword = trim((string) (
+        if ($activePassword === '') {
+            $activePassword = trim((string) (
                 config($sandbox ? 'sslcommerz.sandbox_store_password' : 'sslcommerz.live_store_password', '')
                 ?: config('sslcommerz.store_password', '')
             ));
         }
 
-        return [$activeStoreId, $storePassword];
+        $requestedStoreId = $storeIdOverride !== null ? trim($storeIdOverride) : '';
+        if ($requestedStoreId !== '') {
+            if ($requestedStoreId === $activeStoreId && $activePassword !== '') {
+                return [$activeStoreId, $activePassword];
+            }
+
+            $previousStoreId = trim((string) (Setting::get($envPrefix.'previous_store_id') ?: ''));
+            if ($requestedStoreId === $previousStoreId) {
+                $prevPass = $this->decryptSettingPassword($envPrefix.'previous_store_password');
+                if ($prevPass !== '') {
+                    return [$previousStoreId, $prevPass];
+                }
+            }
+
+            $historyJson = $this->decryptSettingPassword($envPrefix.'credential_history');
+            if ($historyJson !== '') {
+                $history = json_decode($historyJson, true);
+                if (is_array($history) && ! empty($history[$requestedStoreId]) && is_string($history[$requestedStoreId])) {
+                    return [$requestedStoreId, trim($history[$requestedStoreId])];
+                }
+            }
+
+            throw new RuntimeException("SSLCOMMERZ merchant credentials for store [{$requestedStoreId}] are unavailable in the requested environment.");
+        }
+
+        return [$activeStoreId, $activePassword];
     }
 
     private function decryptSettingPassword(string $key): string

@@ -33,7 +33,8 @@ class PaymentFulfillmentService
         string $currency,
         ?int $promotionId = null,
         ?string $contentType = null,
-        ?string $couponReservationToken = null
+        ?string $couponReservationToken = null,
+        bool $allowRiskResolution = false
     ): Subscription|PayPerView {
         return DB::transaction(function () use (
             $gateway,
@@ -45,7 +46,8 @@ class PaymentFulfillmentService
             $currency,
             $promotionId,
             $contentType,
-            $couponReservationToken
+            $couponReservationToken,
+            $allowRiskResolution
         ): Subscription|PayPerView {
             $receipt = VerifiedPayment::query()->firstOrCreate(
                 ['gateway' => $gateway, 'provider_reference' => $providerReference],
@@ -71,6 +73,14 @@ class PaymentFulfillmentService
                 return $receipt->fulfillment_type === 'subscription'
                     ? Subscription::findOrFail($receipt->fulfillment_id)
                     : PayPerView::findOrFail($receipt->fulfillment_id);
+            }
+
+            $metaStatus = (string) ($receipt->gateway_metadata['status'] ?? '');
+            if ($metaStatus === 'refunded') {
+                throw new RuntimeException('Cannot fulfill a refunded payment.');
+            }
+            if (in_array($metaStatus, ['risk_held', 'risk_rejected'], true) && ! $allowRiskResolution) {
+                throw new RuntimeException("Cannot automatically fulfill payment in state [{$metaStatus}].");
             }
 
             $amount = $amountMinor / $this->checkoutPricing->currencyMultiplier($currency, $gateway);
