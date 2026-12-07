@@ -125,6 +125,12 @@ export const navData = [
         icon: ICONS.invoice,
         permission: 'finance.expenses.view',
       },
+      {
+        title: 'Budgets',
+        path: '/dashboard/finance/budgets',
+        icon: ICONS.invoice,
+        permission: 'finance.budgets.view',
+      },
     ],
   },
   {

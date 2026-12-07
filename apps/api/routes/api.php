@@ -273,6 +273,9 @@ Route::prefix('admin')->group(function () {
         Route::get('finance/expenses', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'index'])->middleware('explicit.permission:finance.expenses.view');
         Route::post('finance/expenses', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'store'])->middleware('explicit.permission:finance.expenses.manage');
         Route::post('finance/expenses/{claim}/review', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'review'])->middleware('explicit.permission:finance.expenses.approve');
+        Route::get('finance/budgets', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'index'])->middleware('explicit.permission:finance.budgets.view');
+        Route::post('finance/budgets', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'store'])->middleware('explicit.permission:finance.budgets.manage');
+        Route::post('finance/budgets/{version}/review', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'review'])->middleware('explicit.permission:finance.budgets.approve');
         Route::get('finance/dashboard', [\App\Http\Controllers\API\AdminFinanceController::class, 'overview'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/payments', [\App\Http\Controllers\API\AdminFinanceController::class, 'payments'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/payments/export', [\App\Http\Controllers\API\AdminFinanceController::class, 'export'])->middleware('explicit.permission:finance.reports.export');
