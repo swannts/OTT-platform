@@ -1,6 +1,6 @@
 # OTT Platform Feature Implementation Registry
 
-**Baseline Branch:** `main` (`bf9110a`) -> Working Branch: `feat/ott-platform-completion`  
+**Baseline Branch:** `main` (`d0f64b2ee9aa6845de970ed9fa99198b04e4503d`) -> Working Branch: `feat/admin-management-completion`
 **Scope:** Existing OTT platform (`apps/api`, `apps/admin`, `apps/web`, `apps/mobile`, `apps/worker`, `compose*.yaml`, `.github/workflows/`). Rust migration (`apps/rust-api`) is explicitly excluded.  
 **Status Legend:**
 - `implemented` — Complete in source code for the current architecture.
@@ -8,6 +8,24 @@
 - `missing` — Not yet implemented in source code.
 - `blocked` — Cannot be completed/verified without external provider accounts, credentials, secrets, hardware, or production infrastructure.
 - `testing-deferred` — Implemented in source; comprehensive runtime/E2E/load/device testing deferred to the project owner.
+
+---
+
+## 0. Administration Portal Completion (Current Branch)
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Customer directory, account details/editing, status controls, password-reset assistance, profiles, devices, subscriptions, PPV rentals, transactions, support history and internal notes | `api`, `admin` | `testing-deferred` | New `/api/admin/customers` endpoints and `/dashboard/customers`; audited updates and access changes; notes stored in additive `admin_customer_notes` table. Its rollback refuses to drop non-empty staff notes. Sensitive ban action has separate `admin.users.ban` permission. Existing support customer view remains separate. |
+| Customer route authorization and staff-account exclusion | `api` | `testing-deferred` | Existing canonical `admin.users.view/update/suspend` permissions plus new `admin.users.ban`; customer endpoints exclude users with administrative roles and revoke tokens/devices/playback sessions on suspension or ban. |
+| Catalog source media selection | `api`, `admin` | `testing-deferred` | Draft movie/TV show, episode and standalone-video editors now expose ready library assets to users with `media.view` and `media.update`; APIs validate asset readiness/category, recheck under transaction lock and separately enforce media permission. Artwork URLs remain supported. |
+| Draft movie/TV show genre and cast/crew assignments | `api`, `admin` | `testing-deferred` | Catalog editor now persists UUID-linked genre and talent assignments transactionally. Assignment IDs are included in review snapshots so changing assignments after submission invalidates the pending review. |
+| Department navigation and template-route restriction | `admin` | `testing-deferred` | Navigation now separates existing OTT operations by department. Minimals demo routes are replaced with `notFound()` pages; `/dashboard/user/list` now opens the customer directory. |
+| Subscription complimentary access, extensions and historical adjustment reconciliation | `api`, `admin` | `partial` | Existing plan, trial, subscriber detail and cancellation workflows remain. Audited manual entitlement adjustment, complimentary grant, and historical reconciliation workflow are not implemented in this branch. |
+| Centralized Next.js platform settings workspace | `api`, `admin` | `missing` | Legacy Laravel settings pages remain the only general settings editor; a safe, permission-protected modern settings workspace is not implemented. Existing SSLCOMMERZ configuration remains separately permission-gated. |
+| Next.js CMS for static pages, FAQs, blog editing, onboarding and SEO | `api`, `admin` | `missing` | Public CMS read endpoints and legacy Laravel editors exist, but a unified Next.js management API/UI with publication governance is not implemented. |
+| Next.js ad operations for VAST and custom ads | `api`, `admin` | `missing` | Existing ad-serving endpoints and legacy Blade editors exist; modern permission-protected ad management is not implemented. Existing analytics were not fabricated. |
+| Transactional notification-template editor and bilingual previews | `api`, `admin` | `missing` | Legacy template models/controllers exist; modern protected editing, preview and consent-aware send UI are not implemented. |
+| Comprehensive end-to-end verification of the portal | `api`, `admin` | `testing-deferred` | API `vendor/` is absent. Admin `node_modules/` is root-owned/empty; clean npm install is blocked by lockfile mismatch (`hls.js@1.7.4`) and the no-lockfile install hit filesystem `EACCES`. Owner verification remains required. |
 
 ---
 
