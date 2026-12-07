@@ -119,6 +119,12 @@ export const navData = [
         icon: ICONS.invoice,
         permission: 'finance.payments.view',
       },
+      {
+        title: 'Expense claims',
+        path: '/dashboard/finance/expenses',
+        icon: ICONS.invoice,
+        permission: 'finance.expenses.view',
+      },
     ],
   },
   {

@@ -269,6 +269,10 @@ Route::prefix('admin')->group(function () {
         Route::put('subscriptions/coupons/{coupon}', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'updateCoupon'])->middleware('explicit.permission:subscriptions.coupons.manage');
         Route::post('subscriptions/coupons/{coupon}/archive', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'archiveCoupon'])->middleware('explicit.permission:subscriptions.coupons.manage');
         Route::get('finance/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'finance'])->middleware('explicit.permission:finance.payments.view');
+        Route::get('finance/expenses/summary', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'summary'])->middleware('explicit.permission:finance.expenses.view');
+        Route::get('finance/expenses', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'index'])->middleware('explicit.permission:finance.expenses.view');
+        Route::post('finance/expenses', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'store'])->middleware('explicit.permission:finance.expenses.manage');
+        Route::post('finance/expenses/{claim}/review', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'review'])->middleware('explicit.permission:finance.expenses.approve');
         Route::get('finance/dashboard', [\App\Http\Controllers\API\AdminFinanceController::class, 'overview'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/payments', [\App\Http\Controllers\API\AdminFinanceController::class, 'payments'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/payments/export', [\App\Http\Controllers\API\AdminFinanceController::class, 'export'])->middleware('explicit.permission:finance.reports.export');
