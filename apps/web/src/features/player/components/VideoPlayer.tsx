@@ -22,6 +22,7 @@ export interface VideoPlayerProps {
   playbackSessionId?: string;
   drm?: DrmConfig;
   hasAccess?: boolean;
+  access?: string;
   initialTime?: number;
   poster?: string;
   isLive?: boolean;
@@ -40,6 +41,7 @@ export default function VideoPlayer({
   playbackSessionId,
   drm,
   hasAccess = true,
+  access,
   initialTime = 0,
   poster,
   isLive = false,
@@ -195,7 +197,14 @@ export default function VideoPlayer({
   );
 
   if (!hasAccess || !sessionValid) {
-    return <LockedPlayer title={title} poster={poster} />;
+    return (
+      <LockedPlayer
+        title={title}
+        poster={poster}
+        access={access}
+        rentHref={`/rent/${encodeURIComponent(contentType)}/${encodeURIComponent(String(contentId))}`}
+      />
+    );
   }
 
   return (

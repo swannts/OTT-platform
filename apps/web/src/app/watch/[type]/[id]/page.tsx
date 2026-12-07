@@ -123,6 +123,7 @@ export default function WatchPage() {
             playbackSessionId={content.playback_session?.session_id}
             drm={content.drm}
             hasAccess={content.has_content_access === true}
+            access={content.access || content.movie_access}
             initialTime={initialResumeTime}
             poster={content.banner_image || content.poster_image}
             isLive={type === 'livetv' || type === 'live'}

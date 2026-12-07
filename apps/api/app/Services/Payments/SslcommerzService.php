@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Models\Setting;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -35,9 +36,11 @@ class SslcommerzService
         return $storeId !== '' && $storePassword !== '';
     }
 
-    public function baseUrl(): string
+    public function baseUrl(?bool $sandboxOverride = null): string
     {
-        return $this->isSandbox()
+        $sandbox = $sandboxOverride ?? $this->isSandbox();
+
+        return $sandbox
             ? (string) config('sslcommerz.sandbox_base_url', 'https://sandbox.sslcommerz.com')
             : (string) config('sslcommerz.live_base_url', 'https://securepay.sslcommerz.com');
     }
@@ -48,7 +51,18 @@ class SslcommerzService
     private function credentials(): array
     {
         $storeId = trim((string) (Setting::get('sslcommerz_store_id') ?: config('sslcommerz.store_id', '')));
-        $storePassword = trim((string) (Setting::get('sslcommerz_store_password') ?: config('sslcommerz.store_password', '')));
+        $rawPassword = (string) (Setting::get('sslcommerz_store_password') ?: '');
+        $storePassword = '';
+        if ($rawPassword !== '') {
+            try {
+                $storePassword = trim(Crypt::decryptString($rawPassword));
+            } catch (\Throwable) {
+                $storePassword = trim($rawPassword);
+            }
+        }
+        if ($storePassword === '') {
+            $storePassword = trim((string) config('sslcommerz.store_password', ''));
+        }
 
         return [$storeId, $storePassword];
     }
@@ -80,8 +94,8 @@ class SslcommerzService
             'cus_country' => (string) config('sslcommerz.default_country', 'Bangladesh'),
             'cus_add1' => 'Dhaka',
             'cus_city' => 'Dhaka',
-            'cus_phone' => $this->normalizeBangladeshPhone((string) ($params['cus_phone'] ?? '01700000000')),
         ], $params);
+        $payload['cus_phone'] = $this->validateBangladeshPhone((string) ($params['cus_phone'] ?? ''));
 
         $response = Http::asForm()
             ->acceptJson()
@@ -111,7 +125,7 @@ class SslcommerzService
      *
      * @return array<string, mixed>
      */
-    public function validateTransaction(string $valId): array
+    public function validateTransaction(string $valId, ?bool $sandbox = null): array
     {
         [$storeId, $storePassword] = $this->credentials();
         if ($storeId === '' || $storePassword === '') {
@@ -121,7 +135,7 @@ class SslcommerzService
         $response = Http::acceptJson()
             ->connectTimeout(8)
             ->timeout(15)
-            ->get($this->baseUrl().'/validator/api/validationserverAPI.php', [
+            ->get($this->baseUrl($sandbox).'/validator/api/validationserverAPI.php', [
                 'val_id' => $valId,
                 'store_id' => $storeId,
                 'store_passwd' => $storePassword,
@@ -145,7 +159,7 @@ class SslcommerzService
      *
      * @return array<string, mixed>
      */
-    public function queryByTranId(string $tranId): array
+    public function queryByTranId(string $tranId, ?bool $sandbox = null): array
     {
         [$storeId, $storePassword] = $this->credentials();
         if ($storeId === '' || $storePassword === '') {
@@ -155,7 +169,7 @@ class SslcommerzService
         $response = Http::acceptJson()
             ->connectTimeout(8)
             ->timeout(15)
-            ->get($this->baseUrl().'/validator/api/merchantTransIDvalidationAPI.php', [
+            ->get($this->baseUrl($sandbox).'/validator/api/merchantTransIDvalidationAPI.php', [
                 'tran_id' => $tranId,
                 'store_id' => $storeId,
                 'store_passwd' => $storePassword,
@@ -179,7 +193,7 @@ class SslcommerzService
      *
      * @return array{status: string, refund_ref_id: ?string, error_reason: ?string, raw: array<string, mixed>}
      */
-    public function initiateRefund(string $bankTranId, float $refundAmount, string $remarks, string $refId): array
+    public function initiateRefund(string $bankTranId, float $refundAmount, string $remarks, string $refId, ?bool $sandbox = null): array
     {
         [$storeId, $storePassword] = $this->credentials();
         if ($storeId === '' || $storePassword === '') {
@@ -189,7 +203,7 @@ class SslcommerzService
         $response = Http::acceptJson()
             ->connectTimeout(8)
             ->timeout(20)
-            ->get($this->baseUrl().'/validator/api/merchantTransIDvalidationAPI.php', [
+            ->get($this->baseUrl($sandbox).'/validator/api/merchantTransIDvalidationAPI.php', [
                 'bank_tran_id' => $bankTranId,
                 'refund_amount' => number_format($refundAmount, 2, '.', ''),
                 'refund_remarks' => substr(trim($remarks) ?: 'Customer refund', 0, 255),
@@ -226,7 +240,7 @@ class SslcommerzService
      *
      * @return array<string, mixed>
      */
-    public function queryRefundStatus(string $refundRefId): array
+    public function queryRefundStatus(string $refundRefId, ?bool $sandbox = null): array
     {
         [$storeId, $storePassword] = $this->credentials();
         if ($storeId === '' || $storePassword === '') {
@@ -236,7 +250,7 @@ class SslcommerzService
         $response = Http::acceptJson()
             ->connectTimeout(8)
             ->timeout(15)
-            ->get($this->baseUrl().'/validator/api/merchantTransIDvalidationAPI.php', [
+            ->get($this->baseUrl($sandbox).'/validator/api/merchantTransIDvalidationAPI.php', [
                 'refund_ref_id' => $refundRefId,
                 'store_id' => $storeId,
                 'store_passwd' => $storePassword,
@@ -250,19 +264,19 @@ class SslcommerzService
         return (array) $response->json();
     }
 
-    public function normalizeBangladeshPhone(string $phone): string
+    public function validateBangladeshPhone(string $phone): string
     {
         $digits = preg_replace('/\D+/', '', $phone) ?? '';
         if (str_starts_with($digits, '8801') && strlen($digits) === 13) {
-            return '0'.substr($digits, 3);
-        }
-        if (str_starts_with($digits, '01') && strlen($digits) === 11) {
-            return $digits;
-        }
-        if (str_starts_with($digits, '1') && strlen($digits) === 10) {
-            return '0'.$digits;
+            $digits = '0'.substr($digits, 3);
+        } elseif (str_starts_with($digits, '1') && strlen($digits) === 10) {
+            $digits = '0'.$digits;
         }
 
-        return '01700000000';
+        if (! preg_match('/^01[3-9]\d{8}$/', $digits)) {
+            throw new RuntimeException('A valid Bangladeshi mobile number (01XXXXXXXXX) is required for SSLCOMMERZ checkout.');
+        }
+
+        return $digits;
     }
 }

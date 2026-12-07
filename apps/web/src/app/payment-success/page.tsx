@@ -29,10 +29,12 @@ function PaymentSuccessContent() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function verify() {
       if (isFree || isTrial) {
         await refreshSubscription();
-        if (!trackedSubscriptionRef.current) {
+        if (!cancelled && !trackedSubscriptionRef.current) {
           trackedSubscriptionRef.current = true;
           trackVisitorEvent('subscription_completed', { path: '/payment-success' });
         }
@@ -51,20 +53,35 @@ function PaymentSuccessContent() {
           return;
         }
         try {
-          const statusRes = await api.getSslcommerzStatus(tranId);
+          let statusRes = await api.getSslcommerzStatus(tranId);
+          for (let attempt = 1; attempt < 5 && !cancelled && !statusRes.fulfilled && statusRes.status === 'pending'; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            if (cancelled) return;
+            statusRes = await api.getSslcommerzStatus(tranId);
+          }
+
+          if (cancelled) return;
           if (statusRes.fulfilled) {
             await refreshSubscription();
             if (!trackedSubscriptionRef.current) {
               trackedSubscriptionRef.current = true;
               trackVisitorEvent('subscription_completed', { path: '/payment-success' });
             }
+          } else if (statusRes.status === 'risk_held') {
+            setErrorMessage(callbackMessage || 'Your payment is under security verification and will activate once approved.');
+          } else if (statusRes.status === 'failed' || statusRes.status === 'cancelled') {
+            setErrorMessage(callbackMessage || 'Your SSLCOMMERZ payment was not completed.');
           } else {
             setErrorMessage(callbackMessage || 'Your SSLCOMMERZ payment is pending confirmation.');
           }
         } catch (err: unknown) {
-          setErrorMessage(err instanceof Error ? err.message : 'Unable to confirm SSLCOMMERZ payment.');
+          if (!cancelled) {
+            setErrorMessage(err instanceof Error ? err.message : 'Unable to confirm SSLCOMMERZ payment.');
+          }
         } finally {
-          setIsVerifying(false);
+          if (!cancelled) {
+            setIsVerifying(false);
+          }
         }
         return;
       }
@@ -81,18 +98,25 @@ function PaymentSuccessContent() {
           session_id: sessionId,
         });
         await refreshSubscription();
-        if (!trackedSubscriptionRef.current) {
+        if (!cancelled && !trackedSubscriptionRef.current) {
           trackedSubscriptionRef.current = true;
           trackVisitorEvent('subscription_completed', { path: '/payment-success' });
         }
       } catch (err: unknown) {
-        setErrorMessage(err instanceof Error ? err.message : 'Payment verification failed.');
+        if (!cancelled) {
+          setErrorMessage(err instanceof Error ? err.message : 'Payment verification failed.');
+        }
       } finally {
-        setIsVerifying(false);
+        if (!cancelled) {
+          setIsVerifying(false);
+        }
       }
     }
 
     verify();
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId, tranId, callbackStatus, callbackMessage, gateway, isFree, isTrial, refreshSubscription]);
 
   if (isVerifying) {

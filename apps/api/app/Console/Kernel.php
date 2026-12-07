@@ -51,6 +51,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('operations:prune-events')->name('operations:prune-events')->dailyAt('03:15')->withoutOverlapping();
         $schedule->command('content:expire-rights')->name('content:expire-rights')->dailyAt('00:15')->withoutOverlapping()->description('Expire past-due content rights contracts');
         $schedule->command('finance:reconcile-payments')->name('finance:reconcile-payments')->hourly()->withoutOverlapping()->description('Check stale pending verified payments');
+        $schedule->command('payments:recover-sslcommerz')->name('payments:recover-sslcommerz')->everyFiveMinutes()->withoutOverlapping()->description('Recover pending SSLCOMMERZ payments via provider query');
         $schedule->command('media:purge-archived')->name('media:purge-archived')->dailyAt('03:45')->withoutOverlapping()->description('Purge expired archived unattached media assets');
         $schedule->command('media:clean-orphans')->name('media:clean-orphans')->dailyAt('04:30')->withoutOverlapping()->description('Clean unreferenced local media files and expired upload sessions');
         $schedule->command('analytics:prune-events')->name('analytics:prune-events')->dailyAt('04:15')->withoutOverlapping()->description('Prune old diagnostic and visitor analytics events');

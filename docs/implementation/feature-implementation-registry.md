@@ -145,3 +145,14 @@
 | Dev Compose, Build Compose, Production Runtime Compose, Backup Scripts | `infra`, `worker` | `testing-deferred` | `compose.yaml`, `compose.production-build.yaml`, `compose.production.yaml`, `scripts/production-backup.sh` |
 | Automated CI/CD Workflows (`.github/workflows/`) | `infra` | `testing-deferred` | `ci-api.yml`, `ci-web-admin.yml`, `ci-worker.yml`, `ci-mobile.yml`, `cd-images.yml` |
 | Live Cloud Hosting, TLS Proxy, Registry, Restore Rehearsal | `infra` | `blocked` | Blocked on external cloud environment, secrets & registry |
+
+## 15. Bangladesh SSLCOMMERZ, PPV Checkout & Streaming Security Corrections
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| SSLCOMMERZ Shared Validation, Strict Minor Units & Sandbox Pinning | `api` | `implemented` | `SslcommerzValidationService`, `SslcommerzService`, `PaymentGatewayCheckoutService` (subscription & PPV), `SslcommerzCallbackController` |
+| Scheduled SSLCOMMERZ Pending Payment Recovery & Admin Risk Review | `api` | `implemented` | `payments:recover-sslcommerz` (`Kernel.php`), `AdminFinanceController::riskReview` (`POST /api/admin/finance/payments/{payment}/risk-review`) |
+| SSLCOMMERZ Refund Execution, Status Sync & Entitlement Revocation | `api` | `implemented` | `AdminFinanceController::executeRefund`, `refundStatus`, `updateSslcommerzSettings` (`Crypt::encryptString`), `PaymentReconciliationService` |
+| Customer PPV BDT Checkout & Pending Payment Polling | `web` | `implemented` | `apps/web/src/app/rent/[type]/[id]/page.tsx`, `LockedPlayer.tsx`, `VideoPlayer.tsx`, `payment-success/page.tsx` |
+| Unified Playback & CDN Revocation Entitlement Evaluation | `api` | `implemented` | `PlaybackEntitlementService::evaluateAccessPolicy`, `isLicenseWindowActive`, `PublishCdnSessionRevocations` |
+| Commercial DRM Packaging & Production Key-Provisioning Guard | `worker` | `implemented` | `media_transcode.go` (`a.drm_required`, `DRM_KEY_PROVISION_URL` required in production) |

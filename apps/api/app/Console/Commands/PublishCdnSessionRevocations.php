@@ -10,6 +10,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Modules\Entertainment\Models\Entertainment;
+use Modules\Entertainment\Services\PlaybackEntitlementService;
 use Modules\Episode\Models\Episode;
 use Modules\Frontend\Models\PayPerView;
 use Modules\Subscriptions\Models\Subscription;
@@ -344,26 +345,12 @@ final class PublishCdnSessionRevocations extends Command
         }
 
         $access = strtolower((string) ($content->movie_access ?? $content->access ?? ''));
-        if ($access === 'free') {
-            return true;
-        }
+        $hasValidPpv = isset($validPpvKeys["{$session->user_id}:{$type}:{$session->content_id}"])
+            || (! empty($content->type) && isset($validPpvKeys["{$session->user_id}:{$content->type}:{$session->content_id}"]));
+        $subscriberLevel = $activeSubscriptionLevels[(int) $session->user_id] ?? null;
+        $requiredLevel = (int) ($content->plan?->level ?? 0);
 
-        if (in_array($access, ['pay-per-view', 'unlock'], true)) {
-            return isset($validPpvKeys["{$session->user_id}:{$type}:{$session->content_id}"]);
-        }
-
-        if (in_array($access, ['paid', 'premium', 'subscription'], true)) {
-            $subscriberLevel = $activeSubscriptionLevels[(int) $session->user_id] ?? null;
-            if ($subscriberLevel === null) {
-                return false;
-            }
-
-            $requiredLevel = (int) ($content->plan?->level ?? 0);
-
-            return $subscriberLevel >= $requiredLevel;
-        }
-
-        return false;
+        return PlaybackEntitlementService::evaluateAccessPolicy($access, $subscriberLevel, $requiredLevel, $hasValidPpv);
     }
 
     private function isWithinLicenseWindows(string $type, object $content, Collection $licenseWindows, Carbon $now): bool
@@ -388,9 +375,7 @@ final class PublishCdnSessionRevocations extends Command
         }
 
         foreach ($windowsToCheck as $window) {
-            if (($window->starts_at && $window->starts_at->greaterThan($now))
-                || ($window->ends_at && $window->ends_at->lessThanOrEqualTo($now))
-                || ($window->starts_at && $window->ends_at && $window->ends_at->lessThanOrEqualTo($window->starts_at))) {
+            if (! PlaybackEntitlementService::isLicenseWindowActive($window, $now)) {
                 return false;
             }
         }

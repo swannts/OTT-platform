@@ -77,12 +77,13 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	}
 
 	var sourcePath, disk, status, assetStatus, renditionPath string
+	var drmRequired bool
 	err := h.db.QueryRow(`
-		SELECT a.source_path, a.disk, j.status, a.status, COALESCE(a.rendition_path, '')
+		SELECT a.source_path, a.disk, j.status, a.status, COALESCE(a.rendition_path, ''), COALESCE(a.drm_required, 0)
 		FROM media_processing_jobs j
 		JOIN media_assets a ON a.id = j.media_asset_id
 		WHERE j.id = ? AND a.id = ? AND j.type = 'transcode' AND a.deleted_at IS NULL
-	`, request.JobID, request.AssetID).Scan(&sourcePath, &disk, &status, &assetStatus, &renditionPath)
+	`, request.JobID, request.AssetID).Scan(&sourcePath, &disk, &status, &assetStatus, &renditionPath, &drmRequired)
 	if err != nil {
 		return fmt.Errorf("load transcode job: %w", err)
 	}
@@ -304,7 +305,7 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	if err := makePoster(ctx, source, outputDir); err != nil {
 		return failure("poster_generation_failed", err)
 	}
-	drmEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DRM_PACKAGING_ENABLED")), "true")
+	drmEnabled := drmRequired || strings.EqualFold(strings.TrimSpace(os.Getenv("DRM_PACKAGING_ENABLED")), "true")
 	if drmEnabled {
 		if !h.reportProgress(request.JobID, processingToken, "packaging_drm", 92) {
 			_ = os.RemoveAll(outputDir)
@@ -816,6 +817,9 @@ func provisionDRMKeys(ctx context.Context, assetID, jobID int64) (kidHex, keyHex
 			protectionSystems = ps
 		}
 	} else {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || strings.EqualFold(strings.TrimSpace(os.Getenv("WORKER_ENV")), "production") {
+			return "", "", "", errors.New("commercial DRM packaging in production requires DRM_KEY_PROVISION_URL; global raw-key fallback is disabled")
+		}
 		keyHex = strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KEY_HEX"))
 		kidHex = strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KID_HEX"))
 		if !isValidHex32(keyHex) || !isValidHex32(kidHex) {

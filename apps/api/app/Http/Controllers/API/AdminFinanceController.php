@@ -14,6 +14,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -264,6 +265,9 @@ class AdminFinanceController extends Controller
                 'failure_code' => null,
                 'failure_message' => null,
             ])->save();
+            if ($status === 'succeeded') {
+                $this->revokeRefundedEntitlement($refund->payment);
+            }
             $audit->record($request->user(), 'finance.refund.executed', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => $status, 'provider_refund_id' => $refund->provider_refund_id]);
             return response()->json(['data' => $refund->fresh(), 'message' => $status === 'succeeded' ? 'Refund completed.' : 'Refund submitted to the provider.'], $status === 'succeeded' ? 200 : 202);
         } catch (\Throwable $exception) {
@@ -441,7 +445,7 @@ class AdminFinanceController extends Controller
             );
 
             return [
-                'id' => $result['refund_ref_id'] ?? ('sslcz-ref-'.$refund->id),
+                'id' => ! empty($result['refund_ref_id']) ? (string) $result['refund_ref_id'] : null,
                 'status' => $result['status'] ?? 'processing',
             ];
         }
@@ -540,13 +544,26 @@ class AdminFinanceController extends Controller
             'store_password' => ['sometimes', 'nullable', 'string', 'max:191'],
         ]);
 
-        \App\Models\Setting::set('sslcommerz_payment_method', $data['enabled'] ? '1' : '0');
-        \App\Models\Setting::set('sslcommerz_sandbox', $data['sandbox'] ? '1' : '0');
+        $userId = $request->user()->getKey();
+        \App\Models\Setting::updateOrCreate(
+            ['name' => 'sslcommerz_payment_method'],
+            ['val' => $data['enabled'] ? '1' : '0', 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
+        );
+        \App\Models\Setting::updateOrCreate(
+            ['name' => 'sslcommerz_sandbox'],
+            ['val' => $data['sandbox'] ? '1' : '0', 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
+        );
         if (array_key_exists('store_id', $data) && $data['store_id'] !== null) {
-            \App\Models\Setting::set('sslcommerz_store_id', trim((string) $data['store_id']));
+            \App\Models\Setting::updateOrCreate(
+                ['name' => 'sslcommerz_store_id'],
+                ['val' => trim((string) $data['store_id']), 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
+            );
         }
         if (array_key_exists('store_password', $data) && filled($data['store_password'])) {
-            \App\Models\Setting::set('sslcommerz_store_password', trim((string) $data['store_password']));
+            \App\Models\Setting::updateOrCreate(
+                ['name' => 'sslcommerz_store_password'],
+                ['val' => Crypt::encryptString(trim((string) $data['store_password'])), 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
+            );
         }
 
         $audit->record($request->user(), 'finance.sslcommerz.settings_updated', 'setting', 'sslcommerz', null, [
@@ -559,25 +576,133 @@ class AdminFinanceController extends Controller
         return $this->sslcommerzSettings($request, $sslcommerz);
     }
 
-    public function refundStatus(Request $request, RefundRequest $refund, \App\Services\Payments\SslcommerzService $sslcommerz): JsonResponse
+    public function refundStatus(Request $request, RefundRequest $refund, \App\Services\Payments\SslcommerzService $sslcommerz, \App\Services\Payments\SslcommerzValidationService $validator): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.payments.view'), 403);
         $refund->loadMissing('payment');
         abort_unless($refund->payment?->gateway === 'sslcommerz', 422, 'Refund status lookup is only available for SSLCOMMERZ.');
         abort_if(empty($refund->provider_refund_id), 422, 'This refund does not have a provider refund reference ID.');
 
-        $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id);
+        $sandbox = $validator->resolvePaymentSandbox($refund->payment);
+        $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id, $sandbox);
+        $providerStatus = (string) ($providerData['status'] ?? 'unknown');
+
+        if (strtolower($providerStatus) !== 'unknown' && $refund->status !== 'succeeded') {
+            $nextStatus = $this->normalizeRefundStatus('sslcommerz', $providerStatus);
+            if ($nextStatus !== $refund->status) {
+                $refund->forceFill([
+                    'status' => $nextStatus,
+                    'executed_at' => $nextStatus === 'succeeded' ? ($refund->executed_at ?? now()) : $refund->executed_at,
+                ])->save();
+
+                if ($nextStatus === 'succeeded') {
+                    $this->revokeRefundedEntitlement($refund->payment);
+                }
+            }
+        }
 
         return response()->json([
             'data' => [
                 'refund_id' => $refund->id,
                 'provider_refund_id' => $refund->provider_refund_id,
                 'local_status' => $refund->status,
-                'provider_status' => $providerData['status'] ?? 'unknown',
+                'provider_status' => $providerStatus,
                 'refunded_on' => $providerData['refunded_on'] ?? null,
                 'error_reason' => $providerData['errorReason'] ?? null,
             ],
         ]);
+    }
+
+    public function riskReview(
+        Request $request,
+        VerifiedPayment $payment,
+        \App\Services\Payments\PaymentFulfillmentService $fulfillment,
+        \App\Services\Payments\CouponService $coupons,
+        AdminAuditLogger $audit
+    ): JsonResponse {
+        abort_unless(ExplicitPermission::allows($request->user(), 'finance.refunds.approve'), 403);
+        $data = $request->validate([
+            'decision' => ['required', 'in:approve,reject'],
+            'note' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
+
+        $reservationToRelease = null;
+        $updated = DB::transaction(function () use ($payment, $data, $request, $fulfillment, $audit, &$reservationToRelease): VerifiedPayment {
+            $locked = VerifiedPayment::query()->lockForUpdate()->findOrFail($payment->id);
+            $meta = is_array($locked->gateway_metadata) ? $locked->gateway_metadata : [];
+            abort_unless(($meta['status'] ?? '') === 'risk_held', 409, 'Only risk-held payments can be reviewed.');
+
+            $auditMeta = [
+                'risk_reviewed_by' => $request->user()->id,
+                'risk_reviewed_at' => now()->toIso8601String(),
+                'risk_decision' => $data['decision'],
+                'risk_note' => $data['note'] ?? null,
+            ];
+
+            if ($data['decision'] === 'approve') {
+                $fulfillment->fulfillVerifiedPayment(
+                    (string) $locked->gateway,
+                    (string) $locked->provider_reference,
+                    (int) $locked->user_id,
+                    (string) $locked->purchase_type,
+                    (int) $locked->purchase_id,
+                    (int) $locked->amount_minor,
+                    strtoupper((string) $locked->currency),
+                    ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
+                    (string) ($meta['content_type'] ?? ''),
+                    ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
+                );
+
+                $locked->forceFill([
+                    'gateway_metadata' => array_merge($meta, $auditMeta, ['status' => 'fulfilled']),
+                ])->save();
+
+                $audit->record($request->user(), 'finance.payment.risk_approved', VerifiedPayment::class, $locked->id, ['status' => 'risk_held'], ['status' => 'fulfilled', 'note' => $data['note'] ?? null]);
+            } else {
+                $reservationToRelease = ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null;
+                $locked->forceFill([
+                    'gateway_metadata' => array_merge($meta, $auditMeta, ['status' => 'failed']),
+                ])->save();
+
+                $audit->record($request->user(), 'finance.payment.risk_rejected', VerifiedPayment::class, $locked->id, ['status' => 'risk_held'], ['status' => 'failed', 'note' => $data['note'] ?? null]);
+            }
+
+            return $locked->fresh();
+        });
+
+        if ($reservationToRelease !== null) {
+            $coupons->releaseReservation($reservationToRelease);
+        }
+
+        return response()->json(['data' => $updated]);
+    }
+
+    private function revokeRefundedEntitlement(?VerifiedPayment $payment): void
+    {
+        if (! $payment || ! $payment->fulfillment_id) {
+            return;
+        }
+
+        if ($payment->fulfillment_type === 'subscription') {
+            Subscription::query()
+                ->where('id', $payment->fulfillment_id)
+                ->where('status', 'active')
+                ->update(['status' => 'cancelled', 'end_date' => now()]);
+
+            $hasOtherActive = Subscription::query()
+                ->where('user_id', $payment->user_id)
+                ->where('status', 'active')
+                ->where('end_date', '>', now())
+                ->exists();
+
+            if (! $hasOtherActive) {
+                \App\Models\User::query()->where('id', $payment->user_id)->update(['is_subscribe' => 0]);
+            }
+        } elseif ($payment->fulfillment_type === 'pay_per_view') {
+            PayPerView::query()
+                ->where('id', $payment->fulfillment_id)
+                ->update(['view_expiry_date' => now()]);
+        }
     }
 
     private function currencyMultiplier(string $currency): int

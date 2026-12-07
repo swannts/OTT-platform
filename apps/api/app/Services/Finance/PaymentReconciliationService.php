@@ -178,18 +178,19 @@ class PaymentReconciliationService
         }
 
         if ($payment->gateway === 'sslcommerz') {
-            $data = app(\App\Services\Payments\SslcommerzService::class)->queryByTranId($payment->provider_reference);
-            if (isset($data['element']) && is_array($data['element']) && isset($data['element'][0])) {
-                $data = (array) $data['element'][0];
-            }
+            $validator = app(\App\Services\Payments\SslcommerzValidationService::class);
+            $sandbox = $validator->resolvePaymentSandbox($payment);
+            $data = app(\App\Services\Payments\SslcommerzService::class)->queryByTranId($payment->provider_reference, $sandbox);
+            $data = $validator->extractFirstElement($data);
             $status = strtoupper((string) ($data['status'] ?? 'UNKNOWN'));
             $currency = strtoupper(trim((string) ($data['currency_type'] ?? $data['currency'] ?? 'BDT')));
-            $amountMinor = isset($data['currency_amount']) || isset($data['amount'])
-                ? (int) round((float) ($data['currency_amount'] ?? $data['amount']) * 100)
+            $rawAmount = $data['currency_amount'] ?? $data['amount'] ?? null;
+            $amountMinor = ($rawAmount !== null && is_numeric($rawAmount))
+                ? \App\Services\Payments\SslcommerzValidationService::decimalToMinor((string) $rawAmount)
                 : null;
             $refundedMinor = isset($data['refund_amount']) && is_numeric($data['refund_amount'])
-                ? (int) round((float) $data['refund_amount'] * 100)
-                : 0;
+                ? \App\Services\Payments\SslcommerzValidationService::decimalToMinor((string) $data['refund_amount'])
+                : null;
 
             return [$status, $amountMinor, $currency !== '' ? $currency : null, $refundedMinor];
         }

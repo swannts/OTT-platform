@@ -227,8 +227,8 @@ class PaymentGatewayCheckoutService
         ?string $reservationToken
     ): array {
         $sslcommerz = app(SslcommerzService::class);
-        $currency = strtoupper($currency ?: 'BDT');
-        $amountMinor = $this->checkoutPricing->toMinorUnits($price, $currency, 'sslcommerz');
+        $currency = 'BDT';
+        $amountMinor = SslcommerzValidationService::decimalToMinor(number_format($price, 2, '.', ''), 2);
         $tranId = 'SSLCZ-'.strtoupper(str_replace('-', '', (string) \Illuminate\Support\Str::uuid()));
 
         $payment = VerifiedPayment::query()->create([
@@ -241,6 +241,7 @@ class PaymentGatewayCheckoutService
             'currency' => $currency,
             'gateway_metadata' => [
                 'status' => 'initiated',
+                'sandbox' => $sslcommerz->isSandbox(),
                 'promotion_id' => $promotionId,
                 'coupon_reservation' => $reservationToken,
             ],
@@ -257,7 +258,7 @@ class PaymentGatewayCheckoutService
                 'ipn_url' => url('/api/webhooks/sslcommerz/ipn'),
                 'cus_name' => trim(($user->first_name ?? '').' '.($user->last_name ?? '')) ?: ($user->name ?? 'Customer'),
                 'cus_email' => (string) $user->email,
-                'cus_phone' => (string) ($user->mobile ?? '01700000000'),
+                'cus_phone' => (string) (request()->input('cus_phone') ?: $user->mobile ?: ''),
                 'product_name' => $plan->name.' Subscription',
                 'product_category' => 'OTT Subscription',
                 'value_a' => 'subscription',
@@ -307,7 +308,7 @@ class PaymentGatewayCheckoutService
 
         try {
             if ($gateway === 'sslcommerz') {
-                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
+                return $this->verifySslcommerzPayment($user, $input, 'subscription');
             }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
@@ -548,7 +549,7 @@ class PaymentGatewayCheckoutService
 
         try {
             if ($gateway === 'sslcommerz') {
-                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
+                return $this->verifySslcommerzPayment($user, $input, 'subscription');
             }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
@@ -825,8 +826,8 @@ class PaymentGatewayCheckoutService
         User $user
     ): array {
         $sslcommerz = app(SslcommerzService::class);
-        $currency = strtoupper($currency ?: 'BDT');
-        $amountMinor = $this->checkoutPricing->toMinorUnits($finalPrice, $currency, 'sslcommerz');
+        $currency = 'BDT';
+        $amountMinor = SslcommerzValidationService::decimalToMinor(number_format($finalPrice, 2, '.', ''), 2);
         $tranId = 'SSLCZ-'.strtoupper(str_replace('-', '', (string) \Illuminate\Support\Str::uuid()));
 
         $payment = VerifiedPayment::query()->create([
@@ -839,6 +840,7 @@ class PaymentGatewayCheckoutService
             'currency' => $currency,
             'gateway_metadata' => [
                 'status' => 'initiated',
+                'sandbox' => $sslcommerz->isSandbox(),
                 'content_type' => $contentType,
             ],
         ]);
@@ -854,7 +856,7 @@ class PaymentGatewayCheckoutService
                 'ipn_url' => url('/api/webhooks/sslcommerz/ipn'),
                 'cus_name' => trim(($user->first_name ?? '').' '.($user->last_name ?? '')) ?: ($user->name ?? 'Customer'),
                 'cus_email' => (string) $user->email,
-                'cus_phone' => (string) ($user->mobile ?? '01700000000'),
+                'cus_phone' => (string) (request()->input('cus_phone') ?: $user->mobile ?: ''),
                 'product_name' => 'Pay-Per-View: '.($content->name ?? 'Content'),
                 'product_category' => 'OTT PPV',
                 'value_a' => 'pay_per_view',
@@ -915,66 +917,26 @@ class PaymentGatewayCheckoutService
             return ['ok' => false, 'message' => 'SSLCOMMERZ transaction record not found for this account.', 'status' => 404];
         }
 
-        if ($payment->fulfilled_at !== null) {
-            if ($expectedPurchaseType === 'subscription') {
-                $subscription = Subscription::query()->find($payment->fulfillment_id);
-
-                return ['ok' => true, 'data' => ['subscription' => $subscription ? new SubscriptionResource($subscription) : null], 'message' => 'Subscription already activated.'];
-            }
-
-            return ['ok' => true, 'data' => ['ppv' => \Modules\Frontend\Models\PayPerView::query()->find($payment->fulfillment_id)], 'message' => 'Pay-per-view already unlocked.'];
-        }
-
-        $sslcommerz = app(SslcommerzService::class);
-        $valId = trim((string) ($input['val_id'] ?? $payment->val_id ?? ''));
-        $validation = $valId !== ''
-            ? $sslcommerz->validateTransaction($valId)
-            : $sslcommerz->queryByTranId($tranId);
-
-        if (isset($validation['element']) && is_array($validation['element']) && isset($validation['element'][0])) {
-            $validation = (array) $validation['element'][0];
-        }
-
-        $status = strtoupper((string) ($validation['status'] ?? ''));
-        $currency = strtoupper(trim((string) ($validation['currency_type'] ?? $validation['currency'] ?? 'BDT')));
-        $amountMinor = (int) round((float) ($validation['currency_amount'] ?? $validation['amount'] ?? 0) * 100);
-        $riskLevel = isset($validation['risk_level']) ? (int) $validation['risk_level'] : 0;
-
-        if (! in_array($status, ['VALID', 'VALIDATED'], true)
-            || trim((string) ($validation['tran_id'] ?? '')) !== $tranId
-            || $amountMinor !== (int) $payment->amount_minor
-            || $currency !== strtoupper((string) $payment->currency)) {
-            return ['ok' => false, 'message' => 'SSLCOMMERZ payment has not been validated.', 'status' => 400];
-        }
-
-        if ($riskLevel >= 1) {
-            return ['ok' => false, 'message' => 'Payment is held for risk verification.', 'status' => 409];
-        }
-
-        $meta = $payment->gateway_metadata ?? [];
-        $payment->forceFill([
-            'val_id' => $valId !== '' ? $valId : ($validation['val_id'] ?? $payment->val_id),
-            'bank_tran_id' => (string) ($validation['bank_tran_id'] ?? $payment->bank_tran_id),
-            'risk_level' => $riskLevel,
-        ])->save();
-
-        $fulfilled = $this->fulfillment->fulfillVerifiedPayment(
-            'sslcommerz',
+        $result = app(SslcommerzValidationService::class)->validateAndFulfill(
             $tranId,
-            $user->id,
-            $expectedPurchaseType,
-            (int) $payment->purchase_id,
-            (int) $payment->amount_minor,
-            strtoupper((string) $payment->currency),
-            ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
-            (string) ($meta['content_type'] ?? ''),
-            ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
+            isset($input['val_id']) ? (string) $input['val_id'] : null
         );
 
-        if ($expectedPurchaseType === 'subscription') {
-            return ['ok' => true, 'data' => ['subscription' => new SubscriptionResource($fulfilled)], 'message' => 'Subscription activated successfully.'];
+        if ($result['status'] === 'risk_held') {
+            return ['ok' => false, 'message' => $result['message'] ?? 'Payment is held for risk verification.', 'status' => 409];
         }
 
-        return ['ok' => true, 'data' => ['ppv' => $fulfilled], 'message' => 'Pay-per-view rental unlocked successfully.'];
+        if ($result['status'] !== 'fulfilled') {
+            return ['ok' => false, 'message' => $result['message'] ?? 'SSLCOMMERZ payment has not been validated.', 'status' => 400];
+        }
+
+        $refreshed = $result['payment'];
+        if ($expectedPurchaseType === 'subscription') {
+            $subscription = Subscription::query()->find($refreshed->fulfillment_id);
+
+            return ['ok' => true, 'data' => ['subscription' => $subscription ? new SubscriptionResource($subscription) : null], 'message' => 'Subscription activated successfully.'];
+        }
+
+        return ['ok' => true, 'data' => ['ppv' => \Modules\Frontend\Models\PayPerView::query()->find($refreshed->fulfillment_id)], 'message' => 'Pay-per-view rental unlocked successfully.'];
     }
 }
