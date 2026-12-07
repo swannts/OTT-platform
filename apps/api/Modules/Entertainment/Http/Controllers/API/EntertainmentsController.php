@@ -4,6 +4,7 @@ namespace Modules\Entertainment\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Http\Responses\ApiResponse;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Http\Request;
 use App\Models\MobileSetting;
 use Modules\Entertainment\Models\Entertainment;
@@ -553,6 +554,7 @@ class EntertainmentsController extends Controller
         // leave a stale list behind for the five-minute cache window.
         $cacheKey = 'episode_list_v3_'. md5(json_encode([
             'user_id' => $user_id,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($user_id),
             'device_type' => $device_type,
             'per_page' => $perPage,
             'tvshow_id' => $tvshow_id,
@@ -1118,7 +1120,7 @@ class EntertainmentsController extends Controller
             if($user_id){
                 // OPTIMIZATION: Cache device support check
                 $deviceTypeResponse = cache()->remember(
-                    "device_support_{$user_id}_{$device_type}",
+                    "device_support_{$user_id}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($user_id),
                     600,
                     function() use ($user_id, $device_type) {
                         $getDeviceTypeData = Subscription::checkPlanSupportDevice($user_id, $device_type);
@@ -2687,7 +2689,7 @@ class EntertainmentsController extends Controller
         $isChildProfile = $userId && $profileId
             ? (int) (\App\Models\UserMultiProfile::query()->where('user_id', $userId)->whereKey($profileId)->value('is_child_profile') ?? 0) === 1
             : false;
-        $cacheKey = 'common_content_detail_v3_'.$id . '_' . $profileId . '_' . $request->type . '_' . ($userId ?? 0) . '_' . app()->getLocale();
+        $cacheKey = 'common_content_detail_v3_'.$id . '_' . $profileId . '_' . $request->type . '_' . ($userId ?? 0) . '_entitlement_v' . SubscriptionEntitlementCache::versionFor($userId) . '_' . app()->getLocale();
 
          $responseData = cacheApiResponse($cacheKey, 10, function () use ($request, $id, $device_type, $userId, $profileId, $isChildProfile, $mediaMetadata) {
 
@@ -3613,7 +3615,7 @@ class EntertainmentsController extends Controller
         $perPage = $request->input('per_page', 10);
         $customSectionCacheToken = $isCustomSection ? md5((string) ($customSection->value ?? '')) : 'none';
         // Create cache key based on all request parameters
-        $cacheKey = 'v3_content_list_'.md5(json_encode($request->all()) . '_' . $device_type . '_' . $user_id . '_' . $profile_id . '_' . $perPage . '_' . $customSectionCacheToken);
+        $cacheKey = 'v3_content_list_'.md5(json_encode($request->all()) . '_' . $device_type . '_' . $user_id . '_' . $profile_id . '_' . $perPage . '_' . $customSectionCacheToken . '_entitlement_v' . SubscriptionEntitlementCache::versionFor($user_id));
 
         // Use Redis caching with 5 minutes TTL
         $cachedResponse = cacheApiResponse($cacheKey, 300, function () use ($request, $normalizedType, $baseType, $device_type, $user_id, $profile_id, $perPage, $isCustomSection, $customSectionIds) {
@@ -4041,7 +4043,7 @@ class EntertainmentsController extends Controller
             if($userId){
             // OPTIMIZATION: Cache device support check (10 minutes)
             $deviceTypeResponse = cache()->remember(
-                "device_support_{$userId}_{$device_type}",
+                "device_support_{$userId}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($userId),
                 600,
                 function() use ($userId, $device_type) {
                     $getDeviceTypeData = Subscription::checkPlanSupportDevice($userId, $device_type);

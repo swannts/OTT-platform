@@ -13,6 +13,8 @@ use Modules\Subscriptions\Models\Subscription;
 
 class RefundEntitlementService
 {
+    public function __construct(private readonly SubscriptionEntitlementPeriodResolver $periodResolver) {}
+
     /** Call inside the transaction that records the provider-confirmed succeeded status. */
     public function sync(RefundRequest $refund, ?User $actor = null, ?AdminAuditLogger $audit = null): void
     {
@@ -70,51 +72,81 @@ class RefundEntitlementService
         }
 
         if ($payment->fulfillment_type === 'subscription') {
-            $period = DB::table('subscription_entitlement_periods')
-                ->where('verified_payment_id', $payment->id)->lockForUpdate()->first();
-            if ($period) {
-                if ($period->refunded_at !== null) {
-                    return;
-                }
-
-                $subscription = Subscription::query()->lockForUpdate()->find($period->subscription_id);
-                if (! $subscription) {
-                    return;
-                }
-
-                DB::table('users')->where('id', $period->user_id)->lockForUpdate()->first();
-                $currentEnd = Carbon::parse((string) $subscription->end_date, 'UTC')->utc();
-                $periodStart = Carbon::parse((string) $period->period_start_at, 'UTC')->utc();
-                $periodEnd = Carbon::parse((string) $period->period_end_at, 'UTC')->utc();
-                $remainingPeriodSeconds = max(0, $periodEnd->getTimestamp() - max(now('UTC')->getTimestamp(), $periodStart->getTimestamp()));
-                $adjustedEnd = $currentEnd->subSeconds($remainingPeriodSeconds);
-                DB::table('subscription_entitlement_periods')->where('id', $period->id)->update([
-                    'refund_request_id' => $refund->id,
-                    'refunded_at' => now('UTC'),
-                    'updated_at' => now('UTC'),
-                ]);
-                $subscription->forceFill([
-                    'end_date' => $adjustedEnd->toDateTimeString(),
-                    'status' => $adjustedEnd->isFuture() ? 'active' : 'inactive',
-                ])->save();
-
-                $hasActiveSubscription = Subscription::query()->where('user_id', $period->user_id)
-                    ->where('status', 'active')->where(function ($query): void {
-                        $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC'));
-                    })->exists();
-                User::query()->whereKey($period->user_id)->update(['is_subscribe' => $hasActiveSubscription ? 1 : 0]);
-
+            // The customer lock serializes this reflow with purchases and other refunds.
+            DB::table('users')->where('id', $payment->user_id)->lockForUpdate()->first();
+            $period = $this->periodResolver->resolve($payment);
+            if (! $period) {
+                throw new SubscriptionEntitlementReconciliationRequired('The refund has no resolvable subscription entitlement period.');
+            }
+            if ($period->refunded_at !== null) {
                 return;
             }
 
-            // Historical fulfillments have no per-payment duration provenance; retain legacy full revoke behavior.
-            Subscription::query()->whereKey($payment->fulfillment_id)->where('status', 'active')
-                ->update(['status' => 'cancelled', 'end_date' => now()]);
-            $hasOtherActive = Subscription::query()->where('user_id', $payment->user_id)
-                ->where('status', 'active')->where('end_date', '>', now())->exists();
-            if (! $hasOtherActive) {
-                User::query()->whereKey($payment->user_id)->update(['is_subscribe' => 0]);
+            $subscription = Subscription::query()->lockForUpdate()->find($period->subscription_id);
+            if (! $subscription) {
+                throw new SubscriptionEntitlementReconciliationRequired('The associated subscription record is unavailable.');
             }
+
+            $periods = DB::table('subscription_entitlement_periods')
+                ->where('subscription_id', $subscription->id)
+                ->whereNull('refunded_at')
+                ->orderBy('period_start_at')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            $now = now('UTC');
+            $periodStart = Carbon::parse((string) $period->period_start_at, 'UTC')->utc();
+            $periodEnd = Carbon::parse((string) $period->period_end_at, 'UTC')->utc();
+            $remainingPeriodSeconds = max(0, $periodEnd->getTimestamp() - max($now->getTimestamp(), $periodStart->getTimestamp()));
+
+            DB::table('subscription_entitlement_periods')->where('id', $period->id)->update([
+                'refund_request_id' => $refund->id,
+                'refunded_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            // Keep subsequent paid periods contiguous after removing only the unused portion
+            // of this purchase. Reflow makes later refunds use current, not stale, boundaries.
+            if ($remainingPeriodSeconds > 0) {
+                foreach ($periods as $laterPeriod) {
+                    if ((int) $laterPeriod->id === (int) $period->id
+                        || Carbon::parse((string) $laterPeriod->period_start_at, 'UTC')->lt($periodEnd)) {
+                        continue;
+                    }
+
+                    $laterStart = Carbon::parse((string) $laterPeriod->period_start_at, 'UTC')->utc()->subSeconds($remainingPeriodSeconds);
+                    $laterEnd = Carbon::parse((string) $laterPeriod->period_end_at, 'UTC')->utc()->subSeconds($remainingPeriodSeconds);
+                    DB::table('subscription_entitlement_periods')->where('id', $laterPeriod->id)->update([
+                        'period_start_at' => $laterStart->toDateTimeString(),
+                        'period_end_at' => $laterEnd->toDateTimeString(),
+                        'updated_at' => $now,
+                    ]);
+                }
+            }
+
+            if ($subscription->status === 'active' && $subscription->end_date) {
+                $currentEnd = Carbon::parse((string) $subscription->end_date, 'UTC')->utc();
+                if ($currentEnd->lessThan($periodEnd)) {
+                    throw new SubscriptionEntitlementReconciliationRequired('The active subscription end does not cover the refunded entitlement period.');
+                }
+                if ($currentEnd->greaterThan($now)) {
+                    $adjustedEnd = $currentEnd->copy()->subSeconds($remainingPeriodSeconds);
+                    $subscription->forceFill([
+                        'end_date' => $adjustedEnd->toDateTimeString(),
+                        'status' => $adjustedEnd->greaterThan($now) ? 'active' : 'inactive',
+                    ])->save();
+                }
+            }
+
+            $hasActiveSubscription = Subscription::query()->where('user_id', $payment->user_id)
+                ->where('status', 'active')->where(function ($query): void {
+                    $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC'));
+                })->exists();
+            User::query()->whereKey($payment->user_id)->update(['is_subscribe' => $hasActiveSubscription ? 1 : 0]);
+
+            $userId = (int) $payment->user_id;
+            DB::afterCommit(static fn () => \App\Services\Cache\SubscriptionEntitlementCache::invalidateFor($userId));
+
         } elseif ($payment->fulfillment_type === 'pay_per_view') {
             PayPerView::query()->whereKey($payment->fulfillment_id)->update(['view_expiry_date' => now()]);
         }

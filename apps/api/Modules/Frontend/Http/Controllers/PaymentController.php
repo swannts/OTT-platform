@@ -4,6 +4,7 @@ namespace Modules\Frontend\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Services\Payments\CheckoutPricingService;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -28,7 +29,7 @@ use PayPal\Api\Payment;
 use PayPal\Api\PaymentExecution;
 use PayPal\Rest\ApiContext;
 use PayPal\Auth\OAuthTokenCredential;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class PaymentController extends Controller
 {
@@ -728,7 +729,8 @@ class PaymentController extends Controller
 
         Log::info('Subscription payment completed.', ['payment_type' => $payment_type]);
 
-        Cache::flush();
+        $userId = (int) auth()->id();
+        DB::afterCommit(static fn () => SubscriptionEntitlementCache::invalidateFor($userId));
 
 
         // message with SweetAlert

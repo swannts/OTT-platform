@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Responses\ApiResponse;
 use App\Models\User;
 use App\Services\Dashboard\DashboardSectionService;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Http\Request;
 use App\Models\MobileSetting;
 use Modules\Entertainment\Models\Entertainment;
@@ -393,7 +394,7 @@ public function getTrandingData(Request $request)
         $is_restricted = $request->is_restricted ?? null;
         $locale = app()->getLocale();
         // Create cache key based on request parameters and active locale
-        $cacheKey = 'entertainment_data_v3_'. $type . '_' . $user_id . '_' . $profile_id . '_' . $device_type . '_' . $is_restricted . '_' . $locale;
+        $cacheKey = 'entertainment_data_v3_'. $type . '_' . $user_id . '_' . SubscriptionEntitlementCache::versionFor($user_id) . '_' . $profile_id . '_' . $device_type . '_' . $is_restricted . '_' . $locale;
         
         // Check cache version to invalidate cache when genres are updated
         // When version changes, old cache keys become invalid
@@ -673,6 +674,7 @@ public function getTrandingData(Request $request)
         // OPTIMIZATION: Simple cache key without expensive queries - move MobileSetting queries inside callback
         $baseCacheKey = 'dashboard_detail_data_v3_'.md5(json_encode([
             'user_id' => $user_id,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($user_id),
             'profile_id' => $profile_id,
             'device_type' => $device_type,
         ]));
@@ -723,7 +725,7 @@ public function getTrandingData(Request $request)
 
                 // OPTIMIZATION: Cache device support check
                 $deviceTypeResponse = cache()->remember(
-                    "device_support_{$user_id}_{$device_type}",
+                    "device_support_{$user_id}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($user_id),
                     600,
                     function() use ($user_id, $device_type) {
                         $getDeviceTypeData = Subscription::checkPlanSupportDevice($user_id, $device_type);
@@ -1212,6 +1214,7 @@ public function getTrandingData(Request $request)
         // OPTIMIZATION: Simple cache key without expensive queries - move MobileSetting queries inside callback
         $baseCacheKey = 'dashboard_detail_v3_'.md5(json_encode([
             'user_id' => $user_id,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($user_id),
             'profile_id' => $profile_id,
             'device_type' => $device_type
         ]));
@@ -1232,7 +1235,7 @@ public function getTrandingData(Request $request)
                 
                 // OPTIMIZATION: Cache device support check
                 $deviceTypeResponse = cache()->remember(
-                    "device_support_{$user_id}_{$device_type}",
+                    "device_support_{$user_id}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($user_id),
                     600,
                     function() use ($user_id, $device_type) {
                         $getDeviceTypeData = Subscription::checkPlanSupportDevice($user_id, $device_type);
@@ -1609,7 +1612,7 @@ public function getTrandingData(Request $request)
             
             // OPTIMIZATION: Cache device support check
             $deviceTypeResponse = cache()->remember(
-                "device_support_{$user_id}_{$device_type}",
+                "device_support_{$user_id}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($user_id),
                 600,
                 function() use ($user_id, $device_type) {
                     $getDeviceTypeData = Subscription::checkPlanSupportDevice($user_id, $device_type);

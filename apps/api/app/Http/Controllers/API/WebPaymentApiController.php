@@ -27,7 +27,6 @@ use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -688,7 +687,8 @@ class WebPaymentApiController extends Controller
                 $locked->update(['status' => 'inactive']);
             }
         });
-        Cache::flush();
+        $userId = (int) $user->id;
+        DB::afterCommit(static fn () => \App\Services\Cache\SubscriptionEntitlementCache::invalidateFor($userId));
 
         return ApiResponse::success(['provider_sync' => $providerSync], 'Subscription cancellation scheduled for period end.', 200);
     }
