@@ -313,6 +313,19 @@ class AdminMediaStorageController extends Controller
                 try {
                     $digestHex = $provider->calculateObjectSha256($lockedAsset);
                 } catch (\Throwable) {
+                    DB::transaction(function () use ($session, $claim): void {
+                        $owned = MediaUploadSession::query()->whereKey($session->id)
+                            ->where('completion_token', $claim['token'])
+                            ->lockForUpdate()->first();
+                        if (! $owned) {
+                            return;
+                        }
+                        $owned->forceFill([
+                            'completion_token' => null,
+                            'completion_lease_expires_at' => now(),
+                        ])->save();
+                    }, 3);
+
                     return response()->json(['message' => 'Unable to verify the stored object checksum; retry completion.'], 503);
                 }
             }

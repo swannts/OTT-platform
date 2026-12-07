@@ -13,6 +13,7 @@ class Kernel extends ConsoleKernel
         \App\Console\Commands\OptimizeImages::class,
         \App\Console\Commands\CleanLatestMovies::class,
         \App\Console\Commands\CleanExpiredMediaUploads::class,
+        \App\Console\Commands\RecoverInterruptedMultipartUploads::class,
         \App\Console\Commands\PublishMarketingCampaigns::class,
         \App\Console\Commands\ExpireContentRights::class,
         \App\Console\Commands\ReconcilePayments::class,
@@ -42,6 +43,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('cdn:publish-revocations')->name('cdn-session-revocations')->everyMinute()->withoutOverlapping()->description('Publish playback session revocations to the CDN');
         $schedule->command('media:bunny-reconcile --limit=50')->name('media-bunny-reconcile')->everyFiveMinutes()->withoutOverlapping()->description('Reconcile recent active Bunny Stream processing records');
         $schedule->command('media:recover-interrupted-jobs')->name('media-recover-interrupted-jobs')->everyFiveMinutes()->withoutOverlapping()->description('Recover interrupted or queue-unavailable media processing jobs');
+        $schedule->command('media:recover-multipart-uploads')->name('media-recover-multipart-uploads')->everyFiveMinutes()->withoutOverlapping()->description('Recover interrupted S3/R2 multipart upload completions');
         $schedule->command('marketing:publish-scheduled')->name('marketing:publish-scheduled')->everyMinute()->withoutOverlapping()->description('Publish and expire approved marketing campaigns');
         $schedule->command('marketing:publish-homepage')->name('marketing:publish-homepage')->everyMinute()->withoutOverlapping()->description('Publish scheduled homepage configurations');
         $schedule->command('content:publish-scheduled')->name('content:publish-scheduled')->everyFiveMinutes()->withoutOverlapping()->description('Publish approved scheduled catalog content');
