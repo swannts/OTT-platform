@@ -96,6 +96,16 @@ Route::prefix('admin')->group(function () {
         Route::post('logout', [\App\Http\Controllers\API\AdminApiController::class, 'logout']);
         Route::get('dashboard', [\App\Http\Controllers\API\AdminApiController::class, 'dashboard'])->middleware('explicit.permission:admin.dashboard.view');
 
+        Route::prefix('customers')->middleware('explicit.permission:admin.users.view')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminCustomerController::class, 'index']);
+            Route::get('/{customer}', [\App\Http\Controllers\API\AdminCustomerController::class, 'show'])->whereNumber('customer');
+            Route::patch('/{customer}', [\App\Http\Controllers\API\AdminCustomerController::class, 'update'])->whereNumber('customer')->middleware('explicit.permission:admin.users.update');
+            Route::patch('/{customer}/status', [\App\Http\Controllers\API\AdminCustomerController::class, 'setStatus'])->whereNumber('customer')->middleware('explicit.permission:admin.users.suspend');
+            Route::post('/{customer}/password-reset', [\App\Http\Controllers\API\AdminCustomerController::class, 'sendPasswordReset'])->whereNumber('customer')->middleware('explicit.permission:admin.users.update');
+            Route::get('/{customer}/notes', [\App\Http\Controllers\API\AdminCustomerController::class, 'notes'])->whereNumber('customer');
+            Route::post('/{customer}/notes', [\App\Http\Controllers\API\AdminCustomerController::class, 'addNote'])->whereNumber('customer')->middleware('explicit.permission:admin.users.update');
+        });
+
         Route::get('notifications/counts', [\App\Http\Controllers\API\AdminNotificationsController::class, 'counts']);
         Route::get('notifications', [\App\Http\Controllers\API\AdminNotificationsController::class, 'index']);
         Route::post('notifications/mark-all-read', [\App\Http\Controllers\API\AdminNotificationsController::class, 'markAllRead']);
