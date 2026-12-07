@@ -14,6 +14,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -203,7 +204,7 @@ class AdminFinanceController extends Controller
             }
             $payment = VerifiedPayment::query()->lockForUpdate()->findOrFail($data['verified_payment_id']);
             abort_unless($payment->fulfilled_at && $payment->fulfillment_type, 422, 'Only a verified and fulfilled payment can be refunded.');
-            abort_unless(in_array($payment->gateway, ['stripe', 'razorpay', 'paystack'], true), 422, 'Refunds are not supported for this payment provider.');
+            abort_unless(in_array($payment->gateway, ['sslcommerz', 'stripe', 'razorpay', 'paystack'], true), 422, 'Refunds are not supported for this payment provider.');
 
             $reserved = RefundRequest::query()->where('verified_payment_id', $payment->id)
                 ->whereIn('status', ['pending', 'approved', 'processing', 'succeeded'])->sum('amount_minor');
@@ -247,33 +248,59 @@ class AdminFinanceController extends Controller
     public function executeRefund(Request $request, RefundRequest $refund, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.refunds.approve'), 403);
-        $refund = DB::transaction(function () use ($refund): RefundRequest {
-            $locked = RefundRequest::query()->with('payment')->lockForUpdate()->findOrFail($refund->id);
-            abort_unless(in_array($locked->status, ['approved', 'processing'], true), 409, 'Only approved refunds can be executed.');
-            abort_unless(in_array($locked->payment?->gateway, ['sslcommerz', 'stripe', 'razorpay', 'paystack'], true), 422, 'Refund execution is not supported for this payment provider.');
-            $locked->forceFill(['status' => 'processing', 'failure_code' => null, 'failure_message' => null])->save();
-            return $locked;
-        });
+        $forceRevokeOnPartial = $request->boolean('revoke_entitlement', false);
+        $lock = Cache::lock('finance:refund:exec:'.$refund->id, 60);
+        abort_unless($lock->get(), 409, 'Refund execution is already in progress.');
 
         try {
-            $result = $this->createProviderRefund($refund);
-            $status = $this->normalizeRefundStatus($refund->payment->gateway, $result['status'] ?? 'pending');
-            $refund->forceFill([
-                'status' => $status,
-                'provider_refund_id' => $result['id'] ?? null,
-                'executed_at' => now(),
-                'failure_code' => null,
-                'failure_message' => null,
-            ])->save();
-            if ($status === 'succeeded') {
-                $this->revokeRefundedEntitlement($refund->payment);
+            $wasProcessing = false;
+            $refund = DB::transaction(function () use ($refund, &$wasProcessing): RefundRequest {
+                $locked = RefundRequest::query()->with('payment')->lockForUpdate()->findOrFail($refund->id);
+                abort_unless(in_array($locked->status, ['approved', 'processing'], true), 409, 'Only approved or processing refunds can be executed.');
+                abort_unless(in_array($locked->payment?->gateway, ['sslcommerz', 'stripe', 'razorpay', 'paystack'], true), 422, 'Refund execution is not supported for this payment provider.');
+
+                $payment = VerifiedPayment::query()->lockForUpdate()->findOrFail($locked->verified_payment_id);
+                $otherReserved = (int) RefundRequest::query()
+                    ->where('verified_payment_id', $payment->id)
+                    ->where('id', '!=', $locked->id)
+                    ->whereIn('status', ['approved', 'processing', 'succeeded'])
+                    ->sum('amount_minor');
+                abort_if($otherReserved + (int) $locked->amount_minor > (int) $payment->amount_minor, 422, 'Cumulative refund amount exceeds the verified payment amount.');
+
+                $wasProcessing = $locked->status === 'processing';
+                $locked->forceFill(['status' => 'processing', 'failure_code' => null, 'failure_message' => null])->save();
+                return $locked;
+            });
+
+            if ($wasProcessing && $refund->payment?->gateway === 'sslcommerz') {
+                $reconciled = $this->reconcileInFlightSslcommerzRefund($refund, $forceRevokeOnPartial, $audit);
+                if ($reconciled !== null) {
+                    return $reconciled;
+                }
             }
-            $audit->record($request->user(), 'finance.refund.executed', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => $status, 'provider_refund_id' => $refund->provider_refund_id]);
-            return response()->json(['data' => $refund->fresh(), 'message' => $status === 'succeeded' ? 'Refund completed.' : 'Refund submitted to the provider.'], $status === 'succeeded' ? 200 : 202);
-        } catch (\Throwable $exception) {
-            Log::warning('Provider refund execution needs reconciliation.', ['refund_id' => $refund->id, 'gateway' => $refund->payment->gateway, 'exception' => $exception::class]);
-            $audit->record($request->user(), 'finance.refund.execution_uncertain', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => 'processing'], 'failure');
-            return response()->json(['data' => $refund->fresh(), 'message' => 'The provider response is uncertain. Retry uses the same idempotency key and will not create a duplicate refund.'], 202);
+
+            try {
+                $result = $this->createProviderRefund($refund);
+                $status = $this->normalizeRefundStatus($refund->payment->gateway, $result['status'] ?? 'pending');
+                $refund->forceFill([
+                    'status' => $status,
+                    'provider_refund_id' => $result['id'] ?? $refund->provider_refund_id,
+                    'executed_at' => now(),
+                    'failure_code' => null,
+                    'failure_message' => null,
+                ])->save();
+                if ($status === 'succeeded') {
+                    $this->applyRefundEntitlementPolicy($refund, $forceRevokeOnPartial, $audit, $request->user());
+                }
+                $audit->record($request->user(), 'finance.refund.executed', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => $status, 'provider_refund_id' => $refund->provider_refund_id]);
+                return response()->json(['data' => $refund->fresh(), 'message' => $status === 'succeeded' ? 'Refund completed.' : 'Refund submitted to the provider.'], $status === 'succeeded' ? 200 : 202);
+            } catch (\Throwable $exception) {
+                Log::warning('Provider refund execution needs reconciliation.', ['refund_id' => $refund->id, 'gateway' => $refund->payment->gateway, 'exception' => $exception::class]);
+                $audit->record($request->user(), 'finance.refund.execution_uncertain', RefundRequest::class, $refund->id, ['status' => 'approved'], ['status' => 'processing'], 'failure');
+                return response()->json(['data' => $refund->fresh(), 'message' => 'The provider response is uncertain. Reconcile refund status before retrying.'], 202);
+            }
+        } finally {
+            $lock->release();
         }
     }
 
@@ -436,12 +463,17 @@ class AdminFinanceController extends Controller
         if ($payment->gateway === 'sslcommerz') {
             $bankTranId = trim((string) ($payment->bank_tran_id ?? ''));
             abort_if($bankTranId === '', 422, 'SSLCOMMERZ bank_tran_id is required to initiate a refund.');
+            $validator = app(\App\Services\Payments\SslcommerzValidationService::class);
+            $sandbox = $validator->resolvePaymentSandbox($payment);
+            $storeId = $validator->resolvePaymentStoreId($payment);
             $amountMajor = round(((int) $refund->amount_minor) / $this->currencyMultiplier($refund->currency), 2);
             $result = app(\App\Services\Payments\SslcommerzService::class)->initiateRefund(
                 $bankTranId,
                 $amountMajor,
                 (string) ($refund->reason ?? 'Admin refund'),
-                'REF-'.$refund->id
+                'REF-'.$refund->id,
+                $sandbox,
+                $storeId
             );
 
             return [
@@ -520,6 +552,8 @@ class AdminFinanceController extends Controller
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.payments.view'), 403);
         $storeId = trim((string) (\App\Models\Setting::get('sslcommerz_store_id') ?: config('sslcommerz.store_id', '')));
+        $sandboxStoreId = trim((string) (\App\Models\Setting::get('sslcommerz_sandbox_store_id') ?: $storeId));
+        $liveStoreId = trim((string) (\App\Models\Setting::get('sslcommerz_live_store_id') ?: $storeId));
 
         return response()->json([
             'data' => [
@@ -527,7 +561,11 @@ class AdminFinanceController extends Controller
                 'sandbox' => $sslcommerz->isSandbox(),
                 'configured' => $sslcommerz->isConfigured(),
                 'store_id' => $storeId,
+                'sandbox_store_id' => $sandboxStoreId,
+                'live_store_id' => $liveStoreId,
                 'store_password_configured' => trim((string) (\App\Models\Setting::get('sslcommerz_store_password') ?: config('sslcommerz.store_password', ''))) !== '',
+                'sandbox_store_password_configured' => trim((string) (\App\Models\Setting::get('sslcommerz_sandbox_store_password') ?: \App\Models\Setting::get('sslcommerz_store_password') ?: config('sslcommerz.sandbox_store_password', ''))) !== '',
+                'live_store_password_configured' => trim((string) (\App\Models\Setting::get('sslcommerz_live_store_password') ?: \App\Models\Setting::get('sslcommerz_store_password') ?: config('sslcommerz.live_store_password', ''))) !== '',
                 'currency' => (string) config('sslcommerz.currency', 'BDT'),
                 'timezone' => (string) config('sslcommerz.timezone', 'Asia/Dhaka'),
             ],
@@ -542,41 +580,73 @@ class AdminFinanceController extends Controller
             'sandbox' => ['required', 'boolean'],
             'store_id' => ['sometimes', 'nullable', 'string', 'max:120'],
             'store_password' => ['sometimes', 'nullable', 'string', 'max:191'],
+            'sandbox_store_id' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'sandbox_store_password' => ['sometimes', 'nullable', 'string', 'max:191'],
+            'live_store_id' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'live_store_password' => ['sometimes', 'nullable', 'string', 'max:191'],
         ]);
 
         $userId = $request->user()->getKey();
-        \App\Models\Setting::updateOrCreate(
-            ['name' => 'sslcommerz_payment_method'],
-            ['val' => $data['enabled'] ? '1' : '0', 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
-        );
-        \App\Models\Setting::updateOrCreate(
-            ['name' => 'sslcommerz_sandbox'],
-            ['val' => $data['sandbox'] ? '1' : '0', 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
-        );
-        if (array_key_exists('store_id', $data) && $data['store_id'] !== null) {
+        $saveSetting = static function (string $name, string $val) use ($userId): void {
             \App\Models\Setting::updateOrCreate(
-                ['name' => 'sslcommerz_store_id'],
-                ['val' => trim((string) $data['store_id']), 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
+                ['name' => $name],
+                ['val' => $val, 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
             );
+        };
+
+        $saveSetting('sslcommerz_payment_method', $data['enabled'] ? '1' : '0');
+        $saveSetting('sslcommerz_sandbox', $data['sandbox'] ? '1' : '0');
+
+        $rotateCredential = function (string $idKey, string $pwKey, string $prevIdKey, string $prevPwKey, ?string $newId, ?string $newPw) use ($saveSetting): void {
+            $oldId = trim((string) (\App\Models\Setting::get($idKey) ?: \App\Models\Setting::get('sslcommerz_store_id') ?: ''));
+            $oldPw = (string) (\App\Models\Setting::get($pwKey) ?: \App\Models\Setting::get('sslcommerz_store_password') ?: '');
+            if ($newId !== null && $oldId !== '' && trim($newId) !== $oldId && $oldPw !== '') {
+                $saveSetting($prevIdKey, $oldId);
+                $saveSetting($prevPwKey, $oldPw);
+            }
+            if ($newId !== null) {
+                $saveSetting($idKey, trim($newId));
+            }
+            if ($newPw !== null && trim($newPw) !== '') {
+                $saveSetting($pwKey, Crypt::encryptString(trim($newPw)));
+            }
+        };
+
+        if (array_key_exists('store_id', $data) || filled($data['store_password'] ?? null)) {
+            $envPrefix = $data['sandbox'] ? 'sslcommerz_sandbox_' : 'sslcommerz_live_';
+            $rotateCredential(
+                $envPrefix.'store_id',
+                $envPrefix.'store_password',
+                $envPrefix.'previous_store_id',
+                $envPrefix.'previous_store_password',
+                array_key_exists('store_id', $data) ? $data['store_id'] : null,
+                $data['store_password'] ?? null
+            );
+            if (array_key_exists('store_id', $data) && $data['store_id'] !== null) {
+                $saveSetting('sslcommerz_store_id', trim((string) $data['store_id']));
+            }
+            if (filled($data['store_password'] ?? null)) {
+                $saveSetting('sslcommerz_store_password', Crypt::encryptString(trim((string) $data['store_password'])));
+            }
         }
-        if (array_key_exists('store_password', $data) && filled($data['store_password'])) {
-            \App\Models\Setting::updateOrCreate(
-                ['name' => 'sslcommerz_store_password'],
-                ['val' => Crypt::encryptString(trim((string) $data['store_password'])), 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $userId]
-            );
+        if (array_key_exists('sandbox_store_id', $data) || filled($data['sandbox_store_password'] ?? null)) {
+            $rotateCredential('sslcommerz_sandbox_store_id', 'sslcommerz_sandbox_store_password', 'sslcommerz_sandbox_previous_store_id', 'sslcommerz_sandbox_previous_store_password', $data['sandbox_store_id'] ?? null, $data['sandbox_store_password'] ?? null);
+        }
+        if (array_key_exists('live_store_id', $data) || filled($data['live_store_password'] ?? null)) {
+            $rotateCredential('sslcommerz_live_store_id', 'sslcommerz_live_store_password', 'sslcommerz_live_previous_store_id', 'sslcommerz_live_previous_store_password', $data['live_store_id'] ?? null, $data['live_store_password'] ?? null);
         }
 
         $audit->record($request->user(), 'finance.sslcommerz.settings_updated', 'setting', 'sslcommerz', null, [
             'enabled' => (bool) $data['enabled'],
             'sandbox' => (bool) $data['sandbox'],
-            'store_id_updated' => array_key_exists('store_id', $data),
-            'store_password_updated' => filled($data['store_password'] ?? null),
+            'store_id_updated' => array_key_exists('store_id', $data) || array_key_exists('sandbox_store_id', $data) || array_key_exists('live_store_id', $data),
+            'store_password_updated' => filled($data['store_password'] ?? null) || filled($data['sandbox_store_password'] ?? null) || filled($data['live_store_password'] ?? null),
         ]);
 
         return $this->sslcommerzSettings($request, $sslcommerz);
     }
 
-    public function refundStatus(Request $request, RefundRequest $refund, \App\Services\Payments\SslcommerzService $sslcommerz, \App\Services\Payments\SslcommerzValidationService $validator): JsonResponse
+    public function refundStatus(Request $request, RefundRequest $refund, \App\Services\Payments\SslcommerzService $sslcommerz, \App\Services\Payments\SslcommerzValidationService $validator, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.payments.view'), 403);
         $refund->loadMissing('payment');
@@ -584,7 +654,8 @@ class AdminFinanceController extends Controller
         abort_if(empty($refund->provider_refund_id), 422, 'This refund does not have a provider refund reference ID.');
 
         $sandbox = $validator->resolvePaymentSandbox($refund->payment);
-        $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id, $sandbox);
+        $storeId = $validator->resolvePaymentStoreId($refund->payment);
+        $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id, $sandbox, $storeId);
         $providerStatus = (string) ($providerData['status'] ?? 'unknown');
 
         if (strtolower($providerStatus) !== 'unknown' && $refund->status !== 'succeeded') {
@@ -596,7 +667,7 @@ class AdminFinanceController extends Controller
                 ])->save();
 
                 if ($nextStatus === 'succeeded') {
-                    $this->revokeRefundedEntitlement($refund->payment);
+                    $this->applyRefundEntitlementPolicy($refund, false, $audit, $request->user());
                 }
             }
         }
@@ -617,12 +688,12 @@ class AdminFinanceController extends Controller
         Request $request,
         VerifiedPayment $payment,
         \App\Services\Payments\PaymentFulfillmentService $fulfillment,
-        \App\Services\Payments\CouponService $coupons,
+        \App\Services\Payments\CouponReservationService $couponReservations,
         AdminAuditLogger $audit
     ): JsonResponse {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.refunds.approve'), 403);
         $data = $request->validate([
-            'decision' => ['required', 'in:approve,reject'],
+            'decision' => ['required', 'in:approve,reject,approve_collected,mark_for_refund,keep_rejected'],
             'note' => ['sometimes', 'nullable', 'string', 'max:500'],
         ]);
 
@@ -630,7 +701,13 @@ class AdminFinanceController extends Controller
         $updated = DB::transaction(function () use ($payment, $data, $request, $fulfillment, $audit, &$reservationToRelease): VerifiedPayment {
             $locked = VerifiedPayment::query()->lockForUpdate()->findOrFail($payment->id);
             $meta = is_array($locked->gateway_metadata) ? $locked->gateway_metadata : [];
-            abort_unless(($meta['status'] ?? '') === 'risk_held', 409, 'Only risk-held payments can be reviewed.');
+            $currentStatus = (string) ($meta['status'] ?? '');
+
+            if (in_array($data['decision'], ['approve', 'reject'], true)) {
+                abort_unless($currentStatus === 'risk_held', 409, 'Only risk-held payments can be reviewed with approve/reject.');
+            } else {
+                abort_unless($currentStatus === 'risk_rejected', 409, 'Only risk-rejected payments can use post-rejection resolution.');
+            }
 
             $auditMeta = [
                 'risk_reviewed_by' => $request->user()->id,
@@ -639,7 +716,7 @@ class AdminFinanceController extends Controller
                 'risk_note' => $data['note'] ?? null,
             ];
 
-            if ($data['decision'] === 'approve') {
+            if (in_array($data['decision'], ['approve', 'approve_collected'], true)) {
                 $fulfillment->fulfillVerifiedPayment(
                     (string) $locked->gateway,
                     (string) $locked->provider_reference,
@@ -657,24 +734,141 @@ class AdminFinanceController extends Controller
                     'gateway_metadata' => array_merge($meta, $auditMeta, ['status' => 'fulfilled']),
                 ])->save();
 
-                $audit->record($request->user(), 'finance.payment.risk_approved', VerifiedPayment::class, $locked->id, ['status' => 'risk_held'], ['status' => 'fulfilled', 'note' => $data['note'] ?? null]);
-            } else {
+                $action = $data['decision'] === 'approve_collected' ? 'finance.payment.risk_rejected_resolved_collected' : 'finance.payment.risk_approved';
+                $audit->record($request->user(), $action, VerifiedPayment::class, $locked->id, ['status' => $currentStatus], ['status' => 'fulfilled', 'note' => $data['note'] ?? null]);
+            } elseif ($data['decision'] === 'reject') {
                 $reservationToRelease = ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null;
                 $locked->forceFill([
-                    'gateway_metadata' => array_merge($meta, $auditMeta, ['status' => 'failed']),
+                    'gateway_metadata' => array_merge($meta, $auditMeta, ['status' => 'risk_rejected']),
                 ])->save();
 
-                $audit->record($request->user(), 'finance.payment.risk_rejected', VerifiedPayment::class, $locked->id, ['status' => 'risk_held'], ['status' => 'failed', 'note' => $data['note'] ?? null]);
+                $audit->record($request->user(), 'finance.payment.risk_rejected', VerifiedPayment::class, $locked->id, ['status' => $currentStatus], ['status' => 'risk_rejected', 'note' => $data['note'] ?? null]);
+            } else {
+                $locked->forceFill([
+                    'gateway_metadata' => array_merge($meta, $auditMeta, [
+                        'status' => 'risk_rejected',
+                        'risk_refund_required' => $data['decision'] === 'mark_for_refund',
+                    ]),
+                ])->save();
+
+                $action = $data['decision'] === 'mark_for_refund' ? 'finance.payment.risk_rejected_marked_refund' : 'finance.payment.risk_rejected_confirmed';
+                $audit->record($request->user(), $action, VerifiedPayment::class, $locked->id, ['status' => $currentStatus], ['status' => 'risk_rejected', 'decision' => $data['decision'], 'note' => $data['note'] ?? null]);
             }
 
             return $locked->fresh();
         });
 
         if ($reservationToRelease !== null) {
-            $coupons->releaseReservation($reservationToRelease);
+            $couponReservations->release($reservationToRelease);
         }
 
         return response()->json(['data' => $updated]);
+    }
+
+    public function recoverPayment(
+        Request $request,
+        VerifiedPayment $payment,
+        \App\Services\Payments\SslcommerzService $sslcommerz,
+        \App\Services\Payments\SslcommerzValidationService $validator,
+        AdminAuditLogger $audit
+    ): JsonResponse {
+        abort_unless(ExplicitPermission::allows($request->user(), 'finance.reconciliation.view'), 403);
+        abort_unless($payment->gateway === 'sslcommerz', 422, 'Manual SSLCOMMERZ recovery is only supported for SSLCOMMERZ payments.');
+
+        $meta = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
+        $currentStatus = (string) ($meta['status'] ?? 'pending');
+        abort_if(in_array($currentStatus, ['fulfilled', 'refunded', 'risk_rejected'], true), 409, "Payment in state [{$currentStatus}] cannot be recovered automatically.");
+
+        $sandbox = $validator->resolvePaymentSandbox($payment);
+        $storeId = $validator->resolvePaymentStoreId($payment);
+        $raw = $sslcommerz->queryByTranId((string) $payment->provider_reference, $sandbox, $storeId);
+        $payload = $validator->extractFirstElement($raw);
+        $result = $validator->processProviderPayload($payment, $payload);
+
+        $audit->record($request->user(), 'finance.payment.manual_recovery', VerifiedPayment::class, $payment->id, ['status' => $currentStatus], ['status' => $result['status']]);
+
+        return response()->json(['data' => $result]);
+    }
+
+    private function reconcileInFlightSslcommerzRefund(RefundRequest $refund, bool $forceRevokeOnPartial, AdminAuditLogger $audit): ?JsonResponse
+    {
+        $payment = $refund->payment;
+        $validator = app(\App\Services\Payments\SslcommerzValidationService::class);
+        $sslcommerz = app(\App\Services\Payments\SslcommerzService::class);
+        $sandbox = $validator->resolvePaymentSandbox($payment);
+        $storeId = $validator->resolvePaymentStoreId($payment);
+
+        if (! empty($refund->provider_refund_id)) {
+            $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id, $sandbox, $storeId);
+            $nextStatus = $this->normalizeRefundStatus('sslcommerz', (string) ($providerData['status'] ?? 'processing'));
+            if ($nextStatus !== 'processing') {
+                $refund->forceFill([
+                    'status' => $nextStatus,
+                    'executed_at' => $nextStatus === 'succeeded' ? ($refund->executed_at ?? now()) : $refund->executed_at,
+                ])->save();
+                if ($nextStatus === 'succeeded') {
+                    $this->applyRefundEntitlementPolicy($refund, $forceRevokeOnPartial, $audit);
+                }
+
+                return response()->json(['data' => $refund->fresh(), 'message' => 'Reconciled existing SSLCOMMERZ refund status.'], $nextStatus === 'succeeded' ? 200 : 409);
+            }
+
+            return response()->json(['data' => $refund->fresh(), 'message' => 'SSLCOMMERZ refund is still processing at the provider.'], 202);
+        }
+
+        $tranData = $validator->extractFirstElement($sslcommerz->queryByTranId((string) $payment->provider_reference, $sandbox, $storeId));
+        if (! empty($tranData['refund_status']) || (isset($tranData['refund_amount']) && (string) $tranData['refund_amount'] !== '' && (string) $tranData['refund_amount'] !== '0')) {
+            return response()->json(['data' => $refund->fresh(), 'message' => 'Provider shows an existing refund activity; reconcile before re-submitting.'], 409);
+        }
+
+        return null;
+    }
+
+    private function applyRefundEntitlementPolicy(RefundRequest $refund, bool $forceRevokeOnPartial, AdminAuditLogger $audit, $actor = null): void
+    {
+        $refund->loadMissing('payment');
+        $payment = $refund->payment;
+        if (! $payment) {
+            return;
+        }
+
+        $totalRefundedMinor = (int) RefundRequest::query()
+            ->where('verified_payment_id', $payment->id)
+            ->where('status', 'succeeded')
+            ->sum('amount_minor');
+
+        $isFullRefund = $totalRefundedMinor >= (int) $payment->amount_minor;
+        $meta = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
+
+        if ($isFullRefund || $forceRevokeOnPartial) {
+            $this->revokeRefundedEntitlement($payment);
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($meta, [
+                    'status' => $isFullRefund ? 'refunded' : ($meta['status'] ?? 'fulfilled'),
+                    'refunded_minor' => $totalRefundedMinor,
+                ]),
+            ])->save();
+            if ($actor) {
+                $audit->record($actor, 'finance.refund.entitlement_revoked', VerifiedPayment::class, $payment->id, null, [
+                    'refund_id' => $refund->id,
+                    'total_refunded_minor' => $totalRefundedMinor,
+                    'full_refund' => $isFullRefund,
+                ]);
+            }
+        } else {
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($meta, [
+                    'partial_refunded_minor' => $totalRefundedMinor,
+                ]),
+            ])->save();
+            if ($actor) {
+                $audit->record($actor, 'finance.refund.partial_entitlement_preserved', VerifiedPayment::class, $payment->id, null, [
+                    'refund_id' => $refund->id,
+                    'total_refunded_minor' => $totalRefundedMinor,
+                    'payment_amount_minor' => (int) $payment->amount_minor,
+                ]);
+            }
+        }
     }
 
     private function revokeRefundedEntitlement(?VerifiedPayment $payment): void

@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Models\Setting;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -45,26 +46,70 @@ class SslcommerzService
             : (string) config('sslcommerz.live_base_url', 'https://securepay.sslcommerz.com');
     }
 
+    public function currentStoreId(?bool $sandboxOverride = null): string
+    {
+        [$storeId] = $this->credentials($sandboxOverride);
+
+        return $storeId;
+    }
+
     /**
+     * Resolve environment-scoped merchant credentials with rotation and fail-closed decryption.
+     *
      * @return array{0: string, 1: string}
      */
-    private function credentials(): array
+    private function credentials(?bool $sandboxOverride = null, ?string $storeIdOverride = null): array
     {
-        $storeId = trim((string) (Setting::get('sslcommerz_store_id') ?: config('sslcommerz.store_id', '')));
-        $rawPassword = (string) (Setting::get('sslcommerz_store_password') ?: '');
-        $storePassword = '';
-        if ($rawPassword !== '') {
-            try {
-                $storePassword = trim(Crypt::decryptString($rawPassword));
-            } catch (\Throwable) {
-                $storePassword = trim($rawPassword);
+        $sandbox = $sandboxOverride ?? $this->isSandbox();
+        $envPrefix = $sandbox ? 'sslcommerz_sandbox_' : 'sslcommerz_live_';
+
+        $activeStoreId = trim((string) (
+            Setting::get($envPrefix.'store_id')
+            ?: ($sandbox === $this->isSandbox() ? Setting::get('sslcommerz_store_id') : '')
+            ?: config($sandbox ? 'sslcommerz.sandbox_store_id' : 'sslcommerz.live_store_id', '')
+            ?: config('sslcommerz.store_id', '')
+        ));
+
+        $previousStoreId = trim((string) (
+            Setting::get($envPrefix.'previous_store_id')
+            ?: Setting::get('sslcommerz_previous_store_id')
+            ?: ''
+        ));
+
+        if ($storeIdOverride !== null && $storeIdOverride !== '' && $storeIdOverride === $previousStoreId) {
+            $prevPass = $this->decryptSettingPassword($envPrefix.'previous_store_password')
+                ?: $this->decryptSettingPassword('sslcommerz_previous_store_password');
+            if ($prevPass !== '') {
+                return [$previousStoreId, $prevPass];
             }
         }
+
+        $storePassword = $this->decryptSettingPassword($envPrefix.'store_password');
+        if ($storePassword === '' && $sandbox === $this->isSandbox()) {
+            $storePassword = $this->decryptSettingPassword('sslcommerz_store_password');
+        }
         if ($storePassword === '') {
-            $storePassword = trim((string) config('sslcommerz.store_password', ''));
+            $storePassword = trim((string) (
+                config($sandbox ? 'sslcommerz.sandbox_store_password' : 'sslcommerz.live_store_password', '')
+                ?: config('sslcommerz.store_password', '')
+            ));
         }
 
-        return [$storeId, $storePassword];
+        return [$activeStoreId, $storePassword];
+    }
+
+    private function decryptSettingPassword(string $key): string
+    {
+        $rawPassword = trim((string) (Setting::get($key) ?: ''));
+        if ($rawPassword === '') {
+            return '';
+        }
+
+        try {
+            return trim(Crypt::decryptString($rawPassword));
+        } catch (DecryptException) {
+            throw new RuntimeException("Unable to decrypt SSLCOMMERZ credential [{$key}]. Failing closed.");
+        }
     }
 
     /**
@@ -125,9 +170,9 @@ class SslcommerzService
      *
      * @return array<string, mixed>
      */
-    public function validateTransaction(string $valId, ?bool $sandbox = null): array
+    public function validateTransaction(string $valId, ?bool $sandbox = null, ?string $storeIdOverride = null): array
     {
-        [$storeId, $storePassword] = $this->credentials();
+        [$storeId, $storePassword] = $this->credentials($sandbox, $storeIdOverride);
         if ($storeId === '' || $storePassword === '') {
             throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
         }
@@ -159,9 +204,9 @@ class SslcommerzService
      *
      * @return array<string, mixed>
      */
-    public function queryByTranId(string $tranId, ?bool $sandbox = null): array
+    public function queryByTranId(string $tranId, ?bool $sandbox = null, ?string $storeIdOverride = null): array
     {
-        [$storeId, $storePassword] = $this->credentials();
+        [$storeId, $storePassword] = $this->credentials($sandbox, $storeIdOverride);
         if ($storeId === '' || $storePassword === '') {
             throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
         }
@@ -193,9 +238,9 @@ class SslcommerzService
      *
      * @return array{status: string, refund_ref_id: ?string, error_reason: ?string, raw: array<string, mixed>}
      */
-    public function initiateRefund(string $bankTranId, float $refundAmount, string $remarks, string $refId, ?bool $sandbox = null): array
+    public function initiateRefund(string $bankTranId, float $refundAmount, string $remarks, string $refId, ?bool $sandbox = null, ?string $storeIdOverride = null): array
     {
-        [$storeId, $storePassword] = $this->credentials();
+        [$storeId, $storePassword] = $this->credentials($sandbox, $storeIdOverride);
         if ($storeId === '' || $storePassword === '') {
             throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
         }
@@ -240,9 +285,9 @@ class SslcommerzService
      *
      * @return array<string, mixed>
      */
-    public function queryRefundStatus(string $refundRefId, ?bool $sandbox = null): array
+    public function queryRefundStatus(string $refundRefId, ?bool $sandbox = null, ?string $storeIdOverride = null): array
     {
-        [$storeId, $storePassword] = $this->credentials();
+        [$storeId, $storePassword] = $this->credentials($sandbox, $storeIdOverride);
         if ($storeId === '' || $storePassword === '') {
             throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
         }

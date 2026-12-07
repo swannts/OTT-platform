@@ -240,8 +240,9 @@ class PaymentGatewayCheckoutService
             'amount_minor' => $amountMinor,
             'currency' => $currency,
             'gateway_metadata' => [
-                'status' => 'initiated',
+                'status' => SslcommerzValidationService::STATE_INITIATED,
                 'sandbox' => $sslcommerz->isSandbox(),
+                'store_id' => $sslcommerz->currentStoreId(),
                 'promotion_id' => $promotionId,
                 'coupon_reservation' => $reservationToken,
             ],
@@ -308,7 +309,7 @@ class PaymentGatewayCheckoutService
 
         try {
             if ($gateway === 'sslcommerz') {
-                return $this->verifySslcommerzPayment($user, $input, 'subscription');
+                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
             }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
@@ -549,7 +550,7 @@ class PaymentGatewayCheckoutService
 
         try {
             if ($gateway === 'sslcommerz') {
-                return $this->verifySslcommerzPayment($user, $input, 'subscription');
+                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
             }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
@@ -839,8 +840,9 @@ class PaymentGatewayCheckoutService
             'amount_minor' => $amountMinor,
             'currency' => $currency,
             'gateway_metadata' => [
-                'status' => 'initiated',
+                'status' => SslcommerzValidationService::STATE_INITIATED,
                 'sandbox' => $sslcommerz->isSandbox(),
+                'store_id' => $sslcommerz->currentStoreId(),
                 'content_type' => $contentType,
             ],
         ]);
@@ -922,7 +924,7 @@ class PaymentGatewayCheckoutService
             isset($input['val_id']) ? (string) $input['val_id'] : null
         );
 
-        if ($result['status'] === 'risk_held') {
+        if (in_array($result['status'], [SslcommerzValidationService::STATE_RISK_HELD, SslcommerzValidationService::STATE_RISK_REJECTED], true)) {
             return ['ok' => false, 'message' => $result['message'] ?? 'Payment is held for risk verification.', 'status' => 409];
         }
 

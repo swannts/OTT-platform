@@ -906,16 +906,26 @@ func packageCommercialDRM(ctx context.Context, source, outputDir string, tracks 
 
 	mpdOut := filepath.Join(outputDir, "drm_manifest.mpd")
 	hlsOut := filepath.Join(outputDir, "drm_master.m3u8")
+	protectionScheme := strings.TrimSpace(os.Getenv("DRM_PROTECTION_SCHEME"))
+	if protectionScheme == "" {
+		if strings.Contains(strings.ToLower(protectionSystems), "fairplay") {
+			protectionScheme = "cbcs"
+		} else {
+			protectionScheme = "cenc"
+		}
+	}
 	args = append(args,
 		"--enable_raw_key_encryption",
 		"--keys", fmt.Sprintf("label=:key_id=%s:key=%s", kidHex, keyHex),
+		"--protection_scheme", protectionScheme,
 		"--protection_systems", protectionSystems,
 		"--mpd_output", mpdOut,
 		"--hls_master_playlist_output", hlsOut,
 	)
 	cmd := exec.CommandContext(ctx, packagerBin, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("shaka packager failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		sanitizedOut := strings.ReplaceAll(strings.TrimSpace(string(out)), keyHex, "[REDACTED]")
+		return nil, fmt.Errorf("shaka packager failed: %w (%s)", err, sanitizedOut)
 	}
 	return &drmMetadata{
 		Protected:         true,
