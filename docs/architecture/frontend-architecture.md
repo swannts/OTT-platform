@@ -22,8 +22,8 @@ separate, and route pages remain thin compositions of feature components.
 
 The admin portal keeps Next.js routes in `src/app/`, reusable UI and layouts in
 the existing Minimals directories, and OTT business areas in
-`src/features/`: analytics, finance, marketing, media, operations, RBAC,
-subscriptions, and support. Template demonstrations remain in `src/sections/`
+`src/features/`: analytics, CMS, finance, marketing, media, operations, RBAC,
+settings, subscriptions, and support. Template demonstrations remain in `src/sections/`
 and are not moved into OTT features. This keeps vendor-template structure
 recognizable while business-specific code stays feature-owned.
 

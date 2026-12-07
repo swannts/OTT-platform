@@ -13,7 +13,7 @@ class Page extends BaseModel
     use SoftDeletes;
 
     protected $table = 'pages';
-    protected $fillable = ['name', 'description', 'status', 'slug'];
+    protected $fillable = ['name', 'name_bn', 'description', 'description_bn', 'status', 'slug'];
 
     const CUSTOM_FIELD_MODEL = 'Modules\Page\Models\Page';
 

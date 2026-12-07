@@ -35,6 +35,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/marketing': 'marketing.campaigns.manage',
     '/dashboard/support': 'support.tickets.manage',
     '/dashboard/settings/general': 'settings.general.manage',
+    '/dashboard/cms/pages': 'cms.pages.view',
   };
   return routePermissions[normalizedPath] || null;
 }

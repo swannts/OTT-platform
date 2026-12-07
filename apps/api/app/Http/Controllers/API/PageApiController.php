@@ -15,9 +15,8 @@ class PageApiController extends Controller
      */
     public function getPageDetails(Request $request, string $slug)
     {
-        $page = Page::where('slug', $slug)
-            ->orWhere('id', $slug)
-            ->where('status', 1)
+        $page = Page::where('status', 1)
+            ->where(fn ($query) => $query->where('slug', $slug)->orWhere('id', $slug))
             ->first();
 
         if (! $page) {
@@ -27,4 +26,3 @@ class PageApiController extends Controller
         return ApiResponse::success(new PageResource($page), 'Page details retrieved successfully');
     }
 }
-

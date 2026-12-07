@@ -101,6 +101,17 @@ Route::prefix('admin')->group(function () {
             Route::put('/', [\App\Http\Controllers\API\AdminGeneralSettingsController::class, 'update']);
         });
 
+        Route::prefix('cms/pages')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminCmsPageController::class, 'pages'])->middleware('explicit.permission:cms.pages.view');
+            Route::get('/revisions', [\App\Http\Controllers\API\AdminCmsPageController::class, 'revisions'])->middleware('explicit.permission:cms.pages.view');
+            Route::get('/by-slug/{slug}', [\App\Http\Controllers\API\AdminCmsPageController::class, 'showPage'])->middleware('explicit.permission:cms.pages.view');
+            Route::post('/revisions', [\App\Http\Controllers\API\AdminCmsPageController::class, 'createRevision'])->middleware('explicit.permission:cms.pages.manage');
+            Route::patch('/revisions/{revision}', [\App\Http\Controllers\API\AdminCmsPageController::class, 'updateRevision'])->middleware('explicit.permission:cms.pages.manage');
+            Route::post('/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsPageController::class, 'submit'])->middleware('explicit.permission:cms.pages.manage');
+            Route::post('/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsPageController::class, 'approve'])->middleware('explicit.permission:cms.pages.approve');
+            Route::post('/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsPageController::class, 'reject'])->middleware('explicit.permission:cms.pages.approve');
+        });
+
         Route::prefix('customers')->middleware('explicit.permission:admin.users.view')->group(function (): void {
             Route::get('/', [\App\Http\Controllers\API\AdminCustomerController::class, 'index']);
             Route::get('/{customer}', [\App\Http\Controllers\API\AdminCustomerController::class, 'show'])->whereNumber('customer');

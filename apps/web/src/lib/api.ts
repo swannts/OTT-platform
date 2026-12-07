@@ -942,8 +942,8 @@ class ApiClient {
     return this.request<AppConfiguration>('/v3/app-configuration');
   }
 
-  async getPage(slug: string): Promise<{ title?: string; name?: string; description?: string; content?: string; [key: string]: unknown }> {
-    return this.request<{ title?: string; name?: string; description?: string; content?: string; [key: string]: unknown }>(`/v3/pages/${slug}`);
+  async getPage(slug: string, locale?: string): Promise<{ title?: string; name?: string; name_bn?: string | null; description?: string; description_bn?: string | null; content?: string; [key: string]: unknown }> {
+    return this.request<{ title?: string; name?: string; name_bn?: string | null; description?: string; description_bn?: string | null; content?: string }>(`/v3/pages/${encodeURIComponent(slug)}`, { locale });
   }
 }
 
