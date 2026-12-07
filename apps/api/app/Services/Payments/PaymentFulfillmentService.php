@@ -6,7 +6,7 @@ use App\Models\User;
 use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Cache;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Support\Facades\DB;
 use Modules\Frontend\Models\PayPerView;
 use Modules\Frontend\Models\PayperviewTransaction;
@@ -211,7 +211,7 @@ class PaymentFulfillmentService
         }
 
         User::where('id', $userId)->update(['is_subscribe' => 1]);
-        DB::afterCommit(static fn () => Cache::flush());
+        DB::afterCommit(static fn () => SubscriptionEntitlementCache::invalidateFor($userId));
 
         return $subscription;
     }
@@ -298,7 +298,8 @@ class PaymentFulfillmentService
                     ->whereNull('subscription_id')->update(['subscription_id' => $subscription->id, 'updated_at' => now()]);
             }
             User::query()->whereKey($user->id)->update(['is_subscribe' => 1]);
-            DB::afterCommit(static fn () => Cache::flush());
+            $userId = (int) $user->id;
+            DB::afterCommit(static fn () => SubscriptionEntitlementCache::invalidateFor($userId));
 
             return $subscription;
         }, 3);

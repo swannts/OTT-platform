@@ -7,8 +7,8 @@ use App\Models\RefundRequest;
 use App\Models\User;
 use App\Models\VerifiedPayment;
 use App\Services\Finance\RefundEntitlementService;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Modules\Subscriptions\Models\Plan;
@@ -402,7 +402,8 @@ class ProviderWebhookService
 
         $hasActiveSubscription = Subscription::where('user_id', $user->id)->where('status', 'active')->exists();
         User::whereKey($user->id)->update(['is_subscribe' => $hasActiveSubscription ? 1 : 0]);
-        Cache::flush();
+        $userId = (int) $user->id;
+        DB::afterCommit(static fn () => SubscriptionEntitlementCache::invalidateFor($userId));
 
         $activeSubscription = $hasActiveSubscription
             ? Subscription::where('user_id', $user->id)->where('status', 'active')->latest('id')->first()

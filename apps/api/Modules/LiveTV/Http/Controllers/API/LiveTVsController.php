@@ -18,6 +18,7 @@ use Modules\LiveTV\Transformers\LiveTvChannelDetailsResourceV3;
 use Modules\Subscriptions\Models\Subscription;
 use Modules\Frontend\Models\PayPerView;
 use App\Models\MobileSetting;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Modules\Banner\Models\Banner;
 
 class LiveTVsController extends Controller
@@ -75,6 +76,7 @@ class LiveTVsController extends Controller
         $cacheKey = 'livetv_details_v3_'. md5(json_encode([
             'channel_id' => $channelId,
             'user_id' => $userId,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($userId),
             'device_type' => $device_type
         ]));
 
@@ -184,6 +186,7 @@ class LiveTVsController extends Controller
         $perPage = $request->input('per_page', 10);
         $cacheKey = 'channel_list_v3_'. md5(json_encode([
             'user_id' => $userId,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($userId),
             'device_type' => $device_type,
             'profile_id' => $profile_id,
             'category_id' => $request->category_id ?? null,
@@ -282,6 +285,7 @@ class LiveTVsController extends Controller
 
         $baseCacheKey = 'livetv_dashboard_v3_'.md5(json_encode([
             'user_id' => $user_id,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($user_id),
             'device_type' => $device_type
         ]));
         
@@ -327,7 +331,7 @@ class LiveTVsController extends Controller
             if ($user_id) {
                 // OPTIMIZATION: Cache device support check
                 $deviceTypeResponse = cache()->remember(
-                    "device_support_{$user_id}_{$device_type}",
+                    "device_support_{$user_id}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($user_id),
                     600,
                     function() use ($user_id, $device_type) {
                         $getDeviceTypeData = Subscription::checkPlanSupportDevice($user_id, $device_type);

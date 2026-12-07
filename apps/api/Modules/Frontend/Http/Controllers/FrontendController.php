@@ -4,6 +4,7 @@ namespace Modules\Frontend\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Services\Frontend\FrontendAccountService;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Http\Request;
 use App\Models\MobileSetting;
 use Modules\Entertainment\Models\Entertainment;
@@ -83,6 +84,7 @@ class FrontendController extends Controller
         // Create cache key based on request parameters
         $cacheKey = 'dashboard_detail_data_v3_'. md5(json_encode([
             'user_id' => $user_id,
+            'subscription_entitlement_version' => SubscriptionEntitlementCache::versionFor($user_id),
             'profile_id' => $profile_id,
             'device_type' => $device_type,
             'timestamp' => now()->format('Y-m-d-H')
@@ -1890,5 +1892,4 @@ public function getPaymentDetails(Request $request)
     }
 
 }
-
 

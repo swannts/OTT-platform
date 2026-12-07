@@ -3,6 +3,7 @@
 namespace App\Services\Dashboard;
 
 use App\Models\MobileSetting;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Modules\Entertainment\Models\Entertainment;
@@ -226,7 +227,7 @@ class DashboardSectionService
 
         if ($user_id) {
             $deviceTypeResponse = cache()->remember(
-                "device_support_{$user_id}_{$device_type}",
+                "device_support_{$user_id}_{$device_type}_v".SubscriptionEntitlementCache::versionFor($user_id),
                 600,
                 function () use ($user_id, $device_type) {
                     $getDeviceTypeData = Subscription::checkPlanSupportDevice($user_id, $device_type);
