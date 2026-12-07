@@ -1,12 +1,17 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +41,16 @@ type mediaTrack struct {
 	Path            string
 }
 
+type drmMetadata struct {
+	Protected         bool   `json:"protected"`
+	Manifest          string `json:"manifest"`
+	DashManifest      string `json:"dash_manifest"`
+	KeyID             string `json:"key_id"`
+	ProtectionSystems string `json:"protection_systems"`
+	Scheme            string `json:"scheme"`
+	PackagedAt        string `json:"packaged_at"`
+}
+
 type probeResult struct {
 	Format struct {
 		Duration string `json:"duration"`
@@ -49,6 +64,7 @@ type probeResult struct {
 		Height    int    `json:"height"`
 		Language  string `json:"language"`
 	} `json:"streams"`
+	DRM *drmMetadata `json:"drm,omitempty"`
 }
 
 func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
@@ -288,14 +304,17 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	if err := makePoster(ctx, source, outputDir); err != nil {
 		return failure("poster_generation_failed", err)
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("DRM_PACKAGING_ENABLED")), "true") {
+	drmEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DRM_PACKAGING_ENABLED")), "true")
+	if drmEnabled {
 		if !h.reportProgress(request.JobID, processingToken, "packaging_drm", 92) {
 			_ = os.RemoveAll(outputDir)
 			return nil
 		}
-		if err := packageCommercialDRM(ctx, source, outputDir); err != nil {
-			return failure("drm_packager_unavailable", err)
+		drmMeta, drmErr := packageCommercialDRM(ctx, source, outputDir, tracks, h.transcodeHeights, request.AssetID, request.JobID)
+		if drmErr != nil {
+			return failure("drm_packager_unavailable", drmErr)
 		}
+		metadata.DRM = drmMeta
 	}
 	if isObjectStorage(disk) {
 		if !h.reportProgress(request.JobID, processingToken, "uploading_renditions", 95) {
@@ -310,6 +329,17 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 				err = errors.New("uploaded master.m3u8 is empty")
 			}
 			return failure("upload_failed", err)
+		}
+		if drmEnabled {
+			for _, drmFile := range []string{"drm_master.m3u8", "drm_manifest.mpd"} {
+				drmSize, drmHeadErr := h.s3Client.HeadObject(ctx, outputRel+"/"+drmFile)
+				if drmHeadErr != nil || drmSize <= 0 {
+					if drmHeadErr == nil {
+						drmHeadErr = fmt.Errorf("uploaded %s is empty", drmFile)
+					}
+					return failure("upload_failed", drmHeadErr)
+				}
+			}
 		}
 	}
 	encoded, err := json.Marshal(metadata)
@@ -412,6 +442,7 @@ func publicFailureMessage(code string) string {
 		"hls_packaging_failed":     "HLS renditions could not be generated.",
 		"dash_packaging_failed":    "DASH renditions could not be generated.",
 		"poster_generation_failed": "The video poster could not be generated.",
+		"drm_packager_unavailable": "Commercial DRM packaging is unavailable or misconfigured.",
 		"upload_failed":            "Generated renditions could not be uploaded to object storage.",
 		"metadata_encoding_failed": "Media metadata could not be saved.",
 	}
@@ -720,40 +751,175 @@ func runMediaCommand(parent context.Context, binary string, args ...string) erro
 	return nil
 }
 
+func isValidHex32(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+type drmProvisionResponse struct {
+	KeyID             string `json:"key_id"`
+	KeyHex            string `json:"key_hex"`
+	ProtectionSystems string `json:"protection_systems"`
+}
+
+func provisionDRMKeys(ctx context.Context, assetID, jobID int64) (kidHex, keyHex, protectionSystems string, err error) {
+	protectionSystems = strings.TrimSpace(os.Getenv("DRM_PROTECTION_SYSTEMS"))
+	if provisionURL := strings.TrimSpace(os.Getenv("DRM_KEY_PROVISION_URL")); provisionURL != "" {
+		reqPayload, marshalErr := json.Marshal(struct {
+			AssetID int64 `json:"asset_id"`
+			JobID   int64 `json:"job_id"`
+		}{
+			AssetID: assetID,
+			JobID:   jobID,
+		})
+		if marshalErr != nil {
+			return "", "", "", fmt.Errorf("encode DRM key provision request: %w", marshalErr)
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodPost, provisionURL, bytes.NewReader(reqPayload))
+		if reqErr != nil {
+			return "", "", "", fmt.Errorf("build DRM key provision request: %w", reqErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if secret := strings.TrimSpace(os.Getenv("DRM_KEY_PROVISION_SECRET")); secret != "" {
+			req.Header.Set("Authorization", "Bearer "+secret)
+			mac := hmac.New(sha256.New, []byte(secret))
+			mac.Write(reqPayload)
+			req.Header.Set("X-DRM-Signature", hex.EncodeToString(mac.Sum(nil)))
+		}
+		resp, doErr := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+		if doErr != nil {
+			return "", "", "", fmt.Errorf("DRM key provision request failed: %w", doErr)
+		}
+		defer resp.Body.Close()
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		if readErr != nil {
+			return "", "", "", fmt.Errorf("read DRM key provision response: %w", readErr)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", "", "", fmt.Errorf("DRM key provision endpoint returned status %d", resp.StatusCode)
+		}
+		var parsed drmProvisionResponse
+		if unmarshalErr := json.Unmarshal(body, &parsed); unmarshalErr != nil {
+			return "", "", "", fmt.Errorf("decode DRM key provision response: %w", unmarshalErr)
+		}
+		kidHex = strings.TrimSpace(parsed.KeyID)
+		keyHex = strings.TrimSpace(parsed.KeyHex)
+		if !isValidHex32(kidHex) || !isValidHex32(keyHex) {
+			return "", "", "", errors.New("DRM key provision endpoint returned invalid 32-hex-char keys")
+		}
+		if ps := strings.TrimSpace(parsed.ProtectionSystems); ps != "" {
+			protectionSystems = ps
+		}
+	} else {
+		keyHex = strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KEY_HEX"))
+		kidHex = strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KID_HEX"))
+		if !isValidHex32(keyHex) || !isValidHex32(kidHex) {
+			return "", "", "", errors.New("commercial DRM packaging requires 32-hex-char DRM_ENCRYPTION_KEY_HEX and DRM_ENCRYPTION_KID_HEX")
+		}
+	}
+	if protectionSystems == "" {
+		protectionSystems = "Widevine,PlayReady"
+	}
+	return kidHex, keyHex, protectionSystems, nil
+}
+
 // packageCommercialDRM invokes Shaka Packager for CENC/CBCS packaging when
 // DRM_PACKAGING_ENABLED=true. Clear-key AES-128 HLS (prepareHLSKeyInfo) is kept
 // strictly separate and is never treated as commercial DRM.
-func packageCommercialDRM(ctx context.Context, source, outputDir string) error {
+func packageCommercialDRM(ctx context.Context, source, outputDir string, tracks []mediaTrack, heights []int, assetID, jobID int64) (*drmMetadata, error) {
 	packagerBin := strings.TrimSpace(os.Getenv("SHAKA_PACKAGER_BIN"))
 	if packagerBin == "" {
 		packagerBin = "packager"
 	}
 	if _, err := exec.LookPath(packagerBin); err != nil {
-		return fmt.Errorf("shaka packager binary %q not available: %w", packagerBin, err)
+		return nil, fmt.Errorf("shaka packager binary %q not available: %w", packagerBin, err)
 	}
-	keyHex := strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KEY_HEX"))
-	kidHex := strings.TrimSpace(os.Getenv("DRM_ENCRYPTION_KID_HEX"))
-	if len(keyHex) != 32 || len(kidHex) != 32 {
-		return errors.New("commercial DRM packaging requires 32-hex-char DRM_ENCRYPTION_KEY_HEX and DRM_ENCRYPTION_KID_HEX")
+
+	kidHex, keyHex, protectionSystems, err := provisionDRMKeys(ctx, assetID, jobID)
+	if err != nil {
+		return nil, err
 	}
-	protectionSystems := strings.TrimSpace(os.Getenv("DRM_PROTECTION_SYSTEMS"))
-	if protectionSystems == "" {
-		protectionSystems = "Widevine,PlayReady"
+
+	targetHeights := heights
+	if len(targetHeights) == 0 {
+		targetHeights = []int{480, 720, 1080}
 	}
+
+	drmTempDir, err := os.MkdirTemp("", "ott-drm-src-*")
+	if err != nil {
+		return nil, fmt.Errorf("create DRM temp directory: %w", err)
+	}
+	defer os.RemoveAll(drmTempDir)
+
+	args := make([]string, 0, len(targetHeights)+len(tracks)+10)
+	for _, height := range targetHeights {
+		if height <= 0 {
+			continue
+		}
+		tempVideo := filepath.Join(drmTempDir, fmt.Sprintf("src_%dp.mp4", height))
+		hlsPlaylist := filepath.Join(outputDir, fmt.Sprintf("%dp.m3u8", height))
+		if info, statErr := os.Stat(hlsPlaylist); statErr == nil && info.Mode().IsRegular() {
+			if remuxErr := runMediaCommand(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", hlsPlaylist, "-c:v", "copy", "-an", "-movflags", "+faststart", tempVideo); remuxErr != nil {
+				return nil, fmt.Errorf("remux %dp stream for DRM: %w", height, remuxErr)
+			}
+		} else {
+			scaleFilter := fmt.Sprintf("scale=-2:%d:force_original_aspect_ratio=decrease", height)
+			if scaleErr := runMediaCommand(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-map", "0:v:0", "-an", "-vf", scaleFilter, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tempVideo); scaleErr != nil {
+				return nil, fmt.Errorf("scale %dp stream for DRM: %w", height, scaleErr)
+			}
+		}
+		args = append(args, fmt.Sprintf("in=%s,stream=video,output=%s", tempVideo, filepath.Join(outputDir, fmt.Sprintf("drm_%dp.mp4", height))))
+	}
+
+	if probed, probeErr := probeMedia(ctx, source); probeErr == nil {
+		for _, stream := range probed.Streams {
+			if stream.CodecType == "audio" {
+				args = append(args, fmt.Sprintf("in=%s,stream=audio,output=%s", source, filepath.Join(outputDir, "drm_audio.mp4")))
+				break
+			}
+		}
+	} else {
+		args = append(args, fmt.Sprintf("in=%s,stream=audio,output=%s", source, filepath.Join(outputDir, "drm_audio.mp4")))
+	}
+
+	for _, track := range tracks {
+		lang := strings.TrimSpace(track.Language)
+		if lang == "" {
+			lang = "und"
+		}
+		switch track.Kind {
+		case "audio":
+			args = append(args, fmt.Sprintf("in=%s,stream=audio,language=%s,output=%s", track.Path, lang, filepath.Join(outputDir, fmt.Sprintf("drm_audio_%d.mp4", track.ID))))
+		case "subtitle":
+			args = append(args, fmt.Sprintf("in=%s,stream=text,language=%s,output=%s", track.Path, lang, filepath.Join(outputDir, fmt.Sprintf("drm_sub_%d.vtt", track.ID))))
+		}
+	}
+
 	mpdOut := filepath.Join(outputDir, "drm_manifest.mpd")
 	hlsOut := filepath.Join(outputDir, "drm_master.m3u8")
-	args := []string{
-		fmt.Sprintf("in=%s,stream=video,output=%s", source, filepath.Join(outputDir, "drm_video.mp4")),
-		fmt.Sprintf("in=%s,stream=audio,output=%s", source, filepath.Join(outputDir, "drm_audio.mp4")),
+	args = append(args,
 		"--enable_raw_key_encryption",
 		"--keys", fmt.Sprintf("label=:key_id=%s:key=%s", kidHex, keyHex),
 		"--protection_systems", protectionSystems,
 		"--mpd_output", mpdOut,
 		"--hls_master_playlist_output", hlsOut,
-	}
+	)
 	cmd := exec.CommandContext(ctx, packagerBin, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("shaka packager failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("shaka packager failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	return nil
+	return &drmMetadata{
+		Protected:         true,
+		Manifest:          "drm_master.m3u8",
+		DashManifest:      "drm_manifest.mpd",
+		KeyID:             kidHex,
+		ProtectionSystems: protectionSystems,
+		Scheme:            "cenc/cbcs",
+		PackagedAt:        time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }

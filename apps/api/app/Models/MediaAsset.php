@@ -24,6 +24,7 @@ class MediaAsset extends Model
         'purging_at' => 'datetime',
         'quality_reviewed_at' => 'datetime',
         'is_active_version' => 'boolean',
+        'drm_required' => 'boolean',
         'provider_metadata' => 'array',
         'provider_synced_at' => 'datetime',
         'provider_sync_attempted_at' => 'datetime',

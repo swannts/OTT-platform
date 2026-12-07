@@ -40,7 +40,9 @@ class PlaybackMediaController extends Controller
         }
         $root = trim((string) $asset->rendition_path, '/');
         $disk = Storage::disk($asset->disk);
-        $isPlaylist = strtolower(pathinfo($relativeFile, PATHINFO_EXTENSION)) === 'm3u8';
+        $ext = strtolower(pathinfo($relativeFile, PATHINFO_EXTENSION));
+        $isPlaylist = $ext === 'm3u8';
+        $isDashManifest = $ext === 'mpd';
 
         if ($asset->disk === 'private') {
             $basePath = realpath($disk->path($root));
@@ -48,10 +50,15 @@ class PlaybackMediaController extends Controller
             abort_unless($basePath && $fullPath && str_starts_with($fullPath, $basePath.DIRECTORY_SEPARATOR) && is_file($fullPath), 404);
 
             if (! $isPlaylist) {
-                return response()->file($fullPath, [
+                $headers = [
                     'Cache-Control' => 'private, no-store, max-age=0',
                     'X-Content-Type-Options' => 'nosniff',
-                ]);
+                ];
+                if ($isDashManifest) {
+                    $headers['Content-Type'] = 'application/dash+xml';
+                }
+
+                return response()->file($fullPath, $headers);
             }
 
             $manifest = file_get_contents($fullPath);
@@ -73,6 +80,14 @@ class PlaybackMediaController extends Controller
         $stream = $disk->readStream($objectKey);
         abort_unless(is_resource($stream), 404);
 
+        $headers = [
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ];
+        if ($isDashManifest) {
+            $headers['Content-Type'] = 'application/dash+xml';
+        }
+
         return response()->stream(function () use ($stream): void {
             try {
                 fpassthru($stream);
@@ -81,10 +96,7 @@ class PlaybackMediaController extends Controller
                     fclose($stream);
                 }
             }
-        }, 200, [
-            'Cache-Control' => 'private, no-store, max-age=0',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        }, 200, $headers);
     }
 
     private function rewriteHlsManifest(
@@ -198,7 +210,7 @@ class PlaybackMediaController extends Controller
         abort_if($path === '' || str_contains($path, "\0") || str_contains($path, '\\') || str_starts_with($path, '/'), 404);
         $segments = explode('/', $path);
         abort_if(in_array('.', $segments, true) || in_array('..', $segments, true), 404);
-        abort_unless(in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['m3u8', 'ts', 'm4s', 'mp4', 'm4a', 'aac', 'vtt', 'webvtt'], true), 404);
+        abort_unless(in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['m3u8', 'mpd', 'ts', 'm4s', 'mp4', 'm4a', 'aac', 'vtt', 'webvtt'], true), 404);
         return $path;
     }
 
