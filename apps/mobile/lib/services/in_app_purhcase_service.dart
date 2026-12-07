@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:nb_utils/nb_utils.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
+import 'package:swann_ott/configs.dart';
 import 'package:swann_ott/controllers/base_controller.dart';
 import 'package:swann_ott/screens/subscription/model/subscription_plan_model.dart';
 import 'package:swann_ott/services/local_storage_service.dart';
@@ -16,6 +17,10 @@ class InAppPurchaseService extends BaseController {
   String _configuredApiKey = '';
 
   Future<void> init({required String apiKey}) async {
+    if (CONSUMPTION_ONLY_MODE) {
+      log('RevenueCat initialization skipped in consumption-only mode.');
+      return;
+    }
     try {
       if (apiKey.isEmpty) return;
       await Purchases.setLogLevel(LogLevel.error);

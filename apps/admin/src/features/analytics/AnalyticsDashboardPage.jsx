@@ -286,6 +286,18 @@ export function AnalyticsDashboardPage() {
     finally { setBusy(false); }
   };
 
+  const downloadReportCsv = async (report) => {
+    try {
+      const blob = await analyticsApi.downloadReportCsv(report.id);
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `ott-${report.metric_group}-report-${report.id}.csv`;
+      anchor.click();
+      window.URL.revokeObjectURL(url);
+    } catch (cause) { setError(errorText(cause)); }
+  };
+
   const downloadReport = async (id) => {
     try {
       const report = await analyticsApi.report(id);
@@ -459,7 +471,18 @@ export function AnalyticsDashboardPage() {
       </Stack>
     </CardContent></Card>
     <DataTable title="Scheduled and generated reports" columns={[{ key: 'metric_group', label: 'Report' }, { key: 'date_from', label: 'From' }, { key: 'date_to', label: 'To' }, { key: 'scheduled_at', label: 'Scheduled' }, { key: 'status', label: 'Status' }, { key: 'generated_at', label: 'Generated' }, { key: 'error_code', label: 'Issue' }]} rows={reports.map((report) => ({ ...report, scheduled_at: dateText(report.scheduled_at), generated_at: dateText(report.generated_at) }))} keyField="id" />
-    <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>{reports.filter((report) => report.status === 'ready').map((report) => <Button key={report.id} size="small" onClick={() => downloadReport(report.id)}>Download report #{report.id}</Button>)}</Stack>
+    <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
+      {reports.filter((report) => ['ready', 'completed'].includes(report.status)).map((report) => (
+        <Stack key={report.id} direction="row" spacing={0.5}>
+          <Button size="small" variant="outlined" startIcon={<Iconify icon="solar:download-outline" />} onClick={() => downloadReportCsv(report)}>
+            Download CSV (#{report.id})
+          </Button>
+          <Button size="small" onClick={() => downloadReport(report.id)}>
+            Download JSON (#{report.id})
+          </Button>
+        </Stack>
+      ))}
+    </Stack>
     </>}
   </DashboardContent>;
 }

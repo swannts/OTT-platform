@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:nb_utils/nb_utils.dart';
+import 'package:swann_ott/configs.dart';
 import 'package:swann_ott/components/app_no_data_widget.dart';
 import 'package:swann_ott/components/successfull_dialogbox.dart';
 import 'package:swann_ott/screens/auth/sign_in/sign_in_screen.dart';
@@ -66,6 +67,82 @@ class PaymentScreen extends StatelessWidget {
               isRent: paymentCont.isRent.value,
               rentalData: paymentCont.rentalData,
             ),
+            if (!paymentCont.isRent.value &&
+                paymentCont.hasTrialEligibilityLoaded.value) ...[
+              16.height,
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: paymentCont.isTrialEligible.value
+                      ? appColorPrimary.withValues(alpha: 0.12)
+                      : Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: paymentCont.isTrialEligible.value
+                        ? appColorPrimary.withValues(alpha: 0.45)
+                        : Colors.white.withValues(alpha: 0.12),
+                  ),
+                ),
+                child: paymentCont.isTrialEligible.value
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '${paymentCont.trialDays.value}-Day Free Trial',
+                                style: boldTextStyle(
+                                    size: 14, color: Colors.white),
+                              ),
+                              Text(
+                                '\$0.00 today',
+                                style: boldTextStyle(
+                                    size: 13, color: appColorPrimary),
+                              ),
+                            ],
+                          ),
+                          6.height,
+                          Text(
+                            paymentCont.trialRequiresPaymentMethod.value
+                                ? 'Card verification is required to start your free trial. You will not be charged today.'
+                                : 'Start your free trial today with no upfront charge.',
+                            style: secondaryTextStyle(
+                                size: 12, color: Colors.white70),
+                          ),
+                          if (paymentCont.trialCanPurchasePaid.value) ...[
+                            8.height,
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Use free trial',
+                                    style: primaryTextStyle(
+                                        size: 13, color: Colors.white),
+                                  ),
+                                ),
+                                Switch(
+                                  value: paymentCont.useTrial.value,
+                                  activeThumbColor: appColorPrimary,
+                                  onChanged: (val) =>
+                                      paymentCont.useTrial(val),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      )
+                    : Text(
+                        paymentCont.trialReason.value.isNotEmpty
+                            ? paymentCont.trialReason.value
+                            : 'Free trial is unavailable for this account.',
+                        style:
+                            secondaryTextStyle(size: 12, color: Colors.white70),
+                      ),
+              ),
+            ],
             24.height,
             Text(
               locale.value.choosePaymentMethod,
@@ -94,6 +171,33 @@ class PaymentScreen extends StatelessWidget {
                   child: const LoaderWidget(),
                 ).center(),
                 onSuccess: (data) {
+                  if (CONSUMPTION_ONLY_MODE) {
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Consumption-Only Mode',
+                            style: boldTextStyle(size: 14, color: Colors.white),
+                          ),
+                          6.height,
+                          Text(
+                            'In-app checkout is disabled in this mobile build. Sign in with your account to stream active subscriptions and purchased rentals.',
+                            style: secondaryTextStyle(
+                                size: 12, color: Colors.white70),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   if (paymentCont.originalPaymentList.isEmpty &&
                       !paymentCont.isPaymentLoading.value) {
                     return AppNoDataWidget(

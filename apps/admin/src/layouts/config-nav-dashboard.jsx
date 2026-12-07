@@ -45,6 +45,12 @@ export const navData = [
     items: [
       { title: 'Overview', path: paths.dashboard.root, icon: ICONS.dashboard },
       {
+        title: 'Catalog',
+        path: '/dashboard/catalog',
+        icon: ICONS.folder,
+        permission: 'content.view',
+      },
+      {
         title: 'Video catalog',
         path: '/dashboard/videos',
         icon: ICONS.blog,

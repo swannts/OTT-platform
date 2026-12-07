@@ -489,6 +489,10 @@ class ImportEpisodesJob implements ShouldQueue
                         $posterTvUrl = null;
                     }
                     \Log::info('Import diagnostic details redacted');
+                    $mediaAssetId = !empty($data['Media Asset ID']) ? (int)$data['Media Asset ID'] : (!empty($data['media_asset_id']) ? (int)$data['media_asset_id'] : null);
+                    $requestedStatus = $this->convertStatusToBoolean($data['Status'] ?? 'active');
+                    $approvedStatus = $requestedStatus && app(\App\Services\Media\MediaReadinessService::class)->isApprovedForPublication($mediaAssetId);
+
                     $episodeData = [
                         'name' => $data['Name'],
                         'description' => $data['Description'] ?? null,
@@ -496,7 +500,8 @@ class ImportEpisodesJob implements ShouldQueue
                         'season_id' => $season->id,
                         'episode_number' => (int)$data['Episode Number'],
                         'access' => strtolower($data['Access'] ?? 'free'),
-                        'status' => $this->convertStatusToBoolean($data['Status'] ?? 'active'),
+                        'status' => $approvedStatus,
+                        'media_asset_id' => $mediaAssetId,
                         'trailer_url_type' => $data['Trailer URL Type'] ?? 'YouTube',
                         'trailer_url' => !empty($data['Trailer URL']) ? $data['Trailer URL'] : null,
                         'poster_url' => $posterUrl,

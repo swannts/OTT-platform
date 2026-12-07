@@ -43,6 +43,12 @@ import { mediaApi } from '../media.api';
 const CATEGORIES = ['movie', 'episode', 'trailer', 'teaser', 'standalone_video', 'promotional_video', 'video', 'audio', 'subtitle', 'poster', 'backdrop', 'thumbnail', 'artwork', 'other'];
 const STATUSES = ['uploaded', 'queued', 'processing', 'ready', 'failed'];
 const QUALITY = ['pending_inspection', 'technical_failed', 'awaiting_manual_review', 'approved', 'rejected', 'reprocessing_required'];
+const RESOLUTIONS = [
+  { value: 'sd', label: 'SD (≤480p)' },
+  { value: 'hd', label: 'HD (720p)' },
+  { value: 'fhd', label: 'Full HD (1080p)' },
+  { value: '4k', label: '4K / UHD (2160p)' },
+];
 
 function formatBytes(value) {
   const bytes = Number(value || 0);
@@ -55,7 +61,7 @@ function formatBytes(value) {
 function humanize(value) { return String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase()); }
 
 export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
-  const [filters, setFilters] = useState({ search: '', status: '', provider: '', category: '', quality_status: '', language: '', attached: '', uploaded_from: '', uploaded_to: '', sort: 'created_at', sort_dir: 'desc' });
+  const [filters, setFilters] = useState({ search: '', status: '', provider: '', category: '', quality_status: '', resolution: '', language: '', attached: '', uploaded_from: '', uploaded_to: '', sort: 'created_at', sort_dir: 'desc' });
   const [applied, setApplied] = useState({});
   const [assets, setAssets] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
@@ -140,6 +146,7 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} alignItems={{ md: 'center' }}>
             <TextField label="Track language" size="small" placeholder="en or bn" value={filters.language} onChange={(event) => setFilters({ ...filters, language: event.target.value })} sx={{ width: { xs: '100%', md: 155 } }} />
             <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel>Attachment</InputLabel><Select label="Attachment" value={filters.attached} onChange={(event) => setFilters({ ...filters, attached: event.target.value })}><MenuItem value="">Any</MenuItem><MenuItem value="1">Attached</MenuItem><MenuItem value="0">Unattached</MenuItem></Select></FormControl>
+            <FormControl size="small" sx={{ minWidth: 150 }}><InputLabel>Resolution</InputLabel><Select label="Resolution" value={filters.resolution} onChange={(event) => setFilters({ ...filters, resolution: event.target.value })}><MenuItem value="">All resolutions</MenuItem>{RESOLUTIONS.map((item) => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}</Select></FormControl>
             <TextField label="Uploaded from" size="small" type="date" InputLabelProps={{ shrink: true }} value={filters.uploaded_from} onChange={(event) => setFilters({ ...filters, uploaded_from: event.target.value })} />
             <TextField label="Uploaded to" size="small" type="date" InputLabelProps={{ shrink: true }} value={filters.uploaded_to} onChange={(event) => setFilters({ ...filters, uploaded_to: event.target.value })} />
             <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Sort by</InputLabel><Select label="Sort by" value={`${filters.sort}:${filters.sort_dir}`} onChange={(event) => { const [sort, sort_dir] = event.target.value.split(':'); setFilters({ ...filters, sort, sort_dir }); }}><MenuItem value="created_at:desc">Newest upload</MenuItem><MenuItem value="created_at:asc">Oldest upload</MenuItem><MenuItem value="original_name:asc">Name A–Z</MenuItem><MenuItem value="original_name:desc">Name Z–A</MenuItem><MenuItem value="size_bytes:desc">Largest</MenuItem><MenuItem value="size_bytes:asc">Smallest</MenuItem><MenuItem value="duration:desc">Longest</MenuItem><MenuItem value="duration:asc">Shortest</MenuItem><MenuItem value="status:asc">Status</MenuItem></Select></FormControl>

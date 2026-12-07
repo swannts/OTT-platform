@@ -3,17 +3,22 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Models\VerifiedPayment;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Modules\Subscriptions\Models\Plan;
 use Modules\Subscriptions\Models\Subscription;
+use Modules\Subscriptions\Models\SubscriptionTransactions;
 use Modules\Coupon\Models\Coupon;
+use Stripe\StripeClient;
 
 class AdminSubscriptionController extends Controller
 {
@@ -172,26 +177,428 @@ class AdminSubscriptionController extends Controller
     public function subscribers(Request $request): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.subscribers.view'), 403);
-        $query = Subscription::query()->with('plan:id,name,identifier')
-            ->select(['id', 'user_id', 'plan_id', 'name', 'identifier', 'status', 'start_date', 'end_date', 'amount', 'level'])
+        $request->validate([
+            'search' => ['sometimes', 'string', 'max:191'],
+            'status' => ['sometimes', 'string', 'max:32'],
+            'plan_id' => ['sometimes', 'integer'],
+            'from' => ['sometimes', 'date'],
+            'to' => ['sometimes', 'date', 'after_or_equal:from'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $columns = ['id', 'user_id', 'plan_id', 'name', 'identifier', 'status', 'start_date', 'end_date', 'amount', 'level', 'created_at'];
+        if (Schema::hasColumn('subscriptions', 'cancel_at_period_end')) {
+            $columns[] = 'cancel_at_period_end';
+        }
+
+        $query = Subscription::query()->with(['plan:id,name,identifier', 'user:id,email,first_name,last_name'])
+            ->select($columns)
             ->latest('id');
-        if ($request->filled('status')) $query->where('status', $request->string('status')->toString());
-        if ($request->filled('plan_id')) $query->where('plan_id', $request->integer('plan_id'));
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->string('status')->toString());
+        }
+        if ($request->filled('plan_id')) {
+            $query->where('plan_id', $request->integer('plan_id'));
+        }
+        if ($request->filled('from')) {
+            $query->whereDate('created_at', '>=', $request->date('from')->toDateString());
+        }
+        if ($request->filled('to')) {
+            $query->whereDate('created_at', '<=', $request->date('to')->toDateString());
+        }
+        if ($request->filled('search')) {
+            $search = trim($request->string('search')->toString());
+            $needle = '%'.addcslashes($search, '%_\\').'%';
+            $query->where(function ($builder) use ($search, $needle): void {
+                if (ctype_digit($search)) {
+                    $builder->where('user_id', (int) $search);
+                } else {
+                    $builder->whereRaw('1 = 0');
+                }
+                $builder->orWhereHas('user', fn ($userQuery) => $userQuery->where('email', 'like', $needle));
+            });
+        }
+
         $page = $query->paginate(min(max($request->integer('per_page', 25), 1), 100));
 
         return response()->json($page);
     }
 
+    public function subscriberDetail(Request $request, int $subscription): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.subscribers.view'), 403);
+        $record = Subscription::query()
+            ->with(['user:id,email,first_name,last_name', 'plan.planLimitation.limitation_data'])
+            ->findOrFail($subscription);
+
+        $userName = trim(implode(' ', array_filter([
+            $record->user?->first_name,
+            $record->user?->last_name,
+        ])));
+
+        $entitlements = $record->plan ? $this->planLimits($record->plan) : [];
+
+        return response()->json([
+            'data' => [
+                'subscription' => $record->only(array_values(array_filter([
+                    'id', 'user_id', 'plan_id', 'name', 'identifier', 'status',
+                    Schema::hasColumn('subscriptions', 'cancel_at_period_end') ? 'cancel_at_period_end' : null,
+                    Schema::hasColumn('subscriptions', 'cancelled_at') ? 'cancelled_at' : null,
+                    Schema::hasColumn('subscriptions', 'cancellation_reason') ? 'cancellation_reason' : null,
+                    'start_date', 'end_date', 'amount', 'discount_percentage', 'tax_amount',
+                    'total_amount', 'duration', 'type', 'level', 'is_trial', 'is_manual', 'created_at',
+                ]))),
+                'user' => $record->user ? [
+                    'id' => (int) $record->user->id,
+                    'email' => $record->user->email,
+                    'name' => $userName !== '' ? $userName : $record->user->email,
+                ] : null,
+                'entitlements' => $entitlements,
+            ],
+        ]);
+    }
+
+    public function trialPolicies(Request $request): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.view'), 403);
+        if (! Schema::hasTable('trial_policies')) {
+            return response()->json(['data' => []]);
+        }
+
+        $policies = DB::table('trial_policies')
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json(['data' => $policies]);
+    }
+
+    public function storeTrialPolicy(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.trials.manage'), 403);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'plan_id' => ['nullable', 'integer', 'exists:plan,id'],
+            'trial_days' => ['required', 'integer', 'min:0', 'max:90'],
+            'eligibility_rule' => ['sometimes', 'string', 'in:new_subscribers,all_users,winback'],
+            'requires_payment_method' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
+            'allowed_country_codes' => ['sometimes', 'nullable', 'array', 'max:249'],
+            'allowed_country_codes.*' => ['string', 'size:2', 'regex:/^[A-Za-z]{2}$/'],
+            'max_redemptions' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'per_user_limit' => ['sometimes', 'integer', 'min:1', 'max:20'],
+            'description' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        abort_if(
+            (bool) ($data['requires_payment_method'] ?? false),
+            422,
+            'Payment-method-required trial policies are disabled because international SetupIntent enrollment is inactive.'
+        );
+        $now = now();
+        $allowedCountries = isset($data['allowed_country_codes'])
+            ? json_encode(array_values(array_unique(array_map('strtoupper', $data['allowed_country_codes']))), JSON_THROW_ON_ERROR)
+            : null;
+        $id = DB::table('trial_policies')->insertGetId([
+            'name' => trim($data['name']),
+            'plan_id' => $data['plan_id'] ?? null,
+            'trial_days' => (int) $data['trial_days'],
+            'eligibility_rule' => $data['eligibility_rule'] ?? 'new_subscribers',
+            'requires_payment_method' => false,
+            'is_active' => (bool) ($data['is_active'] ?? true),
+            'allowed_country_codes' => $allowedCountries,
+            'max_redemptions' => $data['max_redemptions'] ?? null,
+            'per_user_limit' => (int) ($data['per_user_limit'] ?? 1),
+            'description' => $data['description'] ?? null,
+            'created_by' => $request->user()->getKey(),
+            'updated_by' => $request->user()->getKey(),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $policy = DB::table('trial_policies')->where('id', $id)->first();
+        $audit->record($request->user(), 'subscription.trial_policy.created', 'trial_policy', (int) $id, null, (array) $policy);
+
+        return response()->json(['data' => $policy], 201);
+    }
+
+    public function updateTrialPolicy(Request $request, int $policy, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.trials.manage'), 403);
+        $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
+            'plan_id' => ['sometimes', 'nullable', 'integer', 'exists:plan,id'],
+            'trial_days' => ['sometimes', 'required', 'integer', 'min:0', 'max:90'],
+            'eligibility_rule' => ['sometimes', 'string', 'in:new_subscribers,all_users,winback'],
+            'requires_payment_method' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
+            'allowed_country_codes' => ['sometimes', 'nullable', 'array', 'max:249'],
+            'allowed_country_codes.*' => ['string', 'size:2', 'regex:/^[A-Za-z]{2}$/'],
+            'max_redemptions' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'per_user_limit' => ['sometimes', 'integer', 'min:1', 'max:20'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
+        ]);
+
+        abort_if(
+            array_key_exists('requires_payment_method', $data) && (bool) $data['requires_payment_method'],
+            422,
+            'Payment-method-required trial policies are disabled because international SetupIntent enrollment is inactive.'
+        );
+        $updated = DB::transaction(function () use ($request, $policy, $data, $audit): object {
+            $existing = DB::table('trial_policies')->where('id', $policy)->lockForUpdate()->first();
+            abort_if(! $existing, 404);
+            $before = (array) $existing;
+
+            $payload = array_filter([
+                'name' => isset($data['name']) ? trim($data['name']) : null,
+                'plan_id' => array_key_exists('plan_id', $data) ? $data['plan_id'] : null,
+                'trial_days' => array_key_exists('trial_days', $data) ? (int) $data['trial_days'] : null,
+                'eligibility_rule' => $data['eligibility_rule'] ?? null,
+                'requires_payment_method' => array_key_exists('requires_payment_method', $data) ? (bool) $data['requires_payment_method'] : null,
+                'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : null,
+                'description' => array_key_exists('description', $data) ? $data['description'] : null,
+            ], static fn ($value): bool => $value !== null);
+
+            if (array_key_exists('plan_id', $data) && $data['plan_id'] === null) {
+                $payload['plan_id'] = null;
+            }
+            if (array_key_exists('description', $data) && $data['description'] === null) {
+                $payload['description'] = null;
+            }
+            if (array_key_exists('allowed_country_codes', $data)) {
+                $payload['allowed_country_codes'] = $data['allowed_country_codes'] !== null
+                    ? json_encode(array_values(array_unique(array_map('strtoupper', $data['allowed_country_codes']))), JSON_THROW_ON_ERROR)
+                    : null;
+            }
+            if (array_key_exists('max_redemptions', $data)) {
+                $payload['max_redemptions'] = $data['max_redemptions'];
+            }
+            if (array_key_exists('per_user_limit', $data)) {
+                $payload['per_user_limit'] = (int) $data['per_user_limit'];
+            }
+
+            $payload['updated_by'] = $request->user()->getKey();
+            $payload['updated_at'] = now();
+
+            DB::table('trial_policies')->where('id', $policy)->update($payload);
+            $fresh = DB::table('trial_policies')->where('id', $policy)->first();
+            $audit->record($request->user(), 'subscription.trial_policy.updated', 'trial_policy', $policy, $before, (array) $fresh);
+
+            return $fresh;
+        });
+
+        return response()->json(['data' => $updated]);
+    }
+
+    public function cancelAtPeriodEnd(
+        Request $request,
+        int $subscription,
+        AdminAuditLogger $audit,
+        \App\Services\Payments\SubscriptionCancellationService $cancellationService,
+    ): JsonResponse {
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.plans.update'), 403);
+        $data = $request->validate([
+            'reason' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
+
+        abort_unless(
+            Schema::hasColumn('subscriptions', 'cancel_at_period_end'),
+            422,
+            'Subscription cancellation scheduling is not supported by the current schema.'
+        );
+
+        $snapshot = Subscription::query()->findOrFail($subscription);
+        if ((bool) $snapshot->cancel_at_period_end || $snapshot->status === 'cancelled') {
+            return response()->json([
+                'data' => $snapshot,
+                'provider_sync' => null,
+                'message' => 'Subscription is already scheduled for cancellation.',
+            ]);
+        }
+
+        // Perform external provider HTTP/SDK call outside any DB row lock.
+        $syncResult = $cancellationService->syncProviderCancelAtPeriodEnd($snapshot);
+        $providerSync = $syncResult['mode'].($syncResult['provider'] ? ':'.$syncResult['provider'] : '');
+
+        $result = DB::transaction(function () use ($request, $subscription, $data, $audit, $providerSync): array {
+            $locked = Subscription::query()->lockForUpdate()->findOrFail($subscription);
+
+            if ((bool) $locked->cancel_at_period_end || $locked->status === 'cancelled') {
+                return ['subscription' => $locked, 'changed' => false, 'provider_sync' => null];
+            }
+
+            $before = $locked->only([
+                'status',
+                'cancel_at_period_end',
+            ]);
+
+            $locked->forceFill([
+                'cancel_at_period_end' => true,
+                'cancelled_at' => now(),
+                'cancellation_reason' => $data['reason'] ?? null,
+                'updated_by' => $request->user()->getKey(),
+            ])->save();
+
+            $after = $locked->only(array_values(array_filter([
+                'status',
+                'cancel_at_period_end',
+                Schema::hasColumn('subscriptions', 'cancelled_at') ? 'cancelled_at' : null,
+                Schema::hasColumn('subscriptions', 'cancellation_reason') ? 'cancellation_reason' : null,
+            ])));
+            $after['provider_sync'] = $providerSync;
+
+            $audit->record($request->user(), 'subscription.subscriber.cancel_at_period_end', 'subscription', (int) $locked->id, $before, $after);
+
+            return ['subscription' => $locked->fresh(), 'changed' => true, 'provider_sync' => $providerSync];
+        });
+
+        return response()->json([
+            'data' => $result['subscription'],
+            'provider_sync' => $result['provider_sync'],
+            'message' => $result['changed']
+                ? 'Subscription scheduled for cancellation at the end of the current billing period.'
+                : 'Subscription is already scheduled for cancellation.',
+        ]);
+    }
+
+    private function syncProviderCancelAtPeriodEnd(Subscription $subscription): string
+    {
+        $verifiedPayment = VerifiedPayment::query()
+            ->where('fulfillment_type', 'subscription')
+            ->where('fulfillment_id', $subscription->id)
+            ->latest('id')
+            ->first();
+
+        $transaction = SubscriptionTransactions::query()
+            ->where('subscriptions_id', $subscription->id)
+            ->latest('id')
+            ->first();
+
+        $gateway = strtolower((string) ($verifiedPayment?->gateway ?? $transaction?->payment_type ?? ''));
+        $details = [];
+        if (is_string($transaction?->other_transactions_details)) {
+            $decoded = json_decode($transaction->other_transactions_details, true);
+            if (is_array($decoded)) {
+                $details = $decoded;
+            }
+        } elseif (is_array($transaction?->other_transactions_details)) {
+            $details = $transaction->other_transactions_details;
+        }
+
+        $candidates = array_values(array_filter([
+            $verifiedPayment?->provider_reference,
+            $transaction?->transaction_id,
+            $details['subscription_id'] ?? null,
+            $details['subscription'] ?? null,
+            $details['subscription_code'] ?? null,
+        ], fn ($value) => is_string($value) && trim($value) !== ''));
+
+        if (
+            in_array($gateway, ['revenuecat', 'in_app_purchase'], true)
+            || collect($candidates)->contains(fn (string $ref) => str_starts_with($ref, 'rc_'))
+        ) {
+            abort(422, 'In-app / RevenueCat subscriptions cannot be cancelled server-side and must be managed through the app store.');
+        }
+
+        if ($gateway === 'stripe') {
+            $stripeSubId = collect($candidates)->first(fn (string $ref) => str_starts_with($ref, 'sub_'));
+            if (! $stripeSubId) {
+                return 'local_only';
+            }
+            $secret = trim((string) GetpaymentMethod('stripe_secretkey'));
+            if ($secret === '') {
+                abort(422, 'Stripe credentials are not configured for subscription cancellation.');
+            }
+            try {
+                (new StripeClient($secret))->subscriptions->update($stripeSubId, ['cancel_at_period_end' => true]);
+            } catch (\Throwable $exception) {
+                Log::warning('Stripe cancel-at-period-end sync failed.', [
+                    'subscription_id' => $subscription->id,
+                    'provider_subscription_id' => $stripeSubId,
+                    'exception' => $exception::class,
+                ]);
+                abort(422, 'Failed to synchronize cancellation with Stripe.');
+            }
+
+            return 'stripe';
+        }
+
+        if ($gateway === 'razorpay') {
+            $razorpaySubId = collect($candidates)->first(fn (string $ref) => str_starts_with($ref, 'sub_'));
+            if (! $razorpaySubId) {
+                return 'local_only';
+            }
+            $publicKey = trim((string) GetpaymentMethod('razorpay_publickey'));
+            $secret = trim((string) GetpaymentMethod('razorpay_secretkey'));
+            if ($publicKey === '' || $secret === '') {
+                abort(422, 'Razorpay credentials are not configured for subscription cancellation.');
+            }
+            try {
+                $api = new \Razorpay\Api\Api($publicKey, $secret);
+                $api->subscription->fetch($razorpaySubId)->cancel(['cancel_at_cycle_end' => 1]);
+            } catch (\Throwable $exception) {
+                Log::warning('Razorpay cancel-at-period-end sync failed.', [
+                    'subscription_id' => $subscription->id,
+                    'provider_subscription_id' => $razorpaySubId,
+                    'exception' => $exception::class,
+                ]);
+                abort(422, 'Failed to synchronize cancellation with Razorpay.');
+            }
+
+            return 'razorpay';
+        }
+
+        if ($gateway === 'paystack') {
+            $paystackSubCode = collect($candidates)->first(fn (string $ref) => str_starts_with($ref, 'SUB_'));
+            if (! $paystackSubCode) {
+                return 'local_only';
+            }
+            $secret = trim((string) GetpaymentMethod('paystack_secretkey'));
+            if ($secret === '') {
+                abort(422, 'Paystack credentials are not configured for subscription cancellation.');
+            }
+            $token = trim((string) ($details['email_token'] ?? $details['token'] ?? ''));
+            if ($token === '') {
+                $lookup = Http::withToken($secret)
+                    ->timeout(10)
+                    ->get('https://api.paystack.co/subscription/'.rawurlencode($paystackSubCode));
+                if ($lookup->successful() && ($lookup->json('status') ?? false)) {
+                    $token = trim((string) ($lookup->json('data.email_token') ?? ''));
+                }
+            }
+            $payload = ['code' => $paystackSubCode];
+            if ($token !== '') {
+                $payload['token'] = $token;
+            }
+            $response = Http::withToken($secret)
+                ->timeout(10)
+                ->post('https://api.paystack.co/subscription/disable', $payload);
+            if (! $response->successful() || ! ($response->json('status') ?? false)) {
+                Log::warning('Paystack cancel-at-period-end sync failed.', [
+                    'subscription_id' => $subscription->id,
+                    'provider_subscription_id' => $paystackSubCode,
+                    'http_status' => $response->status(),
+                ]);
+                abort(422, 'Failed to synchronize cancellation with Paystack.');
+            }
+
+            return 'paystack';
+        }
+
+        return 'local_only';
+    }
+
     public function performance(Request $request): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.view'), 403);
+        $includeFinancials = ExplicitPermission::allows($request->user(), 'finance.payments.view');
 
         $plans = Plan::query()->withCount([
             'subscriptions as active_subscribers_count' => fn ($query) => $query->where('status', 'active'),
         ])->orderBy('level')->get(['id', 'name', 'identifier', 'price', 'duration', 'duration_value', 'level', 'status']);
 
         $revenueByPlan = [];
-        if (Schema::hasTable('subscriptions_transactions')) {
+        if ($includeFinancials && Schema::hasTable('subscriptions_transactions')) {
             $revenueByPlan = DB::table('subscriptions_transactions as transactions')
                 ->join('subscriptions', 'subscriptions.id', '=', 'transactions.subscriptions_id')
                 ->where('transactions.payment_status', 'paid')
@@ -201,17 +608,21 @@ class AdminSubscriptionController extends Controller
                 ->groupBy('subscriptions.plan_id', 'transactions.currency_code')->get()->groupBy('plan_id');
         }
 
-        return response()->json(['data' => $plans->map(function (Plan $plan) use ($revenueByPlan): array {
-            $currencyGroups = $revenueByPlan[$plan->id] ?? collect();
-            $revenueByCurrency = $currencyGroups->mapWithKeys(fn ($row) => [($row->currency_code ?: 'UNRECORDED') => round((float) $row->gross_revenue, 2)]);
-            return [
+        return response()->json(['data' => $plans->map(function (Plan $plan) use ($revenueByPlan, $includeFinancials): array {
+            $row = [
                 'id' => $plan->id, 'name' => $plan->name, 'identifier' => $plan->identifier,
                 'price' => $plan->price, 'duration' => $plan->duration, 'duration_value' => $plan->duration_value,
                 'level' => $plan->level, 'status' => (bool) $plan->status,
                 'active_subscribers' => (int) $plan->active_subscribers_count,
-                'paid_transactions' => (int) $currencyGroups->sum('paid_transactions'),
-                'revenue_by_currency' => $revenueByCurrency,
             ];
+
+            if ($includeFinancials) {
+                $currencyGroups = $revenueByPlan[$plan->id] ?? collect();
+                $row['paid_transactions'] = (int) $currencyGroups->sum('paid_transactions');
+                $row['revenue_by_currency'] = $currencyGroups->mapWithKeys(fn ($entry) => [($entry->currency_code ?: 'UNRECORDED') => round((float) $entry->gross_revenue, 2)]);
+            }
+
+            return $row;
         })]);
     }
 

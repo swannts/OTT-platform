@@ -8,6 +8,10 @@ import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
@@ -71,6 +75,10 @@ export function ContentLicensingPage() {
   const [contractForm, setContractForm] = useState({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
   const [contractDocument, setContractDocument] = useState(null);
   const [expiringRights, setExpiringRights] = useState([]);
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
+  const [deactivateForm, setDeactivateForm] = useState({ status: 'inactive', reason: '' });
+  const [replaceTarget, setReplaceTarget] = useState(null);
+  const [replaceForm, setReplaceForm] = useState({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
   const canSchedule = hasPermission(user, 'content.schedule');
   const currentContentKey = `${contentType}:${contentId.trim()}`;
   const isLoaded = Boolean(contentId.trim()) && loadedContentKey === currentContentKey;
@@ -459,9 +467,37 @@ export function ContentLicensingPage() {
           <CardContent><Stack spacing={2}>
             <Box><Typography variant="h6">Acquisition and contract records</Typography><Typography variant="body2" color="text.secondary">Attach licensing evidence to this catalog item. Conflicting active territory and date windows are rejected.</Typography></Box>
             {!isLoaded ? <Alert severity="info">Load a catalog item above to manage its acquisition rights.</Alert> : <>
-              {contracts.map((contract) => <Card variant="outlined" key={contract.id}><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1}>
-                <Box><Typography fontWeight={600}>{contract.licensor} · {contract.contract_reference}</Typography><Typography variant="body2" color="text.secondary">{contract.rights_start_date || 'Open start'} – {contract.rights_end_date || 'No expiry'} · {contract.territory_codes.join(', ')}</Typography><Typography variant="caption" color="text.secondary">{contract.document_attached ? 'Contract document attached' : 'No document attached'}</Typography></Box>
-                {contract.document_attached && <Button size="small" onClick={() => window.open(`/api/admin/content-rights/contracts/${contract.id}/document`, '_blank', 'noopener,noreferrer')}>Open contract</Button>}
+              {contracts.map((contract) => <Card variant="outlined" key={contract.id}><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}>
+                <Box>
+                  <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+                    <Typography fontWeight={600}>{contract.licensor} · {contract.contract_reference}</Typography>
+                    <Chip size="small" color={contract.status === 'active' ? 'success' : 'default'} label={contract.status || 'active'} />
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">{contract.rights_start_date || 'Open start'} – {contract.rights_end_date || 'No expiry'} · {contract.territory_codes.join(', ')}</Typography>
+                  <Typography variant="caption" color="text.secondary">{contract.document_attached ? 'Contract document attached' : 'No document attached'}</Typography>
+                </Box>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  {contract.document_attached && <Button size="small" onClick={() => window.open(`/api/admin/content-rights/contracts/${contract.id}/document`, '_blank', 'noopener,noreferrer')}>Open contract</Button>}
+                  {canSchedule && contract.status === 'active' && (
+                    <>
+                      <Button size="small" variant="outlined" disabled={Boolean(busyAction)} onClick={() => {
+                        setReplaceTarget(contract);
+                        setReplaceForm({
+                          licensor: contract.licensor || '',
+                          contract_reference: '',
+                          rights_start_date: contract.rights_start_date || '',
+                          rights_end_date: contract.rights_end_date || '',
+                          territory_codes: (contract.territory_codes || []).join(', '),
+                          notes: contract.notes || '',
+                        });
+                      }}>Replace</Button>
+                      <Button size="small" color="error" disabled={Boolean(busyAction)} onClick={() => {
+                        setDeactivateTarget(contract);
+                        setDeactivateForm({ status: 'inactive', reason: '' });
+                      }}>Deactivate</Button>
+                    </>
+                  )}
+                </Stack>
               </Stack></CardContent></Card>)}
               {contracts.length === 0 && <Typography variant="body2" color="text.secondary">No acquisition contracts recorded for this item.</Typography>}
               {canSchedule && <><Divider /><Typography variant="subtitle1" fontWeight={650}>Add rights record</Typography><Grid container spacing={1.5}>
@@ -478,6 +514,131 @@ export function ContentLicensingPage() {
           </Stack></CardContent>
         </Card>
       </Stack>
+
+      <Dialog open={Boolean(deactivateTarget)} onClose={() => !busyAction && setDeactivateTarget(null)} fullWidth maxWidth="xs">
+        <Box
+          component="form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!deactivateTarget) return;
+            setBusyAction('deactivate');
+            setError('');
+            setMessage('');
+            try {
+              await rbacApi.deactivateContentRightsContract(deactivateTarget.id, {
+                status: deactivateForm.status,
+                reason: deactivateForm.reason.trim() || null,
+              });
+              const [rights, expiring] = await Promise.all([
+                rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+                rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
+              ]);
+              setContracts(rights.data || []);
+              setExpiringRights(expiring.data || []);
+              setDeactivateTarget(null);
+              setMessage('Rights contract deactivated.');
+            } catch (actionError) {
+              setError(firstErrorMessage(actionError, 'Could not deactivate rights contract.'));
+            } finally {
+              setBusyAction('');
+            }
+          }}
+        >
+          <DialogTitle>Deactivate rights contract</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                Deactivate <strong>{deactivateTarget?.licensor} · {deactivateTarget?.contract_reference}</strong>.
+              </Typography>
+              <TextField
+                select
+                fullWidth
+                label="Target status"
+                value={deactivateForm.status}
+                onChange={(event) => setDeactivateForm({ ...deactivateForm, status: event.target.value })}
+              >
+                <MenuItem value="inactive">Inactive</MenuItem>
+                <MenuItem value="terminated">Terminated</MenuItem>
+              </TextField>
+              <TextField
+                fullWidth
+                multiline
+                minRows={2}
+                label="Reason (optional)"
+                value={deactivateForm.reason}
+                onChange={(event) => setDeactivateForm({ ...deactivateForm, reason: event.target.value })}
+                inputProps={{ maxLength: 500 }}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setDeactivateTarget(null)} disabled={Boolean(busyAction)}>Cancel</Button>
+            <Button type="submit" color="error" variant="contained" disabled={Boolean(busyAction)}>
+              {busyAction === 'deactivate' ? 'Deactivating…' : 'Deactivate contract'}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      <Dialog open={Boolean(replaceTarget)} onClose={() => !busyAction && setReplaceTarget(null)} fullWidth maxWidth="sm">
+        <Box
+          component="form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!replaceTarget) return;
+            setBusyAction('replace');
+            setError('');
+            setMessage('');
+            try {
+              await rbacApi.replaceContentRightsContract(replaceTarget.id, {
+                content_type: contentType,
+                content_id: contentId.trim(),
+                licensor: replaceForm.licensor.trim(),
+                contract_reference: replaceForm.contract_reference.trim(),
+                rights_start_date: replaceForm.rights_start_date || null,
+                rights_end_date: replaceForm.rights_end_date || null,
+                territory_codes: normalizeCountryCodes(replaceForm.territory_codes),
+                notes: replaceForm.notes.trim() || null,
+              });
+              const [rights, expiring] = await Promise.all([
+                rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+                rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
+              ]);
+              setContracts(rights.data || []);
+              setExpiringRights(expiring.data || []);
+              setReplaceTarget(null);
+              setMessage('Rights contract replaced.');
+            } catch (actionError) {
+              setError(firstErrorMessage(actionError, 'Could not replace rights contract.'));
+            } finally {
+              setBusyAction('');
+            }
+          }}
+        >
+          <DialogTitle>Replace rights contract</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                Replacing <strong>{replaceTarget?.licensor} · {replaceTarget?.contract_reference}</strong> will mark it inactive and create a new active contract.
+              </Typography>
+              <Grid container spacing={1.5}>
+                <Grid item xs={12} md={6}><TextField fullWidth required label="Licensor / rights holder" value={replaceForm.licensor} onChange={(e) => setReplaceForm({ ...replaceForm, licensor: e.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><TextField fullWidth required label="New contract reference" value={replaceForm.contract_reference} onChange={(e) => setReplaceForm({ ...replaceForm, contract_reference: e.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights start" InputLabelProps={{ shrink: true }} value={replaceForm.rights_start_date} onChange={(e) => setReplaceForm({ ...replaceForm, rights_start_date: e.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights end / expiry" InputLabelProps={{ shrink: true }} value={replaceForm.rights_end_date} onChange={(e) => setReplaceForm({ ...replaceForm, rights_end_date: e.target.value })} /></Grid>
+                <Grid item xs={12}><TextField fullWidth required label="Territory codes" placeholder="BD, MY, ID" value={replaceForm.territory_codes} onChange={(e) => setReplaceForm({ ...replaceForm, territory_codes: e.target.value })} /></Grid>
+                <Grid item xs={12}><TextField fullWidth multiline minRows={2} label="Internal rights notes" value={replaceForm.notes} onChange={(e) => setReplaceForm({ ...replaceForm, notes: e.target.value })} /></Grid>
+              </Grid>
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setReplaceTarget(null)} disabled={Boolean(busyAction)}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={Boolean(busyAction) || !replaceForm.licensor.trim() || !replaceForm.contract_reference.trim() || !replaceForm.territory_codes.trim()}>
+              {busyAction === 'replace' ? 'Replacing…' : 'Replace contract'}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
     </DashboardContent>
   );
 }

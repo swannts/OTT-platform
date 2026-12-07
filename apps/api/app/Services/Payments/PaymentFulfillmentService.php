@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Models\User;
+use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -20,6 +21,7 @@ class PaymentFulfillmentService
     public function __construct(
         private readonly CheckoutPricingService $checkoutPricing,
         private readonly CouponReservationService $couponReservations,
+        private readonly TrialEligibilityService $trialEligibility,
     ) {}
 
     public function fulfillVerifiedPayment(
@@ -72,6 +74,14 @@ class PaymentFulfillmentService
                     : PayPerView::findOrFail($receipt->fulfillment_id);
             }
 
+            $metaStatus = (string) ($receipt->gateway_metadata['status'] ?? '');
+            if ($metaStatus === 'refunded') {
+                throw new RuntimeException('Cannot fulfill a refunded payment.');
+            }
+            if (in_array($metaStatus, ['risk_held', 'risk_rejected'], true)) {
+                throw new RuntimeException("Cannot automatically fulfill payment in state [{$metaStatus}].");
+            }
+
             $amount = $amountMinor / $this->checkoutPricing->currencyMultiplier($currency, $gateway);
             if ($purchaseType === 'subscription') {
                 $plan = Plan::where('id', $purchaseId)->where('status', 1)->firstOrFail();
@@ -82,7 +92,8 @@ class PaymentFulfillmentService
                     $gateway,
                     $providerReference,
                     $promotionId,
-                    strtoupper($currency)
+                    strtoupper($currency),
+                    (int) $receipt->id
                 );
                 if ($promotionId || $couponReservationToken) {
                     $this->couponReservations->consume($couponReservationToken, (int) $promotionId, $userId, (int) $fulfillment->id);
@@ -114,33 +125,65 @@ class PaymentFulfillmentService
         string $paymentType,
         string $transactionId,
         ?int $promotionId = null,
-        string $currency = 'USD'
+        string $currency = 'USD',
+        ?int $verifiedPaymentId = null
     ): Subscription {
-        Subscription::where('user_id', $userId)
-            ->where('status', 'active')
+        // Serialize all paid activations for this account so independently verified renewals add up.
+        $customer = DB::table('users')->where('id', $userId)->lockForUpdate()->first();
+        if (! $customer) {
+            throw new RuntimeException('Subscription customer no longer exists.');
+        }
+
+        $now = Carbon::now('UTC');
+        $current = Subscription::query()->where('user_id', $userId)->where('status', 'active')
+            ->whereNotNull('end_date')->where('end_date', '>', $now)
+            ->orderByDesc('id')->lockForUpdate()->first();
+        $samePlanRenewal = $current
+            && $verifiedPaymentId !== null
+            && $amount > 0
+            && (int) $current->plan_id === (int) $plan->id
+            && ! (bool) $current->is_trial;
+
+        // Keep existing upgrade/downgrade behavior. Only same-plan paid renewals are stacked.
+        Subscription::query()->where('user_id', $userId)->where('status', 'active')
+            ->when($samePlanRenewal, fn ($query) => $query->where('id', '!=', $current->id))
             ->update(['status' => 'inactive']);
 
-        $startDate = now()->toDateTimeString();
+        $startDate = $samePlanRenewal
+            ? Carbon::parse((string) $current->end_date, 'UTC')->utc()->toDateTimeString()
+            : $now->toDateTimeString();
         $endDate = $this->calculatePlanExpirationDate($startDate, $plan->duration, (int) ($plan->duration_value ?? 1));
         $limitationData = PlanResource::collection([$plan]);
 
-        $subscription = Subscription::create([
-            'plan_id' => $plan->id,
-            'user_id' => $userId,
-            'start_date' => $startDate,
-            'end_date' => $endDate,
-            'status' => 'active',
-            'amount' => $plan->price,
-            'discount_percentage' => $plan->discount_percentage,
-            'total_amount' => $amount,
-            'name' => $plan->name,
-            'identifier' => $plan->identifier,
-            'type' => $plan->duration,
-            'duration' => $plan->duration_value,
-            'level' => $plan->level,
-            'plan_type' => json_encode($limitationData),
-            'coupon_id' => $promotionId,
-        ]);
+        if ($samePlanRenewal) {
+            $subscription = $current;
+            $subscription->forceFill([
+                'end_date' => $endDate,
+                'status' => 'active',
+                'cancel_at_period_end' => false,
+                'cancelled_at' => null,
+                'cancellation_reason' => null,
+            ])->save();
+        } else {
+            $subscription = Subscription::create([
+                'plan_id' => $plan->id,
+                'user_id' => $userId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'status' => 'active',
+                'is_trial' => false,
+                'amount' => $plan->price,
+                'discount_percentage' => $plan->discount_percentage,
+                'total_amount' => $amount,
+                'name' => $plan->name,
+                'identifier' => $plan->identifier,
+                'type' => $plan->duration,
+                'duration' => $plan->duration_value,
+                'level' => $plan->level,
+                'plan_type' => json_encode($limitationData),
+                'coupon_id' => $promotionId,
+            ]);
+        }
 
         SubscriptionTransactions::create([
             'subscriptions_id' => $subscription->id,
@@ -152,23 +195,78 @@ class PaymentFulfillmentService
             'transaction_id' => $transactionId,
         ]);
 
+        if ($verifiedPaymentId !== null) {
+            $start = Carbon::parse($startDate, 'UTC')->utc();
+            $end = Carbon::parse($endDate, 'UTC')->utc();
+            DB::table('subscription_entitlement_periods')->insert([
+                'verified_payment_id' => $verifiedPaymentId,
+                'subscription_id' => $subscription->id,
+                'user_id' => $userId,
+                'duration_seconds' => max(0, $end->getTimestamp() - $start->getTimestamp()),
+                'period_start_at' => $start->toDateTimeString(),
+                'period_end_at' => $end->toDateTimeString(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
         User::where('id', $userId)->update(['is_subscribe' => 1]);
-        Cache::flush();
+        DB::afterCommit(static fn () => Cache::flush());
 
         return $subscription;
     }
 
-    public function startEligibleTrial(User $user, Plan $plan): ?Subscription
+    public function startEligibleTrial(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false, ?string $enrollmentId = null): ?Subscription
     {
-        return DB::transaction(function () use ($user, $plan): ?Subscription {
+        return DB::transaction(function () use ($user, $plan, $countryCode, $hasPaymentMethod, $enrollmentId): ?Subscription {
             DB::table('users')->where('id', $user->id)->lockForUpdate()->first();
+            // A policy row is the serialization point for its global redemption cap.
+            $policy = DB::table('trial_policies')->where('is_active', true)
+                ->where(function ($query) use ($plan): void {
+                    $query->where('plan_id', $plan->id)->orWhereNull('plan_id');
+                })->orderByRaw('CASE WHEN plan_id IS NOT NULL THEN 0 ELSE 1 END')
+                ->orderByDesc('id')->lockForUpdate()->first();
             $existingTrial = Subscription::query()->where('user_id', $user->id)
-                ->where('plan_id', $plan->id)->where('is_trial', true)->where('status', 'active')->first();
+                ->where('plan_id', $plan->id)
+                ->where('is_trial', true)
+                ->where('status', 'active')
+                ->where(function ($query): void {
+                    $query->whereNull('end_date')
+                        ->orWhere('end_date', '>=', now());
+                })
+                ->first();
             if ($existingTrial) {
                 return $existingTrial;
             }
 
-            if (Subscription::withTrashed()->where('user_id', $user->id)->exists()) {
+            $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasPaymentMethod);
+            if (! $eligibility['eligible']) {
+                return null;
+            }
+            if ((int) ($eligibility['policy_id'] ?? 0) !== (int) ($policy->id ?? 0)) {
+                return null;
+            }
+            if ($policy && $policy->max_redemptions !== null && (int) $policy->max_redemptions > 0
+                && DB::table('trial_redemptions')->where('policy_id', $policy->id)->count()
+                    + $this->trialEligibility->legacyTrialCount($policy) >= (int) $policy->max_redemptions) {
+                return null;
+            }
+            if ($policy && DB::table('trial_redemptions')->where('policy_id', $policy->id)
+                ->where('user_id', $user->id)->count() + $this->trialEligibility->legacyTrialCount($policy, $user->id)
+                    >= max(1, (int) ($policy->per_user_limit ?? 1))) {
+                return null;
+            }
+            if ((bool) ($policy->requires_payment_method ?? false)) {
+                $enrollment = $enrollmentId ? DB::table('trial_enrollments')->where('id', $enrollmentId)
+                    ->where('user_id', $user->id)->where('plan_id', $plan->id)
+                    ->whereNull('subscription_id')->where('expires_at', '>', now())->lockForUpdate()->first() : null;
+                if (! $enrollment || ! $hasPaymentMethod) {
+                    return null;
+                }
+            }
+
+            $trialDays = (int) ($eligibility['trial_days'] ?? $plan->trial_days ?? 0);
+            if ($trialDays <= 0) {
                 return null;
             }
 
@@ -178,7 +276,7 @@ class PaymentFulfillmentService
                 'plan_id' => $plan->id,
                 'user_id' => $user->id,
                 'start_date' => $start,
-                'end_date' => $start->copy()->addDays((int) $plan->trial_days),
+                'end_date' => $start->copy()->addDays($trialDays),
                 'status' => 'active',
                 'is_trial' => true,
                 'amount' => $plan->price,
@@ -186,14 +284,60 @@ class PaymentFulfillmentService
                 'name' => $plan->name,
                 'identifier' => $plan->identifier,
                 'type' => 'trial',
-                'duration' => (int) $plan->trial_days,
+                'duration' => $trialDays,
                 'level' => $plan->level,
                 'plan_type' => json_encode($snapshot),
             ]);
+            DB::table('trial_redemptions')->insert([
+                'policy_id' => $policy->id ?? null, 'user_id' => $user->id, 'plan_id' => $plan->id,
+                'subscription_id' => $subscription->id, 'enrollment_id' => $enrollmentId,
+                'created_at' => now(),
+            ]);
+            if ($enrollmentId) {
+                DB::table('trial_enrollments')->where('id', $enrollmentId)
+                    ->whereNull('subscription_id')->update(['subscription_id' => $subscription->id, 'updated_at' => now()]);
+            }
             User::query()->whereKey($user->id)->update(['is_subscribe' => 1]);
-            Cache::flush();
+            DB::afterCommit(static fn () => Cache::flush());
 
             return $subscription;
+        }, 3);
+    }
+
+    /** Fulfill only from the explicitly authorized administrative risk-review path. */
+    public function fulfillAfterRiskReview(VerifiedPayment $payment): Subscription|PayPerView
+    {
+        return DB::transaction(function () use ($payment): Subscription|PayPerView {
+            $locked = VerifiedPayment::query()->lockForUpdate()->findOrFail($payment->id);
+            $meta = is_array($locked->gateway_metadata) ? $locked->gateway_metadata : [];
+            if (! in_array((string) ($meta['status'] ?? ''), ['risk_held', 'risk_rejected'], true)
+                || $locked->gateway !== 'sslcommerz'
+                || ! in_array(strtoupper((string) ($meta['validated_status'] ?? '')), ['VALID', 'VALIDATED'], true)
+                || trim((string) ($locked->val_id ?? '')) === ''
+                || trim((string) ($locked->bank_tran_id ?? '')) === '') {
+                throw new RuntimeException('Risk review cannot fulfill a payment without independent SSLCOMMERZ validation evidence.');
+            }
+
+            $refundInFlight = RefundRequest::query()->where('verified_payment_id', $locked->id)
+                ->whereIn('status', ['pending', 'approved', 'processing', 'succeeded'])->exists();
+            if ($refundInFlight) {
+                throw new RuntimeException('A payment with an active refund request cannot be risk-review fulfilled.');
+            }
+
+            $locked->forceFill(['gateway_metadata' => array_merge($meta, ['status' => 'verified'])])->save();
+
+            return $this->fulfillVerifiedPayment(
+                (string) $locked->gateway,
+                (string) $locked->provider_reference,
+                (int) $locked->user_id,
+                (string) $locked->purchase_type,
+                (int) $locked->purchase_id,
+                (int) $locked->amount_minor,
+                strtoupper((string) $locked->currency),
+                ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
+                (string) ($meta['content_type'] ?? ''),
+                ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
+            );
         }, 3);
     }
 
@@ -234,7 +378,7 @@ class PaymentFulfillmentService
 
     private function calculatePlanExpirationDate(string $startDate, ?string $duration, int $durationValue): string
     {
-        $startAt = Carbon::parse($startDate);
+        $startAt = Carbon::parse($startDate, 'UTC')->utc();
         $endAt = match ($duration) {
             'month' => $startAt->addMonths($durationValue),
             'year' => $startAt->addYears($durationValue),

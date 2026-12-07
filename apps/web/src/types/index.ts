@@ -77,10 +77,38 @@ export interface VideoQuality {
   url_type: string;
 }
 
+export interface SubtitleTrack {
+  id?: string | number;
+  language?: string;
+  language_code?: string;
+  label?: string;
+  lang?: string;
+  subtitle_file?: string;
+  src?: string;
+  url?: string;
+  kind?: 'subtitles' | 'captions';
+  is_default?: boolean | number;
+  default?: boolean;
+}
+
+export interface DrmConfig {
+  enabled: boolean;
+  provider?: string | null;
+  license_url?: string | null;
+  entitlement_token?: string;
+  expires_at?: string;
+  drm_systems?: {
+    widevine?: boolean;
+    fairplay?: boolean;
+    playready?: boolean;
+  };
+}
+
 export interface PlaybackSession {
   session_id: string;
   expires_at: string;
   media_url?: string;
+  drm?: DrmConfig;
 }
 
 export interface SeoMetadata {
@@ -123,7 +151,11 @@ export interface ContentDetails {
   more_items?: MediaItem[];
   video_qualities?: VideoQuality[];
   video_default_quality?: VideoQuality;
+  subtitles?: SubtitleTrack[];
+  tracks?: SubtitleTrack[];
+  subtitle_info?: SubtitleTrack[];
   playback_session?: PlaybackSession;
+  drm?: DrmConfig;
   seasons?: SeasonItem[];
   watched_time?: string | number;
   seo?: SeoMetadata;
@@ -293,6 +325,22 @@ export interface SubscriptionStatus {
   } | null;
 }
 
+export interface TrialEligibility {
+  eligible: boolean;
+  trial_days: number;
+  requires_payment_method: boolean;
+  reason: string | null;
+  policy_id: number | null;
+  can_purchase_paid: boolean;
+}
+
+export interface TrialEnrollment {
+  enrollment_id: string;
+  setup_intent_id: string;
+  client_secret: string;
+  publishable_key: string;
+}
+
 export interface PriceCalculation {
   plan_id: number;
   public_id: string;
@@ -318,6 +366,7 @@ export interface PriceCalculation {
   }[];
   total_amount: number;
   currency: string;
+  trial_eligibility?: TrialEligibility;
 }
 
 export interface BillingHistoryItem {
@@ -384,8 +433,22 @@ export interface LiveCategory {
   channels?: LiveChannel[];
 }
 
+export interface LiveTvScheduleItem {
+  id: number | string;
+  channel_id: number | string;
+  channel_name?: string;
+  title: string;
+  title_bn?: string | null;
+  description?: string | null;
+  description_bn?: string | null;
+  program_type?: string | null;
+  status: string;
+  starts_at: string;
+  ends_at: string;
+}
+
 export interface BillingSubscriptionRecord {
-  id: number;
+  id: number | string;
   plan_name?: string;
   amount: number;
   currency?: string;
@@ -393,7 +456,10 @@ export interface BillingSubscriptionRecord {
   end_date?: string;
   status: string;
   payment_type?: string;
-  invoice_id?: number;
+  invoice_id?: number | string;
+  transaction_id?: string;
+  entitlement_start?: string;
+  entitlement_end?: string;
   [key: string]: unknown;
 }
 

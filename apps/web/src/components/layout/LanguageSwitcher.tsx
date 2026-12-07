@@ -83,7 +83,7 @@ export default function LanguageSwitcher({
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-36 bg-[#090e15]/98 backdrop-blur-2xl rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.8)] border border-white/10 py-1.5 z-50 animate-hero-title">
+        <div className="absolute ltr:right-0 rtl:left-0 mt-2 w-40 bg-[#090e15]/98 backdrop-blur-2xl rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.8)] border border-white/10 py-1.5 z-50 animate-hero-title">
           <div className="px-3 py-1 text-[10px] uppercase font-bold text-gray-500 tracking-wider">
             {tr("Language / ভাষা")}</div>
           {availableLocales.map((l) => {

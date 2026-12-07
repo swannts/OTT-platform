@@ -54,16 +54,7 @@ class AdminAnalyticsController extends Controller
         [$from, $to] = $this->dateRange($request);
         $rows = $analytics->group($group, $from, $to, $data);
         $audit->record($request->user(), 'analytics.exported', 'analytics_report', null, null, ['group' => $group, 'from' => $from->toDateString(), 'to' => $to->toDateString()]);
-        return response()->streamDownload(function () use ($rows): void {
-            $output = fopen('php://output', 'w');
-            fputcsv($output, ['metric', 'value']);
-            foreach ($rows as $metric => $value) {
-                if (is_array($value)) {
-                    foreach ($value as $index => $item) fputcsv($output, [$this->csvCell((string) $metric.'.'.$index), $this->csvCell(is_array($item) ? json_encode($item) : (string) $item)]);
-                } else fputcsv($output, [$this->csvCell((string) $metric), $this->csvCell((string) $value)]);
-            }
-            fclose($output);
-        }, 'ott-'.$group.'-analytics-'.$from->format('Ymd').'-'.$to->format('Ymd').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        return $this->streamMetricsCsv($rows, 'ott-'.$group.'-analytics-'.$from->format('Ymd').'-'.$to->format('Ymd').'.csv');
     }
 
     public function reports(Request $request): JsonResponse
@@ -100,6 +91,43 @@ class AdminAnalyticsController extends Controller
         abort_if(!$item, 404);
         abort_unless(ExplicitPermission::allows($request->user(), AdminAnalyticsService::GROUP_PERMISSIONS[$item->metric_group] ?? ''), 403);
         return response()->json(['data' => $item]);
+    }
+
+    public function downloadReportRun(Request $request, int $run, AdminAuditLogger $audit): StreamedResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'analytics.export'), 403);
+        $item = DB::table('analytics_report_runs')->where('id', $run)->where('requested_by', $request->user()->id)->first();
+        abort_if(!$item, 404);
+        abort_unless(ExplicitPermission::allows($request->user(), AdminAnalyticsService::GROUP_PERMISSIONS[$item->metric_group] ?? ''), 403);
+        abort_unless($item->status === 'ready' && $item->result !== null, 409, 'Report run is not ready for download.');
+
+        $rows = json_decode((string) $item->result, true);
+        abort_unless(is_array($rows), 500, 'Stored report payload is invalid.');
+
+        $audit->record($request->user(), 'analytics.report.downloaded', 'analytics_report', $run, null, ['group' => $item->metric_group]);
+
+        return $this->streamMetricsCsv($rows, 'ott-'.$item->metric_group.'-report-'.$item->id.'.csv');
+    }
+
+    private function streamMetricsCsv(array $rows, string $filename): StreamedResponse
+    {
+        return response()->streamDownload(function () use ($rows): void {
+            $output = fopen('php://output', 'w');
+            fputcsv($output, ['metric', 'value']);
+            foreach ($rows as $metric => $value) {
+                if (is_array($value)) {
+                    foreach ($value as $index => $item) {
+                        fputcsv($output, [
+                            $this->csvCell((string) $metric.'.'.$index),
+                            $this->csvCell(is_array($item) ? json_encode($item) : (string) $item),
+                        ]);
+                    }
+                } else {
+                    fputcsv($output, [$this->csvCell((string) $metric), $this->csvCell((string) $value)]);
+                }
+            }
+            fclose($output);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     private function dateRange(Request $request, ?string $from = null, ?string $to = null): array

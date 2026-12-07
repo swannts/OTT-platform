@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Modules\Entertainment\Models\Entertainment;
+use Modules\Episode\Models\Episode;
 use Modules\Video\Models\Video;
 
 class AdminContentWorkflowController extends Controller
@@ -21,7 +22,7 @@ class AdminContentWorkflowController extends Controller
     {
         $filters = $request->validate([
             'status' => ['sometimes', 'in:in_review,approved'],
-            'content_type' => ['sometimes', 'in:entertainment,video'],
+            'content_type' => ['sometimes', 'in:entertainment,video,episode'],
         ]);
         $status = $filters['status'] ?? 'in_review';
         $contentType = $filters['content_type'] ?? 'entertainment';
@@ -61,12 +62,13 @@ class AdminContentWorkflowController extends Controller
     public function submit(Request $request, string $content): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'content.submit'), 403);
-        $data = $request->validate(['content_type' => ['sometimes', 'in:entertainment,video']]);
+        $data = $request->validate(['content_type' => ['sometimes', 'in:entertainment,video,episode']]);
         $contentType = $data['content_type'] ?? 'entertainment';
         $model = $this->contentModel($contentType);
         $item = $model::query()->findOrFail($content);
         abort_unless($contentType !== 'video' || $item->getAttribute('type') === 'video', 404);
         abort_if($contentType === 'video' && (bool) $item->getAttribute('status'), 409, 'Published standalone videos cannot be submitted through the draft workflow.');
+        abort_if($contentType === 'episode' && (bool) $item->getAttribute('status'), 409, 'Published episodes cannot be submitted through the draft workflow.');
 
         $submission = DB::transaction(function () use ($item, $request, $contentType): AdminContentReviewSubmission {
             $latest = AdminContentReviewSubmission::query()
@@ -156,7 +158,13 @@ class AdminContentWorkflowController extends Controller
         $poster = $item->getAttribute('poster_url') ?: $item->getAttribute('thumbnail_url') ?: $item->getAttribute('poster_tv_url');
 
         return [
-            'id' => (string) $item->getKey(), 'name' => $name, 'type' => $contentType === 'video' ? 'Standalone video' : $item->getAttribute('type'),
+            'id' => (string) $item->getKey(),
+            'name' => $name,
+            'type' => match ($contentType) {
+                'video' => 'Standalone video',
+                'episode' => 'Episode',
+                default => $item->getAttribute('type'),
+            },
             'content_rating' => $item->getAttribute('content_rating'), 'poster_url' => $poster,
             'release_date' => $item->release_date?->toDateString(), 'is_published' => (bool) $item->status,
         ];
@@ -177,6 +185,7 @@ class AdminContentWorkflowController extends Controller
     {
         return match ($contentType) {
             'video' => Video::class,
+            'episode' => Episode::class,
             'entertainment' => Entertainment::class,
             default => abort(404),
         };
@@ -185,9 +194,11 @@ class AdminContentWorkflowController extends Controller
     /** @return array<string,mixed> */
     private function snapshot(Model $item, string $contentType): array
     {
-        return $contentType === 'video'
-            ? AdminContentSnapshot::forVideo($item)
-            : AdminContentSnapshot::forEntertainment($item);
+        return match ($contentType) {
+            'video' => AdminContentSnapshot::forVideo($item),
+            'episode' => AdminContentSnapshot::forEpisode($item),
+            default => AdminContentSnapshot::forEntertainment($item),
+        };
     }
 
     private function audit(Request $request, string $action, AdminContentReviewSubmission $record, ?array $before, ?array $after): void

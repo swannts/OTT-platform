@@ -5,6 +5,7 @@ namespace Modules\LiveTV\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Modules\LiveTV\Models\LiveTvCategory;
 use Modules\LiveTV\Transformers\LiveTvCategoryResource;
 use Modules\LiveTV\Models\LiveTvChannel;
@@ -456,5 +457,39 @@ class LiveTVsController extends Controller
         });
 
         return ApiResponse::success($cachedResult['data'], __('livetv.livetv_dashboard'), 200);
+    }
+
+    public function publicSchedules(Request $request)
+    {
+        $filters = $request->validate([
+            'channel_id' => ['sometimes', 'string', 'max:64'],
+        ]);
+
+        $query = DB::table('live_tv_program_schedules as schedules')
+            ->join('live_tv_channel as channels', 'channels.id', '=', 'schedules.channel_id')
+            ->whereNull('channels.deleted_at')
+            ->where('channels.status', 1)
+            ->whereIn('schedules.status', ['scheduled', 'live'])
+            ->where('schedules.ends_at', '>=', now('UTC'))
+            ->select([
+                'schedules.id',
+                'schedules.channel_id',
+                'channels.name as channel_name',
+                'schedules.title',
+                'schedules.title_bn',
+                'schedules.description',
+                'schedules.description_bn',
+                'schedules.program_type',
+                'schedules.status',
+                'schedules.starts_at',
+                'schedules.ends_at',
+            ])
+            ->orderBy('schedules.starts_at');
+
+        if (! empty($filters['channel_id'])) {
+            $query->where('schedules.channel_id', $filters['channel_id']);
+        }
+
+        return ApiResponse::success($query->limit(200)->get(), __('livetv.channel_list'), 200);
     }
 }

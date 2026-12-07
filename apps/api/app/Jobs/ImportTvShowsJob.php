@@ -426,12 +426,17 @@ class ImportTvShowsJob implements ShouldQueue
                         $posterUrl = null;
                     }
                     
+                    $mediaAssetId = !empty($data['Media Asset ID']) ? (int)$data['Media Asset ID'] : (!empty($data['media_asset_id']) ? (int)$data['media_asset_id'] : null);
+                    $requestedStatus = $this->convertStatusToBoolean($data['Status'] ?? 'active');
+                    $approvedStatus = $requestedStatus && app(\App\Services\Media\MediaReadinessService::class)->isApprovedForPublication($mediaAssetId);
+
                     $tvshowData = [
                         'name' => $data['Name'],
                         'description' => $data['Description'] ?? null,
                         'type' => 'tvshow', // Force type to tvshow
                         'movie_access' => strtolower($data['Tv Show Access'] ?? 'free'),
-                        'status' => $this->convertStatusToBoolean($data['Status'] ?? 'active'),
+                        'status' => $approvedStatus,
+                        'media_asset_id' => $mediaAssetId,
                         'language' => $data['Language'] ?? 'english',
                         'IMDb_rating' => !empty($data['IMDb Rating']) ? (float)$data['IMDb Rating'] : null,
                         'content_rating' => $data['Content Rating'] ?? null,

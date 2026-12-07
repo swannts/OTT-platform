@@ -9,6 +9,7 @@ import 'package:swann_ott/screens/content/components/content_poster_component.da
 import 'package:swann_ott/screens/content/model/content_model.dart';
 import 'package:swann_ott/screens/live_tv/live_tv_details/live_tv_details_controller.dart';
 import 'package:swann_ott/screens/live_tv/live_tv_details/live_tv_details_shimmer_screen.dart';
+import 'package:swann_ott/screens/live_tv/model/live_tv_schedule_model.dart';
 import 'package:swann_ott/utils/colors.dart';
 import 'package:swann_ott/utils/common_base.dart';
 import 'package:swann_ott/utils/constants.dart';
@@ -116,6 +117,12 @@ class LiveContentDetailsScreen extends StatelessWidget {
                         if (data.details.description.isNotEmpty) ...[
                           readMoreTextWidget(data.details.description),
                         ],
+                        if (contentDetailsController.nowPlayingSchedule != null ||
+                            contentDetailsController.nextSchedule != null)
+                          _buildNowAndNextCard(
+                            nowItem: contentDetailsController.nowPlayingSchedule,
+                            nextItem: contentDetailsController.nextSchedule,
+                          ),
                         if (contentDetailsController.content.value!.isSuggestedContentAvailable)
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -163,6 +170,84 @@ class LiveContentDetailsScreen extends StatelessWidget {
             },
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildNowAndNextCard({
+    LiveTvScheduleItem? nowItem,
+    LiveTvScheduleItem? nextItem,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: boxDecorationDefault(
+        color: cardDarkColor,
+        borderRadius: radius(8),
+        border: Border.all(color: borderColorDark),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Text('Now & Next', style: boldTextStyle(size: 15)),
+          if (nowItem != null)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: appColorPrimary,
+                    borderRadius: radius(4),
+                  ),
+                  child: Text('NOW', style: boldTextStyle(size: 11, color: white)),
+                ),
+                10.width,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(nowItem.title, style: boldTextStyle(size: 14)),
+                      if (nowItem.formattedTimeRange.isNotEmpty)
+                        Text(
+                          nowItem.formattedTimeRange,
+                          style: commonSecondaryTextStyle(size: 12),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          if (nextItem != null)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: borderColorDark,
+                    borderRadius: radius(4),
+                  ),
+                  child: Text('NEXT', style: boldTextStyle(size: 11, color: white)),
+                ),
+                10.width,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(nextItem.title, style: commonPrimaryTextStyle(size: 14)),
+                      if (nextItem.formattedTimeRange.isNotEmpty)
+                        Text(
+                          nextItem.formattedTimeRange,
+                          style: commonSecondaryTextStyle(size: 12),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+        ],
       ),
     );
   }

@@ -6,6 +6,7 @@ use App\Models\PaymentDispute;
 use App\Models\RefundRequest;
 use App\Models\User;
 use App\Models\VerifiedPayment;
+use App\Services\Finance\RefundEntitlementService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -114,17 +115,23 @@ class ProviderWebhookService
         if (! empty($refund['metadata']['refund_request_id'])) {
             $local = RefundRequest::query()->find((int) $refund['metadata']['refund_request_id']);
         }
-        $local ??= RefundRequest::query()->where('provider_refund_id', $refund['id'] ?? '')->first();
+        $local ??= RefundRequest::query()->where('provider_refund_gateway', 'stripe')->where('provider_refund_id', $refund['id'] ?? '')->first();
         if (! $local) {
             return;
         }
 
-        $local->forceFill([
-            'status' => $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
-            'provider_refund_id' => $refund['id'] ?? $local->provider_refund_id,
-            'executed_at' => $local->executed_at ?? now(),
-            'failure_code' => $refund['failure_reason'] ?? null,
-        ])->save();
+        $intentId = $refund['payment_intent'] ?? null;
+        if (is_array($intentId)) $intentId = $intentId['id'] ?? null;
+        $payment = $local->payment;
+        if (! $payment || $payment->gateway !== 'stripe'
+            || (string) $intentId !== (string) $payment->provider_reference
+            || (isset($refund['amount']) && (int) $refund['amount'] !== (int) $local->amount_minor)
+            || (isset($refund['currency']) && strtoupper((string) $refund['currency']) !== strtoupper((string) $local->currency))) {
+            throw new RuntimeException('Stripe refund event does not match the associated payment and local refund amount.');
+        }
+
+        $this->syncRefundState($local, $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
+            isset($refund['id']) ? (string) $refund['id'] : null, $refund['failure_reason'] ?? null);
     }
 
     /**
@@ -169,15 +176,19 @@ class ProviderWebhookService
             $local = ! empty($notes['refund_request_id'])
                 ? RefundRequest::query()->find((int) $notes['refund_request_id'])
                 : null;
-            $local ??= RefundRequest::query()->where('provider_refund_id', $refund['id'] ?? '')->first();
+            $local ??= RefundRequest::query()->where('provider_refund_gateway', 'razorpay')->where('provider_refund_id', $refund['id'] ?? '')->first();
             if (! $local) {
                 return;
             }
-            $local->forceFill([
-                'status' => $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
-                'provider_refund_id' => $refund['id'] ?? $local->provider_refund_id,
-                'executed_at' => $local->executed_at ?? now(),
-            ])->save();
+            $payment = $local->payment;
+            if (! $payment || $payment->gateway !== 'razorpay'
+                || (string) ($refund['payment_id'] ?? '') !== (string) $payment->provider_reference
+                || (isset($refund['amount']) && (int) $refund['amount'] !== (int) $local->amount_minor)
+                || (isset($refund['currency']) && strtoupper((string) $refund['currency']) !== strtoupper((string) $local->currency))) {
+                throw new RuntimeException('Razorpay refund event does not match the associated payment and local refund amount.');
+            }
+            $this->syncRefundState($local, $this->mapRefundStatus((string) ($refund['status'] ?? $eventType)),
+                isset($refund['id']) ? (string) $refund['id'] : null);
 
             return;
         }
@@ -260,16 +271,13 @@ class ProviderWebhookService
         $reference = (string) ($data['reference'] ?? '');
         $token = str_starts_with($reference, 'refund-') ? substr($reference, 7) : '';
         $local = $token !== '' ? RefundRequest::query()->where('idempotency_key', $token)->first() : null;
-        $local ??= isset($data['id']) ? RefundRequest::query()->where('provider_refund_id', (string) $data['id'])->first() : null;
+        $local ??= isset($data['id']) ? RefundRequest::query()->where('provider_refund_gateway', 'paystack')->where('provider_refund_id', (string) $data['id'])->first() : null;
         if (! $local) {
             return;
         }
 
-        $local->forceFill([
-            'status' => $this->mapRefundStatus((string) ($data['status'] ?? $eventType)),
-            'provider_refund_id' => isset($data['id']) ? (string) $data['id'] : $local->provider_refund_id,
-            'executed_at' => $local->executed_at ?? now(),
-        ])->save();
+        $this->syncRefundState($local, $this->mapRefundStatus((string) ($data['status'] ?? $eventType)),
+            isset($data['id']) ? (string) $data['id'] : null);
     }
 
     /**
@@ -409,9 +417,47 @@ class ProviderWebhookService
     private function mapRefundStatus(string $status): string
     {
         return match (strtolower($status)) {
-            'succeeded', 'processed', 'success' => 'succeeded',
+            'succeeded', 'processed', 'success', 'refunded' => 'succeeded',
             'failed', 'canceled', 'cancelled', 'rejected', 'needs-attention' => 'failed',
             default => 'processing',
         };
+    }
+
+    private function syncRefundState(RefundRequest $refund, string $nextStatus, ?string $providerRefundId = null, ?string $failureCode = null): void
+    {
+        DB::transaction(function () use ($refund, $nextStatus, $providerRefundId, $failureCode): void {
+            $locked = RefundRequest::query()->lockForUpdate()->findOrFail($refund->id);
+            if ($providerRefundId !== null && $locked->provider_refund_id !== null && $locked->provider_refund_id !== $providerRefundId) {
+                throw new RuntimeException('Provider webhook refund reference conflicts with the existing local association.');
+            }
+            if ($locked->status !== 'succeeded') {
+                $payment = VerifiedPayment::query()->findOrFail($locked->verified_payment_id);
+                $metadata = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
+                $environment = $payment->gateway === 'sslcommerz'
+                    ? (array_key_exists('sandbox', $metadata) ? ((bool) $metadata['sandbox'] ? 'sandbox' : 'production') : 'unknown')
+                    : 'default';
+                $merchantId = $payment->gateway === 'sslcommerz'
+                    ? (trim((string) ($metadata['store_id'] ?? '')) ?: 'unknown')
+                    : 'default';
+                $reference = $providerRefundId ?: $locked->provider_refund_id;
+                $providerFields = $reference !== null ? [
+                    'provider_refund_id' => $reference,
+                    'provider_refund_gateway' => $payment->gateway,
+                    'provider_refund_environment' => $environment,
+                    'provider_merchant_id' => $merchantId,
+                    'provider_refund_identity' => hash('sha256', implode("\0", [strtolower($payment->gateway), strtolower($environment), $merchantId, $reference])),
+                    'provider_refund_source' => $locked->provider_refund_source ?: 'provider_webhook',
+                ] : [];
+                $locked->forceFill([
+                    'status' => $nextStatus,
+                    'executed_at' => $locked->executed_at ?? now(),
+                    'failure_code' => $failureCode,
+                ] + $providerFields)->save();
+            }
+
+            if ($locked->status === 'succeeded') {
+                app(RefundEntitlementService::class)->sync($locked);
+            }
+        }, 3);
     }
 }

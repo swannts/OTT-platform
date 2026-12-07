@@ -5,8 +5,6 @@ namespace Modules\Subscriptions\Console\Commands;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Modules\Subscriptions\Models\Subscription;
-use Symfony\Component\Console\Input\InputArgument;
-use Symfony\Component\Console\Input\InputOption;
 
 class CheckSubscription extends Command
 {
@@ -15,14 +13,14 @@ class CheckSubscription extends Command
      *
      * @var string
      */
-    protected $name = 'checkSubscriptions';
+    protected $signature = 'subscriptions:check';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Command description.';
+    protected $description = 'Deactivate expired subscriptions and sync user subscription flags.';
 
     /**
      * Create a new command instance.
@@ -39,49 +37,43 @@ class CheckSubscription extends Command
      *
      * @return mixed
      */
-    public function handle()
+    public function handle(): int
     {
-        $activeUser = User::where('is_subscribe', 1)->with('subscriptionPackage')->get();
-        foreach ($activeUser as $key => $user) {
-            $package = Subscription::where('user_id', $user->id)->where('status', config('constant.SUBSCRIPTION_STATUS.ACTIVE'))->first();
-            $expired_date = date('Y-m-d', strtotime(optional($user->subscriptionPackage)->end_date));
-            $today_date = date('Y-m-d');
+        $now = now();
+        $activeStatus = config('constant.SUBSCRIPTION_STATUS.ACTIVE');
+        $inactiveStatus = config('constant.SUBSCRIPTION_STATUS.INACTIVE');
 
+        Subscription::query()
+            ->where('status', $activeStatus)
+            ->whereNotNull('end_date')
+            ->where('end_date', '<', $now)
+            ->chunkById(200, function ($expiredSubscriptions) use ($inactiveStatus): void {
+                foreach ($expiredSubscriptions as $subscription) {
+                    $subscription->status = $inactiveStatus;
+                    $subscription->save();
+                }
+            });
 
-            if (strtotime($expired_date) < strtotime($today_date)) {
-                // \Log::info('Cancel Subscription : -  '.$user->id);
-                $user->is_subscribe = 0;
-                $user->save();
-                $package->status = config('constant.SUBSCRIPTION_STATUS.INACTIVE');
-                $package->save();
-            }
-            
-        }
+        User::query()
+            ->where('is_subscribe', 1)
+            ->chunkById(200, function ($users) use ($activeStatus, $now): void {
+                foreach ($users as $user) {
+                    $hasActiveUnexpired = Subscription::query()
+                        ->where('user_id', $user->id)
+                        ->where('status', $activeStatus)
+                        ->where(function ($query) use ($now): void {
+                            $query->whereNull('end_date')
+                                ->orWhere('end_date', '>=', $now);
+                        })
+                        ->exists();
 
-        exit;
-    }
+                    if (! $hasActiveUnexpired) {
+                        $user->is_subscribe = 0;
+                        $user->save();
+                    }
+                }
+            });
 
-    /**
-     * Get the console command arguments.
-     *
-     * @return array
-     */
-    protected function getArguments()
-    {
-        return [
-            ['example', InputArgument::REQUIRED, 'An example argument.'],
-        ];
-    }
-
-    /**
-     * Get the console command options.
-     *
-     * @return array
-     */
-    protected function getOptions()
-    {
-        return [
-            ['example', null, InputOption::VALUE_OPTIONAL, 'An example option.', null],
-        ];
+        return self::SUCCESS;
     }
 }

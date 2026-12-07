@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\User;
 use App\Models\UserMultiProfile;
 use App\Support\Playback\TrustedCountryResolver;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -110,12 +111,12 @@ class PlaybackEntitlementService
         }
 
         $access = strtolower((string) ($content->movie_access ?? $content->access));
-        if ($access === 'free') {
-            return ['content' => $content, 'profile' => $profile];
-        }
+        $hasValidPpv = false;
+        $subscriberLevel = null;
+        $requiredLevel = (int) ($content->plan?->level ?? 0);
 
         if (in_array($access, ['pay-per-view', 'unlock'], true)) {
-            $purchase = PayPerView::query()
+            $hasValidPpv = PayPerView::query()
                 ->where('user_id', $user->id)
                 ->where('movie_id', $content->id)
                 ->whereIn('type', [$type, $content->type])
@@ -145,7 +146,7 @@ class PlaybackEntitlementService
                 })
                 ->exists();
 
-            if ($purchase) {
+            if (self::evaluateAccessPolicy($access, null, $requiredLevel, $hasValidPpv)) {
                 return ['content' => $content, 'profile' => $profile];
             }
 
@@ -163,17 +164,43 @@ class PlaybackEntitlementService
                 ->latest('id')
                 ->first();
 
-            $subscriberLevel = (int) ($subscription?->plan?->level ?? $subscription?->level ?? 0);
-            $requiredLevel = (int) ($content->plan?->level ?? 0);
+            $subscriberLevel = $subscription ? (int) ($subscription->plan?->level ?? $subscription->level ?? 0) : null;
 
-            if ($subscription && $requiredLevel > 0 && $subscriberLevel >= $requiredLevel) {
+            if (self::evaluateAccessPolicy($access, $subscriberLevel, $requiredLevel, false)) {
                 return ['content' => $content, 'profile' => $profile];
             }
 
             throw new AuthorizationException('An active subscription with the required plan is needed.');
         }
 
+        if (self::evaluateAccessPolicy($access, null, $requiredLevel, false)) {
+            return ['content' => $content, 'profile' => $profile];
+        }
+
         throw new AuthorizationException('This title does not have a valid access policy.');
+    }
+
+    public static function evaluateAccessPolicy(string $access, ?int $subscriberLevel, int $requiredPlanLevel, bool $hasValidPpv): bool
+    {
+        $normalized = strtolower(trim($access));
+        if ($normalized === 'free') {
+            return true;
+        }
+        if (in_array($normalized, ['pay-per-view', 'unlock'], true)) {
+            return $hasValidPpv;
+        }
+        if (in_array($normalized, ['paid', 'premium', 'subscription'], true)) {
+            return $subscriberLevel !== null && $requiredPlanLevel > 0 && $subscriberLevel >= $requiredPlanLevel;
+        }
+
+        return false;
+    }
+
+    public static function isLicenseWindowActive(ContentLicenseWindow $window, CarbonInterface $now): bool
+    {
+        return ! (($window->starts_at && $window->starts_at->greaterThan($now))
+            || ($window->ends_at && $window->ends_at->lessThanOrEqualTo($now))
+            || ($window->starts_at && $window->ends_at && $window->ends_at->lessThanOrEqualTo($window->starts_at)));
     }
 
     private function assertWithinLicensingWindow(object $content, string $type): void
@@ -205,9 +232,7 @@ class PlaybackEntitlementService
 
         $now = now();
         foreach ($windows as $licenseWindow) {
-            if (($licenseWindow->starts_at && $licenseWindow->starts_at->greaterThan($now))
-                || ($licenseWindow->ends_at && $licenseWindow->ends_at->lessThanOrEqualTo($now))
-                || ($licenseWindow->starts_at && $licenseWindow->ends_at && $licenseWindow->ends_at->lessThanOrEqualTo($licenseWindow->starts_at))) {
+            if (! self::isLicenseWindowActive($licenseWindow, $now)) {
                 throw new AuthorizationException('This title is outside its licensed playback window.');
             }
         }

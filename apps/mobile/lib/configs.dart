@@ -17,6 +17,11 @@ const LIVE_AUTO_SLIDER_SECOND = 5;
 
 const API_VERSION = 3;
 
+/// Consumption-only mode disables in-app checkout and RevenueCat initialization
+/// for app-store-distributed builds while preserving account sign-in and playback.
+const bool CONSUMPTION_ONLY_MODE =
+    bool.fromEnvironment('CONSUMPTION_ONLY_MODE', defaultValue: true);
+
 ///DO NOT ADD SLASH HERE
 String DOMAIN_URL = const String.fromEnvironment('DOMAIN_URL', defaultValue: "YOUR_DOMAIN_URL");
 
@@ -41,12 +46,12 @@ String get FIREBASE_CLIENT_ID => Platform.isAndroid ? 'YOUR_ANDROID_FIREBASE_CLI
 //region STRIPE
 const STRIPE_URL = 'https://api.stripe.com/v1/payment_intents';
 const STRIPE_merchantIdentifier = "merchant.flutter.stripe.test";
-const STRIPE_MERCHANT_COUNTRY_CODE = 'IN';
-const STRIPE_CURRENCY_CODE = 'INR';
+const STRIPE_MERCHANT_COUNTRY_CODE = 'BD';
+const STRIPE_CURRENCY_CODE = 'BDT';
 //endregion
 
 //region RazorPay
-const String commonSupportedCurrency = 'INR';
+const String commonSupportedCurrency = 'BDT';
 //endregion
 
 //region  PAYSTACK

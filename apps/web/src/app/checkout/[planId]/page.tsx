@@ -3,10 +3,10 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { PriceCalculation, PaymentMethodsData, AppConfiguration } from '@/types';
+import { PriceCalculation, PaymentMethodsData, AppConfiguration, TrialEligibility } from '@/types';
 import { useAuth, useLanguage } from '@/providers';
 import { Spinner } from '@/components/ui';
-import { Crown, Tag, Shield, CreditCard, Lock, ArrowRight, Wallet, CheckCircle2 } from 'lucide-react';
+import { Crown, Tag, Shield, CreditCard, Lock, ArrowRight, CheckCircle2, Sparkles, AlertCircle } from 'lucide-react';
 
 interface GatewayOption {
   id: string;
@@ -28,101 +28,56 @@ export default function CheckoutPage() {
   const [calculation, setCalculation] = useState<PriceCalculation | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfiguration | null>(null);
   const [activeGateways, setActiveGateways] = useState<GatewayOption[]>([]);
-  const [selectedGateway, setSelectedGateway] = useState<string>('stripe');
+  const [selectedGateway, setSelectedGateway] = useState<string>('sslcommerz');
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [pricingPlanId, setPricingPlanId] = useState<string | null>(null);
   const [isPricingLoading, setIsPricingLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [trialEligibility, setTrialEligibility] = useState<TrialEligibility | null>(null);
+  const [useTrial, setUseTrial] = useState(true);
   const isLoading = isValidPlanId && (isPricingLoading || pricingPlanId !== planId);
 
-  // Currency resolver
+  // Currency resolver (BDT / ৳ default for Bangladesh)
   const currencySymbol = useMemo(() => {
-    return (
-      calculation?.currency ||
-      appConfig?.currency?.currency_symbol ||
-      appConfig?.currency?.currency_code ||
-      '$'
-    );
+    const code = (calculation?.currency || appConfig?.currency?.currency_code || 'BDT').toUpperCase();
+    if (code === 'BDT') return '৳';
+    return appConfig?.currency?.currency_symbol || code;
   }, [calculation, appConfig]);
 
-  // Load available gateways and app configuration
+  // Load SSLCOMMERZ gateway and app configuration
   useEffect(() => {
     async function loadConfigAndGateways() {
       try {
-        const [methods, config] = await Promise.all([
+        const [, config] = await Promise.all([
           api.getPaymentMethods().catch(() => ({} as PaymentMethodsData)),
           api.getAppConfiguration().catch(() => ({} as AppConfiguration)),
         ]);
 
         if (config) setAppConfig(config);
 
-        const available: GatewayOption[] = [];
-
-        if (methods.stripe_pay?.stripe_publickey) {
-          available.push({
-            id: 'stripe',
-            name: 'Credit / Debit Card',
-            description: 'Visa, Mastercard, Amex via Stripe',
-            icon: CreditCard,
-          });
-        }
-        if (methods.paypal_pay?.paypal_clientid) {
-          available.push({
-            id: 'paypal',
-            name: 'PayPal',
-            description: 'Fast and secure checkout with PayPal',
+        const available: GatewayOption[] = [
+          {
+            id: 'sslcommerz',
+            name: 'SSLCOMMERZ',
+            description: 'bKash, Nagad, Rocket, Visa, Mastercard & NetBanking (BDT)',
             icon: Shield,
-          });
-        }
-        if (methods.razor_pay?.razorpay_publickey) {
-          available.push({
-            id: 'razorpay',
-            name: 'Razorpay',
-            description: 'UPI, NetBanking, Cards & Wallets',
-            icon: Wallet,
-          });
-        }
-        if (methods.paystack_pay?.paystack_publickey) {
-          available.push({
-            id: 'paystack',
-            name: 'Paystack',
-            description: 'Debit Card, Bank Transfer, Mobile Money',
-            icon: CreditCard,
-          });
-        }
-        if (methods.flutterwave_pay?.flutterwave_publickey) {
-          available.push({
-            id: 'flutterwave',
-            name: 'Flutterwave',
-            description: 'Cards, Mobile Money & Bank Account',
-            icon: Wallet,
-          });
-        }
-
-        // Fallback default gateway if none explicitly enabled in test DB
-        if (available.length === 0) {
-          available.push({
-            id: 'stripe',
-            name: 'Credit / Debit Card',
-            description: 'Secure card checkout',
-            icon: CreditCard,
-          });
-        }
+          },
+        ];
 
         setActiveGateways(available);
-        setSelectedGateway(available[0]?.id || 'stripe');
+        setSelectedGateway('sslcommerz');
       } catch {
-        // Fallback gracefully
         setActiveGateways([
           {
-            id: 'stripe',
-            name: 'Credit / Debit Card',
-            description: 'Secure card checkout',
-            icon: CreditCard,
+            id: 'sslcommerz',
+            name: 'SSLCOMMERZ',
+            description: 'bKash, Nagad, Rocket, Visa, Mastercard & NetBanking (BDT)',
+            icon: Shield,
           },
         ]);
+        setSelectedGateway('sslcommerz');
       }
     }
 
@@ -132,6 +87,9 @@ export default function CheckoutPage() {
   const acceptPriceCalculation = useCallback((calc: PriceCalculation) => {
     setCalculation(calc);
     setPricingPlanId(planId);
+    if (calc.trial_eligibility) {
+      setTrialEligibility(calc.trial_eligibility);
+    }
     if (isLegacyNumericPlanId && calc.public_id && calc.public_id !== planId) {
       router.replace(`/checkout/${calc.public_id}`);
     }
@@ -183,6 +141,23 @@ export default function CheckoutPage() {
     };
   }, [acceptPriceCalculation, planId, isValidPlanId]);
 
+  useEffect(() => {
+    if (!isValidPlanId || !user) return;
+    let active = true;
+    void api.getTrialEligibility(planId)
+      .then((eligibility) => {
+        if (active) setTrialEligibility(eligibility);
+      })
+      .catch(() => {
+        // Non-blocking: checkout still works without trial banner
+      });
+    return () => {
+      active = false;
+    };
+  }, [planId, isValidPlanId, user]);
+
+  const isTrialActive = Boolean(trialEligibility?.eligible && useTrial);
+
   const handleApplyCoupon = (e: React.FormEvent) => {
     e.preventDefault();
     if (couponCode.trim()) {
@@ -206,12 +181,17 @@ export default function CheckoutPage() {
     try {
       const res = await api.processSubscriptionPayment({
         plan_id: planId,
-        payment_method: selectedGateway,
+        payment_method: isTrialActive ? 'trial' : 'sslcommerz',
         coupon_code: appliedCoupon || undefined,
         redirect_url: `${window.location.origin}/payment-success`,
+        use_trial: isTrialActive,
+        ...(isTrialActive ? { enroll_trial_only: true } : {}),
       });
 
-      if (res.is_free) {
+      if (res.is_trial) {
+        const days = res.trial_days ?? trialEligibility?.trial_days ?? 0;
+        router.push(`/payment-success?trial=1&days=${encodeURIComponent(String(days))}`);
+      } else if (res.is_free) {
         router.push('/payment-success?free=1');
       } else if (res.redirect_url) {
         window.location.href = res.redirect_url;
@@ -269,6 +249,61 @@ export default function CheckoutPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8 items-start">
         {/* Left 2 Cols: Order Summary & Dynamic Payment Gateway Selection */}
         <div className="md:col-span-2 space-y-6">
+          {/* Trial Eligibility Banner */}
+          {trialEligibility && (
+            <div
+              className={`glass-card p-5 rounded-2xl border backdrop-blur-xl space-y-2.5 ${
+                trialEligibility.eligible
+                  ? 'border-emerald-500/40 bg-emerald-500/10'
+                  : 'border-amber-500/30 bg-amber-500/10'
+              }`}
+            >
+              {trialEligibility.eligible ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center space-x-2 text-emerald-300 font-bold text-sm">
+                      <Sparkles className="w-4 h-4" />
+                      <span>{trialEligibility.trial_days}-day free trial available</span>
+                    </div>
+                    <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      {currencySymbol}0.00 due today
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-300">
+                    {trialEligibility.requires_payment_method
+                      ? 'A valid payment card is required to verify your account for the trial. You will not be charged today.'
+                      : 'Start watching immediately with no upfront charge.'}
+                  </p>
+                  {trialEligibility.can_purchase_paid && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseTrial((prev) => !prev);
+                          setTrialEnrollment(null);
+                          setTrialCardError(null);
+                        }}
+                        className="text-xs font-semibold text-[#E5B869] hover:underline cursor-pointer"
+                      >
+                        {useTrial ? 'Opt out of trial and pay normally today' : 'Use free trial instead'}
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="flex items-start space-x-2.5 text-amber-200 text-xs">
+                  <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Free trial unavailable</p>
+                    <p className="text-gray-300 mt-0.5">
+                      {trialEligibility.reason || 'This account is not eligible for a free trial on this plan.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Plan Details Card */}
           <div className="glass-card p-6 rounded-2xl space-y-4 border border-white/10 bg-[#090e15]/90 backdrop-blur-xl">
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
@@ -428,9 +463,14 @@ export default function CheckoutPage() {
               <span className="font-bold text-sm">{t('total_due', 'Total Due Today')}</span>
               <span className="font-black text-2xl text-[#E5B869]">
                 {currencySymbol}
-                {calculation.total_amount}
+                {isTrialActive ? '0.00' : calculation.total_amount}
               </span>
             </div>
+            {isTrialActive && (
+              <p className="text-[11px] text-emerald-400">
+                Includes {trialEligibility?.trial_days}-day free trial ({currencySymbol}{calculation.total_amount} after trial).
+              </p>
+            )}
           </div>
 
           <button
@@ -440,11 +480,17 @@ export default function CheckoutPage() {
             className="w-full bg-[#E5B869] hover:bg-[#f3cf8a] disabled:opacity-50 text-black font-extrabold py-3.5 rounded-xl shadow-lg shadow-[#E5B869]/25 flex items-center justify-center space-x-2 text-sm transition-all cursor-pointer hover:scale-[1.01] active:scale-95 mt-4"
           >
             {isProcessing ? (
-              <span>{t('connecting_gateway', 'Connecting to secure gateway...')}</span>
+              <span>{t('connecting_gateway', 'Connecting to SSLCOMMERZ...')}</span>
+            ) : isTrialActive ? (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>{`Start ${trialEligibility?.trial_days}-Day Free Trial`}</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
             ) : (
               <>
                 <Lock className="w-4 h-4" />
-                <span>{t('pay_securely', 'Pay Securely Now')}</span>
+                <span>{t('pay_securely', 'Pay with SSLCOMMERZ')}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}

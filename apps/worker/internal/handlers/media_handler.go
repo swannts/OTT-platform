@@ -9,17 +9,21 @@ import (
 
 	"ott-worker/internal/domain"
 	"ott-worker/internal/services"
+	"ott-worker/internal/storage"
 
 	"github.com/rs/zerolog/log"
 )
 
 type MediaHandler struct {
-	db                 *sql.DB
-	storagePath        string
-	privateStoragePath string
-	transcodeHeights   []int
-	transcodeBitrates  map[int]int
-	h264Preset         string
+	db                  *sql.DB
+	storagePath         string
+	privateStoragePath  string
+	transcodeHeights    []int
+	transcodeBitrates   map[int]int
+	h264Preset          string
+	s3Client            *storage.S3Client
+	hlsEncryptionKeyHex string
+	hlsEncryptionKeyURL string
 }
 
 func NewMediaHandler(db *sql.DB, storagePath, privateStoragePath string) *MediaHandler {
@@ -46,6 +50,15 @@ func (h *MediaHandler) SetTranscodeSettings(heights []int, bitrates map[int]int,
 	if preset != "" {
 		h.h264Preset = preset
 	}
+}
+
+func (h *MediaHandler) SetS3Client(client *storage.S3Client) {
+	h.s3Client = client
+}
+
+func (h *MediaHandler) SetHLSEncryption(keyHex, keyURL string) {
+	h.hlsEncryptionKeyHex = strings.TrimSpace(keyHex)
+	h.hlsEncryptionKeyURL = strings.TrimSpace(keyURL)
 }
 
 func (h *MediaHandler) Handle(body []byte) error {

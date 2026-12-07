@@ -30,6 +30,25 @@ trait ModuleTrait
     $message = __('messages.bulk_update');
     switch ($actionType) {
         case 'change-status':
+            $newStatus = (int) request()->status;
+            $table = (new $model)->getTable();
+            if ($newStatus === 1 && \Illuminate\Support\Facades\Schema::hasColumn($table, 'media_asset_id')) {
+                $readiness = app(\App\Services\Media\MediaReadinessService::class);
+                $attached = $model::query()
+                    ->whereIn('id', $ids)
+                    ->whereNotNull('media_asset_id')
+                    ->get(['id', 'media_asset_id']);
+
+                foreach ($attached as $item) {
+                    if (! $readiness->isApprovedForPublication((int) $item->media_asset_id)) {
+                        return response()->json([
+                            'status' => false,
+                            'message' => 'One or more selected items have a media asset that has not passed technical readiness and quality approval.',
+                        ], 409);
+                    }
+                }
+            }
+
             $usesSoftDeletes = in_array(SoftDeletes::class, class_uses_recursive($model));
             if ($usesSoftDeletes) {
                 $model::query()->withoutGlobalScope(SoftDeletingScope::class)->whereIn('id', $ids)->update(['status' => request()->status]);

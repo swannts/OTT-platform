@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:nb_utils/nb_utils.dart';
@@ -41,14 +43,29 @@ class NotificationScreen extends StatelessWidget {
         actions: [
           Obx(() {
             if (notificationController.listContent.isEmpty) return const SizedBox.shrink();
-            return IconButton(
-              onPressed: () {
-                notificationController.clearAllNotification();
-              },
-              icon: Icon(
-                Icons.clear_all,
-                color: iconColor,
-              ),
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: locale.value.doYouWantToMarkAllNotificationAsRead,
+                  onPressed: () {
+                    notificationController.markAllAsRead();
+                  },
+                  icon: Icon(
+                    Icons.done_all,
+                    color: iconColor,
+                  ),
+                ),
+                IconButton(
+                  onPressed: () {
+                    notificationController.clearAllNotification();
+                  },
+                  icon: Icon(
+                    Icons.clear_all,
+                    color: iconColor,
+                  ),
+                ),
+              ],
             );
           }),
         ],
@@ -88,6 +105,7 @@ class NotificationScreen extends StatelessWidget {
                   NotificationData notification = notifications[index];
                   return GestureDetector(
                     onTap: () {
+                      unawaited(notificationController.markAsRead(notification));
                       final data = notification.data;
                       if (data != null) {
                         if (data.notificationType == NotificationType.movie_added) {
@@ -157,11 +175,27 @@ class NotificationScreen extends StatelessWidget {
                               children: [
                                 6.height,
                                 if (notification.data!.subject.isNotEmpty) ...[
-                                  Text(
-                                    notification.data!.subject,
-                                    style: boldTextStyle(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  Row(
+                                    children: [
+                                      if (notification.isAlreadyRead == 0)
+                                        Container(
+                                          width: 8,
+                                          height: 8,
+                                          margin: const EdgeInsets.only(right: 6),
+                                          decoration: const BoxDecoration(
+                                            color: appColorPrimary,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      Expanded(
+                                        child: Text(
+                                          notification.data!.subject,
+                                          style: boldTextStyle(),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   2.height,
                                 ],

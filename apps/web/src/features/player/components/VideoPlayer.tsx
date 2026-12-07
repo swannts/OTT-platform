@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import VidstackPlayer from './VidstackPlayer';
 import LockedPlayer from './LockedPlayer';
-import { VideoQuality } from '@/types';
+import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
 import { isYouTubeVideo } from '@/lib/youtube';
 import { getSavedProgress } from '../utils/playbackProgress';
 import { api } from '@/lib/api';
@@ -17,8 +17,12 @@ export interface VideoPlayerProps {
   videoUrl?: string;
   urlType?: string;
   qualities?: VideoQuality[];
+  subtitles?: SubtitleTrack[];
+  tracks?: SubtitleTrack[];
   playbackSessionId?: string;
+  drm?: DrmConfig;
   hasAccess?: boolean;
+  access?: string;
   initialTime?: number;
   poster?: string;
   isLive?: boolean;
@@ -32,8 +36,12 @@ export default function VideoPlayer({
   videoUrl = '',
   urlType = 'URL',
   qualities = [],
+  subtitles = [],
+  tracks = [],
   playbackSessionId,
+  drm,
   hasAccess = true,
+  access,
   initialTime = 0,
   poster,
   isLive = false,
@@ -189,7 +197,14 @@ export default function VideoPlayer({
   );
 
   if (!hasAccess || !sessionValid) {
-    return <LockedPlayer title={title} poster={poster} />;
+    return (
+      <LockedPlayer
+        title={title}
+        poster={poster}
+        access={access}
+        rentHref={`/rent/${encodeURIComponent(contentType)}/${encodeURIComponent(String(contentId))}`}
+      />
+    );
   }
 
   return (
@@ -207,6 +222,9 @@ export default function VideoPlayer({
         videoUrl={selectedQualityUrl}
         urlType={selectedQualityType}
         qualities={qualities}
+        subtitles={subtitles}
+        tracks={tracks}
+        drm={drm}
         initialTime={resumeTime}
         isQualitySwitch={isQualitySwitch}
         poster={poster}

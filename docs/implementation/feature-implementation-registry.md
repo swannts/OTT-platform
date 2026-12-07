@@ -1,0 +1,159 @@
+# OTT Platform Feature Implementation Registry
+
+**Baseline Branch:** `main` (`bf9110a`) -> Working Branch: `feat/ott-platform-completion`  
+**Scope:** Existing OTT platform (`apps/api`, `apps/admin`, `apps/web`, `apps/mobile`, `apps/worker`, `compose*.yaml`, `.github/workflows/`). Rust migration (`apps/rust-api`) is explicitly excluded.  
+**Status Legend:**
+- `implemented` — Complete in source code for the current architecture.
+- `partial` — Core path exists, with specific documented gaps.
+- `missing` — Not yet implemented in source code.
+- `blocked` — Cannot be completed/verified without external provider accounts, credentials, secrets, hardware, or production infrastructure.
+- `testing-deferred` — Implemented in source; comprehensive runtime/E2E/load/device testing deferred to the project owner.
+
+---
+
+## 1. Full Content Catalog Management
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Standalone Video Draft CRUD & Artwork Upload | `api`, `admin` | `testing-deferred` | `AdminVideoCatalogController`, `/dashboard/videos` |
+| Customer Catalog Browse, Search, Details | `api`, `web`, `mobile` | `testing-deferred` | `EntertainmentsController`, `VideosController`, `apps/web`, `apps/mobile` |
+| Admin REST API & UI for Movies & TV Shows | `api`, `admin` | `testing-deferred` | `AdminCatalogController::entertainments*`, `/api/admin/entertainments*`, `/dashboard/catalog` |
+| Admin REST API & UI for Seasons & Episodes | `api`, `admin` | `testing-deferred` | `AdminCatalogController::seasons*`, `episodes*`, `/dashboard/catalog` |
+| Admin REST API & UI for Genres & Cast/Crew | `api`, `admin` | `testing-deferred` | `AdminCatalogController::genres*`, `castCrew*`, `/dashboard/catalog` |
+| Admin REST API & UI for Bulk Import (`Import*Job`) | `api`, `admin` | `testing-deferred` | `AdminCatalogController::bulkImport`, `/api/admin/catalog/import`, `/dashboard/catalog` |
+
+## 2. Professional Media Asset Management
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Chunked Upload, Transcoding Worker, Versioning, Tracks | `api`, `admin`, `worker` | `testing-deferred` | `AdminMediaController`, `apps/worker/internal/handlers/media_transcode.go` |
+| Asset Library Filters (resolution, provider, category) | `api`, `admin` | `testing-deferred` | `AdminMediaController::index()` resolution filter + `MediaLibrary.jsx` |
+| Centralized Artwork Management | `api`, `admin` | `testing-deferred` | `AdminMediaController::artworkIndex`, `uploadArtwork`, `MediaArtworkPanel` |
+| Detailed Rendition Inventory & Per-Tier Storage Accounting | `api`, `admin` | `testing-deferred` | `AdminMediaController::renditions`, `storage()` (`local_source_bytes`, `local_rendition_bytes`, `local_track_bytes`), `MediaAssetDetailsPage.jsx` |
+| Processing Queue Priority & Interrupted-Job Recovery | `api`, `admin`, `worker` | `testing-deferred` | `ott.media.processing.v2` (`x-max-priority: 255`) + legacy drain, `EventPublisher` unrouted detection, `RecoverInterruptedMediaJobs` |
+| Advanced Admin Media Preview (`hls.js`, quality/subtitles, DASH, token refresh) | `api`, `admin` | `testing-deferred` | `AdminMediaController::preview` / `previewFile` + `MediaAssetDetailsPage.jsx` |
+| Asset-Level Review & Audit History | `api`, `admin` | `testing-deferred` | `media_quality_reviews` table, `AdminMediaController::history`, `MediaAssetDetailsPage.jsx` |
+| Processing & Storage Analytics | `api`, `admin` | `testing-deferred` | `AdminMediaController::analytics` (DB-aggregated time-series/failure-code/duration metrics), `MediaAnalyticsPanel` |
+| Provider-Neutral Worker Transcode Storage (S3/R2) | `worker` | `testing-deferred` | Go worker `internal/storage/s3.go` (AWS SigV4) + `media_transcode.go` download/upload/cleanup for `s3`/`r2`; live S3/R2 verification blocked on credentials |
+
+## 3. Editorial and Quality Approval Workflows
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Maker-Checker Review Queue (`entertainment`, `video`, `episode`) | `api`, `admin` | `testing-deferred` | `AdminContentWorkflowController`, `ContentReviewPage.jsx` |
+| Mandatory Media QC Approval Before Publication | `api` | `testing-deferred` | Enforced in `AdminContentPublicationService`, `EntertainmentsController`, `EpisodesController`, `VideosController`, `ModuleTrait`, and `Import*Job` |
+| Published-Content Media Replacement Approval | `api`, `admin` | `testing-deferred` | `media_replacement_requests`, `AdminMediaController::proposeReplacement`/`approveReplacement`/`rejectReplacement`, `MediaReplacementApprovals` |
+| Scheduled Editorial Publication (`content.schedule`) | `api` | `testing-deferred` | `PublishScheduledContent` (`content:publish-scheduled` in `Kernel.php`) |
+| Accessible Rejection Dialog | `admin` | `testing-deferred` | Replaced `window.prompt()` with MUI `Dialog` in `ContentReviewPage.jsx` |
+
+## 4. Content Rights and Licensing Operations
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Playback License Windows & ISO Territories | `api`, `admin` | `testing-deferred` | `AdminContentLicensingController`, `PlaybackEntitlementService` |
+| Rights Contracts CRUD, PDF/DOCX Upload, Overlap Check | `api`, `admin` | `testing-deferred` | `AdminContentRightsController`, `ContentLicensingPage.jsx` |
+| Contract Deactivate & Replace Workflows | `api`, `admin` | `testing-deferred` | `AdminContentRightsController::deactivate`, `replace`, `ContentLicensingPage.jsx` |
+| Automated Rights Expiry Sweep (`content:expire-rights`) | `api` | `testing-deferred` | `ExpireContentRights` scheduled daily in `Kernel.php` |
+
+## 5. Production CDN and Cloud Storage Integration
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Local `private` Disk Signed HLS Delivery | `api` | `testing-deferred` | `PlaybackMediaController`, `PlaybackMediaUrlService` |
+| Bunny CDN `bcdn_token` HS256 Signing | `api` | `testing-deferred` | `BunnyStreamProvider::authorizePlayback()` |
+| CDN Signed URL Adapter (`cloudfront` / `cloudflare`) | `api`, `infra` | `partial` | `CdnMediaUrlService` and Cloudflare verifier reject inactive/expired keys and avoid legacy key fallback with an authoritative ring. Rotation is source-level only; live edge/key verification remains external. |
+| CDN session revocation | `api`, `infra` | `testing-deferred` | `PublishCdnSessionRevocations` now evaluates per-session entitlement (preserving free content and valid verified PPV/rentals, revoking expired/downgraded subscription sessions via batched bulk queries) and `CheckSubscription` uses `subscriptions:check`. Durable `cdn_session_revocations` outbox + Cloudflare KV push remain eventually consistent; live KV propagation & receipt verification remain deferred. |
+| Provider-Neutral S3/R2 Storage & Direct Multipart Upload | `api`, `worker` | `testing-deferred` | `AdminMediaStorageController` + `MultipartUploadRecoveryService` + `RecoverInterruptedMultipartUploads` (`media:recover-multipart-uploads` every 5 min) + `CleanExpiredMediaUploads` reconcile `completing`/expired sessions via `headObject`, recover valid objects idempotently without duplicating `MediaProcessingJob`, and safely delete invalid/abandoned objects. Live object storage credentials remain blocked/deferred. |
+| Live Cloud Origin Isolation, Proxy CIDRs & Edge Rotation | `infra` | `blocked` | Blocked on cloud bucket, CDN zone, origin keys, and `PLAYBACK_GEO_TRUSTED_PROXY_CIDRS` |
+
+## 6. Commercial DRM Integration Architecture
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| DRM Config & Policy Management (`media.drm.configure`) | `api`, `admin` | `testing-deferred` | `AdminMediaController::drmConfiguration()`, `AdminDrmController::updateConfiguration()` |
+| DRM Provider Adapter, License Proxy & Client Wiring | `api`, `web`, `mobile`, `worker` | `testing-deferred` | Go worker `packageCommercialDRM` packages ABR video ladder + external tracks with Shaka Packager (`drm_master.m3u8` / `drm_manifest.mpd`), supports per-asset `DRM_KEY_PROVISION_URL` key provisioning, and persists `metadata.drm` provenance. `PlaybackAuthorizationAction` / `PlaybackSessionController` enforce content-specific `drm_required` / `drm_policy` (`paid_only` / `always` / `explicit`) without falling back to clear playback, and `PlaybackMediaController` supports `.mpd`. Live commercial DRM provider key server, certs & E2E verification remain blocked/deferred. |
+| Live Widevine / FairPlay / PlayReady Commercial License Issuance | `api`, `web`, `mobile`, `worker` | `blocked` | Blocked on commercial DRM provider account, CENC/FairPlay packaging keys/certs & test devices |
+
+## 7. Playback Security and Entitlement Enforcement
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Sanctum Device Binding, Concurrency Lock, Signed HLS, Geo/Plan | `api`, `web`, `mobile` | `testing-deferred` | `PlaybackSessionController`, `PlaybackEntitlementService` |
+| Bunny Stream Quality Enforcement (`max-video-quality`) | `api` | `testing-deferred` | `BunnyStreamProvider::authorizeFilteredMasterPlaylist()`, `PlaybackMediaController::bunnyManifest` (path-scoped `token_path` per variant; fails closed `503` if unreachable) |
+
+## 8. Subscription Management and Financial Operations
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Plans, Regional Pricing, Coupons, Refunds, Disputes, Webhooks | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController`, `AdminFinanceController` (SSLCOMMERZ merchant config, refund execution & status lookup, BDT ledger), `SslcommerzService` + `SslcommerzCallbackController` (v4 session, validation API, IPN, risk_level guard) |
+| Subscriber Search/Filters, Detail Snapshot & Provider-Synced Cancel | `api`, `admin` | `testing-deferred` | `SubscriptionCancellationService`, `AdminSubscriptionController::cancelAtPeriodEnd`, `WebPaymentApiController::cancelSubscription`, `User::subscriptionPackage()` `end_date` check, `subscriptions:check` scheduled (prepaid fixed-duration model) |
+| Explicit Trial Policy Controls & Customer Checkout (`trial_policies`) | `api`, `admin`, `web`, `mobile` | `testing-deferred` | No-card free trial enrollment (`TrialEligibilityService`, `requires_payment_method` disabled for BD checkout, paid SSLCOMMERZ fallback for ineligible users); `apps/web` SSLCOMMERZ-only BDT checkout; `apps/mobile` `CONSUMPTION_ONLY_MODE=true` |
+| Finance-Gated Performance Metrics | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController::performance()` gates revenue behind `finance.payments.view` |
+| Provider-Backed Payment Reconciliation (Single, Batch, Scheduled & RevenueCat) | `api`, `admin` | `testing-deferred` | `PaymentReconciliationService` (`sslcommerz` `queryByTranId`, `unknown` vs `matched`/`mismatch`, Paystack refund pagination, local fulfillment check, exact RevenueCat tx match) |
+| Customer Web Downloadable/Printable Invoice & Manual Renewal | `web` | `testing-deferred` | `BillingSection.tsx` (`Asia/Dhaka` display, `Renew / Extend Plan` action) |
+| Gateway Sandbox / Live Payment Verification | `api`, `web`, `mobile` | `blocked` | Blocked on SSLCOMMERZ merchant `store_id` / `store_password` sandbox & live credentials |
+
+## 9. Bunny Stream Provider Capabilities
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| TUS Upload, Webhook Verification, Reconciliation, Token Playback | `api`, `admin` | `testing-deferred` | `BunnyStreamProvider`, `BunnyStreamWebhookController`, `ReconcileBunnyMedia` |
+| Live Provider Connection Probe (`GET /library/{libraryId}`) | `api`, `admin` | `testing-deferred` | `BunnyStreamProvider::probeConnection()`, `AdminMediaStorageController::probeProvider`, `MediaProviderSettings.jsx` |
+| Subtitle Captions, Re-encode & Library Statistics | `api`, `admin` | `testing-deferred` | `BunnyStreamProvider::addCaption`, `deleteCaption`, `reencodeVideo`, `getStatistics` wired into `AdminMediaController` |
+| Audio Track Mutation, Processing Cancellation & Commercial DRM | `api`, `admin` | `blocked` | Unsupported by official Bunny Stream API (`capabilities()` reports `false`, returns `501`) |
+| Live Bunny API Verification | `api`, `admin` | `blocked` | Blocked on `BUNNY_STREAM_LIBRARY_ID`, API key & CDN hostname |
+
+## 10. Live TV Operations and Monitoring
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Channel EPG CRUD, State Transitions, Takedown/Restore | `api`, `admin` | `testing-deferred` | `AdminLiveTvOperationsController`, `LiveTvOperationsPage.jsx` |
+| Admin Live TV Channel CRUD & Allowlisted Stream Transport Probe | `api`, `admin` | `testing-deferred` | `AdminLiveTvOperationsController::storeChannel`/`updateChannel`/`destroyChannel`/`probeChannel`, `LiveTvOperationsPage.jsx` |
+| Customer Public EPG Endpoint & Now/Next UI | `api`, `web`, `mobile` | `testing-deferred` | `GET /api/v3/live-tv/schedules`, `LiveTvSection.tsx`, `apps/mobile/lib/screens/live_tv/` |
+
+## 11. Customer-Facing Web and Mobile Feature Parity
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Core Browse, Search, Details, Watchlist, Profiles, Checkout | `web`, `mobile` | `testing-deferred` | Existing `apps/web` & `apps/mobile` flows |
+| Web Player Audio & Subtitle Track Selection | `web` | `testing-deferred` | `VideoPlayer.tsx`, `VidstackPlayer.tsx`, `PlayerControls.tsx`, `QualityMenu.tsx` |
+| Web RTL (`dir="rtl"`) & Arabic (`ar`) Locale | `web` | `testing-deferred` | `apps/web/src/locales/ar.ts`, `LanguageProvider.tsx`, `LanguageSwitcher.tsx` |
+| Mobile Audio Track Selection, Playback Diagnostics, Mark-Read, Branding | `mobile` | `testing-deferred` | `PlayerManager`, `VideoSettingsDialog`, `VideoPlayerController`, `NotificationController`, `BrandingConfig` |
+| Android TV Leanback & Firebase Build (`com.swann.ott`) | `mobile` | `blocked` | Blocked on Firebase `google-services.json`, AdMob IDs, TV device |
+
+## 12. Analytics, Reporting and Marketing Workflows
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Analytics Dashboard, Scheduled Reports, CSV Download | `api`, `admin` | `testing-deferred` | `AdminAnalyticsController::downloadReportRun`, `AnalyticsDashboardPage.jsx` |
+| Marketing Campaigns, Accessible Dialogs | `api`, `admin` | `testing-deferred` | `AdminMarketingController`, `MarketingOperationsPage.jsx` |
+| Homepage Draft, Preview & Scheduled Publication | `api`, `admin` | `testing-deferred` | `AdminMarketingController::saveHomepageDraft`/`previewHomepage`/`scheduleHomepage`, `PublishScheduledHomepage` (`marketing:publish-homepage`), `MarketingOperationsPage.jsx` |
+
+## 13. Storage Lifecycle and Asset Retention
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Expired Upload Cleanup & Operations Event Pruning | `api` | `testing-deferred` | `CleanExpiredMediaUploads`, `PruneOperationsEvents` |
+| Durable Archived Media Purge (`media:purge-archived` & `deletion_state`) | `api` | `testing-deferred` | `PurgeArchivedMedia` 3-phase lifecycle (`deletion_state` + expiring `purge_lease_expires_at` + bounded `purge_attempts` + `next_purge_at` -> external Bunny/S3/disk delete -> `forceDelete()`), `AdminMediaController` `purging_at`/`deletion_state` & active dependency guards |
+| Orphan Media Scanner & Cleanup (`media:clean-orphans`) | `api`, `admin` | `testing-deferred` | `OrphanMediaService`, `CleanOrphanMediaFiles`, `AdminMediaController::orphans`/`cleanOrphans`, `MediaOrphanCleanup` |
+| Analytics & Diagnostic Event Pruning (`analytics:prune-events`) | `api` | `testing-deferred` | `PruneAnalyticsEvents` scheduled daily in `Kernel.php` |
+
+## 14. Production Infrastructure, Deployment & CI/CD
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| Dev Compose, Build Compose, Production Runtime Compose, Backup Scripts | `infra`, `worker` | `testing-deferred` | `compose.yaml`, `compose.production-build.yaml`, `compose.production.yaml`, `scripts/production-backup.sh` |
+| Automated CI/CD Workflows (`.github/workflows/`) | `infra` | `testing-deferred` | `ci-api.yml`, `ci-web-admin.yml`, `ci-worker.yml`, `ci-mobile.yml`, `cd-images.yml` |
+| Live Cloud Hosting, TLS Proxy, Registry, Restore Rehearsal | `infra` | `blocked` | Blocked on external cloud environment, secrets & registry |
+
+## 15. Bangladesh SSLCOMMERZ, PPV Checkout & Streaming Security Corrections
+
+| Feature | Apps | Status | Notes & References |
+| --- | --- | --- | --- |
+| SSLCOMMERZ Shared Validation, Strict Minor Units & Sandbox Pinning | `api` | `testing-deferred` | `SslcommerzValidationService` now performs bounded provider verification outside transactions, normalizes immutable evidence, then rechecks locked local payment, merchant environment, purchase identity, amount, currency, coupon and risk state before idempotent fulfillment; historical merchant IDs remain environment-scoped. Subscription/PPV verification dispatch remains distinct. Comprehensive owner verification remains pending. |
+| Scheduled SSLCOMMERZ Pending Payment Recovery & Admin Risk/Recovery Workflow | `api`, `admin` | `testing-deferred` | Recovery uses `validateAndFulfill`; risk review uses a dedicated evidence-checked fulfillment path. `mark_for_refund` creates a normal pending, maker/checker refund request surfaced in Finance operations. Owner runtime verification remains pending. |
+| SSLCOMMERZ Refund Execution Safety, Status Sync & Entitlement Policies | `api`, `admin` | `testing-deferred` | Refund references are uniquely scoped by provider, environment and merchant; status reconciliation verifies refund reference, merchant transaction ID and original bank transaction ID. SSLCOMMERZ's documented status response omits refund amount/currency, so manually supplied references remain unresolved until independent maker-checker approval records external evidence; only locally initiated exact-amount refunds may auto-finalize. Entitlement synchronization shares the refund-status transaction. Comprehensive owner/provider verification remains pending. |
+| Prepaid Same-Plan Renewal and Refundable Entitlement Provenance | `api`, `web` | `testing-deferred` | Same-plan paid renewals extend the existing valid expiration under a per-user lock; each payment keeps its own transaction/invoice and `subscription_entitlement_periods` provenance, allowing a refunded renewal to remove only its paid duration. Upgrade/downgrade behavior and no-card trials remain unchanged. Customer billing lists each paid transaction and downloads its payment-specific invoice. Owner verification remains pending. |
+| Customer PPV BDT Checkout & Pending Payment Polling | `web` | `implemented` | `apps/web/src/app/rent/[type]/[id]/page.tsx`, `LockedPlayer.tsx`, `VideoPlayer.tsx`, `payment-success/page.tsx` |
+| Unified Playback & CDN Revocation Entitlement Evaluation | `api` | `implemented` | `PlaybackEntitlementService::evaluateAccessPolicy`, `isLicenseWindowActive`, `PublishCdnSessionRevocations` |
+| Commercial DRM Packaging & Production Key-Provisioning Guard | `worker` | `implemented` | `media_transcode.go` (`a.drm_required`, `DRM_KEY_PROVISION_URL` required in production, `cbcs`/`cenc` scheme, key redaction) |

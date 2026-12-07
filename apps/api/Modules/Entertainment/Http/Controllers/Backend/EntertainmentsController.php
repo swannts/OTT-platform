@@ -128,6 +128,15 @@ public function store(EntertainmentRequest $request)
 
     public function update_status(Request $request, Entertainment $id)
     {
+        if ((int) $request->status === 1 && $id->media_asset_id) {
+            if (! app(\App\Services\Media\MediaReadinessService::class)->isApprovedForPublication((int) $id->media_asset_id)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Media asset must pass technical readiness and quality approval before publishing.',
+                ], 409);
+            }
+        }
+
         $id->update(['status' => $request->status]);
 
         clearRelatedCache(['movie_'.$id->id, 'tvshow_'.$id->id], 'entertainment');

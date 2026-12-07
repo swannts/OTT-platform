@@ -384,6 +384,10 @@ class ImportVideosJob implements ShouldQueue
                         $posterTvUrl = null;
                     }
                     
+                    $mediaAssetId = !empty($data['Media Asset ID']) ? (int)$data['Media Asset ID'] : (!empty($data['media_asset_id']) ? (int)$data['media_asset_id'] : null);
+                    $requestedStatus = $this->convertStatusToBoolean($data['Status'] ?? 'active');
+                    $approvedStatus = $requestedStatus && app(\App\Services\Media\MediaReadinessService::class)->isApprovedForPublication($mediaAssetId);
+
                     $videoData = [
                         'name' => $data['Name'],
                         'description' => $data['Description'] ?? null,
@@ -396,7 +400,8 @@ class ImportVideosJob implements ShouldQueue
                         'video_upload_type' => $data['Video Upload Type'] ?? 'URL',
                         'video_url_input' => $data['Video URL'] ?? null,
                         'type' => 'video',
-                        'status' => $this->convertStatusToBoolean($data['Status'] ?? 'active'),
+                        'status' => $approvedStatus,
+                        'media_asset_id' => $mediaAssetId,
                         'created_by' => $this->userId,
                         'updated_by' => $this->userId,
                     ];

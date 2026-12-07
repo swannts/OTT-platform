@@ -417,12 +417,17 @@ class ImportMoviesJob implements ShouldQueue
                     \Log::info("Thumbnail URL processing result: " . ($thumbnailUrl ?: 'NULL'));
                     \Log::info('Import diagnostic details redacted');
                     
+                    $mediaAssetId = !empty($data['Media Asset ID']) ? (int)$data['Media Asset ID'] : (!empty($data['media_asset_id']) ? (int)$data['media_asset_id'] : null);
+                    $requestedStatus = $this->convertStatusToBoolean($data['Status'] ?? 'active');
+                    $approvedStatus = $requestedStatus && app(\App\Services\Media\MediaReadinessService::class)->isApprovedForPublication($mediaAssetId);
+
                     $movieData = [
                         'name' => $data['Name'],
                         'description' => $data['Description'] ?? null,
                         'type' => strtolower($data['Type'] ?? 'movie'),
                         'movie_access' => strtolower(trim((string)($data['Movie Access'] ?? 'free'))),
-                        'status' => $this->convertStatusToBoolean($data['Status'] ?? 'active'),
+                        'status' => $approvedStatus,
+                        'media_asset_id' => $mediaAssetId,
                         'language' => $data['Language'] ?? 'english',
                         'IMDb_rating' => !empty($data['IMDb Rating']) ? (float)$data['IMDb Rating'] : null,
                         'content_rating' => $data['Content Rating'] ?? null,

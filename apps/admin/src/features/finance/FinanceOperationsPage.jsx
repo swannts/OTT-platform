@@ -9,9 +9,11 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -50,12 +52,15 @@ export function FinanceOperationsPage() {
   const [search, setSearch] = useState('');
   const [gateway, setGateway] = useState('');
   const [status, setStatus] = useState('');
+  const [sslConfig, setSslConfig] = useState(null);
+  const [sslForm, setSslForm] = useState({ enabled: true, sandbox: true, store_id: '', store_password: '' });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const canViewPayments = hasPermission(user, 'finance.payments.view');
+  const canManageIntegrations = hasPermission(user, 'settings.integrations.manage');
   const canViewInvoices = hasPermission(user, 'finance.invoices.view');
   const canRequestRefund = hasPermission(user, 'finance.refunds.request');
   const canApproveRefund = hasPermission(user, 'finance.refunds.approve');
@@ -72,6 +77,7 @@ export function FinanceOperationsPage() {
       tasks.push(financeApi.refunds({ per_page: 50 }).then((value) => { result.refunds = value.data || []; }));
       tasks.push(financeApi.disputes().then((value) => { result.disputes = value.data || []; }));
       tasks.push(financeApi.failedEvents().then((value) => { result.failedEvents = value; }));
+      tasks.push(financeApi.sslcommerzSettings().then((value) => { result.sslConfig = value; }).catch(() => { result.sslConfig = null; }));
     }
     if (canReconcile) {
       tasks.push(financeApi.reconciliation().then((value) => { result.reconciliation = value; }));
@@ -88,6 +94,16 @@ export function FinanceOperationsPage() {
     setRefunds(result.paymentsEnabled ? result.refunds : []);
     setDisputes(result.paymentsEnabled ? result.disputes : []);
     setFailedEvents(result.paymentsEnabled ? result.failedEvents : []);
+    if (result.sslConfig) {
+      setSslConfig(result.sslConfig);
+      setSslForm((prev) => ({
+        ...prev,
+        enabled: Boolean(result.sslConfig.enabled),
+        sandbox: Boolean(result.sslConfig.sandbox),
+        store_id: result.sslConfig.store_id || '',
+        store_password: '',
+      }));
+    }
     setReconciliation(result.reconciliationEnabled ? result.reconciliation : null);
     setReconciliationHistory(result.reconciliationEnabled ? result.reconciliationHistory : []);
     setReport(result.reconciliationEnabled ? result.report : null);
@@ -159,7 +175,23 @@ export function FinanceOperationsPage() {
 
   const executeRefund = async (refund) => {
     setBusy(true); setError(''); setNotice('');
-    try { const result = await financeApi.executeRefund(refund.id); setNotice(result.message); await refresh(); }
+    try {
+      const payload = {};
+      if (refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && !refund.provider_refund_id) {
+        const providerRefundId = window.prompt('SSLCOMMERZ refund submission is uncertain. If the provider gave you a refund reference, enter it here so its status can be verified. Leave blank only if provider reconciliation confirms no refund was submitted:');
+        if (providerRefundId === null) return;
+        if (providerRefundId.trim()) {
+          payload.provider_refund_id = providerRefundId.trim();
+        } else {
+          const note = window.prompt('Enter the evidence and reason for the controlled resubmission:');
+          if (!note?.trim()) return;
+          payload.confirm_resubmit = true;
+          payload.reconciliation_note = note.trim();
+        }
+      }
+      const result = await financeApi.executeRefund(refund.id, payload);
+      setNotice(result.message); await refresh();
+    }
     catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   };
@@ -169,6 +201,16 @@ export function FinanceOperationsPage() {
     try {
       const result = await financeApi.reconcilePayment(payment.verified_payment_id);
       setNotice(`Provider reconciliation: ${result.result}.`);
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const runBatchReconciliation = async () => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await financeApi.runBatchReconciliation();
+      setNotice(result?.message || `Batch reconciliation completed (${result?.checked ?? result?.processed ?? 0} checked).`);
+      await refresh();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   };
@@ -197,6 +239,76 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
+  const saveSslcommerzConfig = async (event) => {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const updated = await financeApi.updateSslcommerzSettings({
+        enabled: Boolean(sslForm.enabled),
+        sandbox: Boolean(sslForm.sandbox),
+        store_id: sslForm.store_id,
+        ...(sslForm.store_password.trim() ? { store_password: sslForm.store_password.trim() } : {}),
+      });
+      setSslConfig(updated);
+      setSslForm((prev) => ({ ...prev, store_password: '' }));
+      setNotice('SSLCOMMERZ merchant configuration saved.');
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const checkRefundStatus = async (refund) => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const data = await financeApi.refundStatus(refund.id);
+      setNotice(`SSLCOMMERZ refund ${data.provider_refund_id}: ${data.provider_status}`);
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const manuallyReconcileRefund = async (refund) => {
+    const payload = {};
+    if (!refund.provider_refund_id) {
+      const providerRefundId = window.prompt('Enter the SSLCOMMERZ refund reference from the provider or bank evidence:');
+      if (!providerRefundId?.trim()) return;
+      payload.provider_refund_id = providerRefundId.trim();
+    }
+    const outcome = window.prompt('After checking the provider and bank evidence, enter "succeeded" or "failed".');
+    if (outcome === null) return;
+    const normalized = outcome.trim().toLowerCase();
+    if (!['succeeded', 'failed'].includes(normalized)) {
+      setError('Enter succeeded or failed to continue.');
+      return;
+    }
+    const evidenceReference = window.prompt('Enter the bank statement, settlement report, or provider support evidence reference:');
+    if (!evidenceReference?.trim()) return;
+    const note = window.prompt('Document how the evidence confirms the exact refund amount and currency (at least 20 characters):');
+    if (!note?.trim() || note.trim().length < 20) return;
+
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await financeApi.executeRefund(refund.id, {
+        ...payload,
+        manual_resolution: normalized === 'succeeded' ? 'confirm_succeeded' : 'confirm_failed',
+        evidence_reference: evidenceReference.trim(),
+        manual_reconciliation_note: note.trim(),
+      });
+      setNotice(result.message); await refresh();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const markRiskRejectedForRefund = async (payment) => {
+    const note = window.prompt('Add the risk review note for this collected payment refund request:');
+    if (note === null) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await financeApi.riskReview(payment.verified_payment_id, { decision: 'mark_for_refund', note: note.trim() || null });
+      setNotice('Refund request created for independent approval.');
+      await refresh();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
   if (!canAccess) return <DashboardContent><Alert severity="error">You do not have permission to access finance operations.</Alert></DashboardContent>;
 
   return (
@@ -212,18 +324,37 @@ export function FinanceOperationsPage() {
           <Grid item xs={12} sm={6} md={3}><Metric title="Open disputes" value={overview?.open_disputes} /></Grid>
         </Grid>}
         {canViewPayments && <Card><CardContent>
+          <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ mb: 2 }} spacing={1}>
+            <div>
+              <Typography variant="h6">SSLCOMMERZ merchant configuration (Bangladesh · BDT)</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {sslConfig?.configured ? 'Merchant credentials configured' : 'Merchant credentials pending'} · Environment: {sslConfig?.sandbox ? 'Sandbox' : 'Production'} · Password stored: {sslConfig?.store_password_configured ? 'Yes' : 'No'}
+              </Typography>
+            </div>
+          </Stack>
+          <form onSubmit={saveSslcommerzConfig}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+              <FormControlLabel control={<Switch checked={sslForm.enabled} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, enabled: e.target.checked }))} />} label="Enabled" />
+              <FormControlLabel control={<Switch checked={sslForm.sandbox} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, sandbox: e.target.checked }))} />} label="Sandbox mode" />
+              <TextField size="small" label="Store ID" value={sslForm.store_id} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, store_id: e.target.value }))} />
+              <TextField size="small" label="Store Password (leave blank to keep)" type="password" value={sslForm.store_password} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, store_password: e.target.value }))} />
+              {canManageIntegrations && <Button type="submit" variant="contained" disabled={busy}>Save SSLCOMMERZ</Button>}
+            </Stack>
+          </form>
+        </CardContent></Card>}
+        {canViewPayments && <Card><CardContent>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
             <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
             <TextField size="small" label="Search reference or customer" value={search} onChange={(event) => { setLoading(true); setError(''); setSearch(event.target.value); }} />
-            <TextField size="small" select label="Gateway" value={gateway} onChange={(event) => { setLoading(true); setError(''); setGateway(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
-            <TextField size="small" select label="Status" value={status} onChange={(event) => { setLoading(true); setError(''); setStatus(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
+            <TextField size="small" select label="Gateway" value={gateway} onChange={(event) => { setLoading(true); setError(''); setGateway(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
+            <TextField size="small" select label="Status" value={status} onChange={(event) => { setLoading(true); setError(''); setStatus(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
             {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
           </Stack>
           {loading ? <Typography color="text.secondary">Loading transactions…</Typography> : payments.length === 0 ? <Typography color="text.secondary">No payment records matched these filters.</Typography> : (
             <Table size="small"><TableHead><TableRow><TableCell>Reference</TableCell><TableCell>Customer</TableCell><TableCell>Purchase</TableCell><TableCell>Gateway</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell>Source</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>{payments.map((payment) => <TableRow key={`${payment.source}-${payment.source_id}`} hover>
                 <TableCell>{payment.provider_reference || `record-${payment.source_id}`}</TableCell><TableCell>{payment.user_name || `#${payment.user_id}`}<Typography display="block" variant="caption" color="text.secondary">{payment.user_email}</Typography></TableCell><TableCell>{payment.purchase_type}</TableCell><TableCell>{payment.gateway}</TableCell><TableCell>{money(payment.amount, payment.currency)}</TableCell><TableCell>{payment.status}</TableCell><TableCell>{payment.source.replaceAll('_', ' ')}</TableCell>
-                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><Button size="small" onClick={() => openPayment(payment)}>Details</Button>{payment.verified_payment_id && canViewInvoices && <Button size="small" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</Button>}{payment.refundable && canRequestRefund && <Button size="small" onClick={() => setRefundTarget(payment)}>Request refund</Button>}{payment.verified_payment_id && canReconcile && <Button size="small" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</Button>}</Stack></TableCell>
+                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><Button size="small" onClick={() => openPayment(payment)}>Details</Button>{payment.verified_payment_id && canViewInvoices && <Button size="small" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</Button>}{payment.risk_refund_action && canApproveRefund && <Button size="small" color="warning" disabled={busy} onClick={() => markRiskRejectedForRefund(payment)}>Mark for refund</Button>}{payment.refundable && canRequestRefund && <Button size="small" onClick={() => setRefundTarget(payment)}>Request refund</Button>}{payment.verified_payment_id && canReconcile && <Button size="small" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</Button>}</Stack></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           )}
@@ -231,7 +362,7 @@ export function FinanceOperationsPage() {
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Refund requests</Typography>
           {refunds.length === 0 ? <Typography color="text.secondary">No refund requests.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Requester</TableCell><TableCell>Amount</TableCell><TableCell>Reason</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-            <TableBody>{refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{canApproveRefund && refund.status === 'pending' && <><Button size="small" color="error" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</Button><Button size="small" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</Button></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && <Button size="small" disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</Button>}</Stack></TableCell></TableRow>)}</TableBody>
+            <TableBody>{refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}{refund.failure_code === 'provider_refund_evidence_incomplete' && <Typography variant="caption" display="block" color="warning.main">Evidence needs review</Typography>}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{canApproveRefund && refund.status === 'pending' && <><Button size="small" color="error" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</Button><Button size="small" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</Button></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && !(refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source))) && <Button size="small" disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</Button>}{canApproveRefund && refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source)) && <Button size="small" color="warning" disabled={busy} onClick={() => manuallyReconcileRefund(refund)}>Reconcile with evidence</Button>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <Button size="small" disabled={busy} onClick={() => checkRefundStatus(refund)}>Check status</Button>}</Stack></TableCell></TableRow>)}</TableBody>
           </Table>}
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
@@ -243,7 +374,13 @@ export function FinanceOperationsPage() {
           {failedEvents.length === 0 ? <Typography color="text.secondary">No failed or pending provider webhook events.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Provider</TableCell><TableCell>Event</TableCell><TableCell>Reference</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Failure</TableCell><TableCell>Last update</TableCell></TableRow></TableHead><TableBody>{failedEvents.map((event) => <TableRow key={event.id}><TableCell>{event.gateway}</TableCell><TableCell>{event.event_type}</TableCell><TableCell>{event.provider_reference || '—'}</TableCell><TableCell>{event.status}</TableCell><TableCell>{event.attempts}</TableCell><TableCell>{event.failure_code || '—'}</TableCell><TableCell>{new Date(event.updated_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table>}
         </CardContent></Card>}
         {canReconcile && <Grid container spacing={2}>
-          <Grid item xs={12} md={6}><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Reconciliation</Typography><Typography>Verified fulfillments missing a payment ledger: {reconciliation?.verified_fulfillments_missing_ledger ?? '—'}</Typography><Typography>Open disputes: {reconciliation?.open_disputes ?? '—'}</Typography><Typography>Provider checks compare verified amount, currency, and status. Refund matching is shown where the provider exposes refunded totals.</Typography></CardContent></Card></Grid>
+          <Grid item xs={12} md={6}><Card><CardContent>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }} spacing={1}>
+              <Typography variant="h6">Reconciliation</Typography>
+              <Button variant="outlined" size="small" disabled={busy} onClick={runBatchReconciliation}>Run batch provider reconciliation</Button>
+            </Stack>
+            <Typography>Verified fulfillments missing a payment ledger: {reconciliation?.verified_fulfillments_missing_ledger ?? '—'}</Typography><Typography>Open disputes: {reconciliation?.open_disputes ?? '—'}</Typography><Typography>Provider checks compare verified amount, currency, and status. Refund matching is shown where the provider exposes refunded totals.</Typography>
+          </CardContent></Card></Grid>
           <Grid item xs={12} md={6}><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Revenue report</Typography>{!report?.payments?.length ? <Typography color="text.secondary">No verified revenue in the selected period.</Typography> : report.payments.map((row) => <Stack key={`${row.settlement_day}-${row.gateway}-${row.currency}`} direction="row" justifyContent="space-between"><Typography variant="body2">{row.settlement_day} · {row.gateway} · {row.currency}</Typography><Typography variant="body2">Gross {row.gross_minor} minor units</Typography></Stack>)}<Typography variant="caption" color="text.secondary">Amounts are grouped by payment currency; this is a ledger report, not a provider payout statement.</Typography></CardContent></Card></Grid>
         </Grid>}
         {canReconcile && <Card><CardContent>

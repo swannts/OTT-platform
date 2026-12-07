@@ -2,12 +2,15 @@ import {
   AuthResponse,
   LoginResponse,
   ContentDetails,
+  DrmConfig,
   LiveChannel,
   LiveTvPlaybackDetails,
   MediaItem,
   Plan,
   PriceCalculation,
   SubscriptionStatus,
+  TrialEligibility,
+  TrialEnrollment,
   User,
   BlogQueryParams,
   BlogListResponse,
@@ -30,6 +33,8 @@ import {
   LocalizedGenre,
   VideoQuality,
   PlaybackSession,
+  SubtitleTrack,
+  LiveTvScheduleItem,
 } from '@/types';
 import axios from 'axios';
 import { apiHttpClient, ApiRequestError, sessionHttpClient } from '@/lib/http/api-client';
@@ -143,6 +148,10 @@ class ApiClient {
     } catch {
       return null;
     }
+  }
+
+  public getBearerToken(): string | null {
+    return this.getToken();
   }
 
   public setToken(token: string) {
@@ -601,6 +610,9 @@ class ApiClient {
       more_items: more,
       video_qualities: (raw?.video_qualities as ContentDetails['video_qualities']) || [],
       video_default_quality: (raw?.video_qualities as ContentDetails['video_qualities'])?.[0],
+      subtitles: Array.isArray(details.subtitle_info || details.subtitles || details.tracks || raw?.subtitle_info || raw?.subtitles || raw?.tracks)
+        ? ((details.subtitle_info || details.subtitles || details.tracks || raw?.subtitle_info || raw?.subtitles || raw?.tracks) as SubtitleTrack[])
+        : [],
       seasons,
       seo: seoObj,
       meta_title: seoObj.meta_title,
@@ -612,7 +624,7 @@ class ApiClient {
     };
   }
 
-  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession }> {
+  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[]; drm?: DrmConfig }> {
     if (typeof window === 'undefined') {
       throw new Error('Playback authorization is available only in the browser.');
     }
@@ -620,13 +632,16 @@ class ApiClient {
     if (!profileId) {
       throw new Error('Select a viewing profile before playback.');
     }
-    const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession }>('/v3/playback/details', {
+    const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession; subtitles?: SubtitleTrack[]; tracks?: SubtitleTrack[]; subtitle_info?: SubtitleTrack[]; drm?: DrmConfig }>('/v3/playback/details', {
       method: 'POST',
       body: JSON.stringify({ id, type, profile_id: profileId }),
     });
+    const rawSubtitles = result.subtitles || result.tracks || result.subtitle_info;
     return {
       video_qualities: Array.isArray(result.video_qualities) ? result.video_qualities : [],
       playback_session: result.playback_session,
+      subtitles: Array.isArray(rawSubtitles) ? rawSubtitles : [],
+      drm: result.drm,
     };
   }
 
@@ -707,6 +722,13 @@ class ApiClient {
     return this.request<LiveTvPlaybackDetails>(`/v3/livetv-details?channel_id=${channelId}`);
   }
 
+  async getLiveTvSchedules(channelId?: number | string, signal?: AbortSignal): Promise<LiveTvScheduleItem[]> {
+    const query = channelId !== undefined && channelId !== '' ? `?channel_id=${encodeURIComponent(String(channelId))}` : '';
+    const res = await this.request<LiveTvScheduleItem[] | { data?: LiveTvScheduleItem[] }>(`/v3/live-tv/schedules${query}`, { signal });
+    if (Array.isArray(res)) return res;
+    return Array.isArray(res?.data) ? res.data : [];
+  }
+
   async search(query: string): Promise<SearchDataResult> {
     return this.request<SearchDataResult>(`/v3/get-search-data?search=${encodeURIComponent(query)}`);
   }
@@ -765,12 +787,60 @@ class ApiClient {
     });
   }
 
+  async getSslcommerzStatus(tranId: string): Promise<{
+    tran_id: string;
+    purchase_type: string;
+    purchase_id: number;
+    amount_minor: number;
+    currency: string;
+    fulfilled: boolean;
+    status: string;
+  }> {
+    return this.request<{
+      tran_id: string;
+      purchase_type: string;
+      purchase_id: number;
+      amount_minor: number;
+      currency: string;
+      fulfilled: boolean;
+      status: string;
+    }>(`/v3/payments/sslcommerz/status/${encodeURIComponent(tranId)}`);
+  }
+
+  async getTrialEligibility(planId: string | number, countryCode?: string): Promise<TrialEligibility> {
+    const query = new URLSearchParams({ plan_id: String(planId) });
+    if (countryCode) query.set('country_code', countryCode);
+    return this.request<TrialEligibility>(`/v3/subscription/trial-eligibility?${query.toString()}`);
+  }
+
+  async createTrialEnrollment(planId: string | number, countryCode?: string): Promise<TrialEnrollment> {
+    return this.request<TrialEnrollment>('/v3/subscription/trial-enrollment', {
+      method: 'POST',
+      body: JSON.stringify({
+        plan_id: planId,
+        ...(countryCode ? { country_code: countryCode } : {}),
+      }),
+    });
+  }
+
   async processSubscriptionPayment(params: {
     plan_id: string | number;
-    payment_method: string;
+    payment_method?: string;
     coupon_code?: string;
     redirect_url?: string;
-  }): Promise<{ redirect_url?: string; session_id?: string; order_id?: string; key?: string; is_free?: boolean }> {
+    use_trial?: boolean;
+    enroll_trial_only?: boolean;
+    setup_intent_id?: string;
+  }): Promise<{
+    redirect_url?: string;
+    session_id?: string;
+    order_id?: string;
+    key?: string;
+    is_free?: boolean;
+    is_trial?: boolean;
+    trial_days?: number;
+    subscription?: SubscriptionStatus['subscription'];
+  }> {
     return this.request('/v3/subscription/process-payment', {
       method: 'POST',
       body: JSON.stringify(params),
@@ -799,6 +869,14 @@ class ApiClient {
     return this.request('/v3/subscription/cancel', {
       method: 'POST',
     });
+  }
+
+  async getSubscriptionInvoice(id: number | string): Promise<{ invoice_url?: string }> {
+    return this.request<{ invoice_url?: string }>(`/download-payment-invoice/${encodeURIComponent(String(id))}`);
+  }
+
+  async getPayPerViewInvoice(id: number | string): Promise<{ invoice_url?: string }> {
+    return this.request<{ invoice_url?: string }>(`/pay-per-view-invoice/${encodeURIComponent(String(id))}`);
   }
 
   // ── Pay-Per-View ──────────────────────────────────────────────────────────

@@ -14,11 +14,15 @@ use App\Http\Requests\API\Payments\VerifyPayPerViewPaymentRequest;
 use App\Http\Requests\API\Payments\VerifySubscriptionPaymentRequest;
 use App\Http\Responses\ApiResponse;
 use App\Models\User;
+use App\Models\VerifiedPayment;
 use App\Services\Payments\CheckoutPricingService;
 use App\Services\Payments\CouponReservationService;
 use App\Services\Payments\PaymentFulfillmentService;
 use App\Services\Payments\PaymentGatewayCheckoutService;
 use App\Services\Payments\ProviderWebhookService;
+use App\Services\Payments\TrialEligibilityService;
+use App\Services\Payments\TrialEnrollmentService;
+use App\Support\Playback\TrustedCountryResolver;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
@@ -56,6 +60,7 @@ class WebPaymentApiController extends Controller
         private readonly PaymentFulfillmentService $fulfillment,
         private readonly PaymentGatewayCheckoutService $gatewayCheckout,
         private readonly ProviderWebhookService $providerWebhooks,
+        private readonly TrialEligibilityService $trialEligibility,
     ) {
     }
 
@@ -80,6 +85,40 @@ class WebPaymentApiController extends Controller
         return ApiResponse::success(PlanResource::collection($plans), 'Plans retrieved successfully', 200);
     }
 
+    public function getTrialEligibility(Request $request)
+    {
+        $request->validate([
+            'plan_id' => ['required'],
+            'country_code' => ['nullable', 'string', 'max:8'],
+        ]);
+
+        $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
+        if ($plan && (int) $plan->status !== 1) {
+            $plan = null;
+        }
+        if (! $plan) {
+            return ApiResponse::error('Selected plan is invalid or inactive.', 404);
+        }
+
+        $countryCode = $request->filled('country_code')
+            ? strtoupper(trim((string) $request->input('country_code')))
+            : null;
+
+        return ApiResponse::success(
+            $this->resolveTrialEligibility($request->user(), $plan, $request, $countryCode),
+            'Trial eligibility evaluated.',
+            200
+        );
+    }
+
+    public function createTrialEnrollment(Request $request, TrialEnrollmentService $enrollments)
+    {
+        return ApiResponse::error(
+            'International SetupIntent trial enrollment is disabled for Bangladesh checkout. Eligible users can start a free trial without storing a card.',
+            422
+        );
+    }
+
     /**
      * Calculate subscription price, applying discount, coupon, and taxes
      */
@@ -94,12 +133,18 @@ class WebPaymentApiController extends Controller
             return ApiResponse::error('Selected plan is invalid or inactive.', 404);
         }
 
-        $result = $this->checkoutPricing->calculateSubscription($plan, $request, Auth::id());
+        $user = $request->user('sanctum') ?? $request->user();
+        $result = $this->checkoutPricing->calculateSubscription($plan, $request, $user?->id ?? Auth::id());
         if (! $result['ok']) {
             return ApiResponse::error($result['message'], $result['status']);
         }
 
-        return ApiResponse::success($result['data'], 'Price calculated successfully', 200);
+        $data = $result['data'];
+        if ($user instanceof User) {
+            $data['trial_eligibility'] = $this->resolveTrialEligibility($user, $plan, $request);
+        }
+
+        return ApiResponse::success($data, 'Price calculated successfully', 200);
     }
 
     /** Create a Stripe PaymentIntent for the authenticated mobile checkout. */
@@ -476,18 +521,28 @@ class WebPaymentApiController extends Controller
             return ApiResponse::error('Invalid or inactive plan.', 404);
         }
 
-        if ((int) ($plan->trial_days ?? 0) > 0) {
-            $trial = $this->startEligibleTrial($user, $plan);
-            if (! $trial) {
-                return ApiResponse::error('This free trial is available only to accounts with no prior subscription.', 409);
-            }
+        $useTrial = $request->has('use_trial') ? $request->boolean('use_trial') : true;
+        $enrollTrialOnly = $request->boolean('enroll_trial_only');
+        if ($useTrial) {
+            $countryCode = app(TrustedCountryResolver::class)->resolve($request);
+            $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, false);
 
-            return ApiResponse::success([
-                'success' => true,
-                'is_trial' => true,
-                'trial_days' => (int) $plan->trial_days,
-                'subscription' => new SubscriptionResource($trial),
-            ], 'Free trial activated successfully.', 200);
+            if ($eligibility['eligible']) {
+                $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, false, null);
+                if ($trial) {
+                    return ApiResponse::success([
+                        'success' => true,
+                        'is_trial' => true,
+                        'trial_days' => (int) ($trial->duration ?: $eligibility['trial_days']),
+                        'subscription' => new SubscriptionResource($trial),
+                    ], 'Free trial activated successfully.', 200);
+                }
+            } elseif ($enrollTrialOnly || (float) ($plan->price ?? 0) <= 0) {
+                return ApiResponse::error(
+                    $eligibility['reason'] ?? 'This account is not eligible for a free trial.',
+                    422
+                );
+            }
         }
 
         $pricing = $this->checkoutPricing->calculateSubscription($plan, $request, (int) $user->id);
@@ -498,7 +553,10 @@ class WebPaymentApiController extends Controller
         $calcData = $pricing['data'];
         $finalPrice = (float) $calcData['total_amount'];
         $promotionId = $calcData['coupon']['id'] ?? null;
-        $paymentMethod = strtolower($request->payment_method);
+        $paymentMethod = strtolower((string) $request->payment_method);
+        if (! in_array($paymentMethod, ['sslcommerz', 'free'], true)) {
+            return ApiResponse::error('Only SSLCOMMERZ is active for Bangladesh web checkout.', 422);
+        }
         $couponReservationToken = null;
         if ($promotionId) {
             try {
@@ -605,17 +663,34 @@ class WebPaymentApiController extends Controller
         $user = Auth::user();
         $subscription = Subscription::where('user_id', $user->id)
             ->where('status', 'active')
+            ->latest('id')
             ->first();
 
         if (! $subscription) {
             return ApiResponse::error('No active subscription found to cancel.', 404);
         }
 
-        $subscription->update(['status' => 'inactive']);
-        $user->update(['is_subscribe' => 0]);
+        $cancellationService = app(\App\Services\Payments\SubscriptionCancellationService::class);
+        $providerSync = $cancellationService->syncProviderCancelAtPeriodEnd($subscription);
+
+        DB::transaction(function () use ($subscription): void {
+            $locked = Subscription::query()->lockForUpdate()->find($subscription->id);
+            if (! $locked || $locked->status !== 'active') {
+                return;
+            }
+
+            if (Schema::hasColumn('subscriptions', 'cancel_at_period_end')) {
+                $locked->forceFill([
+                    'cancel_at_period_end' => true,
+                    'cancelled_at' => now(),
+                ])->save();
+            } else {
+                $locked->update(['status' => 'inactive']);
+            }
+        });
         Cache::flush();
 
-        return ApiResponse::success(null, 'Subscription cancelled successfully.', 200);
+        return ApiResponse::success(['provider_sync' => $providerSync], 'Subscription cancellation scheduled for period end.', 200);
     }
 
     /**
@@ -624,25 +699,67 @@ class WebPaymentApiController extends Controller
     public function getBillingHistory(Request $request)
     {
         $user = Auth::user();
+        $payments = VerifiedPayment::query()->where('user_id', $user->id)
+            ->where('purchase_type', 'subscription')->whereNotNull('fulfilled_at')->latest('id')->get();
+        $subscriptions = collect();
+        foreach ($payments as $payment) {
+            $sub = Subscription::query()->with('plan')->where('user_id', $user->id)->find($payment->fulfillment_id);
+            if (! $sub) {
+                continue;
+            }
+            $transaction = SubscriptionTransactions::query()->where('user_id', $user->id)
+                ->where('transaction_id', $payment->provider_reference)->where('payment_type', $payment->gateway)->first();
+            $period = DB::table('subscription_entitlement_periods')->where('verified_payment_id', $payment->id)->first();
+            $refunded = DB::table('refund_requests')->where('verified_payment_id', $payment->id)->where('status', 'succeeded')->exists();
+            $subscriptions->push([
+                'id' => 'payment-'.$payment->id,
+                'type' => 'subscription',
+                'plan_name' => $sub->plan?->name ?? $sub->name ?? 'Standard Plan',
+                'amount' => $transaction?->amount ?? ((int) $payment->amount_minor / $this->currencyMultiplierForBilling((string) $payment->currency)),
+                'currency' => strtoupper((string) ($transaction?->currency_code ?? $payment->currency)),
+                'start_date' => $period->period_start_at ?? $transaction?->created_at ?? $sub->start_date,
+                'end_date' => $period->period_end_at ?? $sub->end_date,
+                'status' => $refunded ? 'refunded' : ($transaction?->payment_status ?? 'paid'),
+                'payment_type' => $payment->gateway,
+                'invoice_id' => $payment->id,
+                'transaction_id' => $payment->provider_reference,
+                'entitlement_start' => $period->period_start_at ?? null,
+                'entitlement_end' => $period->period_end_at ?? null,
+            ]);
+        }
 
-        $subscriptions = Subscription::with(['plan', 'subscription_transaction'])
-            ->where('user_id', $user->id)
-            ->latest('id')
-            ->get()
-            ->map(function ($sub) {
-                return [
-                    'id' => $sub->id,
-                    'type' => 'subscription',
-                    'plan_name' => $sub->plan?->name ?? 'Standard Plan',
-                    'amount' => $sub->subscription_transaction?->amount ?? $sub->plan?->price ?? 0,
-                    'currency' => '$',
-                    'start_date' => $sub->start_date,
-                    'end_date' => $sub->end_date,
-                    'status' => $sub->status,
-                    'payment_type' => $sub->subscription_transaction?->payment_type ?? 'online',
-                    'invoice_id' => $sub->id,
-                ];
-            });
+        $legacyTransactions = SubscriptionTransactions::query()->with(['subscription.plan'])
+            ->where('user_id', $user->id)->whereNull('deleted_at')
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')->from('verified_payments as p')
+                    ->whereColumn('p.user_id', 'subscriptions_transactions.user_id')
+                    ->whereColumn('p.gateway', 'subscriptions_transactions.payment_type')
+                    ->whereColumn('p.provider_reference', 'subscriptions_transactions.transaction_id')
+                    ->where('p.purchase_type', 'subscription')->whereNotNull('p.fulfilled_at');
+            })->latest('id')->get();
+        foreach ($legacyTransactions as $transaction) {
+            $sub = $transaction->subscription;
+            if (! $sub) continue;
+            $subscriptions->push([
+                'id' => 'legacy-'.$transaction->id, 'type' => 'subscription',
+                'plan_name' => $sub->plan?->name ?? $sub->name ?? 'Standard Plan',
+                'amount' => $transaction->amount ?? 0,
+                'currency' => strtoupper((string) ($transaction->currency_code ?: GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
+                'start_date' => $transaction->created_at ?? $sub->start_date, 'end_date' => $sub->end_date,
+                'status' => $transaction->payment_status ?? $sub->status,
+                'payment_type' => $transaction->payment_type ?? 'online', 'invoice_id' => $sub->id,
+            ]);
+        }
+
+        $subscriptions = $subscriptions->merge(Subscription::query()->with('plan')
+            ->where('user_id', $user->id)->whereDoesntHave('subscription_transactions')->latest('id')->get()
+            ->map(fn ($sub) => [
+                'id' => 'subscription-'.$sub->id, 'type' => 'subscription', 'plan_name' => $sub->plan?->name ?? $sub->name ?? 'Standard Plan',
+                'amount' => $sub->total_amount ?? 0,
+                'currency' => strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
+                'start_date' => $sub->start_date, 'end_date' => $sub->end_date, 'status' => $sub->status,
+                'payment_type' => 'trial', 'invoice_id' => $sub->id,
+            ]));
 
         $ppv = PayperviewTransaction::where('user_id', $user->id)
             ->latest('id')
@@ -653,7 +770,7 @@ class WebPaymentApiController extends Controller
                     'type' => 'pay_per_view',
                     'content_name' => $tx->entertainment?->name ?? 'Movie Rental',
                     'amount' => $tx->amount ?? 0,
-                    'currency' => '$',
+                    'currency' => strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
                     'date' => $tx->created_at?->format('Y-m-d H:i:s'),
                     'status' => 'paid',
                     'payment_type' => $tx->payment_type ?? 'online',
@@ -662,7 +779,7 @@ class WebPaymentApiController extends Controller
             });
 
         return ApiResponse::success([
-            'subscriptions' => $subscriptions,
+            'subscriptions' => $subscriptions->sortByDesc('start_date')->values(),
             'pay_per_view' => $ppv,
         ], 'Billing history retrieved successfully.', 200);
     }
@@ -698,7 +815,10 @@ class WebPaymentApiController extends Controller
         $priceData = $this->checkoutPricing->calculatePayPerView($content, $request->type);
         $finalPrice = (float) $priceData['total_amount'];
         $currency = strtoupper($priceData['currency'] ?? GetcurrentCurrency() ?: 'USD');
-        $paymentMethod = strtolower($request->payment_method);
+        $paymentMethod = strtolower((string) $request->payment_method);
+        if (! in_array($paymentMethod, ['sslcommerz', 'free'], true)) {
+            return ApiResponse::error('Only SSLCOMMERZ is active for Bangladesh web checkout.', 422);
+        }
 
         if ($paymentMethod === 'free' && $finalPrice > 0) {
             return ApiResponse::error('This content is not eligible for free checkout.', 422);
@@ -758,6 +878,27 @@ class WebPaymentApiController extends Controller
     // Internal Helper Methods
     // ─────────────────────────────────────────────────────────────────────────
 
+    /**
+     * Evaluate trial eligibility with and without a verified payment method.
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveTrialEligibility(User $user, Plan $plan, Request $request, ?string $countryCode = null): array
+    {
+        $resolvedCountry = $countryCode ?: app(TrustedCountryResolver::class)->resolve($request);
+        $withMethod = $this->trialEligibility->evaluate($user, $plan, $resolvedCountry, true);
+        $withoutMethod = $this->trialEligibility->evaluate($user, $plan, $resolvedCountry, false);
+
+        return [
+            'eligible' => (bool) $withMethod['eligible'],
+            'trial_days' => (int) $withMethod['trial_days'],
+            'requires_payment_method' => (bool) ($withMethod['requires_payment_method'] || ($withMethod['eligible'] && ! $withoutMethod['eligible'])),
+            'reason' => $withMethod['eligible'] ? $withoutMethod['reason'] : $withMethod['reason'],
+            'policy_id' => $withMethod['policy_id'],
+            'can_purchase_paid' => (float) ($plan->price ?? 0) > 0,
+        ];
+    }
+
     private function reserveCouponForCheckout(int $couponId, int $userId): string
     {
         return $this->couponReservations->reserve($couponId, $userId);
@@ -778,13 +919,18 @@ class WebPaymentApiController extends Controller
         return $this->fulfillment->activateUserSubscription($userId, $plan, $amount, $paymentType, $transactionId, $promotionId, $currency);
     }
 
-    private function startEligibleTrial(User $user, Plan $plan): ?Subscription
+    private function startEligibleTrial(User $user, Plan $plan, ?string $countryCode = null, bool $hasPaymentMethod = false): ?Subscription
     {
-        return $this->fulfillment->startEligibleTrial($user, $plan);
+        return $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasPaymentMethod);
     }
 
     private function activatePayPerViewAccess(int $userId, $content, string $type, float $amount, string $paymentType, string $transactionId): PayPerView
     {
         return $this->fulfillment->activatePayPerViewAccess($userId, $content, $type, $amount, $paymentType, $transactionId);
+    }
+
+    private function currencyMultiplierForBilling(string $currency): int
+    {
+        return in_array(strtoupper($currency), ['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'], true) ? 1 : 100;
     }
 }

@@ -58,22 +58,7 @@ class AdminMarketingController extends Controller
     public function updateHomepageConfig(Request $request): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
-        $data = $request->validate([
-            'sections' => ['required', 'array', 'size:6'],
-            'sections.*.key' => ['required', 'string', Rule::in(self::HOMEPAGE_SECTIONS), 'distinct'],
-            'sections.*.enabled' => ['required', 'boolean'],
-            'sections.*.title' => ['nullable', 'string', 'max:80'],
-            'sections.*.title_bn' => ['nullable', 'string', 'max:80'],
-            'sections.*.content_ids' => ['nullable', 'array', 'max:30'],
-            'sections.*.content_ids.*' => ['string', 'distinct', Rule::exists('entertainments', 'id')->where(fn ($query) => $query->where('type', 'movie')->where('status', 1)->whereNull('deleted_at'))],
-            'premium_card.enabled' => ['required', 'boolean'],
-            'premium_card.title' => ['required', 'string', 'max:80'],
-            'premium_card.description' => ['required', 'string', 'max:240'],
-            'premium_card.image_url' => ['nullable', 'url', 'max:2048'],
-            'premium_card.cta' => ['required', 'string', 'max:60'],
-            'premium_card.url' => ['required', 'string', 'regex:/^(\/(?!\/)|https?:\/\/)/i', 'max:2048'],
-        ]);
-        abort_unless(count(array_unique(array_column($data['sections'], 'key'))) === count(self::HOMEPAGE_SECTIONS), 422, 'Homepage sections must contain every supported section exactly once.');
+        $data = $this->validateHomepagePayload($request);
 
         $before = DB::transaction(function () use ($data, $request): array {
             DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
@@ -94,6 +79,115 @@ class AdminMarketingController extends Controller
         app(AdminAuditLogger::class)->record($request->user(), 'marketing.homepage.updated', 'homepage', 1, $before, $data);
 
         return response()->json(['data' => $data]);
+    }
+
+    public function saveHomepageDraft(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorizeMarketing($request, 'marketing.banners.manage');
+        $data = $this->validateHomepagePayload($request);
+
+        $previewToken = DB::transaction(function () use ($data, $request): string {
+            $row = DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
+            $token = is_string($row?->preview_token) && $row->preview_token !== ''
+                ? $row->preview_token
+                : Str::random(40);
+
+            DB::table('web_homepage_configs')->updateOrInsert(
+                ['id' => 1],
+                [
+                    'draft_config' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                    'preview_token' => $token,
+                    'updated_by' => $request->user()->id,
+                    'updated_at' => now(),
+                ],
+            );
+
+            return $token;
+        });
+
+        $audit->record($request->user(), 'marketing.homepage.draft_saved', 'homepage', 1, null, $data);
+
+        return response()->json([
+            'data' => [
+                'draft_config' => $data,
+                'preview_token' => $previewToken,
+            ],
+        ]);
+    }
+
+    public function previewHomepage(Request $request): JsonResponse
+    {
+        $token = trim((string) $request->query('preview_token', ''));
+        $row = DB::table('web_homepage_configs')->where('id', 1)->first(['draft_config', 'preview_token', 'config']);
+        abort_if(! $row, 404);
+
+        $isAuthorizedAdmin = $request->user() && ExplicitPermission::allows($request->user(), 'marketing.banners.manage');
+        $tokenValid = $token !== '' && is_string($row->preview_token) && hash_equals($row->preview_token, $token);
+        abort_unless($isAuthorizedAdmin || $tokenValid, 403, 'Invalid homepage preview token.');
+
+        $raw = is_string($row->draft_config) && $row->draft_config !== '' ? $row->draft_config : $row->config;
+        $config = $this->normalizeHomepageConfig(is_string($raw) ? json_decode($raw, true) : null);
+        $latestMovies = $this->resolveHomepageMovies($config);
+        $config['sections'] = app(HomepageSectionContentService::class)->hydrate($config['sections'], $latestMovies);
+
+        return response()->json(['data' => $config + ['latest_movies' => $latestMovies, 'preview' => true]]);
+    }
+
+    public function scheduleHomepage(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorizeMarketing($request, 'marketing.banners.manage');
+        $scheduleData = $request->validate([
+            'scheduled_at' => ['required', 'date', 'after:now'],
+        ]);
+        $data = $this->validateHomepagePayload($request);
+        $scheduledAt = \Carbon\Carbon::parse($scheduleData['scheduled_at'])->utc();
+
+        DB::transaction(function () use ($data, $scheduledAt, $request): void {
+            DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
+            DB::table('web_homepage_configs')->updateOrInsert(
+                ['id' => 1],
+                [
+                    'scheduled_config' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                    'scheduled_at' => $scheduledAt,
+                    'updated_by' => $request->user()->id,
+                    'updated_at' => now(),
+                ],
+            );
+        });
+
+        $audit->record($request->user(), 'marketing.homepage.scheduled', 'homepage', 1, null, [
+            'scheduled_at' => $scheduledAt->toIso8601String(),
+            'config' => $data,
+        ]);
+
+        return response()->json([
+            'data' => [
+                'scheduled_config' => $data,
+                'scheduled_at' => $scheduledAt->toIso8601String(),
+            ],
+        ]);
+    }
+
+    private function validateHomepagePayload(Request $request): array
+    {
+        $data = $request->validate([
+            'sections' => ['required', 'array', 'size:6'],
+            'sections.*.key' => ['required', 'string', Rule::in(self::HOMEPAGE_SECTIONS), 'distinct'],
+            'sections.*.enabled' => ['required', 'boolean'],
+            'sections.*.title' => ['nullable', 'string', 'max:80'],
+            'sections.*.title_bn' => ['nullable', 'string', 'max:80'],
+            'sections.*.content_ids' => ['nullable', 'array', 'max:30'],
+            'sections.*.content_ids.*' => ['string', 'distinct', Rule::exists('entertainments', 'id')->where(fn ($query) => $query->where('type', 'movie')->where('status', 1)->whereNull('deleted_at'))],
+            'premium_card.enabled' => ['required', 'boolean'],
+            'premium_card.title' => ['required', 'string', 'max:80'],
+            'premium_card.description' => ['required', 'string', 'max:240'],
+            'premium_card.image_url' => ['nullable', 'url', 'max:2048'],
+            'premium_card.cta' => ['required', 'string', 'max:60'],
+            'premium_card.url' => ['required', 'string', 'regex:/^(\/(?!\/)|https?:\/\/)/i', 'max:2048'],
+        ]);
+        abort_unless(count(array_unique(array_column($data['sections'], 'key'))) === count(self::HOMEPAGE_SECTIONS), 422, 'Homepage sections must contain every supported section exactly once.');
+
+        return $data;
     }
 
     public function homepageRevisions(Request $request): JsonResponse
@@ -141,6 +235,14 @@ class AdminMarketingController extends Controller
 
     private function readHomepageConfig(): array
     {
+        $value = DB::table('web_homepage_configs')->where('id', 1)->value('config');
+        $config = is_string($value) ? json_decode($value, true) : null;
+
+        return $this->normalizeHomepageConfig($config);
+    }
+
+    private function normalizeHomepageConfig(mixed $config): array
+    {
         $defaults = [
             'sections' => array_map(fn (string $key): array => [
                 'key' => $key,
@@ -151,8 +253,6 @@ class AdminMarketingController extends Controller
             ], self::HOMEPAGE_SECTIONS),
             'premium_card' => ['enabled' => true, 'title' => 'Go Premium', 'description' => 'Unlock exclusive content, ad-free experience and more.', 'image_url' => '', 'cta' => 'Upgrade Now', 'url' => '/pricing'],
         ];
-        $value = DB::table('web_homepage_configs')->where('id', 1)->value('config');
-        $config = is_string($value) ? json_decode($value, true) : null;
         if (!is_array($config) || !is_array($config['sections'] ?? null) || !is_array($config['premium_card'] ?? null)) return $defaults;
         $byKey = collect($config['sections'])->keyBy('key');
         $orderedKeys = collect($config['sections'])->pluck('key')->filter(fn ($key) => in_array($key, self::HOMEPAGE_SECTIONS, true))->unique()->values();

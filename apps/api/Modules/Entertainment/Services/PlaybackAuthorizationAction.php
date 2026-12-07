@@ -2,11 +2,14 @@
 
 namespace Modules\Entertainment\Services;
 
+use App\Models\MediaAsset;
+use App\Services\Media\DrmLicenseService;
 use App\Services\Media\MediaReadinessService;
 use App\Services\Playback\PlaybackDiagnosticRecorder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 use Laravel\Sanctum\PersonalAccessToken;
 
 class PlaybackAuthorizationAction
@@ -18,6 +21,7 @@ class PlaybackAuthorizationAction
         private readonly MediaReadinessService $mediaReadiness,
         private readonly PlaybackDiagnosticRecorder $diagnostics,
         private readonly ContentMediaMetadataService $mediaMetadata,
+        private readonly DrmLicenseService $drm,
     ) {}
 
     /**
@@ -57,21 +61,43 @@ class PlaybackAuthorizationAction
         }
 
         $mediaAsset = $assetState['asset'];
-        $maximumQuality = $this->entitlements->maximumVideoQuality($user);
-        if ($mediaAsset?->processing_provider === 'bunny' && $maximumQuality !== null) {
-            return ['ok' => false, 'message' => 'This provider configuration cannot securely enforce the current plan video quality limit.', 'status' => 503];
+        $requestedFormat = strtolower(trim((string) $request->input('format', 'hls'))) === 'dash' ? 'dash' : 'hls';
+        $requiresDrm = $this->requiresCommercialDrm($content, $mediaAsset);
+        $drmManifest = null;
+        if ($requiresDrm) {
+            if (! $this->drm->isConfigured()) {
+                return ['ok' => false, 'message' => 'Commercial DRM is required for this title but is not configured.', 'status' => 503];
+            }
+            // License metadata must never accompany an unencrypted manifest.
+            // Provider packaging must record protected manifest provenance first.
+            $drmMetadata = $mediaAsset?->metadata['drm'] ?? null;
+            $expectedManifest = $requestedFormat === 'dash' ? 'drm_manifest.mpd' : 'drm_master.m3u8';
+            $manifestKey = $requestedFormat === 'dash' ? 'dash_manifest' : 'manifest';
+            if (! is_array($drmMetadata) || ($drmMetadata['protected'] ?? false) !== true
+                || ($drmMetadata[$manifestKey] ?? null) !== $expectedManifest) {
+                return ['ok' => false, 'message' => 'Commercial DRM packaging is unavailable for this title.', 'status' => 503];
+            }
+            $drmManifest = $drmMetadata[$manifestKey];
         }
+        $maximumQuality = $this->entitlements->maximumVideoQuality($user);
         $bunnyAuthorization = null;
         if ($mediaAsset?->processing_provider === 'bunny') {
             try {
-                $bunnyAuthorization = app(\App\Services\Media\BunnyStreamProvider::class)->authorizePlayback(
-                    $mediaAsset, (int) config('media_providers.bunny.playback_token_ttl', 300)
-                );
+                $bunnyProvider = app(\App\Services\Media\BunnyStreamProvider::class);
+                $ttl = (int) config('media_providers.bunny.playback_token_ttl', 300);
+                if ($maximumQuality !== null) {
+                    $bunnyProvider->authorizeFilteredMasterPlaylist($mediaAsset, $maximumQuality, $ttl);
+                } else {
+                    $bunnyAuthorization = $bunnyProvider->authorizePlayback($mediaAsset, $ttl);
+                }
             } catch (\Throwable $exception) {
                 \Illuminate\Support\Facades\Log::warning('Bunny customer playback authorization failed.', [
-                    'media_asset_id' => $mediaAsset->id, 'exception' => $exception::class,
+                    'media_asset_id' => $mediaAsset->id,
+                    'maximum_quality' => $maximumQuality,
+                    'exception' => $exception::class,
                 ]);
-                return ['ok' => false, 'message' => 'Protected playback is not configured for this title.', 'status' => 503];
+
+                return ['ok' => false, 'message' => 'Protected playback is not configured or quality-eligible for this title.', 'status' => 503];
             }
         }
         $qualityRows = $this->mediaMetadata->streamMappingsFor($type, $content->id);
@@ -101,14 +127,22 @@ class PlaybackAuthorizationAction
         $this->diagnostics->record($user, 'playback.session_started', $type, (string) $content->id, $session['session_id']);
 
         if ($mediaAsset) {
+            $urlType = 'HLS';
             if ($mediaAsset->processing_provider === 'bunny') {
-                $manifestUrl = $bunnyAuthorization['manifest_url'];
+                $manifestUrl = $maximumQuality !== null
+                    ? URL::temporarySignedRoute('playback.bunny-manifest', now()->addSeconds(110), [
+                        'assetId' => $mediaAsset->id,
+                        'sessionId' => $session['session_id'],
+                    ])
+                    : $bunnyAuthorization['manifest_url'];
             } else {
-                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, 'master.m3u8', $session['session_id']);
+                $defaultManifest = $requestedFormat === 'dash' ? 'manifest.mpd' : 'master.m3u8';
+                $urlType = $requestedFormat === 'dash' ? 'DASH' : 'HLS';
+                $manifestUrl = $this->mediaUrls->sign((int) $mediaAsset->id, $drmManifest ?? $defaultManifest, $session['session_id'], 110, $maximumQuality);
             }
             $qualities = [[
                 'quality' => 'Auto',
-                'url_type' => 'HLS',
+                'url_type' => $urlType,
                 'url' => $manifestUrl,
             ]];
             $session['media_url'] = $manifestUrl;
@@ -122,6 +156,20 @@ class PlaybackAuthorizationAction
             'profile_id' => (int) $result['profile']->id,
         ]);
 
+        $drmPayload = $requiresDrm
+            ? $this->drm->licenseForPlayback($user, $type, (string) $content->id, $session['session_id'])
+            : [
+                'enabled' => false,
+                'provider' => null,
+                'license_url' => null,
+                'certificate_url' => null,
+                'drm_systems' => [
+                    'widevine' => false,
+                    'fairplay' => false,
+                    'playready' => false,
+                ],
+            ];
+
         return [
             'ok' => true,
             'data' => [
@@ -130,8 +178,33 @@ class PlaybackAuthorizationAction
                 'profile_id' => $result['profile']->id,
                 'playback_session' => $session,
                 'video_qualities' => $qualities,
+                'drm' => $drmPayload,
             ],
             'message' => 'Playback authorized.',
         ];
+    }
+
+    public function requiresCommercialDrm(object $content, ?MediaAsset $mediaAsset): bool
+    {
+        if ($mediaAsset?->drm_required === true || filter_var($content->drm_required ?? false, FILTER_VALIDATE_BOOLEAN) === true) {
+            return true;
+        }
+
+        if (! $this->drm->isConfigured()) {
+            return false;
+        }
+
+        $policy = strtolower(trim((string) config('media.drm_policy', 'paid_only')));
+        if ($policy === 'always') {
+            return true;
+        }
+
+        if ($policy === 'paid_only') {
+            $access = strtolower(trim((string) ($content->movie_access ?? $content->access ?? 'free')));
+
+            return in_array($access, ['paid', 'premium', 'subscription', 'pay-per-view', 'unlock'], true);
+        }
+
+        return false;
     }
 }

@@ -1,0 +1,249 @@
+# Production runtime Compose definition using immutable registry image references.
+# Inject secrets and deployment-specific values via an external env file
+# (see .env.production.example). Never commit production secrets.
+name: ${COMPOSE_PROJECT_NAME:-ott-prod}
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql/mysql-server:8.0}
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-swann}
+      MYSQL_USER: ${DB_USERNAME:-ott_app}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-}}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot --password=$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3.13-management-alpine}
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-ott_service}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-${RABBITMQ_PASSWORD:-}}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  meilisearch:
+    image: ${MEILISEARCH_IMAGE:-getmeili/meilisearch:v1.12}
+    restart: unless-stopped
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-${MEILISEARCH_KEY:-}}
+    volumes:
+      - meilisearch_data:/meili_data
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  api:
+    image: ${API_IMAGE:-${BACKEND_IMAGE:-ott-api:production}}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_NAME: ${APP_NAME:-OTT Platform}
+      APP_KEY: ${APP_KEY:-}
+      APP_RELEASE_ID: ${APP_RELEASE_ID:-}
+      APP_RELEASED_AT: ${APP_RELEASED_AT:-}
+      APP_URL: ${APP_URL:-https://api.example.com}
+      ADMIN_UI_URL: ${ADMIN_UI_URL:-https://admin.example.com}
+      FRONTEND_URL: ${FRONTEND_URL:-https://watch.example.com}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://admin.example.com,https://watch.example.com}
+      SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
+      GO_WORKER_HEALTH_URL: ${GO_WORKER_HEALTH_URL:-http://worker:8081/health}
+      PLAYBACK_GEO_COUNTRY_HEADER: ${PLAYBACK_GEO_COUNTRY_HEADER:-CF-IPCountry}
+      PLAYBACK_GEO_TRUSTED_PROXY_CIDRS: ${PLAYBACK_GEO_TRUSTED_PROXY_CIDRS:-}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-swann}
+      DB_USERNAME: ${DB_USERNAME:-ott_app}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-ott_service}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASS:-${RABBITMQ_PASSWORD:-}}
+      MEILISEARCH_HOST: http://meilisearch:7700
+      MEILISEARCH_KEY: ${MEILI_MASTER_KEY:-${MEILISEARCH_KEY:-}}
+      MEDIA_ARCHIVE_RETENTION_DAYS: ${MEDIA_ARCHIVE_RETENTION_DAYS:-30}
+      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-NOOR Islamic Cinema}
+      BACKUP_DISKS: ${BACKUP_DISKS:-backup-s3}
+      BACKUP_ARCHIVE_PASSWORD: ${BACKUP_ARCHIVE_PASSWORD:-}
+      BACKUP_MAX_STORAGE_MB: ${BACKUP_MAX_STORAGE_MB:-500000}
+      BACKUP_NOTIFICATION_EMAIL: ${BACKUP_NOTIFICATION_EMAIL:-}
+      OPERATIONS_ALERT_EMAIL: ${OPERATIONS_ALERT_EMAIL:-}
+      OPERATIONS_ALERT_MINIMUM_SEVERITY: ${OPERATIONS_ALERT_MINIMUM_SEVERITY:-high}
+      AWS_BACKUP_BUCKET: ${AWS_BACKUP_BUCKET:-}
+      AWS_BACKUP_REGION: ${AWS_BACKUP_REGION:-}
+      AWS_BACKUP_ACCESS_KEY_ID: ${AWS_BACKUP_ACCESS_KEY_ID:-}
+      AWS_BACKUP_SECRET_ACCESS_KEY: ${AWS_BACKUP_SECRET_ACCESS_KEY:-}
+      AWS_BACKUP_ENDPOINT: ${AWS_BACKUP_ENDPOINT:-}
+      AWS_BACKUP_PREFIX: ${AWS_BACKUP_PREFIX:-ott-prod-backups}
+    volumes:
+      - api_storage:/var/www/html/storage/app/public
+      - api_private_storage:/var/www/html/storage/app/private
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD-SHELL", "php -r '$$ctx = stream_context_create([\"http\" => [\"timeout\" => 3, \"ignore_errors\" => true]]); @file_get_contents(\"http://127.0.0.1:8000/up\", false, $$ctx); $$status = $$http_response_header[0] ?? \"\"; exit(preg_match(\"/^HTTP\\/\\S+\\s+200\\b/\", $$status) ? 0 : 1);'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  worker:
+    image: ${WORKER_IMAGE:-ott-worker:local}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      WORKER_HEALTH_ADDR: ${WORKER_HEALTH_ADDR:-:8081}
+      WORKER_MEDIA_CONCURRENCY: ${WORKER_MEDIA_CONCURRENCY:-4}
+      WORKER_TRANSCODE_HEIGHTS: ${WORKER_TRANSCODE_HEIGHTS:-360,720,1080}
+      WORKER_TRANSCODE_BITRATES: ${WORKER_TRANSCODE_BITRATES:-240=400,360=800,480=1400,720=2800,1080=5000,1440=10000,2160=20000}
+      WORKER_H264_PRESET: ${WORKER_H264_PRESET:-veryfast}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ott_service}:${RABBITMQ_PASS:-${RABBITMQ_PASSWORD:-}}@rabbitmq:5672/
+      DB_DSN: ${DB_USERNAME:-ott_app}:${DB_PASSWORD:-}@tcp(mysql:3306)/${DB_DATABASE:-swann}?charset=utf8mb4&parseTime=True&loc=Local
+      REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH:-/var/www/html/storage/app/public}
+      PRIVATE_STORAGE_PATH: ${PRIVATE_STORAGE_PATH:-/var/www/html/storage/app/private}
+      MEDIA_ARCHIVE_RETENTION_DAYS: ${MEDIA_ARCHIVE_RETENTION_DAYS:-30}
+    volumes:
+      - api_storage:/var/www/html/storage/app/public
+      - api_private_storage:/var/www/html/storage/app/private
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1:8081/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  admin:
+    image: ${ADMIN_IMAGE:-${ADMIN_UI_IMAGE:-ott-admin:production}}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-3032}:3032"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      LARAVEL_API_URL: http://api:8000
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
+      NEXT_PUBLIC_SERVER_URL: ${ADMIN_UI_URL:-https://admin.example.com}
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3032/').then((r) => process.exit(r.status >= 200 && r.status < 300 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    image: ${WEB_IMAGE:-${FRONTEND_IMAGE:-ott-web:production}}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:8000/api}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.example.com/api}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
+      NEXT_PUBLIC_SITE_URL: ${FRONTEND_URL:-https://watch.example.com}
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.status >= 200 && r.status < 300 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+networks:
+  ott_internal:
+    name: ${COMPOSE_NETWORK_NAME:-ott_internal}
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  rabbitmq_data:
+  meilisearch_data:
+  api_storage:
+  api_private_storage:

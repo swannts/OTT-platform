@@ -21,12 +21,17 @@ class MediaAsset extends Model
         'tracks' => 'array',
         'ready_at' => 'datetime',
         'archived_at' => 'datetime',
+        'purging_at' => 'datetime',
         'quality_reviewed_at' => 'datetime',
         'is_active_version' => 'boolean',
+        'drm_required' => 'boolean',
         'provider_metadata' => 'array',
         'provider_synced_at' => 'datetime',
         'provider_sync_attempted_at' => 'datetime',
         'provider_deleted_at' => 'datetime',
+        'purging_at' => 'datetime',
+        'purge_lease_expires_at' => 'datetime',
+        'next_purge_at' => 'datetime',
     ];
 
     public function uploader(): BelongsTo

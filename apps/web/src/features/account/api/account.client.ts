@@ -121,6 +121,20 @@ export const accountApi = {
   },
 
   /**
+   * Fetch subscription invoice download URL
+   */
+  async downloadSubscriptionInvoice(id: number | string): Promise<{ invoice_url?: string }> {
+    return api.getSubscriptionInvoice(id);
+  },
+
+  /**
+   * Fetch pay-per-view invoice download URL
+   */
+  async downloadPayPerViewInvoice(id: number | string): Promise<{ invoice_url?: string }> {
+    return api.getPayPerViewInvoice(id);
+  },
+
+  /**
    * Cancel VIP subscription
    */
   async cancelSubscription() {

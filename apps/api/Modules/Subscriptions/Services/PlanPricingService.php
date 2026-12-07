@@ -17,7 +17,7 @@ final class PlanPricingService
             ? $plan->regionalPrices
             : $plan->regionalPrices()->get();
         if ($regionalPrices->isEmpty()) {
-            $currencyCode = strtoupper((string) (GetcurrentCurrency() ?: 'USD'));
+            $currencyCode = strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT')));
             $currency = Currency::query()->whereRaw('UPPER(currency_code) = ?', [$currencyCode])->first();
             $decimalPlaces = $currency ? (int) $currency->no_of_decimal : 2;
             if (! in_array($decimalPlaces, [0, 2], true)) {

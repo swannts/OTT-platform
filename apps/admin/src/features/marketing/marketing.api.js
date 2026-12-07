@@ -27,6 +27,9 @@ export const marketingApi = {
   homepage: () => axios.get(`${API}/homepage`).then((response) => response.data.data),
   homepageCatalog: (search = '') => axios.get(`${API}/homepage/catalog`, { params: { ...(search.trim() ? { search: search.trim() } : {}), per_page: 20 } }).then((response) => response.data.data),
   updateHomepage: (data) => axios.put(`${API}/homepage`, data).then((response) => response.data.data),
+  saveHomepageDraft: (data) => axios.post(`${API}/homepage/draft`, data).then((response) => response.data.data),
+  previewHomepageDraft: (data) => axios.post(`${API}/homepage/preview`, data).then((response) => response.data.data),
+  scheduleHomepage: (data) => axios.post(`${API}/homepage/schedule`, data).then((response) => response.data.data),
   homepageRevisions: () => axios.get(`${API}/homepage/revisions?per_page=20`).then((response) => response.data),
   rollbackHomepageRevision: (id) => axios.post(`${API}/homepage/revisions/${id}/rollback`).then((response) => response.data.data),
 };

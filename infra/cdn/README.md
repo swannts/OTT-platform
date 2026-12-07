@@ -1,0 +1,5 @@
+# Private Origin & Edge Authorization Architecture
+
+- **CloudFront:** `CdnMediaUrlService::signCloudFront()` generates official CloudFront custom-policy signed URLs (`Policy`, `Signature` via RSA-SHA1, `Key-Pair-Id`) and supports key-pair rotation/retirement via `CLOUDFRONT_KEY_RING`. Configure CloudFront Origin Access Control (OAC) on the S3 bucket so direct public bucket access is blocked.
+- **Cloudflare / R2:** `CdnMediaUrlService::signCloudflare()` generates HMAC-SHA256 tokens over `"{path}|{expires}|{sessionId}|{kid}"` with `CLOUDFLARE_CDN_KEY_RING` rotation/retirement. Deploy `cloudflare-edge-verify.js` as the Worker in front of the private R2 bucket (`MEDIA_ORIGIN_BUCKET`) with optional `REVOKED_SESSIONS` KV for immediate session revocation.
+- **Quality & Source Protection:** Quality-capped plans (`max_video_quality`) always route `master.m3u8` through Laravel's manifest rewriter so higher-resolution variants cannot be fetched. Raw `source_path` objects are never exposed by `S3MediaProvider::authorizePlayback()`.

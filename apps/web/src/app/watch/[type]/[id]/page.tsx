@@ -59,7 +59,9 @@ export default function WatchPage() {
             ...data,
             video_qualities: playback.video_qualities,
             video_default_quality: playback.video_qualities[0],
+            subtitles: playback.subtitles && playback.subtitles.length > 0 ? playback.subtitles : data.subtitles,
             playback_session: playback.playback_session,
+            drm: playback.drm,
             has_content_access: playback.video_qualities.length > 0,
           });
         } catch {
@@ -117,8 +119,11 @@ export default function WatchPage() {
             videoUrl={streamUrl}
             urlType={urlType}
             qualities={content.video_qualities || []}
+            subtitles={content.subtitles || content.tracks || content.subtitle_info || []}
             playbackSessionId={content.playback_session?.session_id}
+            drm={content.drm}
             hasAccess={content.has_content_access === true}
+            access={content.access || content.movie_access}
             initialTime={initialResumeTime}
             poster={content.banner_image || content.poster_image}
             isLive={type === 'livetv' || type === 'live'}

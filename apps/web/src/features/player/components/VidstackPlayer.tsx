@@ -7,24 +7,86 @@ import {
   MediaPlayer,
   MediaProvider,
   Poster,
+  Track,
+  isHLSProvider,
   useMediaState,
   useMediaRemote,
   useVideoQualityOptions,
+  useAudioOptions,
+  useCaptionOptions,
   type MediaPlayerInstance,
+  type MediaProviderAdapter,
 } from '@vidstack/react';
 import { X } from 'lucide-react';
 import TopBar from './TopBar';
 import CenterHUD, { HudActionType } from './CenterHUD';
 import PlayerControls from './PlayerControls';
+import type { TrackOptionItem } from './QualityMenu';
 import { formatTime } from '../utils/formatTime';
 import {
   savePlaybackProgress,
   clearPlaybackProgress,
   getSavedProgress,
 } from '../utils/playbackProgress';
-import { VideoQuality } from '@/types';
+import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
 import { extractYouTubeId, isYouTubeVideo } from '@/lib/youtube';
+import { api } from '@/lib/api';
 import { useLocaleText } from '@/providers';
+
+interface SavedPlaybackPreferences {
+  audioLanguage?: string;
+  subtitleLanguage?: string;
+}
+
+function getSavedPlaybackPreferences(): SavedPlaybackPreferences {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem('noor_playback_preferences');
+    return raw ? (JSON.parse(raw) as SavedPlaybackPreferences) : {};
+  } catch {
+    return {};
+  }
+}
+
+function matchesLanguagePreference(pref: string | undefined, lang?: string, label?: string): boolean {
+  if (!pref) return false;
+  const target = pref.trim().toLowerCase();
+  if (!target) return false;
+  const normLang = (lang || '').trim().toLowerCase();
+  const normLabel = (label || '').trim().toLowerCase();
+  const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
+
+  return (
+    normLang === target ||
+    normLang.startsWith(`${target}-`) ||
+    normLabel === target ||
+    normLabel.includes(target)
+  );
+}
 
 export interface VidstackPlayerProps {
   contentId: string | number;
@@ -33,6 +95,9 @@ export interface VidstackPlayerProps {
   videoUrl: string;
   urlType?: string;
   qualities?: VideoQuality[];
+  subtitles?: SubtitleTrack[];
+  tracks?: SubtitleTrack[];
+  drm?: DrmConfig;
   initialTime?: number;
   isQualitySwitch?: boolean;
   poster?: string;
@@ -107,7 +172,33 @@ function VidstackCinematicOverlay({
     const timer = setTimeout(() => {
       setHudAction(null);
     }, 700);
-    return () => clearTimeout(timer);
+    const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
+
+  return () => clearTimeout(timer);
   }, []);
 
 
@@ -132,7 +223,33 @@ function VidstackCinematicOverlay({
   useEffect(() => {
     if (!showResumeBanner) return;
     resumeBannerTimerRef.current = setTimeout(() => setDismissedResumeKey(resumeKey), 8000);
-    return () => {
+    const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
+
+  return () => {
       if (resumeBannerTimerRef.current) clearTimeout(resumeBannerTimerRef.current);
     };
   }, [resumeKey, showResumeBanner]);
@@ -231,7 +348,33 @@ function VidstackCinematicOverlay({
     };
 
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
+    const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
+
+  return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       if (!isLive && contentId && currentTime > 5) {
         savePlaybackProgress(contentId, contentType, currentTime, duration);
@@ -260,6 +403,94 @@ function VidstackCinematicOverlay({
       },
     }));
   }, [rawHlsQualities, triggerHud]);
+
+  // Vidstack reactive audio & subtitle/caption tracks
+  const rawAudioOptions = useAudioOptions();
+  const rawCaptionOptions = useCaptionOptions({ off: 'Off' });
+  const appliedAudioPrefRef = useRef(false);
+  const appliedSubtitlePrefRef = useRef(false);
+
+  useEffect(() => {
+    if (appliedAudioPrefRef.current || !rawAudioOptions || rawAudioOptions.disabled || rawAudioOptions.length <= 1) {
+      return;
+    }
+    const prefs = getSavedPlaybackPreferences();
+    if (!prefs.audioLanguage) {
+      appliedAudioPrefRef.current = true;
+      return;
+    }
+    const match = rawAudioOptions.find((opt) =>
+      matchesLanguagePreference(prefs.audioLanguage, opt.track?.language, opt.label)
+    );
+    if (match && !match.selected) {
+      try {
+        match.select();
+      } catch {}
+    }
+    appliedAudioPrefRef.current = true;
+  }, [rawAudioOptions]);
+
+  useEffect(() => {
+    if (appliedSubtitlePrefRef.current || !rawCaptionOptions || rawCaptionOptions.disabled || rawCaptionOptions.length <= 1) {
+      return;
+    }
+    const prefs = getSavedPlaybackPreferences();
+    if (!prefs.subtitleLanguage) {
+      appliedSubtitlePrefRef.current = true;
+      return;
+    }
+    if (prefs.subtitleLanguage === 'off') {
+      const offOption = rawCaptionOptions.find((opt) => opt.value === 'off' || opt.label.toLowerCase() === 'off');
+      if (offOption && !offOption.selected) {
+        try {
+          offOption.select();
+        } catch {}
+      }
+      appliedSubtitlePrefRef.current = true;
+      return;
+    }
+    const match = rawCaptionOptions.find((opt) =>
+      matchesLanguagePreference(prefs.subtitleLanguage, opt.track?.language, opt.label)
+    );
+    if (match && !match.selected) {
+      try {
+        match.select();
+      } catch {}
+    }
+    appliedSubtitlePrefRef.current = true;
+  }, [rawCaptionOptions]);
+
+  const audioTracks: TrackOptionItem[] = useMemo(() => {
+    if (!rawAudioOptions || rawAudioOptions.disabled || rawAudioOptions.length === 0) {
+      return [];
+    }
+    return rawAudioOptions.map((opt) => ({
+      label: opt.label,
+      language: opt.track?.language,
+      selected: opt.selected,
+      select: () => {
+        try {
+          opt.select();
+        } catch {}
+      },
+    }));
+  }, [rawAudioOptions]);
+
+  const captionTracks: TrackOptionItem[] = useMemo(() => {
+    if (!rawCaptionOptions || rawCaptionOptions.disabled || rawCaptionOptions.length <= 1) {
+      return [];
+    }
+    return rawCaptionOptions.map((opt) => ({
+      label: opt.label,
+      language: opt.track?.language,
+      selected: opt.selected,
+      select: () => {
+        try {
+          opt.select();
+        } catch {}
+      },
+    }));
+  }, [rawCaptionOptions]);
 
 
   // Controls Auto-Hide
@@ -307,7 +538,33 @@ function VidstackCinematicOverlay({
     } else if (isPlaying) {
       scheduleHideTimer();
     }
-    return () => {
+    const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
+
+  return () => {
       if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
     };
   }, [isScrubbing, isPlaying, scheduleHideTimer]);
@@ -412,6 +669,32 @@ function VidstackCinematicOverlay({
 
   // Clean luxury source badge (Never displays raw "YouTube")
   const sourceBadge = isLive ? 'LIVE BROADCAST' : '1080p CINEMA FHD';
+
+  const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
 
   return (
     <div
@@ -527,6 +810,8 @@ function VidstackCinematicOverlay({
           selectedQualityUrl={selectedQualityUrl}
           onQualityChange={handleQualityChangeWrapper}
           hlsQualities={hlsQualities}
+          audioTracks={audioTracks}
+          captionTracks={captionTracks}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           onTogglePip={handleTogglePip}
@@ -548,6 +833,9 @@ export default function VidstackPlayer({
   videoUrl,
   urlType = 'HLS',
   qualities = [],
+  subtitles = [],
+  tracks = [],
+  drm,
   initialTime = 0,
   isQualitySwitch = false,
   poster,
@@ -575,6 +863,61 @@ export default function VidstackPlayer({
     return videoUrl;
   }, [videoUrl, urlType]);
 
+  const normalizedSubtitles = useMemo(() => {
+    const sourceTracks = subtitles.length > 0 ? subtitles : tracks;
+    const prefs = getSavedPlaybackPreferences();
+    return sourceTracks
+      .map((track, idx) => {
+        const src = (track.src || track.subtitle_file || track.url || '').trim();
+        if (!src) return null;
+        const lang = (track.lang || track.language_code || track.language || '').trim();
+        const label = (track.label || track.language || track.language_code || `Subtitle ${idx + 1}`).trim();
+        const isPrefMatch =
+          prefs.subtitleLanguage && prefs.subtitleLanguage !== 'off'
+            ? matchesLanguagePreference(prefs.subtitleLanguage, lang, label)
+            : false;
+        const isDefault =
+          prefs.subtitleLanguage === 'off'
+            ? false
+            : isPrefMatch || Boolean(track.default ?? track.is_default);
+        return {
+          id: track.id ?? `${lang || 'sub'}-${idx}`,
+          src,
+          lang: lang || undefined,
+          label,
+          kind: track.kind || ('subtitles' as const),
+          default: isDefault,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+  }, [subtitles, tracks]);
+
+
+  const handleProviderSetup = useCallback(
+    (provider: MediaProviderAdapter) => {
+      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
+        const licenseUrl = drm.license_url;
+        const entitlementToken = drm.entitlement_token;
+        provider.config = {
+          ...provider.config,
+          emeEnabled: true,
+          drmSystems: {
+            'com.widevine.alpha': {
+              licenseUrl,
+            },
+          },
+          licenseXhrSetup: (xhr: XMLHttpRequest) => {
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
+            const token = api.getBearerToken();
+            if (token) {
+              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+          },
+        };
+      }
+    },
+    [drm]
+  );
 
   return (
     <div
@@ -595,6 +938,7 @@ export default function VidstackPlayer({
         playsInline
         crossOrigin
         className="w-full h-full relative"
+        onProviderSetup={handleProviderSetup}
         onError={(event) => {
           onError?.(event);
         }}
@@ -612,6 +956,16 @@ export default function VidstackPlayer({
               alt={title}
             />
           )}
+          {normalizedSubtitles.map((track) => (
+            <Track
+              key={track.id}
+              src={track.src}
+              kind={track.kind}
+              label={track.label}
+              lang={track.lang}
+              default={track.default}
+            />
+          ))}
         </MediaProvider>
 
         {/* Custom Luxury OTT Cinematic Overlay Controls */}

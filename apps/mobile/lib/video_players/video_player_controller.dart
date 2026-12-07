@@ -8,6 +8,7 @@ import 'package:nb_utils/nb_utils.dart';
 import 'package:swann_ott/ads/managers/ad_manager.dart';
 import 'package:swann_ott/network/core_api.dart';
 import 'package:swann_ott/screens/content/model/content_model.dart';
+import 'package:swann_ott/screens/content/model/playback_authorization.dart';
 import 'package:swann_ott/utils/api_end_points.dart';
 import 'package:swann_ott/utils/colors.dart';
 import 'package:swann_ott/utils/common_base.dart';
@@ -56,8 +57,12 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
   RxString subtitleText = ''.obs;
   bool isFromDownloads = false;
   String? _playbackSessionId;
+  DrmConfig? _drmConfig;
+  DrmConfig? get drmConfig => _drmConfig;
   Timer? _playbackHeartbeat;
   bool _isRefreshingPlayback = false;
+  DateTime? _rebufferStartTime;
+  Worker? _bufferingWorker;
 
   //endregion
 
@@ -86,6 +91,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     // Assign callbacks
     playerManager.onProgress = _onProgress;
     playerManager.onEvent = _onPlayerEvent;
+    _bufferingWorker = ever<bool>(playerManager.isBuffering, _handleBufferingChanged);
 
     // Get arguments
     if (Get.arguments is ContentModel) {
@@ -202,6 +208,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         startAt: startAt,
         thumbnail: videoModel.details.thumbnailImage,
         adBreaks: getAllAdBreaks(),
+        drmConfig: _drmConfig,
       )
           .then(
         (value) {
@@ -215,6 +222,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           isBuffering(false);
           errorMessage(locale.value.videoNotFound);
           stage(VideoPlayerStage.error);
+          _reportDiagnostics(eventType: 'startup_failed', errorCode: 'unknown_error');
         },
       );
 
@@ -253,6 +261,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       errorMessage(e.toString());
       isBuffering(false);
       stage(VideoPlayerStage.error);
+      _reportDiagnostics(eventType: 'startup_failed', errorCode: 'unknown_error');
     }
   }
 
@@ -282,6 +291,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         .map(VideoData.fromQualityJson)
         .toList(growable: false);
     _playbackSessionId = authorization.sessionId;
+    _drmConfig = authorization.drm;
     _startPlaybackHeartbeat();
   }
 
@@ -308,6 +318,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           startAt: playerManager.currentPosition.value,
           thumbnail: videoModel.details.thumbnailImage,
           adBreaks: getAllAdBreaks(),
+          drmConfig: _drmConfig,
         );
         await playerManager.play();
       }
@@ -318,6 +329,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         hasError(true);
         errorMessage('Playback access expired or was revoked. Please start playback again.');
         stage(VideoPlayerStage.error);
+        _reportDiagnostics(errorCode: 'license_error');
       }
     } finally {
       _isRefreshingPlayback = false;
@@ -538,6 +550,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       startAt: playerManager.currentPosition.value,
       thumbnail: videoModel.details.thumbnailImage,
       adBreaks: getAllAdBreaks(),
+      drmConfig: _drmConfig,
     )
         .then(
       (value) async {
@@ -549,6 +562,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         isBuffering(false);
         errorMessage(locale.value.videoNotFound);
         stage(VideoPlayerStage.error);
+        _reportDiagnostics(errorCode: 'network_error');
       },
     );
   }
@@ -622,7 +636,42 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       hasError(true);
       errorMessage('An error occurred while playing the video.');
       stage(VideoPlayerStage.error);
+      _reportDiagnostics(errorCode: 'decoder_error');
     }
+  }
+
+  void _handleBufferingChanged(bool buffering) {
+    if (!isInitialized.value || isFromDownloads) return;
+    if (buffering) {
+      _rebufferStartTime ??= DateTime.now();
+    } else if (_rebufferStartTime != null) {
+      final durationMs = DateTime.now().difference(_rebufferStartTime!).inMilliseconds;
+      _rebufferStartTime = null;
+      if (durationMs > 0) {
+        _reportDiagnostics(
+          eventType: 'rebuffered',
+          durationMs: durationMs,
+        );
+      }
+    }
+  }
+
+  void _reportDiagnostics({
+    String? errorCode,
+    String? eventType,
+    int? durationMs,
+  }) {
+    final sessionId = _playbackSessionId;
+    if (sessionId == null || sessionId.isEmpty || isFromDownloads) return;
+    unawaited(
+      CoreServiceApis.reportPlaybackDiagnostics(
+        sessionId: sessionId,
+        errorCode: errorCode,
+        eventType: eventType,
+        durationMs: durationMs,
+        quality: currentQuality.value.quality,
+      ).catchError((_) {}),
+    );
   }
 
   Future<void> _handleVideoEnd() async {
@@ -748,6 +797,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
 
     await _endPlaybackSession();
 
+    _bufferingWorker?.dispose();
     playerManager.dispose();
     adManager.dispose();
     thumbnailController.onClose();

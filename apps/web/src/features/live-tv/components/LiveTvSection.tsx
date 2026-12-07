@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import Image from 'next/image';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
@@ -9,10 +9,17 @@ import {
   selectLiveTvState,
 } from '@/store/slices/liveTvSlice';
 import { VideoPlayer } from '@/features/player';
-import { Radio, Tv } from 'lucide-react';
-import { LiveChannel } from '@/types';
+import { Radio, Tv, Clock } from 'lucide-react';
+import { LiveChannel, LiveTvScheduleItem } from '@/types';
 import { api } from '@/lib/api';
 import { useLanguage , useLocaleText} from '@/providers';
+
+function formatScheduleTime(iso: string, locale: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const tag = locale === 'bn' ? 'bn-BD' : locale === 'ar' ? 'ar-SA' : 'en-US';
+  return date.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit' });
+}
 
 interface LiveTvSectionProps {
   initialChannels: LiveChannel[];
@@ -24,6 +31,7 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
   const { t, locale } = useLanguage();
   const { channels: reduxChannels, selectedChannel } = useAppSelector(selectLiveTvState);
   const [playback, setPlayback] = useState<{ channelId: string | number; url: string; urlType: string; hasAccess: boolean } | null>(null);
+  const [schedules, setSchedules] = useState<LiveTvScheduleItem[]>([]);
 
   useEffect(() => {
     if (initialChannels.length > 0) {
@@ -55,6 +63,45 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
 
     return () => { cancelled = true; };
   }, [activeChannelId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getLiveTvSchedules(undefined, controller.signal)
+      .then((items) => setSchedules(items))
+      .catch(() => {
+        // Schedules are supplemental EPG metadata; keep player functional if unavailable.
+      });
+    return () => controller.abort();
+  }, []);
+
+  const scheduleByChannel = useMemo(() => {
+    const map = new Map<string, { nowPlaying?: LiveTvScheduleItem; upNext?: LiveTvScheduleItem }>();
+    const now = Date.now();
+    const sorted = [...schedules].sort(
+      (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
+    );
+
+    for (const item of sorted) {
+      const key = String(item.channel_id);
+      const entry = map.get(key) ?? {};
+      const startMs = new Date(item.starts_at).getTime();
+      const endMs = new Date(item.ends_at).getTime();
+
+      if (!entry.nowPlaying && (item.status === 'live' || (startMs <= now && endMs > now))) {
+        entry.nowPlaying = item;
+      } else if (!entry.upNext && item.id !== entry.nowPlaying?.id && startMs > now) {
+        entry.upNext = item;
+      }
+      map.set(key, entry);
+    }
+    return map;
+  }, [schedules]);
+
+  const activeEpg = activeChannelId !== undefined ? scheduleByChannel.get(String(activeChannelId)) : undefined;
+
+  const getScheduleTitle = (item: LiveTvScheduleItem) => {
+    return locale === 'bn' ? (item.title_bn || item.title) : item.title;
+  };
 
   const activePlayback = playback?.channelId === activeChannel?.id ? playback : null;
 
@@ -120,6 +167,45 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
                     {getChannelDescription(activeChannel)}
                   </p>
                 )}
+
+                {(activeEpg?.nowPlaying || activeEpg?.upNext) && (
+                  <div className="pt-3 mt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="epg-now-next">
+                    {activeEpg.nowPlaying && (
+                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                            {tr("Now Playing")}
+                          </span>
+                          <span className="text-[11px] font-mono text-gray-300 flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-emerald-400" />
+                            {formatScheduleTime(activeEpg.nowPlaying.starts_at, locale)} – {formatScheduleTime(activeEpg.nowPlaying.ends_at, locale)}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-white truncate">
+                          {getScheduleTitle(activeEpg.nowPlaying)}
+                        </p>
+                      </div>
+                    )}
+
+                    {activeEpg.upNext && (
+                      <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#E5B869]">
+                            {tr("Up Next")}
+                          </span>
+                          <span className="text-[11px] font-mono text-gray-400 flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-[#E5B869]" />
+                            {formatScheduleTime(activeEpg.upNext.starts_at, locale)}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-gray-200 truncate">
+                          {getScheduleTitle(activeEpg.upNext)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -178,6 +264,11 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
                     {channel.category && (
                       <span className="text-[10px] text-gray-400 truncate block">
                         {channel.category}
+                      </span>
+                    )}
+                    {scheduleByChannel.get(String(channel.id))?.nowPlaying && (
+                      <span className="text-[10px] text-[#E5B869] truncate block mt-0.5">
+                        {tr("Now:")} {getScheduleTitle(scheduleByChannel.get(String(channel.id))!.nowPlaying!)}
                       </span>
                     )}
                   </div>

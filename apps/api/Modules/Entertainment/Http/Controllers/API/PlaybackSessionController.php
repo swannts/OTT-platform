@@ -63,7 +63,8 @@ class PlaybackSessionController extends Controller
             'video' => Video::class,
             default => null,
         };
-        $assetId = $model ? $model::query()->whereKey($session->content_id)->value('media_asset_id') : null;
+        $content = $model ? $model::query()->whereKey($session->content_id)->first() : null;
+        $assetId = $content?->media_asset_id;
         $asset = $assetId ? MediaAsset::query()->find($assetId) : null;
         if ($asset?->processing_provider === 'bunny' && $entitlements->maximumVideoQuality($request->user()) !== null) {
             return ApiResponse::error('This provider configuration cannot securely enforce the current plan video quality limit.', 503);
@@ -87,7 +88,24 @@ class PlaybackSessionController extends Controller
                     return ApiResponse::error('Protected playback could not be renewed.', 503);
                 }
             } else {
-                $response['media_url'] = $mediaUrls->sign((int) $assetId, 'master.m3u8', $sessionId);
+                $requestedFormat = strtolower(trim((string) $request->input('format', 'hls'))) === 'dash' ? 'dash' : 'hls';
+                $requiresDrm = $content !== null && app(PlaybackAuthorizationAction::class)->requiresCommercialDrm($content, $asset);
+                $drmManifest = null;
+                if ($requiresDrm) {
+                    $drmService = app(\App\Services\Media\DrmLicenseService::class);
+                    if (! $drmService->isConfigured()) {
+                        return ApiResponse::error('Commercial DRM is required for this title but is not configured.', 503);
+                    }
+                    $drmMetadata = $asset?->metadata['drm'] ?? null;
+                    $expectedManifest = $requestedFormat === 'dash' ? 'drm_manifest.mpd' : 'drm_master.m3u8';
+                    $manifestKey = $requestedFormat === 'dash' ? 'dash_manifest' : 'manifest';
+                    if (! is_array($drmMetadata) || ($drmMetadata['protected'] ?? false) !== true || ($drmMetadata[$manifestKey] ?? null) !== $expectedManifest) {
+                        return ApiResponse::error('Commercial DRM packaging is unavailable for this title.', 503);
+                    }
+                    $drmManifest = $drmMetadata[$manifestKey];
+                }
+                $defaultManifest = $requestedFormat === 'dash' ? 'manifest.mpd' : 'master.m3u8';
+                $response['media_url'] = $mediaUrls->sign((int) $assetId, $drmManifest ?: $defaultManifest, $sessionId, 110, $entitlements->maximumVideoQuality($request->user()));
             }
         }
         return ApiResponse::success($response, 'Playback session refreshed.', 200);

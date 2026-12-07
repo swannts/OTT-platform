@@ -16,20 +16,72 @@ function PaymentSuccessContent() {
   const { refreshSubscription } = useAuth();
   const trackedSubscriptionRef = useRef(false);
 
-  const gateway = searchParams?.get('gateway') || 'stripe';
+  const gateway = searchParams?.get('gateway') || 'sslcommerz';
   const sessionId = searchParams?.get('session_id') || '';
+  const tranId = searchParams?.get('tran_id') || '';
+  const callbackStatus = searchParams?.get('status') || '';
+  const callbackMessage = searchParams?.get('message') || '';
   const isFree = searchParams?.get('free') === '1';
+  const isTrial = searchParams?.get('trial') === '1';
+  const trialDays = searchParams?.get('days') || '';
 
-  const [isVerifying, setIsVerifying] = useState(!isFree && !!sessionId);
+  const [isVerifying, setIsVerifying] = useState(!isFree && !isTrial && (Boolean(sessionId) || Boolean(tranId)));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function verify() {
-      if (isFree) {
+      if (isFree || isTrial) {
         await refreshSubscription();
-        if (!trackedSubscriptionRef.current) {
+        if (!cancelled && !trackedSubscriptionRef.current) {
           trackedSubscriptionRef.current = true;
           trackVisitorEvent('subscription_completed', { path: '/payment-success' });
+        }
+        return;
+      }
+
+      if (gateway === 'sslcommerz') {
+        if (callbackStatus === 'failed' || callbackStatus === 'cancelled') {
+          setErrorMessage(callbackMessage || (callbackStatus === 'cancelled' ? 'Payment was cancelled.' : 'Payment failed at SSLCOMMERZ.'));
+          setIsVerifying(false);
+          return;
+        }
+        if (!tranId) {
+          setErrorMessage('Transaction reference is missing. No subscription changes were confirmed.');
+          setIsVerifying(false);
+          return;
+        }
+        try {
+          let statusRes = await api.getSslcommerzStatus(tranId);
+          for (let attempt = 1; attempt < 5 && !cancelled && !statusRes.fulfilled && statusRes.status === 'pending'; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            if (cancelled) return;
+            statusRes = await api.getSslcommerzStatus(tranId);
+          }
+
+          if (cancelled) return;
+          if (statusRes.fulfilled) {
+            await refreshSubscription();
+            if (!trackedSubscriptionRef.current) {
+              trackedSubscriptionRef.current = true;
+              trackVisitorEvent('subscription_completed', { path: '/payment-success' });
+            }
+          } else if (statusRes.status === 'risk_held') {
+            setErrorMessage(callbackMessage || 'Your payment is under security verification and will activate once approved.');
+          } else if (statusRes.status === 'failed' || statusRes.status === 'cancelled') {
+            setErrorMessage(callbackMessage || 'Your SSLCOMMERZ payment was not completed.');
+          } else {
+            setErrorMessage(callbackMessage || 'Your SSLCOMMERZ payment is pending confirmation.');
+          }
+        } catch (err: unknown) {
+          if (!cancelled) {
+            setErrorMessage(err instanceof Error ? err.message : 'Unable to confirm SSLCOMMERZ payment.');
+          }
+        } finally {
+          if (!cancelled) {
+            setIsVerifying(false);
+          }
         }
         return;
       }
@@ -46,19 +98,26 @@ function PaymentSuccessContent() {
           session_id: sessionId,
         });
         await refreshSubscription();
-        if (!trackedSubscriptionRef.current) {
+        if (!cancelled && !trackedSubscriptionRef.current) {
           trackedSubscriptionRef.current = true;
           trackVisitorEvent('subscription_completed', { path: '/payment-success' });
         }
       } catch (err: unknown) {
-        setErrorMessage(err instanceof Error ? err.message : 'Payment verification failed.');
+        if (!cancelled) {
+          setErrorMessage(err instanceof Error ? err.message : 'Payment verification failed.');
+        }
       } finally {
-        setIsVerifying(false);
+        if (!cancelled) {
+          setIsVerifying(false);
+        }
       }
     }
 
     verify();
-  }, [sessionId, gateway, isFree, refreshSubscription]);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, tranId, callbackStatus, callbackMessage, gateway, isFree, isTrial, refreshSubscription]);
 
   if (isVerifying) {
     return (
@@ -96,17 +155,26 @@ function PaymentSuccessContent() {
       <div className="space-y-2">
         <div className="inline-flex items-center space-x-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
           <Crown className="w-3.5 h-3.5" />
-          <span>{tr("VIP Member Activated")}</span>
+          <span>{isTrial ? tr("Free Trial Activated") : tr("VIP Member Activated")}</span>
         </div>
-        <h1 className="text-3xl font-black text-white">{tr("Payment Successful!")}</h1>
+        <h1 className="text-3xl font-black text-white">
+          {isTrial ? tr("Your Free Trial Has Started!") : tr("Payment Successful!")}
+        </h1>
         <p className="text-sm text-gray-300">
-          {tr("Your subscription is now active. You have unlimited access to movies, series, and live television.")}</p>
+          {isTrial
+            ? trialDays
+              ? `Enjoy ${trialDays} days of unlimited access to movies, series, and live television.`
+              : tr("Your free trial is now active. You have unlimited access to movies, series, and live television.")
+            : tr("Your subscription is now active. You have unlimited access to movies, series, and live television.")}
+        </p>
       </div>
 
       <div className="glass-card p-6 rounded-2xl text-left space-y-3 text-xs text-gray-300">
         <div className="flex justify-between pb-2 border-b border-white/10">
           <span className="text-gray-400">{tr("Status")}</span>
-          <span className="text-green-400 font-bold">{tr("Active")}</span>
+          <span className="text-green-400 font-bold">
+            {isTrial ? (trialDays ? `${trialDays}-Day Trial Active` : tr("Trial Active")) : tr("Active")}
+          </span>
         </div>
         <div className="flex justify-between">
           <span className="text-gray-400">{tr("Stream Quality")}</span>
