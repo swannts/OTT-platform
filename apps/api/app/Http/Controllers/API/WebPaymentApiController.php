@@ -84,15 +84,38 @@ class WebPaymentApiController extends Controller
         return ApiResponse::success(PlanResource::collection($plans), 'Plans retrieved successfully', 200);
     }
 
+    public function getTrialEligibility(Request $request)
+    {
+        $request->validate([
+            'plan_id' => ['required'],
+            'country_code' => ['nullable', 'string', 'max:8'],
+        ]);
+
+        $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
+        if ($plan && (int) $plan->status !== 1) {
+            $plan = null;
+        }
+        if (! $plan) {
+            return ApiResponse::error('Selected plan is invalid or inactive.', 404);
+        }
+
+        $countryCode = $request->filled('country_code')
+            ? strtoupper(trim((string) $request->input('country_code')))
+            : null;
+
+        return ApiResponse::success(
+            $this->resolveTrialEligibility($request->user(), $plan, $request, $countryCode),
+            'Trial eligibility evaluated.',
+            200
+        );
+    }
+
     public function createTrialEnrollment(Request $request, TrialEnrollmentService $enrollments)
     {
-        $request->validate(['plan_id' => ['required']]);
-        $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
-        abort_unless($plan && (int) $plan->status === 1, 404, 'Invalid or inactive plan.');
-        $eligibility = $this->trialEligibility->evaluate($request->user(), $plan,
-            app(TrustedCountryResolver::class)->resolve($request), true);
-        abort_unless($eligibility['eligible'], 422, $eligibility['reason'] ?? 'This trial is unavailable.');
-        return ApiResponse::success($enrollments->create($request->user(), $plan), 'Trial enrollment created.', 200);
+        return ApiResponse::error(
+            'International SetupIntent trial enrollment is disabled for Bangladesh checkout. Eligible users can start a free trial without storing a card.',
+            422
+        );
     }
 
     /**
@@ -109,12 +132,18 @@ class WebPaymentApiController extends Controller
             return ApiResponse::error('Selected plan is invalid or inactive.', 404);
         }
 
-        $result = $this->checkoutPricing->calculateSubscription($plan, $request, Auth::id());
+        $user = $request->user('sanctum') ?? $request->user();
+        $result = $this->checkoutPricing->calculateSubscription($plan, $request, $user?->id ?? Auth::id());
         if (! $result['ok']) {
             return ApiResponse::error($result['message'], $result['status']);
         }
 
-        return ApiResponse::success($result['data'], 'Price calculated successfully', 200);
+        $data = $result['data'];
+        if ($user instanceof User) {
+            $data['trial_eligibility'] = $this->resolveTrialEligibility($user, $plan, $request);
+        }
+
+        return ApiResponse::success($data, 'Price calculated successfully', 200);
     }
 
     /** Create a Stripe PaymentIntent for the authenticated mobile checkout. */
@@ -495,12 +524,10 @@ class WebPaymentApiController extends Controller
         $enrollTrialOnly = $request->boolean('enroll_trial_only');
         if ($useTrial) {
             $countryCode = app(TrustedCountryResolver::class)->resolve($request);
-            $enrollmentId = app(TrialEnrollmentService::class)->verify($request->input('setup_intent_id'), $user, $plan);
-            $hasVerifiedPaymentMethod = $enrollmentId !== null;
-            $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
+            $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, false);
 
             if ($eligibility['eligible']) {
-                $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod, $enrollmentId);
+                $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, false, null);
                 if ($trial) {
                     return ApiResponse::success([
                         'success' => true,
@@ -525,7 +552,10 @@ class WebPaymentApiController extends Controller
         $calcData = $pricing['data'];
         $finalPrice = (float) $calcData['total_amount'];
         $promotionId = $calcData['coupon']['id'] ?? null;
-        $paymentMethod = strtolower($request->payment_method);
+        $paymentMethod = strtolower((string) $request->payment_method);
+        if (! in_array($paymentMethod, ['sslcommerz', 'free'], true)) {
+            return ApiResponse::error('Only SSLCOMMERZ is active for Bangladesh web checkout.', 422);
+        }
         $couponReservationToken = null;
         if ($promotionId) {
             try {
@@ -679,7 +709,7 @@ class WebPaymentApiController extends Controller
                     'type' => 'subscription',
                     'plan_name' => $sub->plan?->name ?? 'Standard Plan',
                     'amount' => $sub->subscription_transaction?->amount ?? $sub->plan?->price ?? 0,
-                    'currency' => '$',
+                    'currency' => strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
                     'start_date' => $sub->start_date,
                     'end_date' => $sub->end_date,
                     'status' => $sub->status,
@@ -697,7 +727,7 @@ class WebPaymentApiController extends Controller
                     'type' => 'pay_per_view',
                     'content_name' => $tx->entertainment?->name ?? 'Movie Rental',
                     'amount' => $tx->amount ?? 0,
-                    'currency' => '$',
+                    'currency' => strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT'))),
                     'date' => $tx->created_at?->format('Y-m-d H:i:s'),
                     'status' => 'paid',
                     'payment_type' => $tx->payment_type ?? 'online',
@@ -742,7 +772,10 @@ class WebPaymentApiController extends Controller
         $priceData = $this->checkoutPricing->calculatePayPerView($content, $request->type);
         $finalPrice = (float) $priceData['total_amount'];
         $currency = strtoupper($priceData['currency'] ?? GetcurrentCurrency() ?: 'USD');
-        $paymentMethod = strtolower($request->payment_method);
+        $paymentMethod = strtolower((string) $request->payment_method);
+        if (! in_array($paymentMethod, ['sslcommerz', 'free'], true)) {
+            return ApiResponse::error('Only SSLCOMMERZ is active for Bangladesh web checkout.', 422);
+        }
 
         if ($paymentMethod === 'free' && $finalPrice > 0) {
             return ApiResponse::error('This content is not eligible for free checkout.', 422);
@@ -801,6 +834,27 @@ class WebPaymentApiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     // Internal Helper Methods
     // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Evaluate trial eligibility with and without a verified payment method.
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveTrialEligibility(User $user, Plan $plan, Request $request, ?string $countryCode = null): array
+    {
+        $resolvedCountry = $countryCode ?: app(TrustedCountryResolver::class)->resolve($request);
+        $withMethod = $this->trialEligibility->evaluate($user, $plan, $resolvedCountry, true);
+        $withoutMethod = $this->trialEligibility->evaluate($user, $plan, $resolvedCountry, false);
+
+        return [
+            'eligible' => (bool) $withMethod['eligible'],
+            'trial_days' => (int) $withMethod['trial_days'],
+            'requires_payment_method' => (bool) ($withMethod['requires_payment_method'] || ($withMethod['eligible'] && ! $withoutMethod['eligible'])),
+            'reason' => $withMethod['eligible'] ? $withoutMethod['reason'] : $withMethod['reason'],
+            'policy_id' => $withMethod['policy_id'],
+            'can_purchase_paid' => (float) ($plan->price ?? 0) > 0,
+        ];
+    }
 
     private function reserveCouponForCheckout(int $couponId, int $userId): string
     {

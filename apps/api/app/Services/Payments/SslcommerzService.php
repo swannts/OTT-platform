@@ -1,0 +1,268 @@
+<?php
+
+namespace App\Services\Payments;
+
+use App\Models\Setting;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+class SslcommerzService
+{
+    public function isEnabled(): bool
+    {
+        $dbEnabled = Setting::get('sslcommerz_payment_method');
+        if ($dbEnabled !== null && $dbEnabled !== '') {
+            return (int) $dbEnabled === 1;
+        }
+
+        return (bool) config('sslcommerz.enabled', true);
+    }
+
+    public function isSandbox(): bool
+    {
+        $dbSandbox = Setting::get('sslcommerz_sandbox');
+        if ($dbSandbox !== null && $dbSandbox !== '') {
+            return (int) $dbSandbox === 1;
+        }
+
+        return (bool) config('sslcommerz.sandbox', true);
+    }
+
+    public function isConfigured(): bool
+    {
+        [$storeId, $storePassword] = $this->credentials();
+
+        return $storeId !== '' && $storePassword !== '';
+    }
+
+    public function baseUrl(): string
+    {
+        return $this->isSandbox()
+            ? (string) config('sslcommerz.sandbox_base_url', 'https://sandbox.sslcommerz.com')
+            : (string) config('sslcommerz.live_base_url', 'https://securepay.sslcommerz.com');
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function credentials(): array
+    {
+        $storeId = trim((string) (Setting::get('sslcommerz_store_id') ?: config('sslcommerz.store_id', '')));
+        $storePassword = trim((string) (Setting::get('sslcommerz_store_password') ?: config('sslcommerz.store_password', '')));
+
+        return [$storeId, $storePassword];
+    }
+
+    /**
+     * Initialize an SSLCOMMERZ v4 hosted checkout session.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{gateway_page_url: string, sessionkey: string, raw: array<string, mixed>}
+     */
+    public function createSession(array $params): array
+    {
+        if (! $this->isEnabled()) {
+            throw new RuntimeException('SSLCOMMERZ payment gateway is currently disabled.');
+        }
+
+        [$storeId, $storePassword] = $this->credentials();
+        if ($storeId === '' || $storePassword === '') {
+            throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
+        }
+
+        $payload = array_merge([
+            'store_id' => $storeId,
+            'store_passwd' => $storePassword,
+            'currency' => strtoupper((string) ($params['currency'] ?? config('sslcommerz.currency', 'BDT'))),
+            'emi_option' => 0,
+            'shipping_method' => 'NO',
+            'product_profile' => 'non-physical-goods',
+            'cus_country' => (string) config('sslcommerz.default_country', 'Bangladesh'),
+            'cus_add1' => 'Dhaka',
+            'cus_city' => 'Dhaka',
+            'cus_phone' => $this->normalizeBangladeshPhone((string) ($params['cus_phone'] ?? '01700000000')),
+        ], $params);
+
+        $response = Http::asForm()
+            ->acceptJson()
+            ->connectTimeout(8)
+            ->timeout(20)
+            ->post($this->baseUrl().'/gwprocess/v4/api.php', $payload);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('SSLCOMMERZ session initialization failed (HTTP '.$response->status().').');
+        }
+
+        $body = $response->json();
+        if (! is_array($body) || strtoupper((string) ($body['status'] ?? '')) !== 'SUCCESS' || empty($body['GatewayPageURL'])) {
+            $reason = is_array($body) ? (string) ($body['failedreason'] ?? 'Unknown error') : 'Invalid response';
+            throw new RuntimeException('SSLCOMMERZ rejected session creation: '.$reason);
+        }
+
+        return [
+            'gateway_page_url' => (string) $body['GatewayPageURL'],
+            'sessionkey' => (string) ($body['sessionkey'] ?? ''),
+            'raw' => $body,
+        ];
+    }
+
+    /**
+     * Validate a transaction server-to-server using SSLCOMMERZ Validation API.
+     *
+     * @return array<string, mixed>
+     */
+    public function validateTransaction(string $valId): array
+    {
+        [$storeId, $storePassword] = $this->credentials();
+        if ($storeId === '' || $storePassword === '') {
+            throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
+        }
+
+        $response = Http::acceptJson()
+            ->connectTimeout(8)
+            ->timeout(15)
+            ->get($this->baseUrl().'/validator/api/validationserverAPI.php', [
+                'val_id' => $valId,
+                'store_id' => $storeId,
+                'store_passwd' => $storePassword,
+                'format' => 'json',
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('SSLCOMMERZ validation request failed.');
+        }
+
+        $data = $response->json();
+        if (! is_array($data)) {
+            throw new RuntimeException('SSLCOMMERZ validation returned an invalid payload.');
+        }
+
+        return $data;
+    }
+
+    /**
+     * Query transaction status by merchant tran_id.
+     *
+     * @return array<string, mixed>
+     */
+    public function queryByTranId(string $tranId): array
+    {
+        [$storeId, $storePassword] = $this->credentials();
+        if ($storeId === '' || $storePassword === '') {
+            throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
+        }
+
+        $response = Http::acceptJson()
+            ->connectTimeout(8)
+            ->timeout(15)
+            ->get($this->baseUrl().'/validator/api/merchantTransIDvalidationAPI.php', [
+                'tran_id' => $tranId,
+                'store_id' => $storeId,
+                'store_passwd' => $storePassword,
+                'format' => 'json',
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('SSLCOMMERZ transaction query failed.');
+        }
+
+        $data = $response->json();
+        if (! is_array($data)) {
+            throw new RuntimeException('SSLCOMMERZ transaction query returned invalid JSON.');
+        }
+
+        return $data;
+    }
+
+    /**
+     * Initiate a refund via SSLCOMMERZ Merchant Transaction Validation / Refund API.
+     *
+     * @return array{status: string, refund_ref_id: ?string, error_reason: ?string, raw: array<string, mixed>}
+     */
+    public function initiateRefund(string $bankTranId, float $refundAmount, string $remarks, string $refId): array
+    {
+        [$storeId, $storePassword] = $this->credentials();
+        if ($storeId === '' || $storePassword === '') {
+            throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
+        }
+
+        $response = Http::acceptJson()
+            ->connectTimeout(8)
+            ->timeout(20)
+            ->get($this->baseUrl().'/validator/api/merchantTransIDvalidationAPI.php', [
+                'bank_tran_id' => $bankTranId,
+                'refund_amount' => number_format($refundAmount, 2, '.', ''),
+                'refund_remarks' => substr(trim($remarks) ?: 'Customer refund', 0, 255),
+                'refe_id' => substr($refId, 0, 50),
+                'store_id' => $storeId,
+                'store_passwd' => $storePassword,
+                'format' => 'json',
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('SSLCOMMERZ refund initiation failed.');
+        }
+
+        $body = $response->json();
+        if (! is_array($body)) {
+            throw new RuntimeException('SSLCOMMERZ refund returned an invalid response.');
+        }
+
+        $status = strtolower((string) ($body['status'] ?? 'failed'));
+        if ($status === 'failed' || strtoupper((string) ($body['APIConnect'] ?? '')) === 'FAILED') {
+            throw new RuntimeException((string) ($body['errorReason'] ?? 'SSLCOMMERZ refund failed.'));
+        }
+
+        return [
+            'status' => $status,
+            'refund_ref_id' => isset($body['refund_ref_id']) ? (string) $body['refund_ref_id'] : null,
+            'error_reason' => isset($body['errorReason']) ? (string) $body['errorReason'] : null,
+            'raw' => $body,
+        ];
+    }
+
+    /**
+     * Query refund status by SSLCOMMERZ refund_ref_id.
+     *
+     * @return array<string, mixed>
+     */
+    public function queryRefundStatus(string $refundRefId): array
+    {
+        [$storeId, $storePassword] = $this->credentials();
+        if ($storeId === '' || $storePassword === '') {
+            throw new RuntimeException('SSLCOMMERZ merchant credentials are not configured.');
+        }
+
+        $response = Http::acceptJson()
+            ->connectTimeout(8)
+            ->timeout(15)
+            ->get($this->baseUrl().'/validator/api/merchantTransIDvalidationAPI.php', [
+                'refund_ref_id' => $refundRefId,
+                'store_id' => $storeId,
+                'store_passwd' => $storePassword,
+                'format' => 'json',
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('SSLCOMMERZ refund status query failed.');
+        }
+
+        return (array) $response->json();
+    }
+
+    public function normalizeBangladeshPhone(string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+        if (str_starts_with($digits, '8801') && strlen($digits) === 13) {
+            return '0'.substr($digits, 3);
+        }
+        if (str_starts_with($digits, '01') && strlen($digits) === 11) {
+            return $digits;
+        }
+        if (str_starts_with($digits, '1') && strlen($digits) === 10) {
+            return '0'.$digits;
+        }
+
+        return '01700000000';
+    }
+}

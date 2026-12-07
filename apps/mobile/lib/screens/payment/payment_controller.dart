@@ -35,6 +35,13 @@ class PaymentController extends BaseController {
   RxDouble discount = 0.0.obs;
   RxDouble rentPrice = 0.0.obs;
   RxBool isRent = false.obs;
+  RxBool isTrialEligible = false.obs;
+  RxInt trialDays = 0.obs;
+  RxBool trialRequiresPaymentMethod = false.obs;
+  RxString trialReason = ''.obs;
+  RxBool trialCanPurchasePaid = true.obs;
+  RxBool useTrial = true.obs;
+  RxBool hasTrialEligibilityLoaded = false.obs;
   Rx<PaymentSetting> selectPayment = PaymentSetting().obs;
   ContentData contentData = ContentData();
   ContentModel contentModel =
@@ -83,10 +90,35 @@ class PaymentController extends BaseController {
     super.onInit();
   }
 
+  bool get isTrialSelected =>
+      !isRent.value && isTrialEligible.value && useTrial.value;
+
   Future<void> allApisCalls() async {
     /// Fetch Coupon List
     fetchCouponList();
-    await getAppConfigurations();
+    await Future.wait([
+      getAppConfigurations(),
+      fetchTrialEligibility(),
+    ]);
+  }
+
+  Future<void> fetchTrialEligibility() async {
+    if (isRent.value || selectPlan.value.planId <= 0 || !isLoggedIn.value) {
+      return;
+    }
+    try {
+      final data =
+          await CoreServiceApis.getTrialEligibility(selectPlan.value.planId);
+      isTrialEligible(data['eligible'] == true);
+      trialDays(
+          (data['trial_days'] is num) ? (data['trial_days'] as num).toInt() : 0);
+      trialRequiresPaymentMethod(data['requires_payment_method'] == true);
+      trialReason((data['reason'] as String?) ?? '');
+      trialCanPurchasePaid(data['can_purchase_paid'] != false);
+      hasTrialEligibilityLoaded(true);
+    } catch (error) {
+      log('Trial eligibility error: $error');
+    }
   }
 
   Future<void> fetchCouponList() async {
@@ -117,7 +149,8 @@ class PaymentController extends BaseController {
       final inAppPurchase = availablePaymentMethods.inAppPurchase;
       final storeApiKey =
           isIOS ? inAppPurchase.appleApiKey : inAppPurchase.googleApiKey;
-      if (!isRent.value &&
+      if (!CONSUMPTION_ONLY_MODE &&
+          !isRent.value &&
           inAppPurchase.entitlementId.isNotEmpty &&
           storeApiKey.isNotEmpty) {
         await inAppPurchaseService.init(apiKey: storeApiKey);
@@ -139,6 +172,11 @@ class PaymentController extends BaseController {
   Future<RxBool> getPayment({bool showLoader = true}) async {
     isLoading(showLoader);
     originalPaymentList.clear();
+
+    if (CONSUMPTION_ONLY_MODE) {
+      setLoading(false);
+      return true.obs;
+    }
 
     // Mobile checkout is limited to gateways whose payment is created and verified by the backend.
     if (availablePaymentMethods.stripePay.stripePublicKey.isNotEmpty) {
@@ -186,6 +224,10 @@ class PaymentController extends BaseController {
   /// handle Payment Click
 
   void handlePayNowClick(BuildContext context, VoidCallback onSuccess) {
+    if (CONSUMPTION_ONLY_MODE) {
+      toast('In-app purchases are disabled in this build. Existing account subscriptions and rentals remain active for playback.');
+      return;
+    }
     Get.bottomSheet(
       AppDialogWidget(
         title: isRent.value
@@ -219,6 +261,49 @@ class PaymentController extends BaseController {
       BuildContext context, VoidCallback onSuccess) async {
     setLoading(true);
     try {
+      if (!isRent.value && isTrialSelected && trialRequiresPaymentMethod.value) {
+        final enrollment =
+            await CoreServiceApis.createTrialEnrollment(selectPlan.value.planId);
+        final publicKey = enrollment['publishable_key']?.toString() ?? '';
+        final clientSecret = enrollment['client_secret']?.toString() ?? '';
+        final setupIntentId = enrollment['setup_intent_id']?.toString() ?? '';
+        if (publicKey.isEmpty || clientSecret.isEmpty || setupIntentId.isEmpty) {
+          setLoading(false);
+          toast('Unable to initialize card verification for this trial.');
+          return;
+        }
+
+        await StripeServices.stripeSetupPaymentSheet(
+          publicKey: publicKey,
+          clientSecret: clientSecret,
+          setupIntentId: setupIntentId,
+          loaderOnOff: (bool value) => isLoading(value),
+          onComplete: (result) async {
+            try {
+              final intent = await CoreServiceApis.createMobilePaymentIntent(
+                request: {
+                  'purchase_type': 'subscription',
+                  'plan_id': selectPlan.value.planId,
+                  'use_trial': true,
+                  'enroll_trial_only': true,
+                  'setup_intent_id': result['setup_intent_id'],
+                },
+              );
+              if (intent['is_trial'] == true || intent['success'] == true) {
+                _completePurchase(intent, onSuccess);
+              } else {
+                setLoading(false);
+                toast('Unable to activate free trial.');
+              }
+            } catch (error) {
+              setLoading(false);
+              errorSnackBar(error: error);
+            }
+          },
+        );
+        return;
+      }
+
       if ((!isRent.value && price.value <= 0) ||
           (isRent.value && rentPrice.value <= 0)) {
         final freeResponse = await CoreServiceApis.processMobileGatewayPayment(
@@ -234,6 +319,7 @@ class PaymentController extends BaseController {
               : {
                   'plan_id': selectPlan.value.planId,
                   'payment_method': 'free',
+                  'use_trial': useTrial.value,
                   if (couponController.appliedCouponData.value.id > 0)
                     'coupon_id': couponController.appliedCouponData.value.id,
                 },
@@ -252,15 +338,31 @@ class PaymentController extends BaseController {
             : {
                 'purchase_type': 'subscription',
                 'plan_id': selectPlan.value.planId,
+                'use_trial': useTrial.value,
+                if (isTrialSelected) 'enroll_trial_only': true,
                 if (couponController.appliedCouponData.value.id > 0)
                   'coupon_id': couponController.appliedCouponData.value.id,
               },
       );
 
+      if (intent['is_trial'] == true) {
+        _completePurchase(intent, onSuccess);
+        return;
+      }
+
+      final publicKey = intent['publishable_key']?.toString() ?? '';
+      final clientSecret = intent['client_secret']?.toString() ?? '';
+      final paymentIntentId = intent['payment_intent_id']?.toString() ?? '';
+      if (publicKey.isEmpty || clientSecret.isEmpty || paymentIntentId.isEmpty) {
+        setLoading(false);
+        toast('Unable to initialize Stripe payment.');
+        return;
+      }
+
       await StripeServices.stripePaymentMethod(
-        publicKey: intent['publishable_key'] as String,
-        clientSecret: intent['client_secret'] as String,
-        paymentIntentId: intent['payment_intent_id'] as String,
+        publicKey: publicKey,
+        clientSecret: clientSecret,
+        paymentIntentId: paymentIntentId,
         loaderOnOff: (bool value) => isLoading(value),
         onComplete: (result) async {
           try {
@@ -298,22 +400,35 @@ class PaymentController extends BaseController {
             : {
                 'plan_id': selectPlan.value.planId,
                 'payment_method': 'razorpay',
+                'use_trial': useTrial.value,
+                if (isTrialSelected) 'enroll_trial_only': true,
                 if (couponController.appliedCouponData.value.id > 0)
                   'coupon_id': couponController.appliedCouponData.value.id,
               },
       );
 
-      if (order['is_free'] == true ||
-          order['success'] == true && isRent.value) {
+      if (order['is_trial'] == true ||
+          order['is_free'] == true ||
+          (order['success'] == true && isRent.value)) {
         _completePurchase(order, onSuccess);
         return;
       }
 
+      final razorpayKey = order['key']?.toString() ?? '';
+      final orderId = order['order_id']?.toString() ?? '';
+      final amountMinor = (order['amount'] as num?)?.round() ?? 0;
+      final currency = order['currency']?.toString() ?? '';
+      if (razorpayKey.isEmpty || orderId.isEmpty || currency.isEmpty) {
+        setLoading(false);
+        toast('Unable to initialize Razorpay payment.');
+        return;
+      }
+
       await razorPayService.init(
-        publicKey: order['key'] as String,
-        orderId: order['order_id'] as String,
-        amountMinor: (order['amount'] as num).round(),
-        currency: order['currency'] as String,
+        publicKey: razorpayKey,
+        orderId: orderId,
+        amountMinor: amountMinor,
+        currency: currency,
         onComplete: (payment) async {
           setLoading(true);
           try {

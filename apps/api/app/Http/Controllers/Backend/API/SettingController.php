@@ -395,39 +395,25 @@ class SettingController extends Controller
 
     public function getPaymentMethods(Request $request)
     {
-        $settings = Setting::query()
-            ->whereIn('name', [
-                'razorpay_publickey', 'razor_payment_method',
-                'stripe_publickey', 'str_payment_method',
-                'paystack_publickey', 'paystack_payment_method',
-                'paypal_clientid', 'paypal_payment_method',
-                'flutterwave_publickey', 'flutterwave_payment_method',
-                'iap_entitlement_id', 'iap_payment_method',
-            ])
-            ->pluck('val', 'name');
+        $sslcommerz = app(\App\Services\Payments\SslcommerzService::class);
+        $currency = strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT')));
 
         $response = [
-            'razor_pay' => [
-                'razorpay_publickey' => (int) ($settings['razor_payment_method'] ?? 0) === 1 ? ($settings['razorpay_publickey'] ?? '') : '',
+            'sslcommerz' => [
+                'enabled' => $sslcommerz->isEnabled() && $sslcommerz->isConfigured(),
+                'sandbox' => $sslcommerz->isSandbox(),
+                'currency' => $currency,
             ],
-            'stripe_pay' => [
-                'stripe_publickey' => (int) ($settings['str_payment_method'] ?? 0) === 1 ? ($settings['stripe_publickey'] ?? '') : '',
-            ],
-            'paystack_pay' => [
-                'paystack_publickey' => (int) ($settings['paystack_payment_method'] ?? 0) === 1 ? ($settings['paystack_publickey'] ?? '') : '',
-            ],
-            'paypal_pay' => [
-                'paypal_clientid' => (int) ($settings['paypal_payment_method'] ?? 0) === 1 ? ($settings['paypal_clientid'] ?? '') : '',
-            ],
-            'flutterwave_pay' => [
-                'flutterwave_publickey' => (int) ($settings['flutterwave_payment_method'] ?? 0) === 1 ? ($settings['flutterwave_publickey'] ?? '') : '',
-            ],
-            // Store verification credentials are private and must remain server-side.
-            'in_app_purchase' => [
-                'entitlement_id' => (int) ($settings['iap_payment_method'] ?? 0) === 1 ? ($settings['iap_entitlement_id'] ?? '') : '',
-                'apple_api_key' => (int) ($settings['iap_payment_method'] ?? 0) === 1 ? (string) config('services.revenuecat.public_ios_key', '') : '',
-                'google_api_key' => (int) ($settings['iap_payment_method'] ?? 0) === 1 ? (string) config('services.revenuecat.public_android_key', '') : '',
-            ],
+            'default_gateway' => 'sslcommerz',
+            'currency' => $currency,
+            'timezone' => (string) config('sslcommerz.timezone', 'Asia/Dhaka'),
+            // Legacy international gateways are disabled for Bangladesh web checkout.
+            'razor_pay' => ['razorpay_publickey' => ''],
+            'stripe_pay' => ['stripe_publickey' => ''],
+            'paystack_pay' => ['paystack_publickey' => ''],
+            'paypal_pay' => ['paypal_clientid' => ''],
+            'flutterwave_pay' => ['flutterwave_publickey' => ''],
+            'in_app_purchase' => ['entitlement_id' => '', 'apple_api_key' => '', 'google_api_key' => ''],
         ];
 
         return ApiResponse::success($response, __('messages.payment_methods'), 200);

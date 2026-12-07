@@ -177,6 +177,23 @@ class PaymentReconciliationService
             ];
         }
 
+        if ($payment->gateway === 'sslcommerz') {
+            $data = app(\App\Services\Payments\SslcommerzService::class)->queryByTranId($payment->provider_reference);
+            if (isset($data['element']) && is_array($data['element']) && isset($data['element'][0])) {
+                $data = (array) $data['element'][0];
+            }
+            $status = strtoupper((string) ($data['status'] ?? 'UNKNOWN'));
+            $currency = strtoupper(trim((string) ($data['currency_type'] ?? $data['currency'] ?? 'BDT')));
+            $amountMinor = isset($data['currency_amount']) || isset($data['amount'])
+                ? (int) round((float) ($data['currency_amount'] ?? $data['amount']) * 100)
+                : null;
+            $refundedMinor = isset($data['refund_amount']) && is_numeric($data['refund_amount'])
+                ? (int) round((float) $data['refund_amount'] * 100)
+                : 0;
+
+            return [$status, $amountMinor, $currency !== '' ? $currency : null, $refundedMinor];
+        }
+
         if ($payment->gateway === 'revenuecat') {
             return $this->fetchRevenueCatPayment($payment);
         }
@@ -328,6 +345,7 @@ class PaymentReconciliationService
             'stripe' => $status === 'succeeded',
             'razorpay' => $status === 'captured',
             'paystack' => $status === 'success',
+            'sslcommerz' => in_array($status, ['valid', 'validated'], true),
             'revenuecat' => in_array($status, ['active', 'paid_expired', 'succeeded'], true),
             default => false,
         };

@@ -249,7 +249,7 @@ class AdminFinanceController extends Controller
         $refund = DB::transaction(function () use ($refund): RefundRequest {
             $locked = RefundRequest::query()->with('payment')->lockForUpdate()->findOrFail($refund->id);
             abort_unless(in_array($locked->status, ['approved', 'processing'], true), 409, 'Only approved refunds can be executed.');
-            abort_unless(in_array($locked->payment?->gateway, ['stripe', 'razorpay', 'paystack'], true), 422, 'Refund execution is not supported for this payment provider.');
+            abort_unless(in_array($locked->payment?->gateway, ['sslcommerz', 'stripe', 'razorpay', 'paystack'], true), 422, 'Refund execution is not supported for this payment provider.');
             $locked->forceFill(['status' => 'processing', 'failure_code' => null, 'failure_message' => null])->save();
             return $locked;
         });
@@ -407,7 +407,7 @@ class AdminFinanceController extends Controller
             'status' => strtolower((string) $row->status),
             'amount' => $row->amount_minor !== null ? round((int) $row->amount_minor / $this->currencyMultiplier((string) $row->currency), 2) : ($row->amount_major === null ? null : (float) $row->amount_major),
             'currency' => $row->currency ?: 'UNRECORDED',
-            'refundable' => $row->verified_payment_id !== null && $row->status === 'paid' && in_array($row->gateway, ['stripe', 'razorpay', 'paystack'], true),
+            'refundable' => $row->verified_payment_id !== null && $row->status === 'paid' && in_array($row->gateway, ['sslcommerz', 'stripe', 'razorpay', 'paystack'], true),
             'created_at' => $row->created_at,
             'fulfillment_type' => $row->fulfillment_type, 'fulfillment_id' => $row->fulfillment_id,
         ];
@@ -429,6 +429,22 @@ class AdminFinanceController extends Controller
     {
         $payment = $refund->payment;
         $key = 'refund-'.$refund->idempotency_key;
+        if ($payment->gateway === 'sslcommerz') {
+            $bankTranId = trim((string) ($payment->bank_tran_id ?? ''));
+            abort_if($bankTranId === '', 422, 'SSLCOMMERZ bank_tran_id is required to initiate a refund.');
+            $amountMajor = round(((int) $refund->amount_minor) / $this->currencyMultiplier($refund->currency), 2);
+            $result = app(\App\Services\Payments\SslcommerzService::class)->initiateRefund(
+                $bankTranId,
+                $amountMajor,
+                (string) ($refund->reason ?? 'Admin refund'),
+                'REF-'.$refund->id
+            );
+
+            return [
+                'id' => $result['refund_ref_id'] ?? ('sslcz-ref-'.$refund->id),
+                'status' => $result['status'] ?? 'processing',
+            ];
+        }
         if ($payment->gateway === 'stripe') {
             $secret = (string) GetpaymentMethod('stripe_secretkey');
             abort_if($secret === '', 503, 'Stripe refunds are not configured.');
@@ -491,9 +507,77 @@ class AdminFinanceController extends Controller
     private function normalizeRefundStatus(string $gateway, string $providerStatus): string
     {
         $status = strtolower($providerStatus);
-        if (in_array($status, ['succeeded', 'processed', 'success'], true)) return 'succeeded';
+        if (in_array($status, ['succeeded', 'processed', 'success', 'refunded'], true)) return 'succeeded';
         if (in_array($status, ['failed', 'cancelled', 'canceled', 'rejected'], true)) return 'failed';
         return 'processing';
+    }
+
+    public function sslcommerzSettings(Request $request, \App\Services\Payments\SslcommerzService $sslcommerz): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'finance.payments.view'), 403);
+        $storeId = trim((string) (\App\Models\Setting::get('sslcommerz_store_id') ?: config('sslcommerz.store_id', '')));
+
+        return response()->json([
+            'data' => [
+                'enabled' => $sslcommerz->isEnabled(),
+                'sandbox' => $sslcommerz->isSandbox(),
+                'configured' => $sslcommerz->isConfigured(),
+                'store_id' => $storeId,
+                'store_password_configured' => trim((string) (\App\Models\Setting::get('sslcommerz_store_password') ?: config('sslcommerz.store_password', ''))) !== '',
+                'currency' => (string) config('sslcommerz.currency', 'BDT'),
+                'timezone' => (string) config('sslcommerz.timezone', 'Asia/Dhaka'),
+            ],
+        ]);
+    }
+
+    public function updateSslcommerzSettings(Request $request, AdminAuditLogger $audit, \App\Services\Payments\SslcommerzService $sslcommerz): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'settings.integrations.manage'), 403);
+        $data = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'sandbox' => ['required', 'boolean'],
+            'store_id' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'store_password' => ['sometimes', 'nullable', 'string', 'max:191'],
+        ]);
+
+        \App\Models\Setting::set('sslcommerz_payment_method', $data['enabled'] ? '1' : '0');
+        \App\Models\Setting::set('sslcommerz_sandbox', $data['sandbox'] ? '1' : '0');
+        if (array_key_exists('store_id', $data) && $data['store_id'] !== null) {
+            \App\Models\Setting::set('sslcommerz_store_id', trim((string) $data['store_id']));
+        }
+        if (array_key_exists('store_password', $data) && filled($data['store_password'])) {
+            \App\Models\Setting::set('sslcommerz_store_password', trim((string) $data['store_password']));
+        }
+
+        $audit->record($request->user(), 'finance.sslcommerz.settings_updated', 'setting', 'sslcommerz', null, [
+            'enabled' => (bool) $data['enabled'],
+            'sandbox' => (bool) $data['sandbox'],
+            'store_id_updated' => array_key_exists('store_id', $data),
+            'store_password_updated' => filled($data['store_password'] ?? null),
+        ]);
+
+        return $this->sslcommerzSettings($request, $sslcommerz);
+    }
+
+    public function refundStatus(Request $request, RefundRequest $refund, \App\Services\Payments\SslcommerzService $sslcommerz): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'finance.payments.view'), 403);
+        $refund->loadMissing('payment');
+        abort_unless($refund->payment?->gateway === 'sslcommerz', 422, 'Refund status lookup is only available for SSLCOMMERZ.');
+        abort_if(empty($refund->provider_refund_id), 422, 'This refund does not have a provider refund reference ID.');
+
+        $providerData = $sslcommerz->queryRefundStatus((string) $refund->provider_refund_id);
+
+        return response()->json([
+            'data' => [
+                'refund_id' => $refund->id,
+                'provider_refund_id' => $refund->provider_refund_id,
+                'local_status' => $refund->status,
+                'provider_status' => $providerData['status'] ?? 'unknown',
+                'refunded_on' => $providerData['refunded_on'] ?? null,
+                'error_reason' => $providerData['errorReason'] ?? null,
+            ],
+        ]);
     }
 
     private function currencyMultiplier(string $currency): int

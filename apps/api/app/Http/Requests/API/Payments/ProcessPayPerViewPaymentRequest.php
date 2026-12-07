@@ -19,7 +19,7 @@ class ProcessPayPerViewPaymentRequest extends FormRequest
         return [
             'movie_id' => 'required|integer',
             'type' => 'required|string|in:movie,tvshow,video,episode',
-            'payment_method' => 'required|string|in:stripe,razorpay,free',
+            'payment_method' => 'required|string|in:sslcommerz,stripe,razorpay,free',
         ];
     }
 }

@@ -182,7 +182,7 @@ function GetcurrentCurrency()
 {
     $currency = Currency::getDefaultCurrency();
 
-    $currency_code = $currency ? strtolower($currency->currency_code) : 'usd';
+    $currency_code = $currency ? strtolower($currency->currency_code) : strtolower((string) config('sslcommerz.currency', 'bdt'));
     return $currency_code;
 }
 

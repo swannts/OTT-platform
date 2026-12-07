@@ -290,6 +290,11 @@ class AdminSubscriptionController extends Controller
             'description' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        abort_if(
+            (bool) ($data['requires_payment_method'] ?? false),
+            422,
+            'Payment-method-required trial policies are disabled because international SetupIntent enrollment is inactive.'
+        );
         $now = now();
         $allowedCountries = isset($data['allowed_country_codes'])
             ? json_encode(array_values(array_unique(array_map('strtoupper', $data['allowed_country_codes']))), JSON_THROW_ON_ERROR)
@@ -299,7 +304,7 @@ class AdminSubscriptionController extends Controller
             'plan_id' => $data['plan_id'] ?? null,
             'trial_days' => (int) $data['trial_days'],
             'eligibility_rule' => $data['eligibility_rule'] ?? 'new_subscribers',
-            'requires_payment_method' => (bool) ($data['requires_payment_method'] ?? true),
+            'requires_payment_method' => false,
             'is_active' => (bool) ($data['is_active'] ?? true),
             'allowed_country_codes' => $allowedCountries,
             'max_redemptions' => $data['max_redemptions'] ?? null,
@@ -334,6 +339,11 @@ class AdminSubscriptionController extends Controller
             'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
         ]);
 
+        abort_if(
+            array_key_exists('requires_payment_method', $data) && (bool) $data['requires_payment_method'],
+            422,
+            'Payment-method-required trial policies are disabled because international SetupIntent enrollment is inactive.'
+        );
         $updated = DB::transaction(function () use ($request, $policy, $data, $audit): object {
             $existing = DB::table('trial_policies')->where('id', $policy)->lockForUpdate()->first();
             abort_if(! $existing, 404);

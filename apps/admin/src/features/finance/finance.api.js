@@ -19,6 +19,9 @@ export const financeApi = {
   reconcilePayment: (id) => axios.post(`${API}/payments/${id}/reconcile`).then((response) => response.data.data),
   invoice: (id) => axios.get(`${API}/payments/${id}/invoice`, { responseType: 'blob' }),
   export: (params) => axios.get(`${API}/payments/export`, { params, responseType: 'blob' }),
+  sslcommerzSettings: () => axios.get(`${API}/sslcommerz/settings`).then((response) => response.data.data),
+  updateSslcommerzSettings: (data) => axios.put(`${API}/sslcommerz/settings`, data).then((response) => response.data.data),
+  refundStatus: (id) => axios.get(`${API}/refunds/${id}/status`).then((response) => response.data.data),
   exportUrl: (params) => {
     const query = new URLSearchParams(params).toString();
     return `${API}/payments/export${query ? `?${query}` : ''}`;

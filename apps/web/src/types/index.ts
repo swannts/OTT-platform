@@ -325,6 +325,22 @@ export interface SubscriptionStatus {
   } | null;
 }
 
+export interface TrialEligibility {
+  eligible: boolean;
+  trial_days: number;
+  requires_payment_method: boolean;
+  reason: string | null;
+  policy_id: number | null;
+  can_purchase_paid: boolean;
+}
+
+export interface TrialEnrollment {
+  enrollment_id: string;
+  setup_intent_id: string;
+  client_secret: string;
+  publishable_key: string;
+}
+
 export interface PriceCalculation {
   plan_id: number;
   public_id: string;
@@ -350,6 +366,7 @@ export interface PriceCalculation {
   }[];
   total_amount: number;
   currency: string;
+  trial_eligibility?: TrialEligibility;
 }
 
 export interface BillingHistoryItem {

@@ -209,12 +209,92 @@ class PaymentGatewayCheckoutService
         ?string $reservationToken = null
     ): array {
         return match ($paymentMethod) {
-            'stripe' => $this->createStripeSubscriptionSession($plan, $price, $currency, $user, $promotionId, $frontendUrl, $reservationToken),
-            'razorpay' => $this->createRazorpaySubscriptionOrder($plan, $price, $currency, $user, $promotionId, $reservationToken),
-            'paystack' => $this->createPaystackSubscriptionTransaction($plan, $price, $currency, $user, $promotionId, $frontendUrl, $reservationToken),
-            'paypal' => $this->rejectUnsupportedGateway($reservationToken, 'PayPal direct approval redirect requires standard client-side PayPal SDK order ID integration.', 400),
+            'sslcommerz' => $this->createSslcommerzSubscriptionSession($plan, $price, $currency, $user, $promotionId, $reservationToken),
+            'stripe', 'razorpay', 'paystack', 'paypal' => $this->rejectUnsupportedGateway($reservationToken, 'Only SSLCOMMERZ is active for Bangladesh web checkout.', 422),
             default => $this->rejectUnsupportedGateway($reservationToken, "Payment method [{$paymentMethod}] is not supported for web checkout.", 400),
         };
+    }
+
+    /**
+     * @return array{ok: true, data: array<string, mixed>, message: string}|array{ok: false, message: string, status: int}
+     */
+    private function createSslcommerzSubscriptionSession(
+        Plan $plan,
+        float $price,
+        string $currency,
+        User $user,
+        ?int $promotionId,
+        ?string $reservationToken
+    ): array {
+        $sslcommerz = app(SslcommerzService::class);
+        $currency = strtoupper($currency ?: 'BDT');
+        $amountMinor = $this->checkoutPricing->toMinorUnits($price, $currency, 'sslcommerz');
+        $tranId = 'SSLCZ-'.strtoupper(str_replace('-', '', (string) \Illuminate\Support\Str::uuid()));
+
+        $payment = VerifiedPayment::query()->create([
+            'gateway' => 'sslcommerz',
+            'provider_reference' => $tranId,
+            'user_id' => $user->id,
+            'purchase_type' => 'subscription',
+            'purchase_id' => $plan->id,
+            'amount_minor' => $amountMinor,
+            'currency' => $currency,
+            'gateway_metadata' => [
+                'status' => 'initiated',
+                'promotion_id' => $promotionId,
+                'coupon_reservation' => $reservationToken,
+            ],
+        ]);
+
+        try {
+            $session = $sslcommerz->createSession([
+                'total_amount' => number_format($price, 2, '.', ''),
+                'currency' => $currency,
+                'tran_id' => $tranId,
+                'success_url' => url('/api/v3/payments/sslcommerz/success'),
+                'fail_url' => url('/api/v3/payments/sslcommerz/fail'),
+                'cancel_url' => url('/api/v3/payments/sslcommerz/cancel'),
+                'ipn_url' => url('/api/webhooks/sslcommerz/ipn'),
+                'cus_name' => trim(($user->first_name ?? '').' '.($user->last_name ?? '')) ?: ($user->name ?? 'Customer'),
+                'cus_email' => (string) $user->email,
+                'cus_phone' => (string) ($user->mobile ?? '01700000000'),
+                'product_name' => $plan->name.' Subscription',
+                'product_category' => 'OTT Subscription',
+                'value_a' => 'subscription',
+                'value_b' => (string) $plan->id,
+                'value_c' => (string) $user->id,
+            ]);
+
+            $this->couponReservations->bind($reservationToken, 'sslcommerz', $tranId);
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($payment->gateway_metadata ?? [], [
+                    'status' => 'pending',
+                    'sessionkey' => $session['sessionkey'],
+                ]),
+            ])->save();
+
+            return [
+                'ok' => true,
+                'data' => [
+                    'gateway' => 'sslcommerz',
+                    'tran_id' => $tranId,
+                    'sessionkey' => $session['sessionkey'],
+                    'redirect_url' => $session['gateway_page_url'],
+                ],
+                'message' => 'SSLCOMMERZ checkout session created.',
+            ];
+        } catch (Exception $e) {
+            $this->couponReservations->release($reservationToken);
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($payment->gateway_metadata ?? [], [
+                    'status' => 'init_failed',
+                    'error' => substr($e->getMessage(), 0, 255),
+                ]),
+            ])->save();
+            Log::error('SSLCOMMERZ subscription session creation failed.', ['exception' => $e::class]);
+
+            return ['ok' => false, 'message' => 'Unable to initialize SSLCOMMERZ payment. Please try again.', 'status' => 502];
+        }
     }
 
     /**
@@ -226,6 +306,9 @@ class PaymentGatewayCheckoutService
         $gateway = strtolower((string) $input['gateway']);
 
         try {
+            if ($gateway === 'sslcommerz') {
+                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
+            }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
                 $session = $stripe->checkout->sessions->retrieve((string) $input['session_id']);
@@ -371,6 +454,14 @@ class PaymentGatewayCheckoutService
     ): array {
         $amountMinor = $this->checkoutPricing->toMinorUnits($finalPrice, $currency, $paymentMethod);
 
+        if ($paymentMethod === 'sslcommerz') {
+            return $this->createSslcommerzPayPerViewSession($content, $contentType, $finalPrice, $currency, $user);
+        }
+
+        if (in_array($paymentMethod, ['stripe', 'razorpay', 'paystack', 'paypal'], true)) {
+            return ['ok' => false, 'message' => 'Only SSLCOMMERZ is active for Bangladesh web checkout.', 'status' => 422];
+        }
+
         if ($paymentMethod === 'stripe') {
             try {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
@@ -456,6 +547,9 @@ class PaymentGatewayCheckoutService
         $gateway = strtolower((string) $input['gateway']);
 
         try {
+            if ($gateway === 'sslcommerz') {
+                return $this->verifySslcommerzPayment($user, $input, 'pay_per_view');
+            }
             if ($gateway === 'stripe') {
                 $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
                 $session = $stripe->checkout->sessions->retrieve((string) $input['session_id']);
@@ -718,5 +812,169 @@ class PaymentGatewayCheckoutService
         $this->couponReservations->release($reservationToken);
 
         return ['ok' => false, 'message' => $message, 'status' => $status];
+    }
+
+    /**
+     * @return array{ok: true, data: array<string, mixed>, message: string}|array{ok: false, message: string, status: int}
+     */
+    private function createSslcommerzPayPerViewSession(
+        object $content,
+        string $contentType,
+        float $finalPrice,
+        string $currency,
+        User $user
+    ): array {
+        $sslcommerz = app(SslcommerzService::class);
+        $currency = strtoupper($currency ?: 'BDT');
+        $amountMinor = $this->checkoutPricing->toMinorUnits($finalPrice, $currency, 'sslcommerz');
+        $tranId = 'SSLCZ-'.strtoupper(str_replace('-', '', (string) \Illuminate\Support\Str::uuid()));
+
+        $payment = VerifiedPayment::query()->create([
+            'gateway' => 'sslcommerz',
+            'provider_reference' => $tranId,
+            'user_id' => $user->id,
+            'purchase_type' => 'pay_per_view',
+            'purchase_id' => $content->id,
+            'amount_minor' => $amountMinor,
+            'currency' => $currency,
+            'gateway_metadata' => [
+                'status' => 'initiated',
+                'content_type' => $contentType,
+            ],
+        ]);
+
+        try {
+            $session = $sslcommerz->createSession([
+                'total_amount' => number_format($finalPrice, 2, '.', ''),
+                'currency' => $currency,
+                'tran_id' => $tranId,
+                'success_url' => url('/api/v3/payments/sslcommerz/success'),
+                'fail_url' => url('/api/v3/payments/sslcommerz/fail'),
+                'cancel_url' => url('/api/v3/payments/sslcommerz/cancel'),
+                'ipn_url' => url('/api/webhooks/sslcommerz/ipn'),
+                'cus_name' => trim(($user->first_name ?? '').' '.($user->last_name ?? '')) ?: ($user->name ?? 'Customer'),
+                'cus_email' => (string) $user->email,
+                'cus_phone' => (string) ($user->mobile ?? '01700000000'),
+                'product_name' => 'Pay-Per-View: '.($content->name ?? 'Content'),
+                'product_category' => 'OTT PPV',
+                'value_a' => 'pay_per_view',
+                'value_b' => (string) $content->id,
+                'value_c' => (string) $user->id,
+                'value_d' => $contentType,
+            ]);
+
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($payment->gateway_metadata ?? [], [
+                    'status' => 'pending',
+                    'sessionkey' => $session['sessionkey'],
+                ]),
+            ])->save();
+
+            return [
+                'ok' => true,
+                'data' => [
+                    'gateway' => 'sslcommerz',
+                    'tran_id' => $tranId,
+                    'sessionkey' => $session['sessionkey'],
+                    'redirect_url' => $session['gateway_page_url'],
+                ],
+                'message' => 'SSLCOMMERZ checkout session created.',
+            ];
+        } catch (Exception $e) {
+            $payment->forceFill([
+                'gateway_metadata' => array_merge($payment->gateway_metadata ?? [], [
+                    'status' => 'init_failed',
+                    'error' => substr($e->getMessage(), 0, 255),
+                ]),
+            ])->save();
+            Log::error('SSLCOMMERZ PPV session creation failed.', ['exception' => $e::class]);
+
+            return ['ok' => false, 'message' => 'Unable to initialize SSLCOMMERZ payment. Please try again.', 'status' => 502];
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{ok: true, data: array<string, mixed>, message: string}|array{ok: false, message: string, status: int}
+     */
+    private function verifySslcommerzPayment(User $user, array $input, string $expectedPurchaseType): array
+    {
+        $tranId = trim((string) ($input['tran_id'] ?? ''));
+        if ($tranId === '') {
+            return ['ok' => false, 'message' => 'Missing SSLCOMMERZ transaction identifier.', 'status' => 422];
+        }
+
+        $payment = VerifiedPayment::query()
+            ->where('gateway', 'sslcommerz')
+            ->where('provider_reference', $tranId)
+            ->where('user_id', $user->id)
+            ->where('purchase_type', $expectedPurchaseType)
+            ->first();
+
+        if (! $payment) {
+            return ['ok' => false, 'message' => 'SSLCOMMERZ transaction record not found for this account.', 'status' => 404];
+        }
+
+        if ($payment->fulfilled_at !== null) {
+            if ($expectedPurchaseType === 'subscription') {
+                $subscription = Subscription::query()->find($payment->fulfillment_id);
+
+                return ['ok' => true, 'data' => ['subscription' => $subscription ? new SubscriptionResource($subscription) : null], 'message' => 'Subscription already activated.'];
+            }
+
+            return ['ok' => true, 'data' => ['ppv' => \Modules\Frontend\Models\PayPerView::query()->find($payment->fulfillment_id)], 'message' => 'Pay-per-view already unlocked.'];
+        }
+
+        $sslcommerz = app(SslcommerzService::class);
+        $valId = trim((string) ($input['val_id'] ?? $payment->val_id ?? ''));
+        $validation = $valId !== ''
+            ? $sslcommerz->validateTransaction($valId)
+            : $sslcommerz->queryByTranId($tranId);
+
+        if (isset($validation['element']) && is_array($validation['element']) && isset($validation['element'][0])) {
+            $validation = (array) $validation['element'][0];
+        }
+
+        $status = strtoupper((string) ($validation['status'] ?? ''));
+        $currency = strtoupper(trim((string) ($validation['currency_type'] ?? $validation['currency'] ?? 'BDT')));
+        $amountMinor = (int) round((float) ($validation['currency_amount'] ?? $validation['amount'] ?? 0) * 100);
+        $riskLevel = isset($validation['risk_level']) ? (int) $validation['risk_level'] : 0;
+
+        if (! in_array($status, ['VALID', 'VALIDATED'], true)
+            || trim((string) ($validation['tran_id'] ?? '')) !== $tranId
+            || $amountMinor !== (int) $payment->amount_minor
+            || $currency !== strtoupper((string) $payment->currency)) {
+            return ['ok' => false, 'message' => 'SSLCOMMERZ payment has not been validated.', 'status' => 400];
+        }
+
+        if ($riskLevel >= 1) {
+            return ['ok' => false, 'message' => 'Payment is held for risk verification.', 'status' => 409];
+        }
+
+        $meta = $payment->gateway_metadata ?? [];
+        $payment->forceFill([
+            'val_id' => $valId !== '' ? $valId : ($validation['val_id'] ?? $payment->val_id),
+            'bank_tran_id' => (string) ($validation['bank_tran_id'] ?? $payment->bank_tran_id),
+            'risk_level' => $riskLevel,
+        ])->save();
+
+        $fulfilled = $this->fulfillment->fulfillVerifiedPayment(
+            'sslcommerz',
+            $tranId,
+            $user->id,
+            $expectedPurchaseType,
+            (int) $payment->purchase_id,
+            (int) $payment->amount_minor,
+            strtoupper((string) $payment->currency),
+            ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,
+            (string) ($meta['content_type'] ?? ''),
+            ! empty($meta['coupon_reservation']) ? (string) $meta['coupon_reservation'] : null
+        );
+
+        if ($expectedPurchaseType === 'subscription') {
+            return ['ok' => true, 'data' => ['subscription' => new SubscriptionResource($fulfilled)], 'message' => 'Subscription activated successfully.'];
+        }
+
+        return ['ok' => true, 'data' => ['ppv' => $fulfilled], 'message' => 'Pay-per-view rental unlocked successfully.'];
     }
 }

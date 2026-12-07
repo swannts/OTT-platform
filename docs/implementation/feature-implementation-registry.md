@@ -62,8 +62,8 @@
 | Local `private` Disk Signed HLS Delivery | `api` | `testing-deferred` | `PlaybackMediaController`, `PlaybackMediaUrlService` |
 | Bunny CDN `bcdn_token` HS256 Signing | `api` | `testing-deferred` | `BunnyStreamProvider::authorizePlayback()` |
 | CDN Signed URL Adapter (`cloudfront` / `cloudflare`) | `api`, `infra` | `partial` | `CdnMediaUrlService` and Cloudflare verifier reject inactive/expired keys and avoid legacy key fallback with an authoritative ring. Rotation is source-level only; live edge/key verification remains external. |
-| CDN session revocation | `api`, `infra` | `partial` | `playback_session_cdn_revoke` MySQL trigger writes the outbox on session termination; `cdn:publish-revocations` retries Cloudflare KV delivery each minute and closes suspended/lost-entitlement sessions. KV propagation is eventually consistent and has no hard delivery SLA; existing signed URLs expire independently. Live deployment and receipt verification are pending. |
-| Provider-Neutral S3/R2 Storage & Direct Multipart Upload | `api`, `worker` | `partial` | `AdminMediaStorageController` now uses an expiring completion lease, unique multipart job binding, rechecks owner, size and supported full-object SHA-256, and prevents abort during completion. Retry and cleanup edge cases still require runtime verification; object storage credentials are unavailable. |
+| CDN session revocation | `api`, `infra` | `testing-deferred` | `PublishCdnSessionRevocations` now evaluates per-session entitlement (preserving free content and valid verified PPV/rentals, revoking expired/downgraded subscription sessions via batched bulk queries) and `CheckSubscription` uses `subscriptions:check`. Durable `cdn_session_revocations` outbox + Cloudflare KV push remain eventually consistent; live KV propagation & receipt verification remain deferred. |
+| Provider-Neutral S3/R2 Storage & Direct Multipart Upload | `api`, `worker` | `testing-deferred` | `AdminMediaStorageController` + `MultipartUploadRecoveryService` + `RecoverInterruptedMultipartUploads` (`media:recover-multipart-uploads` every 5 min) + `CleanExpiredMediaUploads` reconcile `completing`/expired sessions via `headObject`, recover valid objects idempotently without duplicating `MediaProcessingJob`, and safely delete invalid/abandoned objects. Live object storage credentials remain blocked/deferred. |
 | Live Cloud Origin Isolation, Proxy CIDRs & Edge Rotation | `infra` | `blocked` | Blocked on cloud bucket, CDN zone, origin keys, and `PLAYBACK_GEO_TRUSTED_PROXY_CIDRS` |
 
 ## 6. Commercial DRM Integration Architecture
@@ -71,7 +71,7 @@
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | DRM Config & Policy Management (`media.drm.configure`) | `api`, `admin` | `testing-deferred` | `AdminMediaController::drmConfiguration()`, `AdminDrmController::updateConfiguration()` |
-| DRM Provider Adapter, License Proxy & Client Wiring | `api`, `web`, `mobile`, `worker` | `partial` | License proxy/client wiring exists and configured DRM now fails closed when protected asset metadata is absent. Worker packaging still uses a global raw key and standalone source rather than per-asset ABR renditions; provider key provisioning and complete protected manifest inventory remain missing. Do not enable commercial DRM for protected releases. |
+| DRM Provider Adapter, License Proxy & Client Wiring | `api`, `web`, `mobile`, `worker` | `testing-deferred` | Go worker `packageCommercialDRM` packages ABR video ladder + external tracks with Shaka Packager (`drm_master.m3u8` / `drm_manifest.mpd`), supports per-asset `DRM_KEY_PROVISION_URL` key provisioning, and persists `metadata.drm` provenance. `PlaybackAuthorizationAction` / `PlaybackSessionController` enforce content-specific `drm_required` / `drm_policy` (`paid_only` / `always` / `explicit`) without falling back to clear playback, and `PlaybackMediaController` supports `.mpd`. Live commercial DRM provider key server, certs & E2E verification remain blocked/deferred. |
 | Live Widevine / FairPlay / PlayReady Commercial License Issuance | `api`, `web`, `mobile`, `worker` | `blocked` | Blocked on commercial DRM provider account, CENC/FairPlay packaging keys/certs & test devices |
 
 ## 7. Playback Security and Entitlement Enforcement
@@ -85,13 +85,13 @@
 
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
-| Plans, Regional Pricing, Coupons, Refunds, Disputes, Webhooks | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController`, `AdminFinanceController`, `ProviderWebhookService` |
-| Subscriber Search/Filters, Detail Snapshot & Provider-Synced Cancel | `api`, `admin` | `testing-deferred` | `SubscriptionCancellationService` (Stripe/Razorpay/Paystack sync outside DB locks), `AdminSubscriptionController::cancelAtPeriodEnd`, `WebPaymentApiController::cancelSubscription`, `User::subscriptionPackage()` `end_date` check, `subscriptions:check` scheduled |
-| Explicit Trial Policy Controls (`trial_policies`) | `api`, `admin` | `partial` | New server-owned `trial_enrollments` and Stripe customer mapping bind user, plan, customer and SetupIntent; `trial_redemptions` and policy locks serialize limits. Region now comes from `TrustedCountryResolver`. Existing clients must use the new enrollment endpoint for payment-method trials; Stripe runtime and concurrent redemption verification remain deferred. |
+| Plans, Regional Pricing, Coupons, Refunds, Disputes, Webhooks | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController`, `AdminFinanceController` (SSLCOMMERZ merchant config, refund execution & status lookup, BDT ledger), `SslcommerzService` + `SslcommerzCallbackController` (v4 session, validation API, IPN, risk_level guard) |
+| Subscriber Search/Filters, Detail Snapshot & Provider-Synced Cancel | `api`, `admin` | `testing-deferred` | `SubscriptionCancellationService`, `AdminSubscriptionController::cancelAtPeriodEnd`, `WebPaymentApiController::cancelSubscription`, `User::subscriptionPackage()` `end_date` check, `subscriptions:check` scheduled (prepaid fixed-duration model) |
+| Explicit Trial Policy Controls & Customer Checkout (`trial_policies`) | `api`, `admin`, `web`, `mobile` | `testing-deferred` | No-card free trial enrollment (`TrialEligibilityService`, `requires_payment_method` disabled for BD checkout, paid SSLCOMMERZ fallback for ineligible users); `apps/web` SSLCOMMERZ-only BDT checkout; `apps/mobile` `CONSUMPTION_ONLY_MODE=true` |
 | Finance-Gated Performance Metrics | `api`, `admin` | `testing-deferred` | `AdminSubscriptionController::performance()` gates revenue behind `finance.payments.view` |
-| Provider-Backed Payment Reconciliation (Single, Batch, Scheduled & RevenueCat) | `api`, `admin` | `testing-deferred` | `PaymentReconciliationService` (`unknown` vs `matched`/`mismatch`, Paystack refund pagination, local fulfillment check, exact RevenueCat tx match with `paid_expired` separation & no local amount/currency tautology) |
-| Customer Web Downloadable/Printable Invoice Action | `web` | `testing-deferred` | `BillingSection.tsx` |
-| Gateway Sandbox / Live Payment Verification | `api`, `web`, `mobile` | `blocked` | Blocked on live/sandbox gateway credentials & IAP stores |
+| Provider-Backed Payment Reconciliation (Single, Batch, Scheduled & RevenueCat) | `api`, `admin` | `testing-deferred` | `PaymentReconciliationService` (`sslcommerz` `queryByTranId`, `unknown` vs `matched`/`mismatch`, Paystack refund pagination, local fulfillment check, exact RevenueCat tx match) |
+| Customer Web Downloadable/Printable Invoice & Manual Renewal | `web` | `testing-deferred` | `BillingSection.tsx` (`Asia/Dhaka` display, `Renew / Extend Plan` action) |
+| Gateway Sandbox / Live Payment Verification | `api`, `web`, `mobile` | `blocked` | Blocked on SSLCOMMERZ merchant `store_id` / `store_password` sandbox & live credentials |
 
 ## 9. Bunny Stream Provider Capabilities
 

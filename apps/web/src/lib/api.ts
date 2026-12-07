@@ -9,6 +9,8 @@ import {
   Plan,
   PriceCalculation,
   SubscriptionStatus,
+  TrialEligibility,
+  TrialEnrollment,
   User,
   BlogQueryParams,
   BlogListResponse,
@@ -785,12 +787,60 @@ class ApiClient {
     });
   }
 
+  async getSslcommerzStatus(tranId: string): Promise<{
+    tran_id: string;
+    purchase_type: string;
+    purchase_id: number;
+    amount_minor: number;
+    currency: string;
+    fulfilled: boolean;
+    status: string;
+  }> {
+    return this.request<{
+      tran_id: string;
+      purchase_type: string;
+      purchase_id: number;
+      amount_minor: number;
+      currency: string;
+      fulfilled: boolean;
+      status: string;
+    }>(`/v3/payments/sslcommerz/status/${encodeURIComponent(tranId)}`);
+  }
+
+  async getTrialEligibility(planId: string | number, countryCode?: string): Promise<TrialEligibility> {
+    const query = new URLSearchParams({ plan_id: String(planId) });
+    if (countryCode) query.set('country_code', countryCode);
+    return this.request<TrialEligibility>(`/v3/subscription/trial-eligibility?${query.toString()}`);
+  }
+
+  async createTrialEnrollment(planId: string | number, countryCode?: string): Promise<TrialEnrollment> {
+    return this.request<TrialEnrollment>('/v3/subscription/trial-enrollment', {
+      method: 'POST',
+      body: JSON.stringify({
+        plan_id: planId,
+        ...(countryCode ? { country_code: countryCode } : {}),
+      }),
+    });
+  }
+
   async processSubscriptionPayment(params: {
     plan_id: string | number;
-    payment_method: string;
+    payment_method?: string;
     coupon_code?: string;
     redirect_url?: string;
-  }): Promise<{ redirect_url?: string; session_id?: string; order_id?: string; key?: string; is_free?: boolean }> {
+    use_trial?: boolean;
+    enroll_trial_only?: boolean;
+    setup_intent_id?: string;
+  }): Promise<{
+    redirect_url?: string;
+    session_id?: string;
+    order_id?: string;
+    key?: string;
+    is_free?: boolean;
+    is_trial?: boolean;
+    trial_days?: number;
+    subscription?: SubscriptionStatus['subscription'];
+  }> {
     return this.request('/v3/subscription/process-payment', {
       method: 'POST',
       body: JSON.stringify(params),

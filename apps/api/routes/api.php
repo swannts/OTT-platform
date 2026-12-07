@@ -254,6 +254,9 @@ Route::prefix('admin')->group(function () {
         Route::post('finance/reconciliation/batch', [\App\Http\Controllers\API\AdminFinanceController::class, 'batchReconcile'])->middleware('explicit.permission:finance.reconciliation.view');
         Route::get('finance/reconciliation/history', [\App\Http\Controllers\API\AdminFinanceController::class, 'reconciliationHistory'])->middleware('explicit.permission:finance.reconciliation.view');
         Route::get('finance/reports', [\App\Http\Controllers\API\AdminFinanceController::class, 'report'])->middleware('explicit.permission:finance.reconciliation.view');
+        Route::get('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceController::class, 'sslcommerzSettings'])->middleware('explicit.permission:finance.payments.view');
+        Route::put('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceController::class, 'updateSslcommerzSettings'])->middleware('explicit.permission:settings.integrations.manage');
+        Route::get('finance/refunds/{refund}/status', [\App\Http\Controllers\API\AdminFinanceController::class, 'refundStatus'])->whereNumber('refund')->middleware('explicit.permission:finance.payments.view');
         Route::get('marketing/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'marketing'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/dashboard', [\App\Http\Controllers\API\AdminMarketingController::class, 'overview'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/campaigns', [\App\Http\Controllers\API\AdminMarketingController::class, 'campaigns'])->middleware('explicit.permission:marketing.campaigns.manage');
@@ -392,6 +395,9 @@ Route::middleware(['auth:sanctum', 'checkApiDevice', 'throttle:api'])->group(fun
 });
 
 Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
+    Route::match(['get', 'post'], 'payments/sslcommerz/success', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'success']);
+    Route::match(['get', 'post'], 'payments/sslcommerz/fail', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'fail']);
+    Route::match(['get', 'post'], 'payments/sslcommerz/cancel', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'cancel']);
     Route::get('/payment-methods', [APISettingController::class, 'getPaymentMethods'])->name('payment.methods');
     Route::get('app-configuration', [APISettingController::class, 'appConfiguratonV3']);
     Route::get('content-details', [EntertainmentsController::class, 'contentDetailsV3']);
@@ -424,10 +430,12 @@ Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
     Route::post('user/subscription/sync-in-app-purchase', [WebPaymentApiController::class, 'syncInAppPurchaseSubscription']);
     Route::post('subscription/cancel', [WebPaymentApiController::class, 'cancelSubscription']);
     Route::post('subscription/process-payment', [WebPaymentApiController::class, 'processSubscriptionPayment']);
+    Route::get('subscription/trial-eligibility', [WebPaymentApiController::class, 'getTrialEligibility']);
     Route::post('subscription/trial-enrollment', [WebPaymentApiController::class, 'createTrialEnrollment']);
     Route::post('subscription/verify-payment', [WebPaymentApiController::class, 'verifySubscriptionPayment']);
     Route::post('mobile/payment-intent', [WebPaymentApiController::class, 'createMobilePaymentIntent']);
     Route::post('mobile/verify-payment-intent', [WebPaymentApiController::class, 'verifyMobilePaymentIntent']);
+    Route::get('payments/sslcommerz/status/{tranId}', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'transactionStatus']);
 
     // Authenticated Pay-Per-View Checkout & Verification
     Route::post('pay-per-view/process-payment', [WebPaymentApiController::class, 'processPayPerViewPayment']);
@@ -442,6 +450,7 @@ Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
 });
 
 
+Route::post('webhooks/sslcommerz/ipn', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'ipn'])->middleware('throttle:60,1');
 Route::get('app-configuration', [APISettingController::class, 'appConfiguraton']);
 Route::get('v3/playback/media/{assetId}/{file}', [Modules\Entertainment\Http\Controllers\API\PlaybackMediaController::class, 'show'])
     ->where('file', '.*')->middleware('signed')->name('playback.media');

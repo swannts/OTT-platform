@@ -157,12 +157,20 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
 
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              href="/pricing"
+              href={isSubscribed && subscription?.plan?.public_id ? `/checkout/${subscription.plan.public_id}` : '/pricing'}
               className="bg-[#E5B869] hover:bg-[#d9ab5c] text-black font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B869]/20 flex items-center gap-1.5"
             >
-              <span>{isSubscribed ? 'Change Plan' : 'Upgrade to VIP'}</span>
+              <span>{isSubscribed ? 'Renew / Extend Plan' : 'Upgrade to VIP'}</span>
               <ChevronRight className="w-4 h-4" />
             </Link>
+            {isSubscribed && (
+              <Link
+                href="/pricing"
+                className="bg-white/10 hover:bg-white/15 text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition-all border border-white/10"
+              >
+                Change Plan
+              </Link>
+            )}
 
             {isSubscribed && (
               <button

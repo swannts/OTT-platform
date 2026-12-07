@@ -9,9 +9,11 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -50,12 +52,15 @@ export function FinanceOperationsPage() {
   const [search, setSearch] = useState('');
   const [gateway, setGateway] = useState('');
   const [status, setStatus] = useState('');
+  const [sslConfig, setSslConfig] = useState(null);
+  const [sslForm, setSslForm] = useState({ enabled: true, sandbox: true, store_id: '', store_password: '' });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const canViewPayments = hasPermission(user, 'finance.payments.view');
+  const canManageIntegrations = hasPermission(user, 'settings.integrations.manage');
   const canViewInvoices = hasPermission(user, 'finance.invoices.view');
   const canRequestRefund = hasPermission(user, 'finance.refunds.request');
   const canApproveRefund = hasPermission(user, 'finance.refunds.approve');
@@ -72,6 +77,7 @@ export function FinanceOperationsPage() {
       tasks.push(financeApi.refunds({ per_page: 50 }).then((value) => { result.refunds = value.data || []; }));
       tasks.push(financeApi.disputes().then((value) => { result.disputes = value.data || []; }));
       tasks.push(financeApi.failedEvents().then((value) => { result.failedEvents = value; }));
+      tasks.push(financeApi.sslcommerzSettings().then((value) => { result.sslConfig = value; }).catch(() => { result.sslConfig = null; }));
     }
     if (canReconcile) {
       tasks.push(financeApi.reconciliation().then((value) => { result.reconciliation = value; }));
@@ -88,6 +94,16 @@ export function FinanceOperationsPage() {
     setRefunds(result.paymentsEnabled ? result.refunds : []);
     setDisputes(result.paymentsEnabled ? result.disputes : []);
     setFailedEvents(result.paymentsEnabled ? result.failedEvents : []);
+    if (result.sslConfig) {
+      setSslConfig(result.sslConfig);
+      setSslForm((prev) => ({
+        ...prev,
+        enabled: Boolean(result.sslConfig.enabled),
+        sandbox: Boolean(result.sslConfig.sandbox),
+        store_id: result.sslConfig.store_id || '',
+        store_password: '',
+      }));
+    }
     setReconciliation(result.reconciliationEnabled ? result.reconciliation : null);
     setReconciliationHistory(result.reconciliationEnabled ? result.reconciliationHistory : []);
     setReport(result.reconciliationEnabled ? result.report : null);
@@ -207,6 +223,32 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
+  const saveSslcommerzConfig = async (event) => {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const updated = await financeApi.updateSslcommerzSettings({
+        enabled: Boolean(sslForm.enabled),
+        sandbox: Boolean(sslForm.sandbox),
+        store_id: sslForm.store_id,
+        ...(sslForm.store_password.trim() ? { store_password: sslForm.store_password.trim() } : {}),
+      });
+      setSslConfig(updated);
+      setSslForm((prev) => ({ ...prev, store_password: '' }));
+      setNotice('SSLCOMMERZ merchant configuration saved.');
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const checkRefundStatus = async (refund) => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const data = await financeApi.refundStatus(refund.id);
+      setNotice(`SSLCOMMERZ refund ${data.provider_refund_id}: ${data.provider_status}`);
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+
   if (!canAccess) return <DashboardContent><Alert severity="error">You do not have permission to access finance operations.</Alert></DashboardContent>;
 
   return (
@@ -222,10 +264,29 @@ export function FinanceOperationsPage() {
           <Grid item xs={12} sm={6} md={3}><Metric title="Open disputes" value={overview?.open_disputes} /></Grid>
         </Grid>}
         {canViewPayments && <Card><CardContent>
+          <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ mb: 2 }} spacing={1}>
+            <div>
+              <Typography variant="h6">SSLCOMMERZ merchant configuration (Bangladesh · BDT)</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {sslConfig?.configured ? 'Merchant credentials configured' : 'Merchant credentials pending'} · Environment: {sslConfig?.sandbox ? 'Sandbox' : 'Production'} · Password stored: {sslConfig?.store_password_configured ? 'Yes' : 'No'}
+              </Typography>
+            </div>
+          </Stack>
+          <form onSubmit={saveSslcommerzConfig}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+              <FormControlLabel control={<Switch checked={sslForm.enabled} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, enabled: e.target.checked }))} />} label="Enabled" />
+              <FormControlLabel control={<Switch checked={sslForm.sandbox} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, sandbox: e.target.checked }))} />} label="Sandbox mode" />
+              <TextField size="small" label="Store ID" value={sslForm.store_id} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, store_id: e.target.value }))} />
+              <TextField size="small" label="Store Password (leave blank to keep)" type="password" value={sslForm.store_password} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, store_password: e.target.value }))} />
+              {canManageIntegrations && <Button type="submit" variant="contained" disabled={busy}>Save SSLCOMMERZ</Button>}
+            </Stack>
+          </form>
+        </CardContent></Card>}
+        {canViewPayments && <Card><CardContent>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
             <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
             <TextField size="small" label="Search reference or customer" value={search} onChange={(event) => { setLoading(true); setError(''); setSearch(event.target.value); }} />
-            <TextField size="small" select label="Gateway" value={gateway} onChange={(event) => { setLoading(true); setError(''); setGateway(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
+            <TextField size="small" select label="Gateway" value={gateway} onChange={(event) => { setLoading(true); setError(''); setGateway(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
             <TextField size="small" select label="Status" value={status} onChange={(event) => { setLoading(true); setError(''); setStatus(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
             {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
           </Stack>
@@ -241,7 +302,7 @@ export function FinanceOperationsPage() {
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Refund requests</Typography>
           {refunds.length === 0 ? <Typography color="text.secondary">No refund requests.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Requester</TableCell><TableCell>Amount</TableCell><TableCell>Reason</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-            <TableBody>{refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{canApproveRefund && refund.status === 'pending' && <><Button size="small" color="error" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</Button><Button size="small" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</Button></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && <Button size="small" disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</Button>}</Stack></TableCell></TableRow>)}</TableBody>
+            <TableBody>{refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{canApproveRefund && refund.status === 'pending' && <><Button size="small" color="error" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</Button><Button size="small" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</Button></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && <Button size="small" disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</Button>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <Button size="small" disabled={busy} onClick={() => checkRefundStatus(refund)}>Check status</Button>}</Stack></TableCell></TableRow>)}</TableBody>
           </Table>}
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>

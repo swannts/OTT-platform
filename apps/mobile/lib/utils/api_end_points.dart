@@ -59,6 +59,8 @@ class APIEndPoints {
   static const String saveSubscriptionDetails = 'save-subscription-details';
   static const String subscriptionHistory = 'user-subscription_histroy';
   static const String cancelSubscription = 'cancle-subscription';
+  static const String trialEligibility = 'subscription/trial-eligibility';
+  static const String trialEnrollment = 'subscription/trial-enrollment';
   static const String pageList = 'page-list';
 
   // Continue Watching Api

@@ -123,7 +123,7 @@ class TrialEligibilityService
                 'eligible' => false,
                 'trial_days' => $trialDays,
                 'requires_payment_method' => true,
-                'reason' => 'A verified payment method is required for this trial.',
+                'reason' => 'Payment-method-required trials are disabled for Bangladesh checkout. Please proceed with normal SSLCOMMERZ checkout or use a no-card trial offer.',
                 'policy_id' => $policyId,
             ];
         }

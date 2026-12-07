@@ -29,6 +29,7 @@ class SubscriptionPlanModel {
   String googleInAppPurchaseIdentifier;
   String appleInAppPurchaseIdentifier;
   String activePlanInAppPurchaseIdentifier;
+  int trialDays;
 
   String transactionId;
 
@@ -60,6 +61,7 @@ class SubscriptionPlanModel {
     this.googleInAppPurchaseIdentifier = '',
     this.appleInAppPurchaseIdentifier = '',
     this.activePlanInAppPurchaseIdentifier = '',
+    this.trialDays = 0,
     this.couponDiscount = 0,
     this.transactionId = '',
   });
@@ -101,6 +103,9 @@ class SubscriptionPlanModel {
         googleInAppPurchaseIdentifier: json['android_identifier'] is String ? json['android_identifier'] : '',
         appleInAppPurchaseIdentifier: json['apple_identifier'] is String ? json['apple_identifier'] : '',
         activePlanInAppPurchaseIdentifier: json['active_in_app_purchase_identifier'] is String ? json['active_in_app_purchase_identifier'] : '',
+        trialDays: json['trial_days'] is int
+            ? json['trial_days']
+            : int.tryParse('${json['trial_days'] ?? ''}') ?? 0,
         couponDiscount: json['coupon_discount'] is num ? json['coupon_discount'] : -1);
   }
 
@@ -125,6 +130,7 @@ class SubscriptionPlanModel {
       'plan_type': planType,
       'payment_id': paymentId,
       'device_id': deviceId,
+      'trial_days': trialDays,
     };
   }
 }

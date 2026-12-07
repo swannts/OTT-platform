@@ -1184,6 +1184,25 @@ class CoreServiceApis {
     );
   }
 
+  static Future<Map<String, dynamic>> getTrialEligibility(int planId) async {
+    final response = await getApiResponse(
+      '${APIEndPoints.trialEligibility}?plan_id=$planId',
+      method: HttpMethodType.GET,
+      manageApiVersion: true,
+    );
+    return Map<String, dynamic>.from(response['data'] as Map);
+  }
+
+  static Future<Map<String, dynamic>> createTrialEnrollment(int planId) async {
+    final response = await getApiResponse(
+      APIEndPoints.trialEnrollment,
+      request: {'plan_id': planId},
+      method: HttpMethodType.POST,
+      manageApiVersion: true,
+    );
+    return Map<String, dynamic>.from(response['data'] as Map);
+  }
+
   static Future<Map<String, dynamic>> createMobilePaymentIntent(
       {required Map request}) async {
     final response = await getApiResponse(
