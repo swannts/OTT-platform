@@ -25,6 +25,7 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { supportApi } from 'src/features/support/support.api';
 import { customersApi } from './customers.api';
 
 const errorMessage = (error) => error?.response?.data?.message || 'The customer operation could not be completed.';
@@ -37,6 +38,7 @@ export function CustomerManagementPage() {
   const canEdit = hasPermission(user, 'admin.users.update');
   const canSuspend = hasPermission(user, 'admin.users.suspend');
   const canBan = hasPermission(user, 'admin.users.ban');
+  const canViewPlayback = hasPermission(user, 'support.playback.view');
   const [rows, setRows] = useState([]);
   const [pagination, setPagination] = useState({ page: 0, perPage: 25, total: 0 });
   const [searchInput, setSearchInput] = useState('');
@@ -46,6 +48,7 @@ export function CustomerManagementPage() {
   const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [playback, setPlayback] = useState(null);
   const [notes, setNotes] = useState([]);
   const [action, setAction] = useState(null);
   const [reason, setReason] = useState('');
@@ -66,10 +69,20 @@ export function CustomerManagementPage() {
   useEffect(() => { if (canView) load(); }, [canView, load]);
 
   const openDetails = async (customer) => {
-    setSelected(customer); setDetail(null); setNotes([]); setError('');
+    setSelected(customer); setDetail(null); setPlayback(null); setNotes([]); setError('');
     try {
-      const [customerDetail, customerNotes] = await Promise.all([customersApi.get(customer.id), customersApi.notes(customer.id)]);
-      setDetail(customerDetail); setNotes(customerNotes.data || []);
+      const [detailResult, notesResult, playbackResult] = await Promise.allSettled([
+        customersApi.get(customer.id),
+        customersApi.notes(customer.id),
+        canViewPlayback ? supportApi.playback(customer.id) : Promise.resolve(null),
+      ]);
+      if (detailResult.status === 'rejected') throw detailResult.reason;
+      setDetail(detailResult.value);
+      if (notesResult.status === 'fulfilled') setNotes(notesResult.value.data || []);
+      else setError('Customer details loaded, but internal notes could not be retrieved.');
+      if (canViewPlayback) {
+        setPlayback(playbackResult.status === 'fulfilled' ? playbackResult.value : { unavailable: true, sessions: [], events: [] });
+      }
     } catch (cause) { setError(errorMessage(cause)); }
   };
 
@@ -152,6 +165,13 @@ export function CustomerManagementPage() {
               <DataSection title="Payment entitlement periods" rows={detail.entitlement_periods} columns={['verified_payment_id', 'subscription_id', 'duration_seconds', 'period_start_at', 'period_end_at', 'refunded_at']} />
               <DataSection title="PPV rentals" rows={detail.rentals} columns={['content_name', 'payment_status', 'price', 'view_expiry_date']} />
               <DataSection title="Transactions" rows={detail.transactions} columns={['source', 'gateway', 'reference', 'purchase_type', 'amount_minor', 'currency', 'status']} />
+              {canViewPlayback && playback && <>
+                {playback.unavailable && <Alert severity="warning">Playback diagnostics could not be loaded. Your permission is present; refresh the customer view to retry.</Alert>}
+                {!playback.unavailable && <>
+                  <DataSection title="Playback sessions · latest 20" rows={playback.sessions} columns={['session_reference', 'content_type', 'content_id', 'last_heartbeat_at', 'expires_at', 'ended_at']} />
+                  <DataSection title="Playback diagnostics · latest 20" rows={playback.events} columns={['event_code', 'content_type', 'content_id', 'session_reference', 'occurred_at']} />
+                </>}
+              </>}
               <DataSection title="Support history" rows={detail.support_tickets} columns={['public_id', 'subject', 'priority', 'status', 'created_at']} />
               <DataSection title="Account security events" rows={detail.security_events} columns={['action', 'outcome', 'created_at']} />
               <Box><Typography variant="subtitle2" sx={{ mb: 1 }}>Internal customer notes</Typography>{notes.map((item) => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, mb: 1 }}><Typography>{item.note}</Typography><Typography variant="caption" color="text.secondary">Staff #{item.author_id} · {formatDate(item.created_at)}</Typography></Paper>)}
@@ -160,7 +180,7 @@ export function CustomerManagementPage() {
             </>}
           </Stack>}
         </DialogContent>
-        <DialogActions><Button onClick={() => { setSelected(null); setDetail(null); }}>Close</Button></DialogActions>
+        <DialogActions><Button onClick={() => { setSelected(null); setDetail(null); setPlayback(null); }}>Close</Button></DialogActions>
       </Dialog>
 
       <Dialog open={Boolean(action)} onClose={() => !busy && setAction(null)} fullWidth maxWidth="sm">
