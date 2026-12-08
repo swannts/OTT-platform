@@ -133,6 +133,9 @@ final class RbacRegistry
             'advertising.campaigns.approve' => 'Independently approve or reject VAST campaign changes.',
             'audit.view' => 'View authorized audit records.',
             'audit.export' => 'Export authorized audit records.',
+            'privacy.requests.view' => 'View customer privacy request records and their review history.',
+            'privacy.requests.manage' => 'Assign review ownership and record independently attested request completion.',
+            'privacy.requests.approve' => 'Approve or reject customer privacy requests independently from the assigned reviewer.',
         ];
     }
 
@@ -159,6 +162,7 @@ final class RbacRegistry
                 'cms.pages.view', 'cms.pages.approve',
                 'cms.faqs.view', 'cms.faqs.approve',
                 'advertising.campaigns.view', 'advertising.campaigns.approve',
+                'privacy.requests.view', 'privacy.requests.manage', 'privacy.requests.approve',
             ],
             'content_manager' => ['admin.access', 'admin.dashboard.view', 'content.view', 'content.create', 'content.update', 'content.delete', 'content.publish', 'content.unpublish', 'content.schedule', 'content.suitability.manage', 'licensing.acquisition.view', 'licensing.acquisition.manage', 'media.view', 'media.update'],
             'content_editor' => ['admin.access', 'admin.dashboard.view', 'content.view', 'content.create', 'content.update', 'content.submit'],

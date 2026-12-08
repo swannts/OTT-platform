@@ -350,6 +350,14 @@ class ApiClient {
     return this.request<{ message?: string; status?: boolean }>('/delete-account');
   }
 
+  async getPrivacyRequests(): Promise<{ data?: Array<{ id: string; request_type: string; status: string; customer_note?: string | null; created_at: string; resolution_summary?: string | null }> }> {
+    return this.request<{ data?: Array<{ id: string; request_type: string; status: string; customer_note?: string | null; created_at: string; resolution_summary?: string | null }> }>('/me/privacy-requests');
+  }
+
+  async createPrivacyRequest(input: { request_type: 'access_export' | 'account_deletion'; customer_note?: string }): Promise<{ data?: { id: string; status: string } }> {
+    return this.request<{ data?: { id: string; status: string } }>('/me/privacy-requests', { method: 'POST', body: JSON.stringify(input) });
+  }
+
   // ── Billing & Invoices ────────────────────────────────────────────────────
   async getBillingHistory(): Promise<BillingHistoryResponse> {
     return this.request<BillingHistoryResponse>('/v3/user/billing-history');

@@ -2,6 +2,7 @@ export interface User {
   id: string | number;
   name: string;
   email: string;
+  email_verified_at?: string | null;
   full_name?: string;
   user_type?: string;
   is_subscribe?: number;

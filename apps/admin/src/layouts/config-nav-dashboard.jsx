@@ -275,6 +275,12 @@ export const navData = [
         icon: ICONS.file,
         permission: 'audit.view',
       },
+      {
+        title: 'Privacy requests',
+        path: '/dashboard/governance/privacy-requests',
+        icon: ICONS.lock,
+        permissions: ['privacy.requests.view', 'privacy.requests.manage', 'privacy.requests.approve'],
+      },
     ],
   },
   {

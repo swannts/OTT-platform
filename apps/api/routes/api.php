@@ -76,6 +76,8 @@ Route::middleware(['auth:sanctum', 'checkApiDevice'])->get('/user', function (Re
 Route::middleware('auth:sanctum')->group(function (): void {
     Route::get('me/marketing-consents', [\App\Http\Controllers\API\MarketingConsentController::class, 'show']);
     Route::put('me/marketing-consents', [\App\Http\Controllers\API\MarketingConsentController::class, 'update']);
+    Route::get('me/privacy-requests', [\App\Http\Controllers\API\PrivacyRequestController::class, 'index']);
+    Route::post('me/privacy-requests', [\App\Http\Controllers\API\PrivacyRequestController::class, 'store'])->middleware('throttle:5,60');
 });
 
 Route::controller(AuthController::class)->group(function () {
@@ -185,6 +187,13 @@ Route::prefix('admin')->group(function () {
 
         Route::get('audit-logs', [\App\Http\Controllers\API\AdminAuditController::class, 'index'])->middleware('explicit.permission:audit.view');
         Route::get('audit-logs/export', [\App\Http\Controllers\API\AdminAuditController::class, 'export'])->middleware('explicit.permission:audit.export');
+        Route::prefix('privacy/requests')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\PrivacyRequestController::class, 'adminIndex'])->middleware('explicit.permission:privacy.requests.view');
+            Route::get('/{requestId}', [\App\Http\Controllers\API\PrivacyRequestController::class, 'show'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.view');
+            Route::post('/{requestId}/start-review', [\App\Http\Controllers\API\PrivacyRequestController::class, 'startReview'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+            Route::post('/{requestId}/decision', [\App\Http\Controllers\API\PrivacyRequestController::class, 'decide'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.approve');
+            Route::post('/{requestId}/resolve', [\App\Http\Controllers\API\PrivacyRequestController::class, 'resolve'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+        });
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
         Route::get('content/duplicates', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'findDuplicates'])->middleware('explicit.permission:content.view');
