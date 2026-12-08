@@ -17,6 +17,7 @@ export const financeApi = {
   runBatchReconciliation: (payload = {}) => axios.post(`${API}/reconciliation/batch`, payload).then((response) => response.data.data),
   report: (params) => axios.get(`${API}/reports`, { params }).then((response) => response.data.data),
   reconcilePayment: (id) => axios.post(`${API}/payments/${id}/reconcile`).then((response) => response.data.data),
+  recoverPayment: (id) => axios.post(`${API}/payments/${id}/recover`).then((response) => response.data.data),
   riskReview: (id, data) => axios.post(`${API}/payments/${id}/risk-review`, data).then((response) => response.data.data),
   invoice: (id) => axios.get(`${API}/payments/${id}/invoice`, { responseType: 'blob' }),
   export: (params) => axios.get(`${API}/payments/export`, { params, responseType: 'blob' }),

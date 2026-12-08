@@ -202,6 +202,12 @@ export const navData = [
         icon: ICONS.invoice,
         permission: 'finance.budgets.view',
       },
+      {
+        title: 'Accounting & GL',
+        path: '/dashboard/finance/accounting',
+        icon: ICONS.invoice,
+        permission: 'finance.accounting.view',
+      },
     ],
   },
   {

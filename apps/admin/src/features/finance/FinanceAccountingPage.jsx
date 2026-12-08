@@ -1,0 +1,356 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  MenuItem,
+  Stack,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tabs,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { DashboardContent } from 'src/layouts/dashboard';
+import { accountingApi } from './accounting.api';
+
+function formatMinor(minor, currency = 'BDT') {
+  return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
+}
+
+export function FinanceAccountingPage() {
+  const [tab, setTab] = useState(0);
+  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [overview, setOverview] = useState(null);
+  const [taxRules, setTaxRules] = useState([]);
+  const [settlements, setSettlements] = useState([]);
+  const [glEntries, setGlEntries] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const [taxForm, setTaxForm] = useState({ code: '', name: '', scope: 'subscription', rate_bps: '0', is_inclusive: false, is_active: true });
+  const [docForm, setDocForm] = useState({ doc_type: 'ap_bill', doc_number: '', counterparty_name: '', subtotal_minor: '0', tax_minor: '0', currency: 'BDT' });
+
+  const loadAll = useCallback(async () => {
+    setError('');
+    try {
+      const [ov, tr, st, gl, dc] = await Promise.all([
+        accountingApi.overview({ period }),
+        accountingApi.taxRules(),
+        accountingApi.settlements({ page: 1 }),
+        accountingApi.glEntries({ period, page: 1 }),
+        accountingApi.documents({ page: 1 }),
+      ]);
+      setOverview(ov);
+      setTaxRules(tr || []);
+      setSettlements(st?.data || []);
+      setGlEntries(gl?.data || []);
+      setDocuments(dc?.data || []);
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load accounting workspace.');
+    }
+  }, [period]);
+
+  useEffect(() => { loadAll(); }, [loadAll]);
+
+  const handlePeriodAction = async (action) => {
+    setError('');
+    try {
+      await accountingApi.transitionPeriod({ period, action });
+      setNotice(`Period ${period} updated (${action}).`);
+      await loadAll();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Period update failed.');
+    }
+  };
+
+  const handleSaveTax = async () => {
+    setError('');
+    try {
+      await accountingApi.saveTaxRule({
+        ...taxForm,
+        rate_bps: Number(taxForm.rate_bps || 0),
+      });
+      setNotice('Tax rule saved.');
+      setTaxForm({ code: '', name: '', scope: 'subscription', rate_bps: '0', is_inclusive: false, is_active: true });
+      await loadAll();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Failed to save tax rule.');
+    }
+  };
+
+  const handleCreateDoc = async () => {
+    setError('');
+    try {
+      await accountingApi.storeDocument({
+        ...docForm,
+        subtotal_minor: Number(docForm.subtotal_minor || 0),
+        tax_minor: Number(docForm.tax_minor || 0),
+        period,
+        idempotency_key: crypto.randomUUID(),
+      });
+      setNotice('AP/AR document submitted for independent approval.');
+      setDocForm({ doc_type: 'ap_bill', doc_number: '', counterparty_name: '', subtotal_minor: '0', tax_minor: '0', currency: 'BDT' });
+      await loadAll();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Failed to create document.');
+    }
+  };
+
+  return (
+    <DashboardContent maxWidth="xl">
+      <Stack spacing={3}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={2}>
+          <Box>
+            <Typography variant="h4">Finance Accounting, Ledger & Periods</Typography>
+            <Typography variant="body2" color="text.secondary">
+              BDT general ledger, SSLCOMMERZ settlement reconciliation, AP/AR & credit notes, VAT rules, and period locking.
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TextField size="small" label="Period (YYYY-MM)" value={period} onChange={(e) => setPeriod(e.target.value)} sx={{ width: 150 }} />
+            <Button variant="outlined" size="small" onClick={() => handlePeriodAction('close')}>Close Period</Button>
+            <Button variant="contained" size="small" color="warning" onClick={() => handlePeriodAction('lock')}>Lock Period</Button>
+          </Stack>
+        </Stack>
+
+        {error && <Alert severity="error">{error}</Alert>}
+        {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+          <Tab label="Trial Balance & Budget vs Paid Actual" />
+          <Tab label="Settlement Batches" />
+          <Tab label="General Ledger" />
+          <Tab label="AP / AR / Credit Notes" />
+          <Tab label="VAT & Tax Rules" />
+        </Tabs>
+
+        {tab === 0 && (
+          <Stack spacing={3}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 2 }}>Financial Periods</Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap">
+                  {(overview?.periods || []).map((p) => (
+                    <Chip key={p.id} label={`${p.period}: ${p.status}`} color={p.status === 'locked' ? 'error' : p.status === 'closed' ? 'warning' : 'success'} />
+                  ))}
+                  {(overview?.periods || []).length === 0 && <Typography variant="body2" color="text.secondary">All periods default to open until closed or locked.</Typography>}
+                </Stack>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 2 }}>Trial Balance ({period})</Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Code</TableCell><TableCell>Account</TableCell><TableCell>Type</TableCell><TableCell>Debit</TableCell><TableCell>Credit</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {(overview?.trial_balance || []).map((row) => (
+                        <TableRow key={`${row.code}-${row.currency}`}>
+                          <TableCell>{row.code}</TableCell>
+                          <TableCell>{row.name}</TableCell>
+                          <TableCell>{row.account_type}</TableCell>
+                          <TableCell>{formatMinor(row.total_debit_minor, row.currency)}</TableCell>
+                          <TableCell>{formatMinor(row.total_credit_minor, row.currency)}</TableCell>
+                        </TableRow>
+                      ))}
+                      {(overview?.trial_balance || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No GL entries posted for {period}.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 2 }}>Budget vs Paid Actual ({period})</Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Category</TableCell><TableCell>Budget</TableCell><TableCell>Paid Actual</TableCell><TableCell>Approved Unpaid</TableCell><TableCell>Remaining</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {(overview?.budget_vs_actual || []).map((row) => (
+                        <TableRow key={`${row.category}-${row.currency}`}>
+                          <TableCell>{row.category}</TableCell>
+                          <TableCell>{formatMinor(row.budget_minor, row.currency)}</TableCell>
+                          <TableCell>{formatMinor(row.paid_actual_minor, row.currency)}</TableCell>
+                          <TableCell>{formatMinor(row.approved_unpaid_minor, row.currency)}</TableCell>
+                          <TableCell>{formatMinor(row.remaining_minor, row.currency)}</TableCell>
+                        </TableRow>
+                      ))}
+                      {(overview?.budget_vs_actual || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No approved budgets for {period}.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Stack>
+        )}
+
+        {tab === 1 && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>SSLCOMMERZ Settlement Batches</Typography>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead><TableRow><TableCell>Ref</TableCell><TableCell>Period</TableCell><TableCell>Gross</TableCell><TableCell>Fees</TableCell><TableCell>Net</TableCell><TableCell>Matched / Mismatch</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {settlements.map((b) => (
+                      <TableRow key={b.id}>
+                        <TableCell>{b.reference_no}</TableCell>
+                        <TableCell>{b.period}</TableCell>
+                        <TableCell>{formatMinor(b.total_gross_minor, b.currency)}</TableCell>
+                        <TableCell>{formatMinor(b.total_fee_minor, b.currency)}</TableCell>
+                        <TableCell>{formatMinor(b.total_net_minor, b.currency)}</TableCell>
+                        <TableCell>{b.matched_count} / {b.mismatch_count}</TableCell>
+                        <TableCell><Chip size="small" label={b.status} /></TableCell>
+                        <TableCell>
+                          {b.status !== 'posted' && (
+                            <Button size="small" onClick={async () => { await accountingApi.postSettlement(b.id); await loadAll(); }}>Post to GL</Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {settlements.length === 0 && <TableRow><TableCell colSpan={8} align="center">No settlement batches imported.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === 2 && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>General Ledger Entries ({period})</Typography>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Account</TableCell><TableCell>Description</TableCell><TableCell>Debit</TableCell><TableCell>Credit</TableCell><TableCell>Source</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {glEntries.map((e) => (
+                      <TableRow key={e.id}>
+                        <TableCell>{e.entry_date}</TableCell>
+                        <TableCell>{e.account_code} · {e.account_name}</TableCell>
+                        <TableCell>{e.description}</TableCell>
+                        <TableCell>{formatMinor(e.debit_minor, e.currency)}</TableCell>
+                        <TableCell>{formatMinor(e.credit_minor, e.currency)}</TableCell>
+                        <TableCell>{e.source_type}</TableCell>
+                      </TableRow>
+                    ))}
+                    {glEntries.length === 0 && <TableRow><TableCell colSpan={6} align="center">No GL entries found.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === 3 && (
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 2 }}>Create AP Bill / AR Invoice / Credit Note</Typography>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                  <TextField select size="small" label="Type" value={docForm.doc_type} onChange={(e) => setDocForm((f) => ({ ...f, doc_type: e.target.value }))} sx={{ minWidth: 150 }}>
+                    <MenuItem value="ap_bill">AP Bill</MenuItem>
+                    <MenuItem value="ar_invoice">AR Invoice</MenuItem>
+                    <MenuItem value="credit_note">Credit Note</MenuItem>
+                  </TextField>
+                  <TextField size="small" label="Doc Number" value={docForm.doc_number} onChange={(e) => setDocForm((f) => ({ ...f, doc_number: e.target.value }))} />
+                  <TextField size="small" label="Counterparty" value={docForm.counterparty_name} onChange={(e) => setDocForm((f) => ({ ...f, counterparty_name: e.target.value }))} />
+                  <TextField size="small" label="Subtotal (minor)" type="number" value={docForm.subtotal_minor} onChange={(e) => setDocForm((f) => ({ ...f, subtotal_minor: e.target.value }))} />
+                  <TextField size="small" label="Tax (minor)" type="number" value={docForm.tax_minor} onChange={(e) => setDocForm((f) => ({ ...f, tax_minor: e.target.value }))} />
+                  <Button variant="contained" onClick={handleCreateDoc} disabled={!docForm.doc_number || !docForm.counterparty_name}>Submit</Button>
+                </Stack>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Number</TableCell><TableCell>Type</TableCell><TableCell>Counterparty</TableCell><TableCell>Total</TableCell><TableCell>Settled</TableCell><TableCell>Status</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {documents.map((d) => (
+                        <TableRow key={d.id}>
+                          <TableCell>{d.doc_number}</TableCell>
+                          <TableCell>{d.doc_type}</TableCell>
+                          <TableCell>{d.counterparty_name}</TableCell>
+                          <TableCell>{formatMinor(d.total_minor, d.currency)}</TableCell>
+                          <TableCell>{formatMinor(d.settled_minor, d.currency)}</TableCell>
+                          <TableCell><Chip size="small" label={d.status} /></TableCell>
+                          <TableCell>
+                            {d.status === 'pending_approval' && (
+                              <Button size="small" onClick={async () => { await accountingApi.reviewDocument(d.id, { decision: 'approve', note: 'Approved' }); await loadAll(); }}>Approve</Button>
+                            )}
+                            {d.status === 'approved' && (
+                              <Button size="small" onClick={async () => { await accountingApi.settleDocument(d.id, { amount_minor: Number(d.total_minor) - Number(d.settled_minor) }); await loadAll(); }}>Settle</Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {documents.length === 0 && <TableRow><TableCell colSpan={7} align="center">No AP/AR documents.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Stack>
+        )}
+
+        {tab === 4 && (
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 2 }}>Configure VAT / Tax Rule</Typography>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                  <TextField size="small" label="Code" value={taxForm.code} onChange={(e) => setTaxForm((f) => ({ ...f, code: e.target.value }))} />
+                  <TextField size="small" label="Name" value={taxForm.name} onChange={(e) => setTaxForm((f) => ({ ...f, name: e.target.value }))} />
+                  <TextField select size="small" label="Scope" value={taxForm.scope} onChange={(e) => setTaxForm((f) => ({ ...f, scope: e.target.value }))} sx={{ minWidth: 140 }}>
+                    <MenuItem value="subscription">Subscription</MenuItem>
+                    <MenuItem value="pay_per_view">Pay-Per-View</MenuItem>
+                    <MenuItem value="advertising">Advertising</MenuItem>
+                    <MenuItem value="general">General</MenuItem>
+                  </TextField>
+                  <TextField size="small" label="Rate (bps, e.g. 1500 = 15%)" type="number" value={taxForm.rate_bps} onChange={(e) => setTaxForm((f) => ({ ...f, rate_bps: e.target.value }))} />
+                  <Button variant="contained" onClick={handleSaveTax} disabled={!taxForm.code || !taxForm.name}>Save Rule</Button>
+                </Stack>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Code</TableCell><TableCell>Name</TableCell><TableCell>Scope</TableCell><TableCell>Rate</TableCell><TableCell>Active</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {taxRules.map((r) => (
+                        <TableRow key={r.id}>
+                          <TableCell>{r.code}</TableCell>
+                          <TableCell>{r.name}</TableCell>
+                          <TableCell>{r.scope}</TableCell>
+                          <TableCell>{(Number(r.rate_bps) / 100).toFixed(2)}%</TableCell>
+                          <TableCell><Chip size="small" label={r.is_active ? 'Active' : 'Disabled'} color={r.is_active ? 'success' : 'default'} /></TableCell>
+                        </TableRow>
+                      ))}
+                      {taxRules.length === 0 && <TableRow><TableCell colSpan={5} align="center">No tax rules configured.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Stack>
+        )}
+      </Stack>
+    </DashboardContent>
+  );
+}
