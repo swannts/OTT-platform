@@ -152,6 +152,7 @@ Route::prefix('admin')->group(function () {
         Route::get('audit-logs/export', [\App\Http\Controllers\API\AdminAuditController::class, 'export'])->middleware('explicit.permission:audit.export');
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
+        Route::get('content/duplicates', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'findDuplicates'])->middleware('explicit.permission:content.view');
         Route::get('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'criteria']);
         Route::post('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'storeCriterion'])->middleware('explicit.permission:content.suitability.manage');
         Route::put('content/suitability/criteria/{criterion}', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'updateCriterion'])->middleware('explicit.permission:content.suitability.manage');

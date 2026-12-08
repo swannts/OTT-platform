@@ -65,6 +65,21 @@ class AdminContentWorkflowTest extends TestCase
         $this->approveWithAssessment($reviewer, $submissionId)->assertOk();
     }
 
+    public function test_duplicate_title_search_is_permission_gated_and_can_exclude_the_current_record(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $contentId = $this->createContent();
+
+        $this->actingAs($editor, 'sanctum')->getJson('/api/admin/content/duplicates?content_type=entertainment&title=Reviewable')
+            ->assertOk()->assertJsonPath('data.0.id', $contentId)->assertJsonPath('data.0.name', 'Reviewable film');
+        $this->actingAs($editor, 'sanctum')->getJson('/api/admin/content/duplicates?content_type=entertainment&title=Reviewable&exclude_id='.$contentId)
+            ->assertOk()->assertJsonCount(0, 'data');
+
+        $customer = User::factory()->create();
+        $this->actingAs($customer, 'sanctum')->getJson('/api/admin/content/duplicates?content_type=entertainment&title=Reviewable')->assertForbidden();
+    }
+
     public function test_suitability_configuration_change_invalidates_pending_assessment(): void
     {
         $editor = User::factory()->create();

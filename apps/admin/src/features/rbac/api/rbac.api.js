@@ -31,6 +31,7 @@ export const rbacApi = {
   acceptInvitation: (data) =>
     axios.post('/api/admin/invitations/accept', data).then((response) => response.data),
   contentReviewQueue: (params) => axios.get(`${base}/content/review-queue`, { params }).then((response) => response.data),
+  contentDuplicates: (params) => axios.get(`${base}/content/duplicates`, { params }).then((response) => response.data),
   contentSuitabilityCriteria: (params) => axios.get(`${base}/content/suitability/criteria`, { params }).then((response) => response.data),
   createContentSuitabilityCriterion: (data) => axios.post(`${base}/content/suitability/criteria`, data).then((response) => response.data),
   updateContentSuitabilityCriterion: (id, data) => axios.put(`${base}/content/suitability/criteria/${encodeURIComponent(id)}`, data).then((response) => response.data),

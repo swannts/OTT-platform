@@ -172,6 +172,8 @@ export function CatalogManagementPage() {
   const [editingEnt, setEditingEnt] = useState(null);
   const [entForm, setEntForm] = useState(emptyEntertainmentForm);
   const [entSaving, setEntSaving] = useState(false);
+  const [entDuplicates, setEntDuplicates] = useState([]);
+  const [entDuplicateError, setEntDuplicateError] = useState('');
 
   // Seasons & Episodes state
   const [showOptions, setShowOptions] = useState([]);
@@ -245,9 +247,38 @@ export function CatalogManagementPage() {
       setTalentAssignmentOptions(talent?.data || []);
     }).catch(() => { setGenreAssignmentOptions([]); setTalentAssignmentOptions([]); });
     if (canAttachMedia) catalogApi.listMediaAssets({ status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })
-      .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category)))
+      .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category))))
       .catch(() => setMediaAssets([]));
   }, [canAttachMedia, canView]);
+
+  useEffect(() => {
+    if (!entDialogOpen) return undefined;
+    const title = entForm.name.trim();
+    const titleBn = entForm.name_bn.trim();
+    if (title.length < 3 && titleBn.length < 3) {
+      setEntDuplicates([]);
+      setEntDuplicateError('');
+      return undefined;
+    }
+
+    setEntDuplicates([]);
+    setEntDuplicateError('');
+    let active = true;
+    const timer = setTimeout(() => {
+      rbacApi.contentDuplicates({
+        content_type: 'entertainment',
+        title: title.length >= 3 ? title : undefined,
+        title_bn: titleBn.length >= 3 ? titleBn : undefined,
+        exclude_id: editingEnt?.id,
+      }).then((response) => {
+        if (active) { setEntDuplicates(response.data || []); setEntDuplicateError(''); }
+      }).catch((cause) => {
+        if (active) { setEntDuplicates([]); setEntDuplicateError(firstError(cause, 'Possible duplicate titles could not be checked.')); }
+      });
+    }, 300);
+
+    return () => { active = false; clearTimeout(timer); };
+  }, [entDialogOpen, entForm.name, entForm.name_bn, editingEnt]);
 
   const loadEntertainments = useCallback(async () => {
     if (!canView) return;
@@ -1132,6 +1163,8 @@ export function CatalogManagementPage() {
             <Grid container spacing={1.5} sx={{ pt: 1 }}>
               <Grid item xs={12} md={6}><TextField required fullWidth label="Title" value={entForm.name} onChange={(e) => setEntForm({ ...entForm, name: e.target.value })} /></Grid>
               <Grid item xs={12} md={6}><TextField fullWidth label="Title in Bangla" value={entForm.name_bn} onChange={(e) => setEntForm({ ...entForm, name_bn: e.target.value })} /></Grid>
+              {entDuplicateError && <Grid item xs={12}><Alert severity="info">{entDuplicateError}</Alert></Grid>}
+              {entDuplicates.length > 0 && <Grid item xs={12}><Alert severity="warning"><Stack spacing={0.5}><Typography variant="subtitle2">Possible matching catalog titles</Typography>{entDuplicates.map((match) => <Typography key={`${match.content_type}:${match.id}`} variant="body2">{match.name}{match.name_bn ? ` · ${match.name_bn}` : ''} — {humanize(match.type || match.content_type)} · {match.status ? 'Published' : 'Draft'} · {match.content_type} #{match.id}</Typography>)}<Typography variant="caption">Check these records before saving. This advisory does not block legitimate titles or replace editorial review.</Typography></Stack></Alert></Grid>}
               <Grid item xs={12} md={4}>
                 <FormControl fullWidth required>
                   <InputLabel>Type</InputLabel>

@@ -224,6 +224,8 @@ export function VideoCatalogPage() {
   const [artworkUploading, setArtworkUploading] = useState({});
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  const [duplicateMatches, setDuplicateMatches] = useState([]);
+  const [duplicateCheckError, setDuplicateCheckError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -256,6 +258,33 @@ export function VideoCatalogPage() {
       .catch(() => { if (active) setMediaAssets([]); });
     return () => { active = false; };
   }, [canAttachMedia]);
+
+  useEffect(() => {
+    if (!editorOpen) return undefined;
+    const title = form.name.trim();
+    const titleBn = form.name_bn.trim();
+    if (title.length < 3 && titleBn.length < 3) {
+      setDuplicateMatches([]);
+      setDuplicateCheckError('');
+      return undefined;
+    }
+    setDuplicateMatches([]);
+    setDuplicateCheckError('');
+    let active = true;
+    const timer = window.setTimeout(() => {
+      rbacApi.contentDuplicates({
+        content_type: 'video',
+        title: title.length >= 3 ? title : undefined,
+        title_bn: titleBn.length >= 3 ? titleBn : undefined,
+        exclude_id: editing?.id,
+      }).then((response) => {
+        if (active) { setDuplicateMatches(response.data || []); setDuplicateCheckError(''); }
+      }).catch((cause) => {
+        if (active) { setDuplicateMatches([]); setDuplicateCheckError(cause.response?.data?.message || 'Possible duplicate titles could not be checked.'); }
+      });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [editorOpen, form.name, form.name_bn, editing]);
 
   const openCreate = () => { setEditing(null); setForm(emptyForm); setEditorOpen(true); };
   const openEdit = (video) => {
@@ -500,6 +529,8 @@ export function VideoCatalogPage() {
               <Grid container spacing={1.5}>
                 <Grid item xs={12} md={6}><TextField required fullWidth label="Title" value={form.name} onChange={updateForm('name')} inputProps={{ maxLength: 255 }} /></Grid>
                 <Grid item xs={12} md={6}><TextField fullWidth label="Title in Bangla" value={form.name_bn} onChange={updateForm('name_bn')} inputProps={{ maxLength: 255 }} /></Grid>
+                {duplicateCheckError && <Grid item xs={12}><Alert severity="info">{duplicateCheckError}</Alert></Grid>}
+                {duplicateMatches.length > 0 && <Grid item xs={12}><Alert severity="warning"><Stack spacing={0.5}><Typography variant="subtitle2">Possible matching catalog titles</Typography>{duplicateMatches.map((match) => <Typography key={`${match.content_type}:${match.id}`} variant="body2">{match.name}{match.name_bn ? ` · ${match.name_bn}` : ''} — {humanize(match.type || match.content_type)} · {match.status ? 'Published' : 'Draft'} · {match.content_type} #{match.id}</Typography>)}<Typography variant="caption">Review these matches before saving. Similar titles are advisory and do not block distinct content.</Typography></Stack></Alert></Grid>}
                 <Grid item xs={12}><TextField fullWidth label="Short description" value={form.short_desc} onChange={updateForm('short_desc')} multiline minRows={2} inputProps={{ maxLength: 1000 }} /></Grid>
                 <Grid item xs={12} md={6}><TextField fullWidth label="Description" value={form.description} onChange={updateForm('description')} multiline minRows={4} /></Grid>
                 <Grid item xs={12} md={6}><TextField fullWidth label="Description in Bangla" value={form.description_bn} onChange={updateForm('description_bn')} multiline minRows={4} /></Grid>

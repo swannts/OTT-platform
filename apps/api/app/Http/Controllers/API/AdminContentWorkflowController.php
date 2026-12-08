@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AdminAuditLog;
 use App\Models\AdminContentReviewSubmission;
 use App\Services\Content\AdminContentPublicationService;
+use App\Services\Content\ContentDuplicateDetectionService;
 use App\Services\Content\ContentSuitabilityService;
 use App\Support\Content\AdminContentSnapshot;
 use App\Support\Content\PublishedContentRevisionData;
@@ -101,6 +102,25 @@ class AdminContentWorkflowController extends Controller
             })->values(),
             'meta' => ['current_page' => $submissions->currentPage(), 'last_page' => $submissions->lastPage(), 'per_page' => $submissions->perPage(), 'total' => $submissions->total()],
         ]);
+    }
+
+    public function findDuplicates(Request $request, ContentDuplicateDetectionService $duplicates): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.view'), 403);
+        $data = $request->validate([
+            'content_type' => ['required', 'in:entertainment,video,episode'],
+            'title' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'title_bn' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'exclude_id' => ['sometimes', 'nullable', 'string', 'max:64'],
+        ]);
+        $titles = collect([$data['title'] ?? null, $data['title_bn'] ?? null])
+            ->map(fn ($title): string => trim((string) $title))
+            ->filter(fn (string $title): bool => mb_strlen($title) >= 3)
+            ->unique(fn (string $title): string => mb_strtolower($title))
+            ->values()
+            ->all();
+
+        return response()->json(['data' => $titles === [] ? [] : $duplicates->find($titles, $data['content_type'], $data['exclude_id'] ?? null)]);
     }
 
     public function submit(Request $request, string $content): JsonResponse
