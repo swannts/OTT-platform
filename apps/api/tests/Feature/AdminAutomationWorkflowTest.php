@@ -215,4 +215,51 @@ class AdminAutomationWorkflowTest extends TestCase
         $this->assertSame(1, $assignee->notifications()->where('type', \App\Notifications\AdminTaskActivityNotification::class)->count());
         $this->assertSame(1, \Illuminate\Support\Facades\DB::table('admin_task_events')->where('task_id', $task->id)->where('event_type', 'created')->count());
     }
+
+    public function test_exhausted_incident_execution_can_be_manually_retried_once(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('platform_admin');
+        $assignee = User::factory()->create();
+        $assignee->assignRole('technical_operations_admin');
+
+        $ruleId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/automation/rules', [
+            'name' => 'Retry exhausted incident alert', 'trigger_type' => 'operations.incident_created',
+            'breach_kind' => 'created', 'action_type' => 'notify_incident_assignee',
+            'reason' => 'Allow controlled recovery of incident notifications after the retry limit.',
+        ])->assertCreated()->json('data.id');
+        $this->patchJson('/api/admin/automation/rules/'.$ruleId.'/status', [
+            'status' => 'active', 'reason' => 'Enable incident alert recovery.',
+        ])->assertOk();
+
+        $incident = $this->postJson('/api/admin/operations/incidents', [
+            'title' => 'Playback authorization failures', 'summary' => 'Playback authorization is intermittently failing.',
+            'severity' => 'high', 'affected_services' => ['playback'],
+        ])->assertCreated()->json('data');
+        $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['assigned_to' => $assignee->id])->assertOk();
+        $notificationCountBeforeRetry = $assignee->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count();
+
+        $executionId = (string) \Illuminate\Support\Facades\DB::table('admin_automation_executions')->where('rule_id', $ruleId)->value('id');
+        \Illuminate\Support\Facades\DB::table('admin_automation_executions')->where('id', $executionId)->update([
+            'status' => 'failed', 'attempt_count' => 5,
+            'manual_retry_count' => 0, 'failure_reason' => 'Automatic retry limit reached.',
+            'updated_at' => now('UTC'),
+        ]);
+
+        $this->postJson("/api/admin/automation/executions/{$executionId}/retry", [
+            'reason' => 'Incident notification delivery recovered.',
+        ])->assertAccepted()->assertJsonPath('data.status', 'pending')->assertJsonPath('data.manual_retry_count', 1);
+        $this->postJson("/api/admin/automation/executions/{$executionId}/retry", [
+            'reason' => 'A second retry must be rejected.',
+        ])->assertStatus(409);
+        $this->assertDatabaseHas('admin_audit_logs', [
+            'action' => 'admin.automation_execution.manual_retry_requested', 'resource_id' => $executionId,
+        ]);
+
+        $this->assertSame(1, app(AdminAutomationService::class)->processIncidentCreated());
+        $this->assertDatabaseHas('admin_automation_executions', [
+            'id' => $executionId, 'status' => 'completed', 'attempt_count' => 6, 'manual_retry_count' => 1,
+        ]);
+        $this->assertSame($notificationCountBeforeRetry + 1, $assignee->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
+    }
 }

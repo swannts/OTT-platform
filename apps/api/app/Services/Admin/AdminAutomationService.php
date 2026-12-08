@@ -69,14 +69,32 @@ final class AdminAutomationService
             abort_unless($run && (string) $run->rule_id === (string) $reference->rule_id, 404);
             abort_unless($run->status === 'failed' && (int) $run->attempt_count >= 5, 409, 'Only executions that exhausted automatic retries can be manually retried.');
             abort_unless((int) $run->manual_retry_count === 0, 409, 'This execution has already used its one manual retry.');
-            abort_unless($run->source_type === 'support_ticket' && in_array($run->event_type, ['first_response', 'resolution'], true), 409, 'The execution source is not eligible for manual retry.');
-            abort_unless(DB::table('support_tickets')->where('public_id', $run->source_id)->exists(), 409, 'The source support ticket no longer exists.');
+            $isSupportRun = $run->source_type === 'support_ticket' && in_array($run->event_type, ['first_response', 'resolution'], true);
+            $isIncidentRun = $run->source_type === 'operations_incident' && $run->event_type === 'incident_created';
+            abort_unless($isSupportRun || $isIncidentRun, 409, 'The execution source is not eligible for manual retry.');
 
-            abort_unless($rule && $rule->status === 'active'
-                && $rule->trigger_type === 'support.sla_breached'
-                && in_array($rule->action_type, ['notify_ticket_assignee', 'create_assignee_task'], true)
-                && $rule->breach_kind === $run->event_type,
-                409, 'The source rule is not active and eligible for retry.');
+            if ($isSupportRun) {
+                abort_unless(DB::table('support_tickets')->where('public_id', $run->source_id)->exists(), 409, 'The source support ticket no longer exists.');
+            } else {
+                $incident = DB::table('operations_incidents')->where('id', $run->source_id)->lockForUpdate()->first();
+                abort_unless($incident && in_array($incident->status, ['open', 'acknowledged'], true) && $incident->assigned_to !== null,
+                    409, 'The source incident must still be open and assigned.');
+                $assignee = User::query()->whereKey($incident->assigned_to)->where('status', 1)->where('is_banned', 0)
+                    ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true))->first();
+                abort_unless($assignee && ExplicitPermission::allows($assignee, 'operations.incidents.manage'), 409, 'The current incident assignee is no longer eligible.');
+            }
+
+            $eligibleRule = $rule && $rule->status === 'active';
+            if ($isSupportRun) {
+                $eligibleRule = $eligibleRule && $rule->trigger_type === 'support.sla_breached'
+                    && in_array($rule->action_type, ['notify_ticket_assignee', 'create_assignee_task'], true)
+                    && $rule->breach_kind === $run->event_type;
+            } else {
+                $eligibleRule = $eligibleRule && $rule->trigger_type === 'operations.incident_created'
+                    && $rule->breach_kind === 'created'
+                    && in_array($rule->action_type, ['notify_incident_assignee', 'create_incident_task'], true);
+            }
+            abort_unless($eligibleRule, 409, 'The source rule is not active and eligible for retry.');
 
             $now = now('UTC');
             DB::table('admin_automation_executions')->where('id', $executionId)->update([
@@ -86,7 +104,7 @@ final class AdminAutomationService
             ]);
             $this->audit->record($actor, 'admin.automation_execution.manual_retry_requested', 'admin_automation_execution', $executionId,
                 ['status' => $run->status, 'attempt_count' => (int) $run->attempt_count],
-                ['status' => 'pending', 'manual_retry_count' => 1, 'reason' => trim($reason)]);
+                ['status' => 'pending', 'manual_retry_count' => 1, 'source_type' => $run->source_type, 'reason' => trim($reason)]);
 
             return DB::table('admin_automation_executions')->where('id', $executionId)->first();
         }, 3);
@@ -183,8 +201,13 @@ final class AdminAutomationService
             ->where('runs.source_type', 'operations_incident')->where('runs.event_type', 'incident_created')
             ->whereNotNull('incidents.assigned_to')
             ->where(function ($query): void {
-                $query->where(function ($retry): void { $retry->whereIn('runs.status', ['pending', 'failed'])->where('runs.attempt_count', '<', 5); })
-                    ->orWhere(function ($stale): void { $stale->where('runs.status', 'running')->where('runs.updated_at', '<', now('UTC')->subMinutes(5))->where('runs.attempt_count', '<', 5); });
+                $query->where(function ($automatic): void {
+                    $automatic->whereIn('runs.status', ['pending', 'failed'])->where('runs.attempt_count', '<', 5);
+                })->orWhere(function ($manual): void {
+                    $manual->whereIn('runs.status', ['pending', 'failed'])->where('runs.manual_retry_count', '>', 0)->where('runs.attempt_count', '<', 6);
+                })->orWhere(function ($stale): void {
+                    $stale->where('runs.status', 'running')->where('runs.updated_at', '<', now('UTC')->subMinutes(5));
+                });
             })->orderBy('runs.created_at')->limit(max(1, min(2000, $limit)))->pluck('runs.id');
 
         $processed = 0;
@@ -208,16 +231,18 @@ final class AdminAutomationService
             if (in_array($run->status, ['completed', 'skipped'], true)) return [$run, false];
             if ($run->status === 'running') {
                 if ($run->updated_at >= now('UTC')->subMinutes(5)) return [$run, false];
-                if ((int) $run->attempt_count >= 5) {
+                $attemptLimit = (int) $run->manual_retry_count > 0 ? 6 : 5;
+                if ((int) $run->attempt_count >= $attemptLimit) {
                     DB::table('admin_automation_executions')->where('id', $executionId)->update([
                         'status' => 'failed', 'failure_reason' => 'Execution was interrupted after the retry limit; administrator investigation is required.', 'updated_at' => now('UTC'),
                     ]);
                     return [$run, false];
                 }
             }
-            if ((int) $run->attempt_count >= 5) return [$run, false];
+            $attemptLimit = (int) $run->manual_retry_count > 0 ? 6 : 5;
+            if ((int) $run->attempt_count >= $attemptLimit) return [$run, false];
             $updated = DB::table('admin_automation_executions')->where('id', $executionId)->whereIn('status', ['pending', 'failed', 'running'])
-                ->where('attempt_count', '<', 5)->update([
+                ->where('attempt_count', '<', $attemptLimit)->update([
                     'status' => 'running', 'rule_version' => $rule->version,
                     'attempt_count' => DB::raw('attempt_count + 1'), 'failure_reason' => null, 'updated_at' => now('UTC'),
                 ]);
