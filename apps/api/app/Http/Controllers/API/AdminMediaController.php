@@ -1390,7 +1390,7 @@ class AdminMediaController extends Controller
 
     public function replacementRequests(Request $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.review'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'media.quality.review'), 403);
         abort_unless(Schema::hasTable('media_replacement_requests'), 503, 'Replacement request storage is unavailable.');
 
         $filters = $request->validate([
@@ -1423,7 +1423,7 @@ class AdminMediaController extends Controller
 
     public function approveReplacement(Request $request, int $replacement, AdminAuditLogger $audit): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.approve'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'media.quality.review'), 403);
         abort_unless(Schema::hasTable('media_replacement_requests'), 503, 'Replacement request storage is unavailable.');
 
         $data = $request->validate(['notes' => ['sometimes', 'nullable', 'string', 'max:2000']]);
@@ -1482,7 +1482,7 @@ class AdminMediaController extends Controller
 
     public function rejectReplacement(Request $request, int $replacement, AdminAuditLogger $audit): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.reject'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'media.quality.review'), 403);
         abort_unless(Schema::hasTable('media_replacement_requests'), 503, 'Replacement request storage is unavailable.');
 
         $data = $request->validate(['notes' => ['required', 'string', 'min:3', 'max:2000']]);

@@ -49,6 +49,9 @@ export function requiredPermissionsForPath(pathname) {
   if (normalizedPath === '/dashboard/content/review') {
     return ['content.submit', 'content.review', 'content.approve', 'content.publish'];
   }
+  if (normalizedPath === '/dashboard/approvals') {
+    return ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve'];
+  }
   if (normalizedPath === '/dashboard/content/acquisition') {
     return ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'];
   }

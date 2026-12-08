@@ -92,6 +92,7 @@ Route::prefix('admin')->group(function () {
     Route::post('login', [\App\Http\Controllers\API\AdminApiController::class, 'login'])->middleware('throttle:5,1');
     Route::post('invitations/accept', [\App\Http\Controllers\API\AdminInvitationController::class, 'accept'])->middleware('throttle:5,1');
     Route::middleware(['auth:sanctum', 'explicit.permission:admin.access'])->group(function () {
+        Route::get('approvals/inbox', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'index']);
         Route::get('me', [\App\Http\Controllers\API\AdminApiController::class, 'me']);
         Route::post('logout', [\App\Http\Controllers\API\AdminApiController::class, 'logout']);
         Route::get('dashboard', [\App\Http\Controllers\API\AdminApiController::class, 'dashboard'])->middleware('explicit.permission:admin.dashboard.view');
@@ -257,9 +258,9 @@ Route::prefix('admin')->group(function () {
         Route::get('media/assets/{asset}/history', [\App\Http\Controllers\API\AdminMediaController::class, 'history'])->middleware('explicit.permission:media.view');
         Route::get('media/assets/{asset}/renditions', [\App\Http\Controllers\API\AdminMediaController::class, 'renditions'])->middleware('explicit.permission:media.view');
         Route::post('media/assets/{asset}/propose-replacement', [\App\Http\Controllers\API\AdminMediaController::class, 'proposeReplacement'])->middleware('explicit.permission:media.version.activate');
-        Route::get('media/replacement-requests', [\App\Http\Controllers\API\AdminMediaController::class, 'replacementRequests'])->middleware('explicit.permission:content.review');
-        Route::post('media/replacement-requests/{replacement}/approve', [\App\Http\Controllers\API\AdminMediaController::class, 'approveReplacement'])->whereNumber('replacement')->middleware('explicit.permission:content.approve');
-        Route::post('media/replacement-requests/{replacement}/reject', [\App\Http\Controllers\API\AdminMediaController::class, 'rejectReplacement'])->whereNumber('replacement')->middleware('explicit.permission:content.reject');
+        Route::get('media/replacement-requests', [\App\Http\Controllers\API\AdminMediaController::class, 'replacementRequests'])->middleware('explicit.permission:media.quality.review');
+        Route::post('media/replacement-requests/{replacement}/approve', [\App\Http\Controllers\API\AdminMediaController::class, 'approveReplacement'])->whereNumber('replacement')->middleware('explicit.permission:media.quality.review');
+        Route::post('media/replacement-requests/{replacement}/reject', [\App\Http\Controllers\API\AdminMediaController::class, 'rejectReplacement'])->whereNumber('replacement')->middleware('explicit.permission:media.quality.review');
         Route::get('media/artwork', [\App\Http\Controllers\API\AdminMediaController::class, 'artworkIndex'])->middleware('explicit.permission:media.view');
         Route::post('media/artwork', [\App\Http\Controllers\API\AdminMediaController::class, 'uploadArtwork'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
         Route::patch('media/processing-jobs/{job}/priority', [\App\Http\Controllers\API\AdminMediaController::class, 'updateJobPriority'])->middleware('explicit.permission:media.processing.manage');

@@ -44,6 +44,12 @@ export const navData = [
     subheader: 'Overview',
     items: [
       { title: 'Overview', path: paths.dashboard.root, icon: ICONS.dashboard },
+      {
+        title: 'Approval inbox',
+        path: '/dashboard/approvals',
+        icon: ICONS.invoice,
+        permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve'],
+      },
     ],
   },
   {
