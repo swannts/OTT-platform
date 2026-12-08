@@ -402,6 +402,7 @@ Route::prefix('admin')->group(function () {
         Route::get('analytics/export', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'exportCsv'])->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'reports'])->middleware('explicit.permission:analytics.export');
         Route::post('analytics/reports', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'scheduleReport'])->middleware('explicit.permission:analytics.export');
+        Route::post('analytics/reports/{report}/cancel', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'cancelReport'])->whereNumber('report')->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports/{report}', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'report'])->whereNumber('report')->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports/{run}/download', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'downloadReportRun'])->whereNumber('run')->middleware('explicit.permission:analytics.export');
         Route::get('operations/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'operations'])->middleware('explicit.permission:operations.health.view');

@@ -84,6 +84,28 @@ class AdminAnalyticsController extends Controller
         return response()->json(['data' => DB::table('analytics_report_runs')->find($id)], 201);
     }
 
+    public function cancelReport(Request $request, int $report, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'analytics.export'), 403);
+        $item = DB::transaction(function () use ($request, $report, $audit): object {
+            $run = DB::table('analytics_report_runs')->where('id', $report)
+                ->where('requested_by', $request->user()->id)->lockForUpdate()->first();
+            abort_if(! $run, 404);
+            abort_unless(ExplicitPermission::allows($request->user(), AdminAnalyticsService::GROUP_PERMISSIONS[$run->metric_group] ?? ''), 403);
+            abort_unless($run->status === 'queued', 409, 'Only reports that have not started can be cancelled.');
+
+            DB::table('analytics_report_runs')->where('id', $report)->where('status', 'queued')->update([
+                'status' => 'cancelled', 'updated_at' => now(),
+            ]);
+            $audit->record($request->user(), 'analytics.report.cancelled', 'analytics_report', $report,
+                ['status' => 'queued'], ['status' => 'cancelled', 'group' => $run->metric_group]);
+
+            return DB::table('analytics_report_runs')->where('id', $report)->first();
+        }, 3);
+
+        return response()->json(['data' => $item]);
+    }
+
     public function report(Request $request, int $report): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'analytics.export'), 403);

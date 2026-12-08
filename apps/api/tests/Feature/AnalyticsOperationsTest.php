@@ -147,6 +147,32 @@ class AnalyticsOperationsTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_report_creator_can_cancel_queued_run_but_not_another_users_or_started_run(): void
+    {
+        Carbon::setTestNow('2026-11-24 10:00:00');
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+        $other = User::factory()->create();
+        $other->assignRole('analytics_manager');
+        $cancelId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->addHour(), 'status' => 'queued', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $startedId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subMinute(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now(), 'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($other, 'sanctum')->postJson("/api/admin/analytics/reports/{$cancelId}/cancel")->assertNotFound();
+        $this->actingAs($manager, 'sanctum')->postJson("/api/admin/analytics/reports/{$startedId}/cancel")->assertStatus(409);
+        $this->postJson("/api/admin/analytics/reports/{$cancelId}/cancel")->assertOk()->assertJsonPath('data.status', 'cancelled');
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'analytics.report.cancelled', 'resource_id' => (string) $cancelId]);
+        Artisan::call('analytics:generate-scheduled-reports');
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $cancelId, 'status' => 'cancelled', 'attempts' => 0]);
+        Carbon::setTestNow();
+    }
+
     public function test_analytics_period_is_bounded_and_requires_a_metric_permission(): void
     {
         $user = User::factory()->create(); $user->assignRole('customer_support');

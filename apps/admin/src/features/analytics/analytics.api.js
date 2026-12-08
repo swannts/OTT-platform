@@ -9,5 +9,6 @@ export const analyticsApi = {
   report: (id) => axios.get(`${API}/reports/${id}`).then((r) => r.data.data),
   downloadReportCsv: (id) => axios.get(`${API}/reports/${id}/download`, { responseType: 'blob' }).then((r) => r.data),
   scheduleReport: (data) => axios.post(`${API}/reports`, data).then((r) => r.data.data),
+  cancelReport: (id) => axios.post(`${API}/reports/${id}/cancel`).then((r) => r.data.data),
   export: (params) => axios.get(`${API}/export`, { params, responseType: 'blob' }).then((r) => r.data),
 };
