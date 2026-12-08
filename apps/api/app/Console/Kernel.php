@@ -54,6 +54,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('admin:automation-run')->name('admin-automation-run')->everyMinute()->withoutOverlapping()->description('Run allowlisted administrative automation rules');
         $schedule->command('admin:tasks-send-reminders --limit=200')->name('admin-task-reminders')->everyMinute()->withoutOverlapping()->description('Deliver due administrative task reminders');
         $schedule->command('admin:tasks-escalate-overdue --limit=200')->name('admin-task-escalations')->everyFiveMinutes()->withoutOverlapping()->description('Escalate overdue tasks to their active creators');
+        $schedule->command('admin:tasks-spawn-recurring --limit=50')->name('admin-recurring-tasks')->hourly()->withoutOverlapping()->description('Spawn due administrative tasks from recurring schedules');
         $schedule->command('admin:media-failure-alerts --limit=200')->name('admin-media-failure-alerts')->everyMinute()->withoutOverlapping()->description('Notify authorized media operators about failed processing jobs');
         $schedule->command('operations:prune-events')->name('operations:prune-events')->dailyAt('03:15')->withoutOverlapping();
         $schedule->command('content:expire-rights')->name('content:expire-rights')->dailyAt('00:15')->withoutOverlapping()->description('Expire past-due content rights contracts');

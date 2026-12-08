@@ -825,7 +825,19 @@ class AdminMediaController extends Controller
                 $audit->record($request->user(), 'media.upload.completed', MediaAsset::class, $asset->id, null, ['version' => 1, 'size_bytes' => $total]);
                 return [$asset, $job];
             });
-            $published = EventPublisher::publish('media.transcode.requested', ['media_asset_id' => $asset->id, 'job_id' => $job->id, 'priority' => $priority], 'media-job-'.$job->id, $priority);
+            $transcodeProfile = \Illuminate\Support\Facades\Schema::hasTable('media_transcode_profiles')
+                ? DB::table('media_transcode_profiles')->where('is_active', true)->orderByDesc('is_default')->first()
+                : null;
+            $eventPayload = ['media_asset_id' => $asset->id, 'job_id' => $job->id, 'priority' => $priority];
+            if ($transcodeProfile) {
+                $eventPayload['transcode_profile'] = [
+                    'name' => $transcodeProfile->name,
+                    'heights' => json_decode((string) $transcodeProfile->heights, true),
+                    'video_codec' => $transcodeProfile->video_codec,
+                    'audio_bitrate_kbps' => (int) $transcodeProfile->audio_bitrate_kbps,
+                ];
+            }
+            $published = EventPublisher::publish('media.transcode.requested', $eventPayload, 'media-job-'.$job->id, $priority);
             if (!$published) {
                 $job->update(['status' => 'failed', 'failure_code' => 'queue_unavailable', 'failure_message' => 'The processing queue did not accept the job.', 'completed_at' => now()]);
                 $asset->update(['status' => 'failed', 'failure_code' => 'queue_unavailable']);
@@ -1208,7 +1220,19 @@ class AdminMediaController extends Controller
         });
         $published = null;
         if ($job) {
-            $published = EventPublisher::publish('media.transcode.requested', ['media_asset_id' => $asset->id, 'job_id' => $job->id, 'priority' => $priority], 'media-job-'.$job->id, $priority);
+            $transcodeProfile = \Illuminate\Support\Facades\Schema::hasTable('media_transcode_profiles')
+                ? DB::table('media_transcode_profiles')->where('is_active', true)->orderByDesc('is_default')->first()
+                : null;
+            $eventPayload = ['media_asset_id' => $asset->id, 'job_id' => $job->id, 'priority' => $priority];
+            if ($transcodeProfile) {
+                $eventPayload['transcode_profile'] = [
+                    'name' => $transcodeProfile->name,
+                    'heights' => json_decode((string) $transcodeProfile->heights, true),
+                    'video_codec' => $transcodeProfile->video_codec,
+                    'audio_bitrate_kbps' => (int) $transcodeProfile->audio_bitrate_kbps,
+                ];
+            }
+            $published = EventPublisher::publish('media.transcode.requested', $eventPayload, 'media-job-'.$job->id, $priority);
             if (! $published) $job->update(['status' => 'failed', 'failure_code' => 'queue_unavailable', 'failure_message' => 'The processing queue did not accept the track update.', 'completed_at' => now()]);
         }
         return response()->json(['data' => ['deleted' => true, 'active_rendition_preserved' => $wasReady, 'processing_queue' => $job ? ($published ? 'queued' : 'unavailable') : 'not_required']]);

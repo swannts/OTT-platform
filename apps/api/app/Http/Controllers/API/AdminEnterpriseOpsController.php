@@ -38,10 +38,25 @@ class AdminEnterpriseOpsController extends Controller
             ->selectRaw("COALESCE(d.platform, 'unknown') as platform, COUNT(*) as session_count")
             ->get();
 
+        $thresholds = DB::table('operations_alert_thresholds')->orderBy('metric_key')->get();
+        $failedJobsCount = DB::table('failed_jobs')->count();
+        $failedMediaJobsCount = DB::table('media_processing_jobs')->where('status', 'failed')->count();
+        $metricValues = [
+            'failed_jobs' => $failedJobsCount,
+            'failed_media_jobs' => $failedMediaJobsCount,
+        ];
+        $activeAlerts = $thresholds->filter(fn (object $t): bool => (bool) $t->is_active && isset($metricValues[$t->metric_key]) && $metricValues[$t->metric_key] >= (int) $t->warning_threshold)
+            ->map(fn (object $t): array => [
+                'metric_key' => $t->metric_key,
+                'current_value' => $metricValues[$t->metric_key],
+                'severity' => $metricValues[$t->metric_key] >= (int) $t->critical_threshold ? 'critical' : 'warning',
+            ])->values();
+
         return response()->json([
             'data' => [
                 'transcode_profiles' => DB::table('media_transcode_profiles')->orderBy('name')->get(),
-                'alert_thresholds' => DB::table('operations_alert_thresholds')->orderBy('metric_key')->get(),
+                'alert_thresholds' => $thresholds,
+                'active_alerts' => $activeAlerts,
                 'feature_flags' => DB::table('platform_feature_flags')->orderBy('flag_key')->get(),
                 'translations' => DB::table('platform_translation_overrides')->orderBy('locale')->orderBy('translation_key')->limit(100)->get(),
                 'approval_policies' => DB::table('admin_approval_policies')->orderBy('domain')->get(),

@@ -79,7 +79,21 @@ final class AdminApprovalInboxService
             foreach ($rows as $row) $items->push($this->normalize($key, $source, $row));
         }
 
-        $items = $items->sort(function (array $left, array $right): int {
+        $policies = \Illuminate\Support\Facades\Schema::hasTable('admin_approval_policies')
+            ? DB::table('admin_approval_policies')->where('is_active', true)->get()->keyBy('domain')
+            : collect();
+
+        $items = $items->map(function (array $item) use ($policies): array {
+            $policy = $policies->get($item['domain']);
+            if ($policy && ! empty($item['submitted_at'])) {
+                $dueAt = \Illuminate\Support\Carbon::parse((string) $item['submitted_at'], 'UTC')->addHours((int) $policy->default_sla_hours);
+                $item['sla_hours'] = (int) $policy->default_sla_hours;
+                $item['sla_due_at'] = $dueAt->toIso8601String();
+                $item['is_sla_breached'] = $dueAt->isPast();
+            }
+
+            return $item;
+        })->sort(function (array $left, array $right): int {
             $dateOrder = strcmp((string) $right['submitted_at'], (string) $left['submitted_at']);
             return $dateOrder !== 0 ? $dateOrder : strcmp($right['id'], $left['id']);
         })->values();

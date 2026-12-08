@@ -612,6 +612,10 @@ Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
     Route::match(['get', 'post'], 'payments/sslcommerz/cancel', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'cancel']);
     Route::get('/payment-methods', [APISettingController::class, 'getPaymentMethods'])->name('payment.methods');
     Route::get('app-configuration', [APISettingController::class, 'appConfiguratonV3']);
+    Route::get('platform-runtime', [\App\Http\Controllers\API\PublicExperienceController::class, 'runtimeConfig']);
+    Route::get('ads/display', [\App\Http\Controllers\API\PublicExperienceController::class, 'activeDisplayAds']);
+    Route::post('ads/events', [\App\Http\Controllers\API\PublicExperienceController::class, 'trackAdEvent'])->middleware('throttle:120,1');
+    Route::get('homepage/experiment', [\App\Http\Controllers\API\PublicExperienceController::class, 'homepageExperiment']);
     Route::get('content-details', [EntertainmentsController::class, 'contentDetailsV3']);
     Route::get('dashboard-detail', [DashboardController::class, 'DashboardDetailV3']);
     Route::get('dashboard-detail-data', [DashboardController::class, 'DashboardDetailDataV3']);
