@@ -42,6 +42,7 @@
 | Admin REST API & UI for Seasons & Episodes | `api`, `admin` | `testing-deferred` | `AdminCatalogController::seasons*`, `episodes*`, `/dashboard/catalog` |
 | Admin REST API & UI for Genres & Cast/Crew | `api`, `admin` | `testing-deferred` | `AdminCatalogController::genres*`, `castCrew*`, `/dashboard/catalog` |
 | Admin REST API & UI for Bulk Import (`Import*Job`) | `api`, `admin` | `testing-deferred` | `AdminCatalogController::bulkImport`, `/api/admin/catalog/import`, `/dashboard/catalog` |
+| Cross-Catalog Release-Date Calendar | `api`, `admin` | `testing-deferred` | Permission-gated, paginated query over real movie/series, episode and video release dates at `/api/admin/content/release-calendar` and `/dashboard/content/releases`; calendar entries do not independently schedule publication. Focused `AdminContentReleaseCalendarTest` added; runtime verification deferred. |
 
 ## 2. Professional Media Asset Management
 

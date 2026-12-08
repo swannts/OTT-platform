@@ -68,6 +68,12 @@ export const navData = [
         permissions: ['content.submit', 'content.review', 'content.approve', 'content.publish'],
       },
       {
+        title: 'Release calendar',
+        path: '/dashboard/content/releases',
+        icon: ICONS.calendar,
+        permission: 'content.view',
+      },
+      {
         title: 'Static pages',
         path: '/dashboard/cms/pages',
         icon: ICONS.file,

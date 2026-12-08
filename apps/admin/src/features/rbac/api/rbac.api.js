@@ -31,6 +31,7 @@ export const rbacApi = {
   acceptInvitation: (data) =>
     axios.post('/api/admin/invitations/accept', data).then((response) => response.data),
   contentReviewQueue: (params) => axios.get(`${base}/content/review-queue`, { params }).then((response) => response.data),
+  contentReleaseCalendar: (params) => axios.get(`${base}/content/release-calendar`, { params }).then((response) => response.data),
   contentLicenseWindow: (type, id) =>
     axios.get(`${base}/content/${encodeURIComponent(type)}/${encodeURIComponent(id)}/license-window`).then((response) => response.data),
   updateContentLicenseWindow: (type, id, data) =>
