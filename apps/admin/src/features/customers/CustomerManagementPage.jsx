@@ -42,7 +42,7 @@ export function CustomerManagementPage() {
   const [rows, setRows] = useState([]);
   const [pagination, setPagination] = useState({ page: 0, perPage: 25, total: 0 });
   const [searchInput, setSearchInput] = useState('');
-  const [filters, setFilters] = useState({ search: '', status: '' });
+  const [filters, setFilters] = useState({ search: '', status: '', registered_from: '', registered_to: '', subscription_lifecycle: '', device_presence: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -65,6 +65,11 @@ export function CustomerManagementPage() {
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setLoading(false); }
   }, [filters, pagination.page, pagination.perPage]);
+
+  const updateFilter = (key, value) => {
+    setPagination((current) => ({ ...current, page: 0 }));
+    setFilters((current) => ({ ...current, [key]: value }));
+  };
 
   useEffect(() => { if (canView) load(); }, [canView, load]);
 
@@ -116,13 +121,21 @@ export function CustomerManagementPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} component="form" onSubmit={(event) => { event.preventDefault(); setPagination((current) => ({ ...current, page: 0 })); setFilters((current) => ({ ...current, search: searchInput.trim() })); }}>
-          <TextField fullWidth size="small" label="Search name, email, phone or customer ID" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
-          <TextField select size="small" label="Account status" value={filters.status} onChange={(event) => { setPagination((current) => ({ ...current, page: 0 })); setFilters((current) => ({ ...current, status: event.target.value })); }} sx={{ minWidth: 180 }}>
+        <Stack direction="row" flexWrap="wrap" alignItems="center" spacing={1.5} useFlexGap component="form" onSubmit={(event) => { event.preventDefault(); setPagination((current) => ({ ...current, page: 0 })); setFilters((current) => ({ ...current, search: searchInput.trim() })); }}>
+          <TextField size="small" label="Search name, email, phone or customer ID" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} sx={{ minWidth: { xs: '100%', md: 260 }, flex: '2 1 260px' }} />
+          <TextField select size="small" label="Account status" value={filters.status} onChange={(event) => updateFilter('status', event.target.value)} sx={{ minWidth: 170, flex: '1 1 170px' }}>
             <MenuItem value="">All customers</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="suspended">Suspended</MenuItem><MenuItem value="banned">Banned</MenuItem>
           </TextField>
+          <TextField select size="small" label="Subscription" value={filters.subscription_lifecycle} onChange={(event) => updateFilter('subscription_lifecycle', event.target.value)} sx={{ minWidth: 210, flex: '1 1 210px' }}>
+            <MenuItem value="">All subscription states</MenuItem><MenuItem value="active">Current non-trial subscription</MenuItem><MenuItem value="expiring_7_days">Non-trial expiry within 7 days</MenuItem><MenuItem value="expired">Expired, no current non-trial access</MenuItem><MenuItem value="trial">Current trial</MenuItem><MenuItem value="none">No active subscription records</MenuItem>
+          </TextField>
+          <TextField select size="small" label="Registered devices" value={filters.device_presence} onChange={(event) => updateFilter('device_presence', event.target.value)} sx={{ minWidth: 180, flex: '1 1 180px' }}>
+            <MenuItem value="">Any device status</MenuItem><MenuItem value="registered">Has registered device</MenuItem><MenuItem value="none">No active devices</MenuItem>
+          </TextField>
+          <TextField type="date" size="small" label="Registered from (UTC)" InputLabelProps={{ shrink: true }} value={filters.registered_from} onChange={(event) => updateFilter('registered_from', event.target.value)} sx={{ minWidth: 175, flex: '1 1 175px' }} />
+          <TextField type="date" size="small" label="Registered to (UTC)" InputLabelProps={{ shrink: true }} value={filters.registered_to} onChange={(event) => updateFilter('registered_to', event.target.value)} sx={{ minWidth: 175, flex: '1 1 175px' }} />
           <Button type="submit" variant="contained">Search</Button>
-          <Button onClick={() => { setSearchInput(''); setPagination((current) => ({ ...current, page: 0 })); setFilters({ search: '', status: '' }); }}>Reset</Button>
+          <Button onClick={() => { setSearchInput(''); setPagination((current) => ({ ...current, page: 0 })); setFilters({ search: '', status: '', registered_from: '', registered_to: '', subscription_lifecycle: '', device_presence: '' }); }}>Reset</Button>
         </Stack>
       </Paper>
       <TableContainer component={Paper} variant="outlined">

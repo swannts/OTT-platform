@@ -35,6 +35,44 @@ class AdminCustomerManagementTest extends TestCase
         $this->actingAs($support, 'sanctum')->getJson('/api/admin/customers')->assertForbidden();
     }
 
+    public function test_customer_directory_filters_registration_subscription_and_active_device_state(): void
+    {
+        $admin = User::factory()->create();
+        $admin->assignRole('platform_admin');
+        $expiring = User::factory()->create(['created_at' => now('UTC')->startOfDay(), 'updated_at' => now('UTC')]);
+        $trial = User::factory()->create();
+        $expired = User::factory()->create();
+        $withoutHistory = User::factory()->create();
+
+        DB::table('subscriptions')->insert([
+            ['user_id' => $expiring->id, 'status' => 'active', 'is_trial' => false, 'start_date' => now('UTC')->subDays(20), 'end_date' => now('UTC')->addDays(4), 'created_at' => now('UTC'), 'updated_at' => now('UTC')],
+            ['user_id' => $trial->id, 'status' => 'active', 'is_trial' => true, 'start_date' => now('UTC')->subDay(), 'end_date' => now('UTC')->addDays(4), 'created_at' => now('UTC'), 'updated_at' => now('UTC')],
+            ['user_id' => $expired->id, 'status' => 'expired', 'is_trial' => false, 'start_date' => now('UTC')->subDays(30), 'end_date' => now('UTC')->subDays(2), 'created_at' => now('UTC'), 'updated_at' => now('UTC')],
+        ]);
+        DB::table('devices')->insert([
+            'user_id' => $expiring->id, 'device_id' => 'customer-tv', 'device_name' => 'Living room TV',
+            'platform' => 'tv', 'created_at' => now('UTC'), 'updated_at' => now('UTC'),
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/customers?'.http_build_query([
+                'search' => $expiring->email,
+                'registered_from' => today('UTC')->toDateString(),
+                'registered_to' => today('UTC')->toDateString(),
+                'subscription_lifecycle' => 'expiring_7_days',
+                'device_presence' => 'registered',
+            ]))->assertOk()->assertJsonPath('data.0.id', $expiring->id);
+
+        $this->getJson('/api/admin/customers?subscription_lifecycle=trial')->assertOk()
+            ->assertJsonPath('data.0.id', $trial->id);
+        $this->getJson('/api/admin/customers?subscription_lifecycle=expired')->assertOk()
+            ->assertJsonPath('data.0.id', $expired->id);
+        $this->getJson('/api/admin/customers?subscription_lifecycle=none&device_presence=none')->assertOk()
+            ->assertJsonFragment(['id' => $withoutHistory->id]);
+        $this->getJson('/api/admin/customers?registered_from=2026-12-20&registered_to=2026-12-01')
+            ->assertUnprocessable()->assertJsonValidationErrors('registered_to');
+    }
+
     public function test_customer_status_change_requires_reason_and_revokes_existing_access(): void
     {
         $admin = User::factory()->create();
