@@ -7,6 +7,8 @@ use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class AdminTaskWorkflowTest extends TestCase
@@ -153,6 +155,39 @@ class AdminTaskWorkflowTest extends TestCase
         } finally {
             Carbon::setTestNow();
         }
+    }
+
+    public function test_department_tasks_are_visible_and_actionable_only_to_department_members(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('platform_admin');
+        $member = User::factory()->create();
+        $member->assignRole('content_editor');
+        $outsider = User::factory()->create();
+        $outsider->assignRole('customer_support');
+        $departmentId = (string) Str::uuid7();
+        DB::table('admin_departments')->insert([
+            'id' => $departmentId, 'name' => 'Editorial', 'slug' => 'editorial', 'is_active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('admin_department_staff')->insert([
+            'department_id' => $departmentId, 'user_id' => $member->id, 'created_at' => now(),
+        ]);
+
+        $taskId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+            'title' => 'Review department delivery', 'department_id' => $departmentId,
+        ])->assertCreated()->assertJsonPath('data.department_id', $departmentId)
+            ->assertJsonPath('data.department', 'Editorial')->json('data.id');
+
+        $this->actingAs($member, 'sanctum')->getJson('/api/admin/tasks?scope=department')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $taskId);
+        $this->actingAs($member, 'sanctum')->patchJson('/api/admin/tasks/'.$taskId, ['status' => 'in_progress'])
+            ->assertOk()->assertJsonPath('data.status', 'in_progress');
+        $this->actingAs($outsider, 'sanctum')->getJson('/api/admin/tasks?scope=department')
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/admin/tasks/'.$taskId)->assertNotFound();
+        $this->postJson('/api/admin/tasks', ['title' => 'Unauthorized department task', 'department_id' => $departmentId])
+            ->assertForbidden();
     }
 
     public function test_task_reminder_is_delivered_once_and_recorded(): void

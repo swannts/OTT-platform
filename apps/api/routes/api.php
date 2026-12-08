@@ -132,6 +132,7 @@ Route::prefix('admin')->group(function () {
         Route::get('automation/executions', [\App\Http\Controllers\API\AdminAutomationController::class, 'executions'])->middleware('explicit.permission:operations.automation.view');
         Route::post('automation/executions/{execution}/retry', [\App\Http\Controllers\API\AdminAutomationController::class, 'retryExecution'])->whereUuid('execution')->middleware('explicit.permission:operations.automation.manage');
         Route::get('tasks/assignees', [\App\Http\Controllers\API\AdminTaskController::class, 'assignees'])->middleware('explicit.permission:admin.tasks.assign');
+        Route::get('tasks/departments', [\App\Http\Controllers\API\AdminTaskController::class, 'departments']);
         Route::get('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'index']);
         Route::post('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'store'])->middleware('explicit.permission:admin.tasks.create');
         Route::post('tasks/bulk', [\App\Http\Controllers\API\AdminTaskController::class, 'bulkUpdate']);

@@ -13,7 +13,7 @@ final class AdminTaskController extends Controller
     public function index(Request $request, AdminTaskService $tasks): JsonResponse
     {
         $filters = $request->validate([
-            'scope' => ['sometimes', 'in:assigned,created,all'],
+            'scope' => ['sometimes', 'in:assigned,created,department,all'],
             'status' => ['sometimes', 'in:open,in_progress,completed,cancelled'],
             'priority' => ['sometimes', 'in:low,normal,high,urgent'],
             'deadline' => ['sometimes', 'in:overdue,upcoming'],
@@ -31,6 +31,11 @@ final class AdminTaskController extends Controller
         return response()->json(['data' => $tasks->assignees($request->user(), $filters['search'] ?? null)]);
     }
 
+    public function departments(Request $request, AdminTaskService $tasks): JsonResponse
+    {
+        return response()->json(['data' => $tasks->departments($request->user())]);
+    }
+
     public function show(Request $request, string $task, AdminTaskService $tasks): JsonResponse
     {
         return response()->json(['data' => $tasks->show($request->user(), $task)]);
@@ -45,6 +50,7 @@ final class AdminTaskController extends Controller
             'due_at' => ['sometimes', 'nullable', 'date'],
             'reminder_at' => ['sometimes', 'nullable', 'date'],
             'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
+            'department_id' => ['sometimes', 'nullable', 'uuid', 'exists:admin_departments,id'],
         ]);
 
         return response()->json(['data' => $tasks->create($request->user(), $data, $audit)], 201);
@@ -59,6 +65,7 @@ final class AdminTaskController extends Controller
             'due_at' => ['sometimes', 'nullable', 'date'],
             'reminder_at' => ['sometimes', 'nullable', 'date'],
             'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
+            'department_id' => ['sometimes', 'nullable', 'uuid', 'exists:admin_departments,id'],
             'status' => ['sometimes', 'in:open,in_progress,completed,cancelled'],
         ]);
 

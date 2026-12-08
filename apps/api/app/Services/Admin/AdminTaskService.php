@@ -20,15 +20,26 @@ final class AdminTaskService
 
         $query = DB::table('admin_tasks as tasks')
             ->leftJoin('users as assignees', 'assignees.id', '=', 'tasks.assigned_to')
+            ->leftJoin('admin_departments as departments', 'departments.id', '=', 'tasks.department_id')
             ->select([
                 'tasks.id', 'tasks.title', 'tasks.description', 'tasks.status', 'tasks.priority',
                 'tasks.due_at', 'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to',
+                'tasks.department_id', 'departments.name as department_name',
                 'tasks.reminder_at', 'tasks.reminder_sent_at', 'tasks.created_at', 'tasks.updated_at', 'assignees.first_name as assignee_first_name',
                 'assignees.last_name as assignee_last_name',
             ]);
 
         if ($scope === 'assigned') $query->where('tasks.assigned_to', $actor->getKey());
         elseif ($scope === 'created') $query->where('tasks.created_by', $actor->getKey());
+        elseif ($scope === 'department') {
+            if (! $canAssign) {
+                $query->whereIn('tasks.department_id', DB::table('admin_department_staff as membership')
+                    ->join('admin_departments as member_departments', 'member_departments.id', '=', 'membership.department_id')
+                    ->where('membership.user_id', $actor->getKey())->where('member_departments.is_active', true)
+                    ->select('membership.department_id'));
+            }
+            $query->whereNotNull('tasks.department_id');
+        }
         elseif (! $canAssign) $query->where(fn ($q) => $q->where('tasks.assigned_to', $actor->getKey())->orWhere('tasks.created_by', $actor->getKey()));
 
         if (isset($filters['status'])) $query->where('tasks.status', $filters['status']);
@@ -56,6 +67,19 @@ final class AdminTaskService
             'data' => collect($tasks->items())->map(fn (object $task): array => $this->taskPayload($task))->values(),
             'meta' => ['current_page' => $tasks->currentPage(), 'last_page' => $tasks->lastPage(), 'per_page' => $tasks->perPage(), 'total' => $tasks->total()],
         ];
+    }
+
+    /** @return list<array{id:string,name:string,slug:string}> */
+    public function departments(User $actor): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        $query = DB::table('admin_departments')->where('is_active', true);
+        if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
+            $query->whereIn('id', DB::table('admin_department_staff')->select('department_id')->where('user_id', $actor->getKey()));
+        }
+
+        return $query->orderBy('name')->get(['id', 'name', 'slug'])
+            ->map(fn (object $department): array => ['id' => (string) $department->id, 'name' => $department->name, 'slug' => $department->slug])->all();
     }
 
     public function assignees(User $actor, ?string $search): array
@@ -128,10 +152,13 @@ final class AdminTaskService
         $assigneeId = isset($data['assigned_to']) ? (int) $data['assigned_to'] : (int) $actor->getKey();
         if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
         $this->assertActiveStaff($assigneeId);
+        $departmentId = isset($data['department_id']) ? (string) $data['department_id'] : null;
+        if ($departmentId !== null) $this->assertTaskDepartmentAccess($actor, $departmentId);
         $this->validateReminderAt($data['reminder_at'] ?? null);
 
         $id = (string) Str::uuid7();
-        DB::transaction(function () use ($actor, $data, $assigneeId, $id, $audit): void {
+        DB::transaction(function () use ($actor, $data, $assigneeId, $departmentId, $id, $audit): void {
+            if ($departmentId !== null) $this->assertTaskDepartmentAccess($actor, $departmentId, true);
             $now = now('UTC');
             DB::table('admin_tasks')->insert([
                 'id' => $id,
@@ -144,10 +171,11 @@ final class AdminTaskService
                 'reminder_sent_at' => null,
                 'created_by' => $actor->getKey(),
                 'assigned_to' => $assigneeId,
+                'department_id' => $departmentId,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-            $createdValues = ['status' => 'open', 'assigned_to' => $assigneeId, 'reminder_at' => $data['reminder_at'] ?? null];
+            $createdValues = ['status' => 'open', 'assigned_to' => $assigneeId, 'department_id' => $departmentId, 'reminder_at' => $data['reminder_at'] ?? null];
             $this->event($id, $actor, 'created', null, $createdValues);
             $audit->record($actor, 'admin.task.created', 'admin_task', $id, null, $createdValues);
             if ($assigneeId !== (int) $actor->getKey()) {
@@ -193,12 +221,19 @@ final class AdminTaskService
             $isAssigner = ExplicitPermission::allows($actor, 'admin.tasks.assign');
             $isCreator = (int) $task->created_by === (int) $actor->getKey();
             $isAssignee = (int) $task->assigned_to === (int) $actor->getKey();
+            $isDepartmentMember = $task->department_id !== null && $this->isDepartmentMember($actor, (string) $task->department_id);
             $changes = [];
 
             foreach (['title', 'description', 'priority', 'due_at', 'reminder_at'] as $field) {
                 if (! array_key_exists($field, $data)) continue;
                 abort_unless($isAssigner || $isCreator, 403);
                 $changes[$field] = $field === 'title' ? trim((string) $data[$field]) : ($field === 'description' && is_string($data[$field]) ? trim($data[$field]) : $data[$field]);
+            }
+            if (array_key_exists('department_id', $data)) {
+                abort_unless($isAssigner || $isCreator, 403);
+                $departmentId = $data['department_id'] === null ? null : (string) $data['department_id'];
+                if ($departmentId !== null) $this->assertTaskDepartmentAccess($actor, $departmentId, true);
+                $changes['department_id'] = $departmentId;
             }
             if (array_key_exists('reminder_at', $changes) && $changes['reminder_at'] !== $task->reminder_at) {
                 if ($changes['reminder_at'] !== null && $changes['reminder_at'] !== '') {
@@ -213,7 +248,7 @@ final class AdminTaskService
                 $changes['assigned_to'] = $assigneeId;
             }
             if (isset($data['status']) && $data['status'] !== $task->status) {
-                abort_unless($isAssigner || $isCreator || $isAssignee, 403);
+                abort_unless($isAssigner || $isCreator || $isAssignee || $isDepartmentMember, 403);
                 abort_if(in_array($task->status, ['completed', 'cancelled'], true) && $data['status'] !== 'open' && ! $isAssigner, 403, 'Only a task administrator can change a closed task.');
                 $changes['status'] = $data['status'];
                 $changes['completed_at'] = $data['status'] === 'completed' ? now('UTC') : null;
@@ -223,8 +258,8 @@ final class AdminTaskService
             }
 
             if ($changes === []) return;
-            $before = ['status' => $task->status, 'priority' => $task->priority, 'due_at' => $task->due_at, 'reminder_at' => $task->reminder_at, 'assigned_to' => $task->assigned_to];
-            $after = array_intersect_key($changes, array_flip(['status', 'priority', 'due_at', 'reminder_at', 'assigned_to']));
+            $before = ['status' => $task->status, 'priority' => $task->priority, 'due_at' => $task->due_at, 'reminder_at' => $task->reminder_at, 'assigned_to' => $task->assigned_to, 'department_id' => $task->department_id];
+            $after = array_intersect_key($changes, array_flip(['status', 'priority', 'due_at', 'reminder_at', 'assigned_to', 'department_id']));
             $changedFields = array_keys($changes);
             $changes['updated_at'] = now('UTC');
             DB::table('admin_tasks')->where('id', $taskId)->update($changes);
@@ -269,7 +304,8 @@ final class AdminTaskService
                 abort_unless($task !== null && $this->canAccess($actor, $task), 404, 'One or more selected tasks are unavailable.');
                 if (! $isAssignment) {
                     $isParticipant = (int) $task->created_by === (int) $actor->getKey()
-                        || (int) $task->assigned_to === (int) $actor->getKey();
+                        || (int) $task->assigned_to === (int) $actor->getKey()
+                        || ($task->department_id !== null && $this->isDepartmentMember($actor, (string) $task->department_id));
                     abort_unless($canAssign || $isParticipant, 403);
                     if (in_array($task->status, ['completed', 'cancelled'], true)
                         && $data['status'] !== 'open' && ! $canAssign) {
@@ -342,13 +378,20 @@ final class AdminTaskService
     {
         abort_unless($this->canViewTasks($actor), 403);
         $query = DB::table('admin_tasks as tasks')->leftJoin('users as assignees', 'assignees.id', '=', 'tasks.assigned_to')
+            ->leftJoin('admin_departments as departments', 'departments.id', '=', 'tasks.department_id')
             ->select([
                 'tasks.id', 'tasks.title', 'tasks.description', 'tasks.status', 'tasks.priority', 'tasks.due_at',
-                'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to', 'tasks.reminder_at', 'tasks.reminder_sent_at', 'tasks.created_at', 'tasks.updated_at',
+                'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to', 'tasks.department_id', 'departments.name as department_name',
+                'tasks.reminder_at', 'tasks.reminder_sent_at', 'tasks.created_at', 'tasks.updated_at',
                 'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name',
             ]);
         if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
-            $query->where(fn ($q) => $q->where('tasks.created_by', $actor->getKey())->orWhere('tasks.assigned_to', $actor->getKey()));
+            $query->where(fn ($q) => $q->where('tasks.created_by', $actor->getKey())
+                ->orWhere('tasks.assigned_to', $actor->getKey())
+                ->orWhereIn('tasks.department_id', DB::table('admin_department_staff as membership')
+                    ->join('admin_departments as member_departments', 'member_departments.id', '=', 'membership.department_id')
+                    ->where('membership.user_id', $actor->getKey())->where('member_departments.is_active', true)
+                    ->select('membership.department_id')));
         }
         return $query;
     }
@@ -358,7 +401,30 @@ final class AdminTaskService
         return $this->canViewTasks($actor)
             && (ExplicitPermission::allows($actor, 'admin.tasks.assign')
                 || (int) $task->created_by === (int) $actor->getKey()
-                || (int) $task->assigned_to === (int) $actor->getKey());
+                || (int) $task->assigned_to === (int) $actor->getKey()
+                || ($task->department_id !== null && $this->isDepartmentMember($actor, (string) $task->department_id)));
+    }
+
+    private function isDepartmentMember(User $actor, string $departmentId, bool $lock = false): bool
+    {
+        $membership = DB::table('admin_department_staff as membership')
+            ->join('admin_departments as departments', 'departments.id', '=', 'membership.department_id')
+            ->where('membership.department_id', $departmentId)
+            ->where('membership.user_id', $actor->getKey())
+            ->where('departments.is_active', true);
+        if ($lock) return $membership->lockForUpdate()->first(['membership.department_id']) !== null;
+
+        return $membership->exists();
+    }
+
+    private function assertTaskDepartmentAccess(User $actor, string $departmentId, bool $lock = false): void
+    {
+        $departmentQuery = DB::table('admin_departments')->where('id', $departmentId)->where('is_active', true);
+        $department = $lock ? $departmentQuery->lockForUpdate()->first(['id']) : $departmentQuery->first(['id']);
+        abort_unless($department !== null, 422, 'Choose an active department.');
+        if (ExplicitPermission::allows($actor, 'admin.tasks.assign')) return;
+
+        abort_unless($this->isDepartmentMember($actor, $departmentId, $lock), 403, 'You can only create or move tasks into your own department.');
     }
 
     private function assertActiveStaff(int $userId): void
@@ -398,6 +464,8 @@ final class AdminTaskService
             'created_by' => (int) $task->created_by,
             'assigned_to' => $task->assigned_to === null ? null : (int) $task->assigned_to,
             'assignee' => $task->assigned_to === null ? null : $this->userName($task->assignee_first_name, $task->assignee_last_name),
+            'department_id' => $task->department_id === null ? null : (string) $task->department_id,
+            'department' => $task->department_name ?? null,
             'created_at' => $task->created_at,
             'updated_at' => $task->updated_at,
         ];

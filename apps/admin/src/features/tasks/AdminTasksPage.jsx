@@ -33,7 +33,7 @@ import { hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { tasksApi } from './tasks.api';
 
-const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null };
+const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: null };
 const TaskSchema = zod.object({
   title: zod.string().trim().min(1, 'Task title is required.').max(160),
   description: zod.string().max(10000).optional().default(''),
@@ -41,6 +41,7 @@ const TaskSchema = zod.object({
   due_at: zod.string().optional().default(''),
   reminder_at: zod.string().optional().default(''),
   assigned_to: zod.any().nullable().optional().default(null),
+  department_id: zod.any().nullable().optional().default(null),
 });
 const BulkAssignSchema = zod.object({
   assigned_to: zod.any().refine((value) => Boolean(value?.id), 'Select an active staff member.'),
@@ -70,6 +71,7 @@ export function AdminTasksPage() {
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [assignees, setAssignees] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [assigneeSearch, setAssigneeSearch] = useState('');
   const [detail, setDetail] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -103,6 +105,17 @@ export function AdminTasksPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setSelectedTaskIds([]); }, [appliedSearch, deadline, page, priority, scope, status]);
+
+  useEffect(() => {
+    if (!canView) return undefined;
+    let active = true;
+    tasksApi.departments().then((result) => {
+      if (active) setDepartments(result.data || []);
+    }).catch((cause) => {
+      if (active) setError(errorMessage(cause));
+    });
+    return () => { active = false; };
+  }, [canView]);
 
   useEffect(() => {
     const taskId = new URLSearchParams(window.location.search).get('task');
@@ -139,6 +152,7 @@ export function AdminTasksPage() {
         due_at: data.due_at ? new Date(data.due_at).toISOString() : null,
         reminder_at: data.reminder_at ? new Date(data.reminder_at).toISOString() : null,
         ...(canAssign && data.assigned_to ? { assigned_to: data.assigned_to.id } : {}),
+        department_id: data.department_id || null,
       });
       setEditorOpen(false); setNotice('Task created and recorded in its activity history.'); await load();
     } catch (cause) { setError(errorMessage(cause)); }
@@ -248,6 +262,7 @@ export function AdminTasksPage() {
             >
               <MenuItem value="assigned">Assigned to me</MenuItem>
               <MenuItem value="created">Created by me</MenuItem>
+              {departments.length > 0 && <MenuItem value="department">My departments</MenuItem>}
               {canAssign && <MenuItem value="all">All staff tasks</MenuItem>}
             </Field.Select>
             <Field.Select
@@ -337,19 +352,20 @@ export function AdminTasksPage() {
       </Card>}
       <TableContainer component={Card}>
         <Table size="small">
-          <TableHead><TableRow><TableCell padding="checkbox"><Checkbox checked={allPageSelected} indeterminate={!allPageSelected && somePageSelected} onChange={(event) => selectPageTasks(event.target.checked)} inputProps={{ 'aria-label': 'Select all tasks on this page' }} /></TableCell><TableCell>Task</TableCell><TableCell>Assignee</TableCell><TableCell>Priority</TableCell><TableCell>Deadline</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell padding="checkbox"><Checkbox checked={allPageSelected} indeterminate={!allPageSelected && somePageSelected} onChange={(event) => selectPageTasks(event.target.checked)} inputProps={{ 'aria-label': 'Select all tasks on this page' }} /></TableCell><TableCell>Task</TableCell><TableCell>Assignee</TableCell><TableCell>Department</TableCell><TableCell>Priority</TableCell><TableCell>Deadline</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>
-            {loading && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
+            {loading && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
             {!loading && rows.map((task) => <TableRow hover key={task.id}>
               <TableCell padding="checkbox"><Checkbox checked={selectedTaskIds.includes(task.id)} disabled={!selectedTaskIds.includes(task.id) && selectedTaskIds.length >= 50} onChange={() => toggleTaskSelection(task.id)} inputProps={{ 'aria-label': `Select ${task.title}` }} /></TableCell>
               <TableCell><Typography variant="subtitle2">{task.title}</Typography><Typography variant="caption" color="text.secondary">{task.description || `Created ${dateLabel(task.created_at)}`}</Typography>{task.reminder_at && <Typography display="block" variant="caption" color="text.secondary">Reminder {task.reminder_sent_at ? `sent ${dateLabel(task.reminder_sent_at)}` : `at ${dateLabel(task.reminder_at)}`}</Typography>}</TableCell>
               <TableCell>{task.assignee || 'Unassigned'}</TableCell>
+              <TableCell>{task.department || '—'}</TableCell>
               <TableCell><Chip size="small" label={humanize(task.priority)} color={task.priority === 'urgent' ? 'error' : task.priority === 'high' ? 'warning' : 'default'} /></TableCell>
               <TableCell>{dateLabel(task.due_at)}</TableCell>
-              <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <Chip size="small" label={humanize(task.status)} />}</TableCell>
+              <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) || departments.some((department) => department.id === task.department_id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <Chip size="small" label={humanize(task.status)} />}</TableCell>
               <TableCell align="right"><Button size="small" onClick={() => openDetail(task)}>Activity</Button></TableCell>
             </TableRow>)}
-            {!loading && rows.length === 0 && <TableRow><TableCell colSpan={7} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
+            {!loading && rows.length === 0 && <TableRow><TableCell colSpan={8} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
           </TableBody>
         </Table>
         <TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} />
@@ -362,6 +378,10 @@ export function AdminTasksPage() {
         <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
           <Field.Text name="title" label="Task title *" inputProps={{ maxLength: 160 }} />
           <Field.Text name="description" multiline minRows={3} label="Description" inputProps={{ maxLength: 10000 }} />
+          {departments.length > 0 && <Field.Select name="department_id" label="Department task (optional)">
+            <MenuItem value="">Personal task</MenuItem>
+            {departments.map((department) => <MenuItem key={department.id} value={department.id}>{department.name}</MenuItem>)}
+          </Field.Select>}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <Field.Select name="priority" label="Priority">
               <MenuItem value="low">Low</MenuItem>
