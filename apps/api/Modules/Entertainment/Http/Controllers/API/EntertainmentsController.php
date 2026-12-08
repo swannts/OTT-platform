@@ -2145,7 +2145,7 @@ class EntertainmentsController extends Controller
         $user_id = $request->user_id;
         $episode_id = $request->episode_id;
 
-        $cacheKey = 'episode_v2' . $episode_id .'_'.$request->profile_id;
+        $cacheKey = app(\App\Services\Cache\ApiCacheInvalidationService::class)->contentDetailCacheKey('episode', $episode_id, $request->profile_id);
         $responseData = Cache::get($cacheKey);
 
         if (!$responseData) {
@@ -2196,7 +2196,7 @@ class EntertainmentsController extends Controller
             $episode['subtitles'] = Subtitle::where('entertainment_id',$episode->id)->where('type','episode')->get();
 
             $responseData = new EpisodeDetailResourceV2($episode);
-            Cache::put($cacheKey, $responseData);
+            Cache::put($cacheKey, $responseData, now()->addMinutes(10));
         }
 
         return ApiResponse::success($responseData, __('movie.episode_details'), 200);
@@ -2207,7 +2207,7 @@ class EntertainmentsController extends Controller
 
         $tvshow_id = $request->tvshow_id;
 
-        $cacheKey = 'tvshow_v2' . $tvshow_id . '_' . $request->profile_id;
+        $cacheKey = app(\App\Services\Cache\ApiCacheInvalidationService::class)->contentDetailCacheKey('entertainment', $tvshow_id, $request->profile_id);
 
         $responseData = Cache::get($cacheKey);
 
@@ -2236,7 +2236,7 @@ class EntertainmentsController extends Controller
             }
 
             $responseData = new TvshowDetailResourceV2($tvshow);
-            Cache::put($cacheKey, $responseData);
+            Cache::put($cacheKey, $responseData, now()->addMinutes(10));
         }
 
         return ApiResponse::success($responseData, __('movie.tvshow_details'), 200);
@@ -2247,7 +2247,7 @@ class EntertainmentsController extends Controller
 
         $movieId = $request->movie_id;
 
-        $cacheKey = 'movie_v2' . $movieId . '_'.$request->profile_id;
+        $cacheKey = app(\App\Services\Cache\ApiCacheInvalidationService::class)->contentDetailCacheKey('entertainment', $movieId, $request->profile_id);
 
         $responseData = Cache::get($cacheKey);
 
@@ -2278,7 +2278,7 @@ class EntertainmentsController extends Controller
             }
 
             $responseData = new MovieDetailDataResourceV2($movie);
-            Cache::put($cacheKey, $responseData);
+            Cache::put($cacheKey, $responseData, now()->addMinutes(10));
         }
 
         return ApiResponse::success($responseData, __('movie.movie_details'), 200);

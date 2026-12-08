@@ -5,12 +5,14 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
+import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControl from '@mui/material/FormControl';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import InputLabel from '@mui/material/InputLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
@@ -44,6 +46,7 @@ export function ContentReviewPage() {
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectNote, setRejectNote] = useState('');
   const canSubmit = hasPermission(user, 'content.submit');
+  const canUpdate = hasPermission(user, 'content.update');
   const canReview = hasPermission(user, 'content.review');
   const canApprove = hasPermission(user, 'content.approve');
   const canReject = hasPermission(user, 'content.reject');
@@ -109,6 +112,48 @@ export function ContentReviewPage() {
             </Stack>
           </Card>
         )}
+        {canSubmit && canUpdate && <Card sx={{ p: 2 }}>
+          <Typography variant="h6" sx={{ mb: 1 }}>Propose changes to published metadata</Typography>
+          <Alert severity="info" sx={{ mb: 2 }}>The live title remains unchanged until a separate reviewer approves the proposed fields and a publisher applies the revision. Playback rights, pricing, and media sources are not editable here.</Alert>
+          <Box component="form" onSubmit={async (event) => {
+            event.preventDefault();
+            const formElement = event.currentTarget;
+            const form = new FormData(formElement);
+            const changes = {};
+            ['name', 'name_bn', 'description', 'description_bn', 'poster_url', 'release_date'].forEach((field) => {
+              const value = String(form.get(field) || '').trim();
+              if (form.get(`clear_${field}`) === 'on') changes[field] = null;
+              else if (value) changes[field] = value;
+            });
+            const id = String(form.get('content_id') || '').trim();
+            const reason = String(form.get('reason') || '').trim();
+            await run(async () => {
+              await rbacApi.submitContentRevision(contentType, id, { changes, reason });
+              formElement.reset();
+            }, 'Published metadata revision submitted for independent review.');
+          }}>
+            <Stack spacing={1.5}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Content type</InputLabel><Select label="Content type" value={contentType} onChange={(event) => setContentType(event.target.value)}><MenuItem value="entertainment">Movie or series</MenuItem><MenuItem value="video">Standalone video</MenuItem><MenuItem value="episode">Episode</MenuItem></Select></FormControl>
+                <TextField name="content_id" size="small" label="Published content ID" required fullWidth />
+              </Stack>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                <TextField name="name" size="small" label="Title (English)" fullWidth />
+                <Stack width="100%" spacing={0.25}><TextField name="name_bn" size="small" label="Title (Bangla)" fullWidth /><FormControlLabel control={<Checkbox name="clear_name_bn" size="small" />} label="Clear Bangla title" /></Stack>
+              </Stack>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                <Stack width="100%" spacing={0.25}><TextField name="description" size="small" label="Description (English)" multiline minRows={2} fullWidth /><FormControlLabel control={<Checkbox name="clear_description" size="small" />} label="Clear English description" /></Stack>
+                <Stack width="100%" spacing={0.25}><TextField name="description_bn" size="small" label="Description (Bangla)" multiline minRows={2} fullWidth /><FormControlLabel control={<Checkbox name="clear_description_bn" size="small" />} label="Clear Bangla description" /></Stack>
+              </Stack>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                <Stack width="100%" spacing={0.25}><TextField name="poster_url" size="small" label="Poster URL" fullWidth /><FormControlLabel control={<Checkbox name="clear_poster_url" size="small" />} label="Remove poster" /></Stack>
+                <Stack width="100%" spacing={0.25}><TextField name="release_date" size="small" label="Release date" type="date" InputLabelProps={{ shrink: true }} fullWidth /><FormControlLabel control={<Checkbox name="clear_release_date" size="small" />} label="Clear release date" /></Stack>
+              </Stack>
+              <TextField name="reason" size="small" label="Change reason" required multiline minRows={2} inputProps={{ minLength: 8, maxLength: 1000 }} />
+              <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }}>Submit metadata revision</Button>
+            </Stack>
+          </Box>
+        </Card>}
         {(canReview || canPublish) && (
           <Card>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ px: 2, pt: 1 }}>
@@ -129,7 +174,7 @@ export function ContentReviewPage() {
             </Stack>
             <TableContainer>
               <Table>
-                <TableHead><TableRow><TableCell>Content</TableCell><TableCell>Type</TableCell><TableCell>Revision</TableCell><TableCell>Submitted (UTC)</TableCell><TableCell>Status</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+                <TableHead><TableRow><TableCell>Content</TableCell><TableCell>Type</TableCell><TableCell>Revision</TableCell><TableCell>Submitted (UTC)</TableCell><TableCell>Review details</TableCell><TableCell>Status</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
                 <TableBody>
                   {rows.map((row) => (
                     <TableRow key={row.id} hover>
@@ -137,6 +182,12 @@ export function ContentReviewPage() {
                       <TableCell>{row.content?.type || '—'}</TableCell>
                       <TableCell>#{row.revision}</TableCell>
                       <TableCell>{row.submitted_at ? new Date(row.submitted_at).toLocaleString(undefined, { timeZone: 'UTC' }) : '—'}</TableCell>
+                      <TableCell sx={{ maxWidth: 340 }}>
+                        {row.revision_kind === 'published_update' ? <Stack spacing={0.25}>
+                          <Typography variant="caption" color="text.secondary">Reason: {row.submission_reason || '—'}</Typography>
+                          {Object.entries(row.proposed_changes || {}).map(([field, value]) => <Typography key={field} variant="caption"><strong>{field.replaceAll('_', ' ')}:</strong> {value === null ? 'Clear value' : String(value).slice(0, 160)}</Typography>)}
+                        </Stack> : <Typography variant="caption">Initial catalog submission</Typography>}
+                      </TableCell>
                       <TableCell><Chip size="small" color={row.status === 'approved' ? 'success' : 'warning'} label={row.status} /></TableCell>
                       <TableCell>
                         <Stack direction="row" spacing={1}>
@@ -147,8 +198,8 @@ export function ContentReviewPage() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center">No submissions in this queue.</TableCell></TableRow>}
-                  {loading && <TableRow><TableCell colSpan={6} align="center">Loading submissions…</TableCell></TableRow>}
+                  {!loading && rows.length === 0 && <TableRow><TableCell colSpan={7} align="center">No submissions in this queue.</TableCell></TableRow>}
+                  {loading && <TableRow><TableCell colSpan={7} align="center">Loading submissions…</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>

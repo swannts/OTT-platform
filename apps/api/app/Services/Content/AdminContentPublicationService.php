@@ -8,6 +8,8 @@ use App\Models\MediaAsset;
 use App\Models\User;
 use App\Services\Media\MediaReadinessService;
 use App\Support\Content\AdminContentSnapshot;
+use App\Support\Content\PublishedContentRevisionData;
+use App\Services\Cache\ApiCacheInvalidationService;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +58,11 @@ final class AdminContentPublicationService
             $snapshot = json_encode($snapshotData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             abort_unless(hash_equals($record->snapshot_hash, hash('sha256', $snapshot)), 409, 'Content changed after approval; submit a new revision for review.');
 
+            $revisionDiff = null;
+            if (($record->revision_kind ?? 'initial') === 'published_update') {
+                $revisionDiff = PublishedContentRevisionData::apply($record->content_type, $record, $item, $publisher?->getKey() ?? $record->reviewed_by);
+            }
+
             $poster = $item->getAttribute('poster_url') ?: $item->getAttribute('thumbnail_url') ?: $item->getAttribute('poster_tv_url');
             $hasType = $record->content_type === 'episode'
                 ? true
@@ -79,7 +86,9 @@ final class AdminContentPublicationService
                 }
             }
 
-            $item->forceFill(['status' => true])->save();
+            if (($record->revision_kind ?? 'initial') !== 'published_update') {
+                $item->forceFill(['status' => true])->save();
+            }
             $record->forceFill(['status' => 'published'])->save();
             AdminAuditLog::query()->create([
                 'actor_id' => $publisher?->getKey(),
@@ -87,13 +96,66 @@ final class AdminContentPublicationService
                 'resource_type' => 'content_review_submission',
                 'resource_id' => (string) $record->id,
                 'request_id' => $requestId,
-                'before_values' => ['status' => 'approved'],
-                'after_values' => ['status' => 'published', 'revision' => $record->revision],
+                'before_values' => ['status' => 'approved', 'proposed_changes' => $revisionDiff['before'] ?? null],
+                'after_values' => ['status' => 'published', 'revision' => $record->revision, 'published_changes' => $revisionDiff['after'] ?? null],
                 'outcome' => 'success',
                 'created_at' => now('UTC'),
             ]);
 
+            if ($revisionDiff !== null) {
+                $contentType = $record->content_type;
+                $contentId = (string) $item->getKey();
+                $changedArtwork = array_key_exists('poster_url', $record->proposed_changes ?? []);
+                $artworkUrl = $item->getAttribute('poster_url') ?: $item->getAttribute('thumbnail_url') ?: $item->getAttribute('poster_tv_url');
+                $pageType = $contentType === 'entertainment' ? (string) ($item->getAttribute('type') ?: 'movie') : $contentType;
+                DB::afterCommit(function () use ($contentType, $contentId, $changedArtwork, $artworkUrl, $pageType): void {
+                    app(ApiCacheInvalidationService::class)->invalidateContentDetails($contentType, $contentId);
+                    if ($changedArtwork && $artworkUrl && $this->isConfiguredPublicArtworkUrl($artworkUrl)) {
+                        $table = match ($contentType) {
+                            'episode' => 'episodes',
+                            'video' => 'videos',
+                            default => 'entertainments',
+                        };
+                        \App\Services\EventPublisher::dispatchThumbnailBlurHash($table, $contentId, $artworkUrl, $pageType);
+                    }
+                });
+            }
+
             return [$record, $item];
         });
+    }
+
+    private function isConfiguredPublicArtworkUrl(string $url): bool
+    {
+        $candidate = parse_url($url);
+        if (! is_array($candidate) || ! isset($candidate['scheme'], $candidate['host']) || ! in_array(strtolower($candidate['scheme']), ['http', 'https'], true)) {
+            return false;
+        }
+
+        foreach ((array) config('filesystems.disks', []) as $disk) {
+            $baseUrl = $disk['url'] ?? null;
+            if (! is_string($baseUrl) || $baseUrl === '') {
+                continue;
+            }
+
+            $base = parse_url($baseUrl);
+            if (! is_array($base) || ! isset($base['scheme'], $base['host'])) {
+                continue;
+            }
+
+            if (strtolower($candidate['scheme']) !== strtolower($base['scheme'])
+                || strtolower($candidate['host']) !== strtolower($base['host'])
+                || ($candidate['port'] ?? null) !== ($base['port'] ?? null)) {
+                continue;
+            }
+
+            $basePath = rtrim($base['path'] ?? '', '/');
+            $candidatePath = $candidate['path'] ?? '';
+            if ($candidatePath !== $basePath && str_starts_with($candidatePath, $basePath.'/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

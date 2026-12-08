@@ -7,6 +7,7 @@ use App\Models\AdminAuditLog;
 use App\Models\AdminContentReviewSubmission;
 use App\Services\Content\AdminContentPublicationService;
 use App\Support\Content\AdminContentSnapshot;
+use App\Support\Content\PublishedContentRevisionData;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -52,6 +53,9 @@ class AdminContentWorkflowController extends Controller
                         'name' => trim(($submission->submitter->first_name ?? '').' '.($submission->submitter->last_name ?? '')) ?: $submission->submitter->email,
                     ] : null,
                     'submitted_at' => $submission->submitted_at?->toIso8601String(),
+                    'revision_kind' => $submission->revision_kind ?? 'initial',
+                    'proposed_changes' => $submission->proposed_changes,
+                    'submission_reason' => $submission->submission_reason,
                     'content' => $item ? $this->contentPayload($item, $contentType) : null,
                 ];
             })->values(),
@@ -69,6 +73,7 @@ class AdminContentWorkflowController extends Controller
         abort_unless($contentType !== 'video' || $item->getAttribute('type') === 'video', 404);
         abort_if($contentType === 'video' && (bool) $item->getAttribute('status'), 409, 'Published standalone videos cannot be submitted through the draft workflow.');
         abort_if($contentType === 'episode' && (bool) $item->getAttribute('status'), 409, 'Published episodes cannot be submitted through the draft workflow.');
+        abort_if($contentType === 'entertainment' && (bool) $item->getAttribute('status'), 409, 'Published content must be submitted as a reviewed metadata revision.');
 
         $submission = DB::transaction(function () use ($item, $request, $contentType): AdminContentReviewSubmission {
             $latest = AdminContentReviewSubmission::query()
@@ -90,6 +95,58 @@ class AdminContentWorkflowController extends Controller
             $this->audit($request, 'content.submitted', $submission, null, ['revision' => $submission->revision, 'status' => $submission->status]);
             return $submission;
         });
+
+        return response()->json(['data' => $this->submissionPayload($submission, $item, $contentType)], 201);
+    }
+
+    public function submitPublishedRevision(Request $request, string $contentType, string $content): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.submit'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.update'), 403);
+        abort_unless(in_array($contentType, ['entertainment', 'video', 'episode'], true), 404);
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:8', 'max:1000'],
+            'changes' => ['required', 'array:name,name_bn,description,description_bn,poster_url,release_date'],
+            'changes.name' => ['sometimes', 'required', 'string', 'min:1', 'max:255'],
+            'changes.name_bn' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'changes.description' => ['sometimes', 'nullable', 'string', 'max:30000'],
+            'changes.description_bn' => ['sometimes', 'nullable', 'string', 'max:30000'],
+            'changes.poster_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
+            'changes.release_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+        $model = $this->contentModel($contentType);
+        $changes = PublishedContentRevisionData::normalize($data['changes']);
+        $item = $model::query()->findOrFail($content);
+        abort_unless($contentType !== 'video' || $item->getAttribute('type') === 'video', 404);
+
+        $reason = trim($data['reason']);
+        $submission = DB::transaction(function () use ($request, $contentType, $model, $content, $changes, $reason): AdminContentReviewSubmission {
+            $locked = $model::query()->whereKey($content)->lockForUpdate()->firstOrFail();
+            abort_unless((bool) $locked->getAttribute('status'), 409, 'Only published catalog items can use this revision workflow.');
+            abort_unless($contentType !== 'video' || $locked->getAttribute('type') === 'video', 404);
+            $latest = AdminContentReviewSubmission::query()
+                ->where('content_type', $contentType)->where('content_id', (string) $locked->getKey())
+                ->lockForUpdate()->latest('revision')->first();
+            abort_if(in_array($latest?->status, ['in_review', 'approved'], true), 409, 'This content already has a revision awaiting review or publication.');
+
+            $snapshot = $this->snapshot($locked, $contentType);
+            $submission = AdminContentReviewSubmission::query()->create([
+                'content_type' => $contentType, 'content_id' => (string) $locked->getKey(),
+                'revision' => ($latest?->revision ?? 0) + 1, 'revision_kind' => 'published_update',
+                'status' => 'in_review', 'submitted_by' => $request->user()->getKey(),
+                'snapshot' => $snapshot,
+                'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+                'proposed_changes' => $changes, 'proposed_changes_hash' => PublishedContentRevisionData::hash($changes),
+                'submission_reason' => $reason,
+                'submitted_at' => now('UTC'),
+            ]);
+            $this->audit($request, 'content.published_revision.submitted', $submission, null, [
+                'revision' => $submission->revision, 'status' => $submission->status,
+                'content_type' => $contentType, 'changed_fields' => array_keys($changes), 'reason' => $reason,
+            ]);
+
+            return $submission;
+        }, 3);
 
         return response()->json(['data' => $this->submissionPayload($submission, $item, $contentType)], 201);
     }
@@ -116,6 +173,10 @@ class AdminContentWorkflowController extends Controller
             }
             $snapshot = json_encode($currentSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             abort_unless(hash_equals($record->snapshot_hash, hash('sha256', $snapshot)), 409, 'Content changed after submission; submit a new revision for review.');
+            if (($record->revision_kind ?? 'initial') === 'published_update') {
+                $changes = PublishedContentRevisionData::normalize((array) $record->proposed_changes);
+                abort_unless(is_string($record->proposed_changes_hash) && hash_equals($record->proposed_changes_hash, PublishedContentRevisionData::hash($changes)), 409, 'The proposed content revision failed its integrity check.');
+            }
 
             if ($legacyEntertainmentSnapshot) {
                 $approvedSnapshot = $this->snapshot($item, $record->content_type);
@@ -191,7 +252,9 @@ class AdminContentWorkflowController extends Controller
     {
         return [
             'id' => $submission->id, 'content_id' => $submission->content_id, 'revision' => $submission->revision,
-            'status' => $submission->status, 'note' => $submission->review_note,
+            'status' => $submission->status, 'revision_kind' => $submission->revision_kind ?? 'initial',
+            'proposed_changes' => $submission->proposed_changes, 'submission_reason' => $submission->submission_reason,
+            'note' => $submission->review_note,
             'submitted_at' => $submission->submitted_at?->toIso8601String(),
             'reviewed_at' => $submission->reviewed_at?->toIso8601String(), 'content' => $this->contentPayload($item, $contentType),
         ];

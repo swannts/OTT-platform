@@ -42,6 +42,7 @@ export const rbacApi = {
   replaceContentRightsContract: (id, data) => axios.post(`${base}/content-rights/contracts/${id}/replace`, data).then((response) => response.data),
   uploadContentRightsDocument: (id, file) => { const body = new FormData(); body.append('document', file); return axios.post(`${base}/content-rights/contracts/${id}/document`, body).then((response) => response.data); },
   submitContent: (id, data = {}) => axios.post(`${base}/content/${encodeURIComponent(id)}/submit`, data).then((response) => response.data),
+  submitContentRevision: (type, id, data) => axios.post(`${base}/content/${encodeURIComponent(type)}/${encodeURIComponent(id)}/revisions`, data).then((response) => response.data),
   approveContent: (id, data) => axios.post(`${base}/content/reviews/${id}/approve`, data).then((response) => response.data),
   rejectContent: (id, data) => axios.post(`${base}/content/reviews/${id}/reject`, data).then((response) => response.data),
   publishContent: (id) => axios.post(`${base}/content/reviews/${id}/publish`).then((response) => response.data),

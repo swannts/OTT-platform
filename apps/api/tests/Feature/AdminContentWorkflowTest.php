@@ -52,6 +52,66 @@ class AdminContentWorkflowTest extends TestCase
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'content.published']);
     }
 
+    public function test_published_metadata_revision_keeps_live_content_unchanged_until_approved_publication(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $publisher = User::factory()->create();
+        $publisher->assignRole('content_manager');
+        $contentId = $this->createContent();
+
+        $initialId = $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertCreated()->json('data.id');
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$initialId}/approve", [])->assertOk();
+        $this->actingAs($publisher, 'sanctum')->postJson("/api/admin/content/reviews/{$initialId}/publish")->assertOk();
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Reviewable film', 'status' => 1]);
+
+        $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertStatus(409);
+        $revision = $this->postJson("/api/admin/content/entertainment/{$contentId}/revisions", [
+            'reason' => 'Correct the title and provide the Bangla description.',
+            'changes' => ['name' => 'Reviewable film updated', 'description_bn' => 'বাংলা বিবরণ'],
+        ])->assertCreated()->assertJsonPath('data.revision_kind', 'published_update')->json('data');
+
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Reviewable film', 'status' => 1]);
+        $this->assertSame('Reviewable film updated', $revision['proposed_changes']['name']);
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/content/review-queue?content_type=entertainment')
+            ->assertOk()->assertJsonPath('data.0.revision_kind', 'published_update')
+            ->assertJsonPath('data.0.proposed_changes.name', 'Reviewable film updated');
+
+        $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/reviews/{$revision['id']}/approve", [])->assertForbidden();
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$revision['id']}/approve", [])->assertOk();
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Reviewable film', 'status' => 1]);
+        $this->actingAs($publisher, 'sanctum')->postJson("/api/admin/content/reviews/{$revision['id']}/publish")
+            ->assertOk()->assertJsonPath('data.status', 'published');
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Reviewable film updated', 'description_bn' => 'বাংলা বিবরণ', 'status' => 1]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'content.published_revision.submitted']);
+    }
+
+    public function test_published_revision_review_rejects_changed_source_content(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $publisher = User::factory()->create();
+        $publisher->assignRole('content_manager');
+        $contentId = $this->createContent();
+        $initialId = $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")->assertCreated()->json('data.id');
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$initialId}/approve", [])->assertOk();
+        $this->actingAs($publisher, 'sanctum')->postJson("/api/admin/content/reviews/{$initialId}/publish")->assertOk();
+
+        $revisionId = $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/entertainment/{$contentId}/revisions", [
+            'reason' => 'Correct the published title after checking source records.',
+            'changes' => ['name' => 'Proposed corrected title'],
+        ])->assertCreated()->json('data.id');
+        DB::table('entertainments')->where('id', $contentId)->update(['description' => 'Changed outside the revision workflow.']);
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$revisionId}/approve", [])->assertStatus(409);
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Reviewable film', 'status' => 1]);
+    }
+
     public function test_reviewer_cannot_approve_own_submission_or_approve_changed_content(): void
     {
         $reviewer = User::factory()->create();
