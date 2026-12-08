@@ -2,17 +2,22 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\Executive\ExecutiveOverviewRequest;
 use App\Http\Requests\API\Executive\SaveExecutiveTargetRequest;
-use App\Services\Executive\ExecutiveAnalyticsService;
+use App\Http\Resources\API\Executive\ExecutiveOverviewResource;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class AdminExecutiveController extends Controller
 {
-    public function overview(Request $request, ExecutiveAnalyticsService $analytics): JsonResponse
+    public function __construct(
+        private readonly ExecutiveAnalyticsServiceInterface $analytics,
+    ) {}
+
+    public function overview(ExecutiveOverviewRequest $request): ExecutiveOverviewResource
     {
         abort_unless(
             ExplicitPermission::allows($request->user(), 'analytics.revenue.view')
@@ -20,23 +25,20 @@ class AdminExecutiveController extends Controller
             403
         );
 
-        $filters = $request->validate([
-            'period' => ['sometimes', 'string', 'regex:/^\\d{4}-(0[1-9]|1[0-2])$/'],
-        ]);
+        $filters = $request->validated();
         $period = $filters['period'] ?? now('UTC')->format('Y-m');
 
-        return response()->json(['data' => $analytics->overview($period)]);
+        return new ExecutiveOverviewResource($this->analytics->overview($period));
     }
 
     public function saveTarget(
         SaveExecutiveTargetRequest $request,
-        ExecutiveAnalyticsService $analytics,
         AdminAuditLogger $audit,
     ): JsonResponse {
         abort_unless(ExplicitPermission::allows($request->user(), 'finance.budgets.manage'), 403);
         $data = $request->validated();
 
-        $analytics->saveTarget($data, $request->user()->getKey());
+        $this->analytics->saveTarget($data, $request->user()->getKey());
         $audit->record(
             $request->user(),
             'executive.target.saved',

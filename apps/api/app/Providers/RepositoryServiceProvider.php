@@ -1,0 +1,30 @@
+<?php
+
+namespace App\Providers;
+
+use App\Contracts\Repositories\CatalogRepositoryInterface;
+use App\Contracts\Repositories\DrmRepositoryInterface;
+use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
+use App\Contracts\Services\CatalogServiceInterface;
+use App\Contracts\Services\DrmConfigurationServiceInterface;
+use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
+use App\Repositories\Content\CatalogRepository;
+use App\Repositories\Executive\ExecutiveAnalyticsRepository;
+use App\Repositories\Media\DrmRepository;
+use App\Services\Content\CatalogService;
+use App\Services\Executive\ExecutiveAnalyticsService;
+use App\Services\Media\DrmConfigurationService;
+use Illuminate\Support\ServiceProvider;
+
+class RepositoryServiceProvider extends ServiceProvider
+{
+    /** @var array<class-string, class-string> */
+    public array $bindings = [
+        ExecutiveAnalyticsRepositoryInterface::class => ExecutiveAnalyticsRepository::class,
+        ExecutiveAnalyticsServiceInterface::class => ExecutiveAnalyticsService::class,
+        DrmRepositoryInterface::class => DrmRepository::class,
+        DrmConfigurationServiceInterface::class => DrmConfigurationService::class,
+        CatalogRepositoryInterface::class => CatalogRepository::class,
+        CatalogServiceInterface::class => CatalogService::class,
+    ];
+}
