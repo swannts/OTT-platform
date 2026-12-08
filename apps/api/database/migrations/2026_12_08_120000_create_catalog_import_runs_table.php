@@ -18,6 +18,9 @@ return new class extends Migration
             $table->string('status', 24)->default('queued');
             $table->unsignedSmallInteger('attempts')->default(0);
             $table->unsignedSmallInteger('manual_retry_count')->default(0);
+            $table->unsignedInteger('total_rows')->nullable();
+            $table->unsignedInteger('successful_rows')->nullable();
+            $table->unsignedInteger('failed_rows')->nullable();
             $table->uuid('claim_token')->nullable();
             $table->string('error_code', 64)->nullable();
             $table->timestamp('queued_at');

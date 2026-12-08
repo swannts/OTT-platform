@@ -13,6 +13,7 @@ use Illuminate\Support\LazyCollection;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Mail\SeasonsImportCompleted;
 use App\Traits\CsvImportHelper;
+use App\Jobs\Concerns\ReportsCatalogImportOutcomes;
 use App\Models\User;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Subscriptions\Models\Plan;
@@ -21,16 +22,18 @@ use Illuminate\Support\Facades\Http;
 
 class ImportSeasonsJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper;
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper, ReportsCatalogImportOutcomes;
 
     protected $filePath;
     protected $userId;
     protected $batchSize = 100; // Smaller batch size for seasons due to complexity
 
-    public function __construct($filePath, $userId)
+    public function __construct($filePath, $userId, ?string $catalogImportRunId = null, ?string $catalogImportClaimToken = null)
     {
         $this->filePath = $filePath;
         $this->userId = $userId;
+        $this->catalogImportRunId = $catalogImportRunId;
+        $this->catalogImportClaimToken = $catalogImportClaimToken;
     }
 
     /**
@@ -410,6 +413,7 @@ class ImportSeasonsJob implements ShouldQueue
         }
 
         \Log::info("Success: {$success}, Failed: {$failed}, Total: {$totalRecords}");
+        $this->reportCatalogImportOutcomes($totalRecords, $success, $failed);
         
         // 🟢 Final cleanup of any remaining temp files
         $this->cleanupTempDirectory();

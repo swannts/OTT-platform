@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Jobs\RunCatalogImportJob;
+use App\Services\Content\CatalogImportOutcomeReporter;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
@@ -61,10 +62,35 @@ class AdminCatalogImportPreflightTest extends TestCase
 
         $this->getJson('/api/admin/catalog/import-runs')->assertOk()
             ->assertJsonPath('data.0.id', $runId)
+            ->assertJsonPath('data.0.total_rows', null)
             ->assertJsonMissingPath('data.0.file_path');
         $other = User::factory()->create();
         $other->assignRole('content_manager');
         $this->actingAs($other, 'sanctum')->getJson('/api/admin/catalog/import-runs')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_import_outcome_counts_are_written_only_by_the_current_processing_claim(): void
+    {
+        $editor = User::factory()->create();
+        $claimToken = (string) Str::uuid7();
+        $runId = (string) Str::uuid7();
+        DB::table('catalog_import_runs')->insert([
+            'id' => $runId, 'requested_by' => $editor->id, 'entity_type' => 'genres', 'source_filename' => 'genres.csv',
+            'file_path' => 'imports/genres.csv', 'status' => 'processing', 'attempts' => 1, 'claim_token' => $claimToken,
+            'queued_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $reporter = app(CatalogImportOutcomeReporter::class);
+        $reporter->record($runId, (string) Str::uuid7(), 4, 3, 1);
+        $this->assertDatabaseHas('catalog_import_runs', ['id' => $runId, 'total_rows' => null, 'successful_rows' => null, 'failed_rows' => null]);
+
+        $reporter->record($runId, $claimToken, 4, 3, 1);
+        $this->assertDatabaseHas('catalog_import_runs', ['id' => $runId, 'total_rows' => 4, 'successful_rows' => 3, 'failed_rows' => 1]);
+
+        $this->actingAs($editor, 'sanctum')->getJson('/api/admin/catalog/import-runs')->assertOk()
+            ->assertJsonPath('data.0.total_rows', 4)
+            ->assertJsonPath('data.0.successful_rows', 3)
+            ->assertJsonPath('data.0.failed_rows', 1);
     }
 
     public function test_failed_import_owner_can_request_one_audited_retry(): void

@@ -1219,7 +1219,7 @@ export function CatalogManagementPage() {
                 </Stack>
               </Box>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
-                  “Finished” means the background import job exited. The current legacy import jobs do not provide row-by-row success and error summaries.
+                  Completed imports report the source rows processed, successful rows, and rows rejected by validation or creation errors.
                 </Typography>
               </CardContent>
             </Card>
@@ -1233,7 +1233,7 @@ export function CatalogManagementPage() {
                     <Table size="small">
                       <TableHead><TableRow>
                         <TableCell>File</TableCell><TableCell>Entity</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell>
-                        <TableCell>Manual retries</TableCell><TableCell>Queued</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Issue</TableCell><TableCell>Action</TableCell>
+                        <TableCell>Manual retries</TableCell><TableCell>Results</TableCell><TableCell>Queued</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Issue</TableCell><TableCell>Action</TableCell>
                       </TableRow></TableHead>
                       <TableBody>{importRuns.map((run) => (
                         <TableRow key={run.id}>
@@ -1242,6 +1242,7 @@ export function CatalogManagementPage() {
                           <TableCell><Chip size="small" label={humanize(run.status)} color={run.status === 'finished' ? 'success' : run.status === 'failed' ? 'error' : ['retrying', 'dispatch_unknown'].includes(run.status) ? 'warning' : 'default'} /></TableCell>
                           <TableCell>{run.attempts} / 3</TableCell>
                           <TableCell>{run.manual_retry_count || 0}</TableCell>
+                          <TableCell>{run.total_rows == null ? '—' : `${run.successful_rows ?? 0} / ${run.total_rows} succeeded · ${run.failed_rows ?? 0} failed`}</TableCell>
                           <TableCell>{run.queued_at ? new Date(run.queued_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.finished_at ? new Date(run.finished_at).toLocaleString() : '—'}</TableCell>

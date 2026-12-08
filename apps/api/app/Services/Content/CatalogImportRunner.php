@@ -45,6 +45,9 @@ final class CatalogImportRunner
                 'claim_token' => $claimToken,
                 'started_at' => $run->started_at ?? now(),
                 'error_code' => null,
+                'total_rows' => null,
+                'successful_rows' => null,
+                'failed_rows' => null,
                 'updated_at' => now(),
             ]);
 
@@ -61,8 +64,8 @@ final class CatalogImportRunner
             }
 
             $job = $run->entity_type === 'cast_crew'
-                ? new $jobClass($run->file_path, $user->getKey(), $run->cast_crew_type ?: 'actor')
-                : new $jobClass($run->file_path, $user->getKey());
+                ? new $jobClass($run->file_path, $user->getKey(), $run->cast_crew_type ?: 'actor', $runId, $claimToken)
+                : new $jobClass($run->file_path, $user->getKey(), $runId, $claimToken);
             $job->handle();
 
             DB::table('catalog_import_runs')->where('id', $runId)->where('status', 'processing')->where('claim_token', $claimToken)->update([
