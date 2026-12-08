@@ -939,8 +939,8 @@ export function CatalogManagementPage() {
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {seasonRows.map((season) => (
-                          <TableRow key={season.id} hover>
+                        {seasonRows.map((season, index) => (
+                          <TableRow key={season.public_id || `season-${season.id}-${index}`} hover>
                             <TableCell><Typography variant="subtitle2">{season.name}</Typography><Typography variant="caption" color="text.secondary">ID {season.id}</Typography></TableCell>
                             <TableCell>{season.entertainment?.name || season.entertainment_id}</TableCell>
                             <TableCell>{season.season_number ?? '—'}</TableCell>
@@ -1005,11 +1005,11 @@ export function CatalogManagementPage() {
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {episodeRows.map((ep) => {
+                          {episodeRows.map((ep, index) => {
                             const isDraft = ep.status === 'draft' || ep.status === false || ep.status === 0;
                             const locked = ['in_review', 'approved'].includes(ep.review_status);
                             return (
-                              <TableRow key={ep.id} hover>
+                              <TableRow key={ep.public_id || `episode-${ep.id}-${index}`} hover>
                                 <TableCell>
                                   <Typography variant="subtitle2">{ep.name}</Typography>
                                   <Typography variant="caption" color="text.secondary">ID {ep.id}{ep.episode_number ? ` · Ep #${ep.episode_number}` : ''}</Typography>
