@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Notifications\OperationsIncidentInAppNotification;
 use App\Notifications\OperationsIncidentAlert;
 use App\Services\AdminOperationsService;
+use App\Services\Admin\AdminAutomationService;
 use App\Services\PlaybackOperationsService;
 use App\Support\Operations\OperationsEventLogger;
 use App\Support\Rbac\AdminAuditLogger;
@@ -129,7 +130,7 @@ class AdminTechnicalOperationsController extends Controller
         return response()->json(['data' => $items, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()]]);
     }
 
-    public function createIncident(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function createIncident(Request $request, AdminAuditLogger $audit, AdminAutomationService $automation): JsonResponse
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:180'], 'summary' => ['required', 'string', 'max:3000'],
@@ -137,7 +138,7 @@ class AdminTechnicalOperationsController extends Controller
             'affected_services' => ['sometimes', 'array', 'max:10'],
             'affected_services.*' => ['string', Rule::in(['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'])],
         ]);
-        $incident = DB::transaction(function () use ($data, $request, $audit): object {
+        $incident = DB::transaction(function () use ($data, $request, $audit, $automation): object {
             $now = now('UTC');
             $id = DB::table('operations_incidents')->insertGetId([
                 'title' => $data['title'], 'summary' => $data['summary'], 'severity' => $data['severity'], 'status' => 'open',
@@ -147,6 +148,7 @@ class AdminTechnicalOperationsController extends Controller
             ]);
             $audit->record($request->user(), 'operations.incident.created', 'operations_incident', $id, null, ['severity' => $data['severity'], 'status' => 'open']);
             $incident = DB::table('operations_incidents')->find($id);
+            $automation->enqueueIncidentCreated($incident);
             $this->notifyIncidentStaff($incident, 'opened', (int) $request->user()->id);
             return $incident;
         });

@@ -179,7 +179,8 @@ final class AdminTaskService
         ]);
         $this->event($id, $actor, 'created', null, $values);
         $audit->record($actor, 'admin.task.automation_created', 'admin_task', $id, null, $values);
-        $assignee->notify(new AdminTaskActivityNotification($id, 'Support follow-up task', $title));
+        $notificationTitle = isset($source['incident_id']) ? 'Operations incident follow-up task' : 'Support follow-up task';
+        $assignee->notify(new AdminTaskActivityNotification($id, $notificationTitle, $title));
 
         return $id;
     }

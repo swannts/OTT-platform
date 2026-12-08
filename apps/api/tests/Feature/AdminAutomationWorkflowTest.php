@@ -168,4 +168,51 @@ class AdminAutomationWorkflowTest extends TestCase
             Carbon::setTestNow();
         }
     }
+
+    public function test_incident_created_rule_waits_for_assignment_then_creates_one_task(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('platform_admin');
+        $assignee = User::factory()->create();
+        $assignee->assignRole('technical_operations_admin');
+
+        $this->actingAs($manager, 'sanctum')->postJson('/api/admin/automation/rules', [
+            'name' => 'Reject incompatible incident action', 'trigger_type' => 'operations.incident_created',
+            'breach_kind' => 'created', 'action_type' => 'create_assignee_task',
+            'reason' => 'Verify the API rejects actions belonging to a different trigger.',
+        ])->assertUnprocessable();
+
+        $this->actingAs($manager, 'sanctum')->postJson('/api/admin/automation/rules', [
+            'name' => 'Create incident follow-up', 'trigger_type' => 'operations.incident_created',
+            'breach_kind' => 'created', 'action_type' => 'create_incident_task',
+            'reason' => 'Create staff follow-up work when an operations incident is opened.',
+        ])->assertCreated();
+        $ruleId = (string) \Illuminate\Support\Facades\DB::table('admin_automation_rules')->where('name', 'Create incident follow-up')->value('id');
+        $this->patchJson('/api/admin/automation/rules/'.$ruleId.'/status', [
+            'status' => 'active', 'reason' => 'Enable incident follow-up for operations staff.',
+        ])->assertOk();
+
+        $incident = $this->postJson('/api/admin/operations/incidents', [
+            'title' => 'Playback authorization failures', 'summary' => 'A regional playback authorization dependency is returning errors.',
+            'severity' => 'high', 'affected_services' => ['playback'],
+        ])->assertCreated()->json('data');
+        $this->assertDatabaseHas('admin_automation_executions', [
+            'rule_id' => $ruleId, 'source_type' => 'operations_incident', 'source_id' => (string) $incident['id'],
+            'event_type' => 'incident_created', 'status' => 'pending',
+        ]);
+        $this->assertSame(0, app(AdminAutomationService::class)->processIncidentCreated());
+
+        $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['assigned_to' => $assignee->id])->assertOk();
+        $automation = app(AdminAutomationService::class);
+        $this->assertSame(1, $automation->processIncidentCreated());
+        $this->assertSame(0, $automation->processIncidentCreated());
+
+        $task = \Illuminate\Support\Facades\DB::table('admin_tasks')->where('assigned_to', $assignee->id)->first();
+        $this->assertNotNull($task);
+        $this->assertStringContainsString((string) $incident['id'], $task->description);
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('admin_tasks')->where('assigned_to', $assignee->id)->count());
+        $this->assertDatabaseHas('admin_automation_executions', ['rule_id' => $ruleId, 'status' => 'completed']);
+        $this->assertSame(1, $assignee->notifications()->where('type', \App\Notifications\AdminTaskActivityNotification::class)->count());
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('admin_task_events')->where('task_id', $task->id)->where('event_type', 'created')->count());
+    }
 }

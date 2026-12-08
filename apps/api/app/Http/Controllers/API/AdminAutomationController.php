@@ -47,8 +47,9 @@ final class AdminAutomationController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'min:3', 'max:120'],
-            'breach_kind' => ['required', Rule::in(['first_response', 'resolution'])],
-            'action_type' => ['sometimes', Rule::in(['notify_ticket_assignee', 'create_assignee_task'])],
+            'trigger_type' => ['sometimes', Rule::in(['support.sla_breached', 'operations.incident_created'])],
+            'breach_kind' => ['required', Rule::in(['first_response', 'resolution', 'created'])],
+            'action_type' => ['sometimes', Rule::in(['notify_ticket_assignee', 'create_assignee_task', 'notify_incident_assignee', 'create_incident_task'])],
             'reason' => ['required', 'string', 'min:5', 'max:500'],
         ]);
 
