@@ -2,67 +2,60 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Http\Controllers\Controller;
-use App\Services\Admin\AdminAutomationService;
+use App\Http\Requests\API\Automation\ListAutomationExecutionsRequest;
+use App\Http\Requests\API\Automation\ListAutomationRulesRequest;
+use App\Http\Requests\API\Automation\RetryAutomationExecutionRequest;
+use App\Http\Requests\API\Automation\SetAutomationRuleStatusRequest;
+use App\Http\Requests\API\Automation\StoreAutomationRuleRequest;
+use App\Http\Resources\API\Automation\AdminAutomationResource;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 final class AdminAutomationController extends Controller
 {
-    public function index(Request $request, AdminAutomationService $automation): JsonResponse
-    {
-        $filters = $request->validate([
-            'search' => ['sometimes', 'string', 'max:120'],
-            'status' => ['sometimes', Rule::in(['draft', 'active', 'paused'])],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
-        ]);
+    public function __construct(
+        private readonly AdminAutomationServiceInterface $automation,
+    ) {}
 
-        return response()->json($automation->index($filters));
+    public function index(ListAutomationRulesRequest $request): JsonResponse
+    {
+        return response()->json($this->automation->index($request->validated()));
     }
 
-    public function executions(Request $request, AdminAutomationService $automation): JsonResponse
+    public function executions(ListAutomationExecutionsRequest $request): JsonResponse
     {
-        $filters = $request->validate([
-            'status' => ['sometimes', Rule::in(['pending', 'running', 'completed', 'skipped', 'failed'])],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
-        ]);
-
-        return response()->json($automation->executions($filters));
+        return response()->json($this->automation->executions($request->validated()));
     }
 
-    public function retryExecution(Request $request, string $execution, AdminAutomationService $automation): JsonResponse
+    public function retryExecution(RetryAutomationExecutionRequest $request, string $execution): JsonResponse
     {
-        $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:500']]);
-        return response()->json(['data' => $automation->retryExecution($request->user(), $execution, $data['reason'])], 202);
+        $data = $request->validated();
+
+        return (new AdminAutomationResource(
+            $this->automation->retryExecution($request->user(), $execution, $data['reason'])
+        ))->response()->setStatusCode(202);
     }
 
-    public function versions(string $rule, AdminAutomationService $automation): JsonResponse
+    public function versions(string $rule): JsonResponse
     {
-        return response()->json(['data' => $automation->versions($rule)]);
+        return response()->json(['data' => $this->automation->versions($rule)]);
     }
 
-    public function store(Request $request, AdminAutomationService $automation, AdminAuditLogger $audit): JsonResponse
+    public function store(StoreAutomationRuleRequest $request, AdminAuditLogger $audit): JsonResponse
     {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'min:3', 'max:120'],
-            'trigger_type' => ['sometimes', Rule::in(['support.sla_breached', 'operations.incident_created'])],
-            'breach_kind' => ['required', Rule::in(['first_response', 'resolution', 'created'])],
-            'action_type' => ['sometimes', Rule::in(['notify_ticket_assignee', 'create_assignee_task', 'notify_incident_assignee', 'create_incident_task'])],
-            'reason' => ['required', 'string', 'min:5', 'max:500'],
-        ]);
-
-        return response()->json(['data' => $automation->create($request->user(), $data, $audit)], 201);
+        return (new AdminAutomationResource(
+            $this->automation->create($request->user(), $request->validated(), $audit)
+        ))->response()->setStatusCode(201);
     }
 
-    public function setStatus(Request $request, string $rule, AdminAutomationService $automation, AdminAuditLogger $audit): JsonResponse
+    public function setStatus(SetAutomationRuleStatusRequest $request, string $rule, AdminAuditLogger $audit): AdminAutomationResource
     {
-        $data = $request->validate([
-            'status' => ['required', Rule::in(['active', 'paused'])],
-            'reason' => ['required', 'string', 'min:5', 'max:500'],
-        ]);
+        $data = $request->validated();
 
-        return response()->json(['data' => $automation->setStatus($request->user(), $rule, $data['status'], $data['reason'], $audit)]);
+        return new AdminAutomationResource(
+            $this->automation->setStatus($request->user(), $rule, $data['status'], $data['reason'], $audit)
+        );
     }
 }

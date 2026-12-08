@@ -5,6 +5,8 @@ namespace App\Providers;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
+use App\Contracts\Services\AdminApprovalInboxServiceInterface;
+use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
@@ -12,6 +14,8 @@ use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
 use App\Repositories\Content\CatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
+use App\Services\Admin\AdminApprovalInboxService;
+use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminTaskService;
 use App\Services\Content\CatalogService;
 use App\Services\Executive\ExecutiveAnalyticsService;
@@ -29,5 +33,7 @@ class RepositoryServiceProvider extends ServiceProvider
         CatalogRepositoryInterface::class => CatalogRepository::class,
         CatalogServiceInterface::class => CatalogService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
+        AdminAutomationServiceInterface::class => AdminAutomationService::class,
+        AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
     ];
 }

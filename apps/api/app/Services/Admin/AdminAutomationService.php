@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Models\User;
 use App\Notifications\OperationsIncidentInAppNotification;
 use App\Notifications\SupportSlaAutomationNotification;
@@ -11,7 +12,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-final class AdminAutomationService
+final class AdminAutomationService implements AdminAutomationServiceInterface
 {
     public function __construct(
         private readonly AdminTaskService $tasks,

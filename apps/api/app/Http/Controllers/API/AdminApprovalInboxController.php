@@ -2,50 +2,63 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Http\Controllers\Controller;
-use App\Services\Admin\AdminApprovalInboxService;
+use App\Http\Requests\API\Approvals\AssignApprovalSubjectRequest;
+use App\Http\Requests\API\Approvals\ListApprovalInboxRequest;
+use App\Http\Requests\API\Approvals\ListApprovalReviewersRequest;
+use App\Http\Resources\API\Approvals\AdminApprovalInboxResource;
+use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 final class AdminApprovalInboxController extends Controller
 {
-    public function index(Request $request, AdminApprovalInboxService $inbox): JsonResponse
-    {
-        $filters = $request->validate([
-            'domain' => ['sometimes', 'string', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,pages,faqs,blogs,advertising,privacy,subscription_adjustments'],
-            'page' => ['sometimes', 'integer', 'min:1', 'max:20'],
-            'per_page' => ['sometimes', 'integer', 'min:10', 'max:50'],
-            'assignment' => ['sometimes', 'in:all,mine,unassigned'],
-        ]);
+    public function __construct(
+        private readonly AdminApprovalInboxServiceInterface $inbox,
+    ) {}
 
-        $result = $inbox->pending(
+    public function index(ListApprovalInboxRequest $request): JsonResponse
+    {
+        $filters = $request->validated();
+
+        return response()->json($this->inbox->pending(
             $request->user(),
             $filters['domain'] ?? null,
             (int) ($filters['page'] ?? 1),
             (int) ($filters['per_page'] ?? 25),
             $filters['assignment'] ?? 'all',
-        );
-
-        return response()->json($result);
+        ));
     }
 
-    public function reviewers(Request $request, AdminApprovalInboxService $inbox): JsonResponse
+    public function reviewers(ListApprovalReviewersRequest $request): JsonResponse
     {
-        $filters = $request->validate([
-            'domain' => ['required', 'string', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,pages,faqs,blogs,advertising,privacy,subscription_adjustments'],
-            'search' => ['sometimes', 'nullable', 'string', 'max:100'],
+        $filters = $request->validated();
+
+        return response()->json([
+            'data' => $this->inbox->reviewers($request->user(), $filters['domain'], $filters['search'] ?? null),
         ]);
-        return response()->json(['data' => $inbox->reviewers($request->user(), $filters['domain'], $filters['search'] ?? null)]);
     }
 
-    public function assign(Request $request, string $domain, string $subject, AdminApprovalInboxService $inbox, \App\Support\Rbac\AdminAuditLogger $audit): JsonResponse
-    {
-        $data = $request->validate(['assigned_to' => ['present', 'nullable', 'integer', 'exists:users,id']]);
-        return response()->json(['data' => $inbox->assign($request->user(), $domain, $subject, $data['assigned_to'] === null ? null : (int) $data['assigned_to'], $audit)]);
+    public function assign(
+        AssignApprovalSubjectRequest $request,
+        string $domain,
+        string $subject,
+        AdminAuditLogger $audit,
+    ): AdminApprovalInboxResource {
+        $data = $request->validated();
+
+        return new AdminApprovalInboxResource($this->inbox->assign(
+            $request->user(),
+            $domain,
+            $subject,
+            $data['assigned_to'] === null ? null : (int) $data['assigned_to'],
+            $audit,
+        ));
     }
 
-    public function assignmentHistory(Request $request, string $domain, string $subject, AdminApprovalInboxService $inbox): JsonResponse
+    public function assignmentHistory(Request $request, string $domain, string $subject): JsonResponse
     {
-        return response()->json(['data' => $inbox->assignmentHistory($request->user(), $domain, $subject)]);
+        return response()->json(['data' => $this->inbox->assignmentHistory($request->user(), $domain, $subject)]);
     }
 }

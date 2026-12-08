@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Models\User;
 use App\Notifications\AdminApprovalAssignmentNotification;
 use App\Notifications\AdminApprovalSlaEscalationNotification;
@@ -10,7 +11,7 @@ use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-final class AdminApprovalInboxService
+final class AdminApprovalInboxService implements AdminApprovalInboxServiceInterface
 {
     private const SOURCES = [
         'content' => ['permission' => 'content.approve', 'table' => 'admin_content_review_submissions', 'owner' => 'submitted_by', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/content/review', 'type' => 'Content review'],
