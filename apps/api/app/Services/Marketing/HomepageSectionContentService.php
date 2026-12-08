@@ -26,7 +26,7 @@ class HomepageSectionContentService
             $key = $section['key'];
             $section['items'] = ! ($section['enabled'] ?? true) ? [] : match ($key) {
                 'latest-movies' => $latestMovies,
-                'live-now' => $this->liveChannels(),
+                'live-now' => $this->liveChannels($section['content_ids'] ?? null),
                 'top-10' => $this->movies('top-10', 'top_10', $section['content_ids'] ?? null),
                 'popular-tvshows' => $this->tvShows($section['content_ids'] ?? null),
                 'popular-movies' => $this->movies('popular-movies', 'popular-movies', $section['content_ids'] ?? null),
@@ -90,14 +90,22 @@ class HomepageSectionContentService
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function liveChannels(): array
+    private function liveChannels(?array $configuredIds = null): array
     {
+        if ($configuredIds === []) return [];
+
         $channels = LiveTvChannel::query()
             ->with(['TvCategory', 'plan', 'TvChannelStreamContentMappings'])
             ->where('status', 1)
             ->orderByDesc('updated_at')
-            ->limit(6)
+            ->when($configuredIds !== null, fn ($query) => $query->whereIn('id', $configuredIds))
+            ->when($configuredIds === null, fn ($query) => $query->limit(6))
             ->get();
+
+        if ($configuredIds !== null) {
+            $byId = $channels->keyBy(fn ($channel) => (string) $channel->getKey());
+            $channels = collect($configuredIds)->map(fn ($id) => $byId->get((string) $id))->filter()->values();
+        }
 
         return LiveTvChannelResourceV3::collection($channels)->toArray(request());
     }

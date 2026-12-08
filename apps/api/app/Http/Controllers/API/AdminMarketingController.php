@@ -25,6 +25,7 @@ class AdminMarketingController extends Controller
         'top-10' => 'movie',
         'popular-tvshows' => 'tvshow',
         'popular-movies' => 'movie',
+        'live-now' => 'live_tv',
     ];
     private const HOMEPAGE_SECTION_TITLES = [
         'latest-movies' => ['Trending Now', 'এখন ট্রেন্ডিং'],
@@ -57,22 +58,25 @@ class AdminMarketingController extends Controller
         $this->authorizeMarketing($request, 'marketing.banners.manage');
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:120'],
-            'content_type' => ['sometimes', Rule::in(['movie', 'tvshow'])],
+            'content_type' => ['sometimes', Rule::in(['movie', 'tvshow', 'live_tv'])],
             'page' => ['sometimes', 'integer', 'min:1'],
         ]);
         $contentType = $filters['content_type'] ?? 'movie';
-        $query = DB::table('entertainments')->where('type', $contentType)->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
+        $query = $contentType === 'live_tv'
+            ? DB::table('live_tv_channel')->where('status', 1)->whereNull('deleted_at')
+            : DB::table('entertainments')->where('type', $contentType)->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
         if (!empty($filters['search'])) {
             $term = '%'.addcslashes($filters['search'], '%_\\').'%';
             $query->where(fn ($builder) => $builder->where('name', 'like', $term)->orWhere('name_bn', 'like', $term)->orWhere('slug', 'like', $term));
         }
-        $page = $query->orderByDesc('release_date')->orderByDesc('id')->paginate(20);
+        $page = ($contentType === 'live_tv' ? $query->orderByDesc('updated_at') : $query->orderByDesc('release_date'))
+            ->orderByDesc('id')->paginate(20);
         $page->getCollection()->transform(fn ($movie) => [
             'id' => (string) $movie->id,
             'name' => $movie->name,
             'name_bn' => $movie->name_bn,
             'poster_image' => $movie->poster_url ?: $movie->thumbnail_url ?: $movie->poster_tv_url,
-            'release_date' => $movie->release_date,
+            'release_date' => $movie->release_date ?? null,
         ]);
         return response()->json(['data' => $page]);
     }
@@ -229,8 +233,10 @@ class AdminMarketingController extends Controller
             }
             if ($ids === []) continue;
 
-            $query = DB::table('entertainments')->whereIn('id', $ids)->where('type', $contentType)
-                ->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
+            $query = $contentType === 'live_tv'
+                ? DB::table('live_tv_channel')->whereIn('id', $ids)->where('status', 1)->whereNull('deleted_at')
+                : DB::table('entertainments')->whereIn('id', $ids)->where('type', $contentType)
+                    ->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
             if ($query->count() !== count($ids)) {
                 throw ValidationException::withMessages(["sections.{$index}.content_ids" => ['Choose only released, active catalog titles of the correct type.']]);
             }
@@ -361,11 +367,25 @@ class AdminMarketingController extends Controller
 
             $ids = $section['content_ids'] ?? null;
             if (! is_array($ids)) {
+                if ($key === 'live-now') {
+                    $resolved[$key] = [];
+                    continue;
+                }
                 $legacy = DB::table('mobile_settings')->where('slug', $key)->whereNull('deleted_at')->first(['value', 'type']);
                 $ids = $legacy && empty($legacy->type) ? json_decode((string) $legacy->value, true) : [];
             }
             if (! is_array($ids) || $ids === []) {
                 $resolved[$key] = [];
+                continue;
+            }
+
+            if ($key === 'live-now') {
+                $items = DB::table('live_tv_channel')->select(['id', 'name', 'name_bn', 'poster_url', 'thumb_url'])
+                    ->whereIn('id', $ids)->where('status', 1)->whereNull('deleted_at')->get()->keyBy(fn ($item) => (string) $item->id);
+                $resolved[$key] = collect($ids)->map(function ($id) use ($items): ?array {
+                    $item = $items->get((string) $id);
+                    return $item ? ['id' => (string) $item->id, 'name' => $item->name, 'name_bn' => $item->name_bn, 'poster_image' => $item->poster_url ?: $item->thumb_url] : null;
+                })->filter()->values()->all();
                 continue;
             }
 

@@ -154,6 +154,35 @@ class MarketingOperationsTest extends TestCase
             ->assertJsonPath('data.selected_items.popular-movies.1.id', $first);
     }
 
+    public function test_live_now_can_be_curated_with_active_channels_and_keeps_uuid_ids(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('marketing_manager');
+        $channelId = (string) Str::uuid7();
+        DB::table('live_tv_channel')->insert([
+            'id' => $channelId, 'name' => 'Makkah Live', 'name_bn' => 'মক্কা লাইভ', 'status' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/marketing/homepage/catalog?content_type=live_tv&search=Makkah')
+            ->assertOk()->assertJsonPath('data.data.0.id', $channelId)->assertJsonPath('data.data.0.name_bn', 'মক্কা লাইভ');
+
+        $sections = array_map(static fn (string $key): array => [
+            'key' => $key, 'enabled' => true, 'title' => 'Homepage '.$key, 'title_bn' => '',
+            'content_ids' => $key === 'live-now' ? [$channelId] : null,
+        ], ['latest-movies', 'live-now', 'top-10', 'popular-tvshows', 'popular-movies', 'pay-per-view']);
+        $this->putJson('/api/admin/marketing/homepage', [
+            'sections' => $sections,
+            'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+        ])->assertOk()->assertJsonPath('data.sections.1.content_ids.0', $channelId);
+
+        $this->getJson('/api/v3/homepage-config')->assertOk()
+            ->assertJsonPath('data.sections.1.key', 'live-now')
+            ->assertJsonPath('data.sections.1.items.0.id', $channelId)
+            ->assertJsonPath('data.sections.1.items.0.details.name_en', 'Makkah Live');
+    }
+
     public function test_homepage_preview_hydrates_the_unsaved_layout_payload(): void
     {
         $manager = User::factory()->create();
