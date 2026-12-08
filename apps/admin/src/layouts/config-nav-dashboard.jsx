@@ -183,7 +183,7 @@ export const navData = [
         title: 'Subscription adjustments',
         path: '/dashboard/subscriptions/adjustments',
         icon: ICONS.invoice,
-        permission: 'subscriptions.view',
+        permission: 'subscriptions.adjustments.view',
       },
     ],
   },

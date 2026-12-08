@@ -13,12 +13,13 @@ use Illuminate\Support\Str;
 use Modules\Frontend\Models\PayPerView;
 use Modules\Subscriptions\Models\Plan;
 use Modules\Subscriptions\Models\Subscription;
+use Modules\Subscriptions\Transformers\PlanlimitationMappingResource;
 
 class AdminSubscriptionOpsController extends Controller
 {
     public function adjustments(Request $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.view'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.adjustments.view'), 403);
         $query = DB::table('subscription_adjustments as sa')
             ->leftJoin('users as u', 'u.id', '=', 'sa.user_id')
             ->select('sa.*', 'u.email as user_email');
@@ -31,7 +32,7 @@ class AdminSubscriptionOpsController extends Controller
 
     public function requestAdjustment(Request $request, AdminAuditLogger $audit): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.plans.update'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.adjustments.manage'), 403);
         $data = $request->validate([
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'subscription_id' => ['sometimes', 'nullable', 'integer', 'exists:subscriptions,id'],
@@ -57,6 +58,15 @@ class AdminSubscriptionOpsController extends Controller
 
         $existing = DB::table('subscription_adjustments')->where('idempotency_key', $data['idempotency_key'])->first();
         if ($existing) {
+            $sameRequest = (int) $existing->submitted_by === (int) $request->user()->getKey()
+                && (int) $existing->user_id === (int) $data['user_id']
+                && (int) ($existing->subscription_id ?? 0) === (int) ($data['subscription_id'] ?? 0)
+                && (int) ($existing->plan_id ?? 0) === (int) ($data['plan_id'] ?? 0)
+                && $existing->adjustment_type === $data['adjustment_type']
+                && (int) $existing->days === (int) $data['days']
+                && $existing->reason === trim($data['reason']);
+            abort_unless($sameRequest, 409, 'This idempotency key is already assigned to a different adjustment request.');
+
             return response()->json(['data' => $existing]);
         }
 
@@ -83,10 +93,10 @@ class AdminSubscriptionOpsController extends Controller
 
     public function reviewAdjustment(Request $request, string $adjustment, AdminAuditLogger $audit): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.plans.update'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.adjustments.approve'), 403);
         $data = $request->validate([
             'decision' => ['required', 'in:approve,reject'],
-            'note' => ['required', 'string', 'min:3', 'max:500'],
+            'note' => ['required', 'string', 'min:5', 'max:500'],
         ]);
 
         $updated = DB::transaction(function () use ($adjustment, $data, $request, $audit): object {
@@ -126,7 +136,7 @@ class AdminSubscriptionOpsController extends Controller
 
             $latestActive = Subscription::query()
                 ->where('user_id', $row->user_id)
-                ->where('status', 'active')
+                ->whereIn('status', ['active', 'scheduled'])
                 ->where('end_date', '>', $now)
                 ->lockForUpdate()
                 ->orderByDesc('end_date')
@@ -137,6 +147,7 @@ class AdminSubscriptionOpsController extends Controller
                 : $now;
             $effectiveEnd = $effectiveStart->copy()->addDays((int) $row->days);
             $isImmediatelyActive = $effectiveStart->lte($now);
+            $planLimitations = PlanlimitationMappingResource::collection($plan->planLimitation);
 
             $governedSub = Subscription::query()->create([
                 'plan_id' => $plan->id,
@@ -146,6 +157,7 @@ class AdminSubscriptionOpsController extends Controller
                 'type' => 'day',
                 'duration' => (string) $row->days,
                 'level' => $plan->level ?? 1,
+                'plan_type' => json_encode($planLimitations),
                 'amount' => 0,
                 'total_amount' => 0,
                 'status' => $isImmediatelyActive ? 'active' : 'scheduled',

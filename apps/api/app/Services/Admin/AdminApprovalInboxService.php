@@ -26,6 +26,7 @@ final class AdminApprovalInboxService
         'blogs' => ['permission' => 'cms.blogs.approve', 'table' => 'admin_cms_blog_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/cms/blogs', 'type' => 'Blog publication'],
         'advertising' => ['permission' => 'advertising.campaigns.approve', 'table' => 'admin_vast_campaign_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/advertising', 'type' => 'VAST campaign'],
         'privacy' => ['permission' => 'privacy.requests.approve', 'table' => 'admin_privacy_requests', 'owner' => 'review_owner_id', 'status' => 'in_review', 'date' => 'review_started_at', 'route' => '/dashboard/governance/privacy-requests', 'type' => 'Privacy request'],
+        'subscription_adjustments' => ['permission' => 'subscriptions.adjustments.approve', 'table' => 'subscription_adjustments', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/subscriptions/adjustments', 'type' => 'Subscription adjustment'],
     ];
 
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
@@ -269,6 +270,10 @@ final class AdminApprovalInboxService
                 break;
             case 'privacy':
                 $summary = $row->request_type === 'access_export' ? 'Customer data access request' : 'Account deletion request';
+                break;
+            case 'subscription_adjustments':
+                $title = ucfirst(str_replace('_', ' ', (string) $row->adjustment_type)).' · '.$row->days.' days';
+                $summary = trim((string) $row->reason);
                 break;
         }
 

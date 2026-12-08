@@ -3,6 +3,7 @@
 namespace Modules\Subscriptions\Console\Commands;
 
 use App\Models\User;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use Illuminate\Console\Command;
 use Modules\Subscriptions\Models\Subscription;
 
@@ -39,18 +40,35 @@ class CheckSubscription extends Command
      */
     public function handle(): int
     {
-        $now = now();
+        $now = now('UTC');
         $activeStatus = config('constant.SUBSCRIPTION_STATUS.ACTIVE');
         $inactiveStatus = config('constant.SUBSCRIPTION_STATUS.INACTIVE');
 
         Subscription::query()
+            ->where('status', 'scheduled')
+            ->whereNotNull('start_date')
+            ->where('start_date', '<=', $now)
+            ->where(function ($query) use ($now): void {
+                $query->whereNull('end_date')->orWhere('end_date', '>', $now);
+            })
+            ->chunkById(200, function ($dueSubscriptions): void {
+                foreach ($dueSubscriptions as $subscription) {
+                    $subscription->status = config('constant.SUBSCRIPTION_STATUS.ACTIVE');
+                    $subscription->save();
+                    User::query()->whereKey($subscription->user_id)->update(['is_subscribe' => 1]);
+                    SubscriptionEntitlementCache::invalidateFor((int) $subscription->user_id);
+                }
+            });
+
+        Subscription::query()
             ->where('status', $activeStatus)
             ->whereNotNull('end_date')
-            ->where('end_date', '<', $now)
+            ->where('end_date', '<=', $now)
             ->chunkById(200, function ($expiredSubscriptions) use ($inactiveStatus): void {
                 foreach ($expiredSubscriptions as $subscription) {
                     $subscription->status = $inactiveStatus;
                     $subscription->save();
+                    SubscriptionEntitlementCache::invalidateFor((int) $subscription->user_id);
                 }
             });
 
@@ -62,8 +80,11 @@ class CheckSubscription extends Command
                         ->where('user_id', $user->id)
                         ->where('status', $activeStatus)
                         ->where(function ($query) use ($now): void {
+                            $query->whereNull('start_date')->orWhere('start_date', '<=', $now);
+                        })
+                        ->where(function ($query) use ($now): void {
                             $query->whereNull('end_date')
-                                ->orWhere('end_date', '>=', $now);
+                                ->orWhere('end_date', '>', $now);
                         })
                         ->exists();
 

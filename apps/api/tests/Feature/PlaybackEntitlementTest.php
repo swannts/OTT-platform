@@ -281,6 +281,63 @@ class PlaybackEntitlementTest extends TestCase
         $this->assertSame($contentId, $result['content']->id);
     }
 
+    public function test_due_scheduled_governed_subscription_grants_paid_playback_with_its_plan_quality_limit(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $user = User::factory()->create();
+            $profile = $this->createProfile($user, false);
+            $this->activateProfile($user, $profile);
+            $planId = DB::table('plan')->insertGetId([
+                'name' => 'Governed playback plan',
+                'identifier' => 'governed-playback-'.Str::uuid(),
+                'level' => 2,
+                'status' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('subscriptions')->insert([
+                'user_id' => $user->id,
+                'plan_id' => $planId,
+                'status' => 'scheduled',
+                'start_date' => now()->subMinute(),
+                'end_date' => now()->addDays(30),
+                'plan_type' => json_encode([['slug' => 'max-video-quality', 'limitation_value' => 1, 'limit' => ['value' => '720']]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $contentId = $this->createContent('paid', 0, $planId);
+            $request = request()->duplicate();
+            $request->setUserResolver(fn () => $user);
+
+            $result = app(PlaybackEntitlementService::class)->authorize($user, $contentId, 'movie', $profile->id, $request);
+            $this->assertSame($contentId, $result['content']->id);
+            $this->assertSame(720, app(PlaybackEntitlementService::class)->maximumVideoQuality($user));
+
+            $futureUser = User::factory()->create();
+            $futureProfile = $this->createProfile($futureUser, false);
+            $this->activateProfile($futureUser, $futureProfile);
+            DB::table('subscriptions')->insert([
+                'user_id' => $futureUser->id,
+                'plan_id' => $planId,
+                'status' => 'scheduled',
+                'start_date' => now()->addHour(),
+                'end_date' => now()->addDays(31),
+                'plan_type' => json_encode([['slug' => 'max-video-quality', 'limitation_value' => 1, 'limit' => ['value' => '720']]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $futureContent = $this->createContent('paid', 0, $planId);
+            $futureRequest = request()->duplicate();
+            $futureRequest->setUserResolver(fn () => $futureUser);
+
+            $this->expectException(AuthorizationException::class);
+            app(PlaybackEntitlementService::class)->authorize($futureUser, $futureContent, 'movie', $futureProfile->id, $futureRequest);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_paid_ppv_requires_a_provider_verified_receipt_and_valid_access_window(): void
     {
         $user = User::factory()->create();

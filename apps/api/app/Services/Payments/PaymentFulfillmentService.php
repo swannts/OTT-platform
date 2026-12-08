@@ -138,7 +138,12 @@ class PaymentFulfillmentService
         $current = Subscription::query()->where('user_id', $userId)->where('status', 'active')
             ->whereNotNull('end_date')->where('end_date', '>', $now)
             ->orderByDesc('id')->lockForUpdate()->first();
+        $hasPaidHistory = $current !== null && SubscriptionTransactions::query()
+            ->where('subscriptions_id', $current->id)
+            ->where('payment_status', 'paid')
+            ->exists();
         $samePlanRenewal = $current
+            && $hasPaidHistory
             && $verifiedPaymentId !== null
             && $amount > 0
             && (int) $current->plan_id === (int) $plan->id
@@ -157,6 +162,8 @@ class PaymentFulfillmentService
 
         if ($samePlanRenewal) {
             $subscription = $current;
+            $previousEnd = Carbon::parse((string) $current->end_date, 'UTC')->utc();
+            $newEnd = Carbon::parse($endDate, 'UTC')->utc();
             $subscription->forceFill([
                 'end_date' => $endDate,
                 'status' => 'active',
@@ -164,6 +171,42 @@ class PaymentFulfillmentService
                 'cancelled_at' => null,
                 'cancellation_reason' => null,
             ])->save();
+
+            // Preserve the order of approved future grants when this paid period grows.
+            // The customer row lock and surrounding fulfillment transaction serialize this
+            // reflow with other payment and adjustment operations.
+            if ($newEnd->gt($previousEnd) && \Illuminate\Support\Facades\Schema::hasTable('governed_entitlement_periods')) {
+                $shiftSeconds = $newEnd->getTimestamp() - $previousEnd->getTimestamp();
+                $futureGrants = DB::table('governed_entitlement_periods')
+                    ->where('user_id', $userId)
+                    ->whereNull('revoked_at')
+                    ->where('period_start_at', '>=', $previousEnd->toDateTimeString())
+                    ->orderBy('period_start_at')
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($futureGrants as $grant) {
+                    $grantStart = Carbon::parse((string) $grant->period_start_at, 'UTC')->utc()->addSeconds($shiftSeconds);
+                    $grantEnd = Carbon::parse((string) $grant->period_end_at, 'UTC')->utc()->addSeconds($shiftSeconds);
+                    DB::table('governed_entitlement_periods')->where('id', $grant->id)->update([
+                        'period_start_at' => $grantStart->toDateTimeString(),
+                        'period_end_at' => $grantEnd->toDateTimeString(),
+                        'updated_at' => $now,
+                    ]);
+
+                    if ($grant->subscription_id !== null) {
+                        Subscription::query()
+                            ->whereKey($grant->subscription_id)
+                            ->where('user_id', $userId)
+                            ->where('status', 'scheduled')
+                            ->update([
+                                'start_date' => $grantStart->toDateTimeString(),
+                                'end_date' => $grantEnd->toDateTimeString(),
+                                'updated_at' => $now,
+                            ]);
+                    }
+                }
+            }
         } else {
             $subscription = Subscription::create([
                 'plan_id' => $plan->id,

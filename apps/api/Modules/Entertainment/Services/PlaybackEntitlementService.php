@@ -26,8 +26,9 @@ class PlaybackEntitlementService
     {
         $subscription = Subscription::query()
             ->where('user_id', $user->id)
-            ->where('status', 'active')
-            ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>', now()))
+            ->whereIn('status', ['active', 'scheduled'])
+            ->where(fn ($query) => $query->whereNull('start_date')->orWhere('start_date', '<=', now('UTC')))
+            ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC')))
             ->latest('id')
             ->first();
 
@@ -132,10 +133,9 @@ class PlaybackEntitlementService
             $subscription = Subscription::query()
                 ->with('plan:id,level')
                 ->where('user_id', $user->id)
-                ->where('status', 'active')
-                ->where(function ($query) {
-                    $query->whereNull('end_date')->orWhere('end_date', '>', now());
-                })
+                ->whereIn('status', ['active', 'scheduled'])
+                ->where(fn ($query) => $query->whereNull('start_date')->orWhere('start_date', '<=', now('UTC')))
+                ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC')))
                 ->latest('id')
                 ->first();
 

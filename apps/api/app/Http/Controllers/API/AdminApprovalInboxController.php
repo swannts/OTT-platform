@@ -12,7 +12,7 @@ final class AdminApprovalInboxController extends Controller
     public function index(Request $request, AdminApprovalInboxService $inbox): JsonResponse
     {
         $filters = $request->validate([
-            'domain' => ['sometimes', 'string', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,faqs,blogs,advertising,privacy'],
+            'domain' => ['sometimes', 'string', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,faqs,blogs,advertising,privacy,subscription_adjustments'],
             'page' => ['sometimes', 'integer', 'min:1', 'max:20'],
             'per_page' => ['sometimes', 'integer', 'min:10', 'max:50'],
             'assignment' => ['sometimes', 'in:all,mine,unassigned'],
@@ -32,7 +32,7 @@ final class AdminApprovalInboxController extends Controller
     public function reviewers(Request $request, AdminApprovalInboxService $inbox): JsonResponse
     {
         $filters = $request->validate([
-            'domain' => ['required', 'string', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,faqs,blogs,advertising,privacy'],
+            'domain' => ['required', 'string', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,faqs,blogs,advertising,privacy,subscription_adjustments'],
             'search' => ['sometimes', 'nullable', 'string', 'max:100'],
         ]);
         return response()->json(['data' => $inbox->reviewers($request->user(), $filters['domain'], $filters['search'] ?? null)]);

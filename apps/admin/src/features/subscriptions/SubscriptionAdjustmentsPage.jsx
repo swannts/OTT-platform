@@ -11,6 +11,10 @@ import {
   Card,
   CardContent,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   MenuItem,
   Stack,
   Table,
@@ -19,10 +23,13 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { useAuthContext } from 'src/auth/hooks';
+import { hasPermission } from 'src/features/rbac/permissions';
 import { subscriptionOpsApi } from './subscriptionOps.api';
 
 const defaultAdjustmentValues = {
@@ -44,9 +51,16 @@ const AdjustmentSchema = zod.object({
 });
 
 export function SubscriptionAdjustmentsPage() {
+  const { user } = useAuthContext();
+  const canView = hasPermission(user, 'subscriptions.adjustments.view');
+  const canManage = hasPermission(user, 'subscriptions.adjustments.manage');
+  const canApprove = hasPermission(user, 'subscriptions.adjustments.approve');
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [reviewItem, setReviewItem] = useState(null);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   const methods = useForm({
     resolver: zodResolver(AdjustmentSchema),
@@ -63,7 +77,7 @@ export function SubscriptionAdjustmentsPage() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (canView) load(); }, [canView, load]);
 
   const handleSubmit = methods.handleSubmit(async (data) => {
     setError('');
@@ -85,6 +99,23 @@ export function SubscriptionAdjustmentsPage() {
     }
   });
 
+  const submitReview = async () => {
+    if (!reviewItem || reviewNote.trim().length < 5) return;
+    setReviewBusy(true);
+    setError('');
+    try {
+      await subscriptionOpsApi.reviewAdjustment(reviewItem.id, { decision: reviewItem.decision, note: reviewNote.trim() });
+      setNotice(`Subscription adjustment ${reviewItem.decision === 'approve' ? 'approved' : 'rejected'}.`);
+      setReviewItem(null);
+      setReviewNote('');
+      await load();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Failed to review subscription adjustment.');
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
   return (
     <DashboardContent maxWidth="xl">
       <Stack spacing={3}>
@@ -97,8 +128,9 @@ export function SubscriptionAdjustmentsPage() {
 
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+        {!canView && <Alert severity="error">You do not have permission to view subscription adjustments.</Alert>}
 
-        <Card>
+        {canView && canManage && <Card>
           <CardContent>
             <Typography variant="h6" sx={{ mb: 2 }}>Request Subscription Adjustment</Typography>
             <Form methods={methods} onSubmit={handleSubmit}>
@@ -118,9 +150,9 @@ export function SubscriptionAdjustmentsPage() {
               </Stack>
             </Form>
           </CardContent>
-        </Card>
+        </Card>}
 
-        <Card>
+        {canView && <Card>
           <CardContent>
             <TableContainer>
               <Table size="small">
@@ -134,10 +166,10 @@ export function SubscriptionAdjustmentsPage() {
                       <TableCell>{r.reason}</TableCell>
                       <TableCell><Chip size="small" label={r.status} /></TableCell>
                       <TableCell>
-                        {r.status === 'pending_approval' && (
+                        {r.status === 'pending_approval' && canApprove && Number(r.submitted_by) !== Number(user?.id) && (
                           <Stack direction="row" spacing={1}>
-                            <Button size="small" onClick={async () => { await subscriptionOpsApi.reviewAdjustment(r.id, { decision: 'approve', note: 'Approved' }); await load(); }}>Approve</Button>
-                            <Button size="small" color="error" onClick={async () => { await subscriptionOpsApi.reviewAdjustment(r.id, { decision: 'reject', note: 'Rejected' }); await load(); }}>Reject</Button>
+                            <Button size="small" onClick={() => { setReviewItem({ id: r.id, decision: 'approve' }); setReviewNote(''); }}>Approve</Button>
+                            <Button size="small" color="error" onClick={() => { setReviewItem({ id: r.id, decision: 'reject' }); setReviewNote(''); }}>Reject</Button>
                           </Stack>
                         )}
                       </TableCell>
@@ -148,7 +180,32 @@ export function SubscriptionAdjustmentsPage() {
               </Table>
             </TableContainer>
           </CardContent>
-        </Card>
+        </Card>}
+
+        <Dialog open={Boolean(reviewItem)} onClose={() => !reviewBusy && setReviewItem(null)} fullWidth maxWidth="sm">
+          <DialogTitle>{reviewItem?.decision === 'approve' ? 'Approve adjustment' : 'Reject adjustment'}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Record the reason for this entitlement decision. The requestor cannot review their own request.
+            </Typography>
+            <TextField
+              autoFocus
+              fullWidth
+              multiline
+              minRows={3}
+              label="Decision reason"
+              value={reviewNote}
+              inputProps={{ maxLength: 500, minLength: 5 }}
+              onChange={(event) => setReviewNote(event.target.value)}
+            />
+          </DialogContent>
+          <DialogActions>
+            <Button disabled={reviewBusy} onClick={() => setReviewItem(null)}>Cancel</Button>
+            <Button disabled={reviewBusy || reviewNote.trim().length < 5} color={reviewItem?.decision === 'reject' ? 'error' : 'primary'} variant="contained" onClick={submitReview}>
+              {reviewBusy ? 'Saving…' : reviewItem?.decision === 'approve' ? 'Confirm approval' : 'Confirm rejection'}
+            </Button>
+          </DialogActions>
+        </Dialog>
       </Stack>
     </DashboardContent>
   );
