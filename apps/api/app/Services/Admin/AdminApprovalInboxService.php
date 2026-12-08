@@ -18,6 +18,7 @@ final class AdminApprovalInboxService
         'budgets' => ['permission' => 'finance.budgets.approve', 'table' => 'finance_budget_versions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/budgets', 'type' => 'Budget revision'],
         'partners' => ['permission' => 'partners.directory.approve', 'table' => 'commercial_partners', 'owner' => 'submitted_by', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/partners', 'type' => 'Partner onboarding'],
         'faqs' => ['permission' => 'cms.faqs.approve', 'table' => 'admin_cms_faq_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/cms/faqs', 'type' => 'FAQ publication'],
+        'advertising' => ['permission' => 'advertising.campaigns.approve', 'table' => 'admin_vast_campaign_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/advertising', 'type' => 'VAST campaign'],
     ];
 
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
@@ -110,6 +111,11 @@ final class AdminApprovalInboxService
             case 'faqs':
                 $title = $row->question ?: $title;
                 $summary = ucfirst((string) $row->operation).' FAQ revision';
+                break;
+            case 'advertising':
+                $snapshot = is_array($row->snapshot ?? null) ? $row->snapshot : json_decode((string) ($row->snapshot ?? ''), true);
+                $title = trim((string) ($snapshot['name'] ?? '')) ?: $title;
+                $summary = ucfirst((string) $row->operation).' VAST campaign change';
                 break;
         }
 

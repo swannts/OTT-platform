@@ -39,6 +39,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/settings/general': 'settings.general.manage',
     '/dashboard/cms/pages': 'cms.pages.view',
     '/dashboard/cms/faqs': 'cms.faqs.view',
+    '/dashboard/advertising': 'advertising.campaigns.view',
   };
   return routePermissions[normalizedPath] || null;
 }
@@ -52,7 +53,7 @@ export function requiredPermissionsForPath(pathname) {
     return ['content.submit', 'content.review', 'content.approve', 'content.publish'];
   }
   if (normalizedPath === '/dashboard/approvals') {
-    return ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve', 'cms.faqs.approve'];
+    return ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve', 'cms.faqs.approve', 'advertising.campaigns.approve'];
   }
   if (normalizedPath === '/dashboard/tasks') {
     return ['admin.tasks.view', 'admin.tasks.create', 'admin.tasks.assign'];
@@ -74,6 +75,9 @@ export function requiredPermissionsForPath(pathname) {
   }
   if (normalizedPath === '/dashboard/cms/faqs') {
     return ['cms.faqs.view', 'cms.faqs.manage', 'cms.faqs.approve'];
+  }
+  if (normalizedPath === '/dashboard/advertising') {
+    return ['advertising.campaigns.view', 'advertising.campaigns.manage', 'advertising.campaigns.approve'];
   }
   if (normalizedPath === '/dashboard/operations/automation') {
     return ['operations.automation.view', 'operations.automation.manage'];

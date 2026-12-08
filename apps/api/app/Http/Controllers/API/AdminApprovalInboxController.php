@@ -12,7 +12,7 @@ final class AdminApprovalInboxController extends Controller
     public function index(Request $request, AdminApprovalInboxService $inbox): JsonResponse
     {
         $filters = $request->validate([
-            'domain' => ['sometimes', 'string', 'in:content,acquisition,media,campaigns,refunds,expenses,budgets,partners,faqs'],
+            'domain' => ['sometimes', 'string', 'in:content,acquisition,media,campaigns,refunds,expenses,budgets,partners,faqs,advertising'],
             'page' => ['sometimes', 'integer', 'min:1', 'max:20'],
             'per_page' => ['sometimes', 'integer', 'min:10', 'max:50'],
         ]);

@@ -6,6 +6,7 @@ use App\Models\BaseModel;
 use App\Models\Clip;
 use App\Models\Scopes\VideoScope;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 use Modules\Subscriptions\Models\Plan;
 use Modules\Entertainment\Models\Subtitle;
 use Modules\Entertainment\Models\EntertainmentView;
@@ -164,6 +165,9 @@ class Video extends BaseModel
     protected static function booted(): void
     {
       //  static::addGlobalScope(new VideoScope);
+      static::creating(function (self $record): void {
+          if (empty($record->public_id)) $record->public_id = (string) Str::uuid7();
+      });
     }
 
     public function VideoStreamContentMappings()

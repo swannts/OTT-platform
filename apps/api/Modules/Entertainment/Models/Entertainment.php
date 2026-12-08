@@ -1,12 +1,12 @@
 <?php
 
 namespace Modules\Entertainment\Models;
-use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 use App\Models\BaseModel;
 use App\Models\Clip;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
 use Modules\Subscriptions\Models\Plan;
 use Modules\Season\Models\Season;
@@ -17,11 +17,6 @@ use Illuminate\Support\Facades\DB;
 
 class Entertainment extends BaseModel
 {
-    use HasUuids;
-
-    protected $keyType = 'string';
-    public $incrementing = false;
-
     use SoftDeletes;
 
     protected $table = 'entertainments';
@@ -92,6 +87,10 @@ class Entertainment extends BaseModel
     protected static function booted()
     {
         parent::booted();
+
+        static::creating(function (self $record): void {
+            if (empty($record->public_id)) $record->public_id = (string) Str::uuid7();
+        });
 
         static::saved(function ($model) {
             $thumb = $model->poster_url ?: $model->thumbnail_url ?: $model->poster_tv_url;

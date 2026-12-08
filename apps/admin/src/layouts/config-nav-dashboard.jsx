@@ -48,7 +48,7 @@ export const navData = [
         title: 'Approval inbox',
         path: '/dashboard/approvals',
         icon: ICONS.invoice,
-        permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve', 'cms.faqs.approve'],
+        permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve', 'cms.faqs.approve', 'advertising.campaigns.approve'],
       },
       {
         title: 'Administrative tasks',
@@ -102,6 +102,12 @@ export const navData = [
         path: '/dashboard/cms/faqs',
         icon: ICONS.chat,
         permissions: ['cms.faqs.view', 'cms.faqs.manage', 'cms.faqs.approve'],
+      },
+      {
+        title: 'Advertising',
+        path: '/dashboard/advertising',
+        icon: ICONS.ecommerce,
+        permissions: ['advertising.campaigns.view', 'advertising.campaigns.manage', 'advertising.campaigns.approve'],
       },
       {
         title: 'Content licensing',

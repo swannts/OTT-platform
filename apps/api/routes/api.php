@@ -100,6 +100,17 @@ Route::prefix('admin')->group(function () {
         Route::post('cms/faqs/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
         Route::post('cms/faqs/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
         Route::post('cms/faqs/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
+        Route::prefix('advertising/campaigns')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'campaigns'])->middleware('explicit.permission:advertising.campaigns.view');
+            Route::get('/revisions', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'revisions'])->middleware('explicit.permission:advertising.campaigns.view');
+            Route::get('/targets', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'targets'])->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::post('/revisions', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'createRevision'])->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::patch('/revisions/{revision}', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'updateRevision'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::post('/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::post('/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.approve');
+            Route::post('/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.approve');
+            Route::post('/{campaign}/pause', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'pause'])->whereUuid('campaign')->middleware('explicit.permission:advertising.campaigns.manage');
+        });
         Route::get('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'index'])->middleware('explicit.permission:operations.automation.view');
         Route::post('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'store'])->middleware('explicit.permission:operations.automation.manage');
         Route::get('automation/rules/{rule}/versions', [\App\Http\Controllers\API\AdminAutomationController::class, 'versions'])->whereUuid('rule')->middleware('explicit.permission:operations.automation.view');
