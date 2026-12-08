@@ -68,6 +68,12 @@ export const navData = [
         permissions: ['content.submit', 'content.review', 'content.approve', 'content.publish'],
       },
       {
+        title: 'Suitability checklist',
+        path: '/dashboard/content/suitability',
+        icon: ICONS.label,
+        permission: 'content.suitability.manage',
+      },
+      {
         title: 'Release calendar',
         path: '/dashboard/content/releases',
         icon: ICONS.calendar,

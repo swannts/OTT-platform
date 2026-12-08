@@ -51,10 +51,16 @@ export function ContentReviewPage() {
   const [message, setMessage] = useState('');
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectNote, setRejectNote] = useState('');
+  const [assessmentTarget, setAssessmentTarget] = useState(null);
+  const [assessmentCriteria, setAssessmentCriteria] = useState([]);
+  const [assessmentHash, setAssessmentHash] = useState('');
+  const [assessmentAnswers, setAssessmentAnswers] = useState({});
+  const [assessmentNotes, setAssessmentNotes] = useState('');
   const canSubmit = hasPermission(user, 'content.submit');
   const canUpdate = hasPermission(user, 'content.update');
   const canReview = hasPermission(user, 'content.review');
-  const canApprove = hasPermission(user, 'content.approve');
+  const canAssess = hasPermission(user, 'content.suitability.review');
+  const canApprove = hasPermission(user, 'content.approve') && canAssess;
   const canReject = hasPermission(user, 'content.reject');
   const canPublish = hasPermission(user, 'content.publish');
   const activeStatus = canReview ? (status === 'approved' && !canPublish ? 'in_review' : status) : 'approved';
@@ -124,6 +130,44 @@ export function ContentReviewPage() {
       setError(actionError.response?.data?.message || 'The workflow action could not be completed.');
       setLoading(false);
     }
+  };
+
+  const openAssessment = async (row) => {
+    setError('');
+    setAssessmentTarget(row);
+    setAssessmentCriteria([]);
+    setAssessmentHash('');
+    setAssessmentAnswers({});
+    setAssessmentNotes('');
+    try {
+      const response = await rbacApi.getContentSuitabilityAssessment(row.id);
+      const payload = response.data;
+      setAssessmentCriteria(payload.criteria || []);
+      setAssessmentHash(payload.criteria_hash || '');
+      setAssessmentNotes(payload.assessment?.notes || '');
+      setAssessmentAnswers(Object.fromEntries((payload.criteria || []).map((criterion) => {
+        const saved = payload.assessment?.answers?.find((answer) => answer.criterion_id === criterion.id);
+        return [criterion.id, { level: saved?.level || '', notes: saved?.notes || '' }];
+      })));
+    } catch (loadError) {
+      setAssessmentTarget(null);
+      setError(loadError.response?.data?.message || 'The suitability checklist could not be loaded.');
+    }
+  };
+
+  const saveAssessment = async (event) => {
+    event.preventDefault();
+    if (!assessmentTarget) return;
+    const target = assessmentTarget;
+    await run(async () => {
+      const response = await rbacApi.saveContentSuitabilityAssessment(target.id, {
+        criteria_hash: assessmentHash,
+        notes: assessmentNotes,
+        answers: assessmentCriteria.map((criterion) => ({ criterion_id: criterion.id, ...assessmentAnswers[criterion.id] })),
+      });
+      setRows((current) => current.map((row) => row.id === target.id ? { ...row, suitability_assessment: response.data } : row));
+      setAssessmentTarget(null);
+    }, 'Editorial suitability assessment saved.');
   };
 
   return (
@@ -246,7 +290,8 @@ export function ContentReviewPage() {
                       <TableCell><Chip size="small" color={row.status === 'approved' ? 'success' : 'warning'} label={row.status} /></TableCell>
                       <TableCell>
                         <Stack direction="row" spacing={1}>
-                          {row.status === 'in_review' && canApprove && <Button size="small" onClick={() => run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.')}>Approve</Button>}
+                          {row.status === 'in_review' && canAssess && <Button size="small" onClick={() => openAssessment(row)}>Suitability</Button>}
+                          {row.status === 'in_review' && canApprove && row.suitability_assessment?.criteria_hash && <Button size="small" onClick={() => run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.')}>Approve</Button>}
                           {row.status === 'in_review' && canReject && <Button size="small" color="error" onClick={() => { setRejectTarget(row); setRejectNote(''); }}>Reject</Button>}
                           {row.status === 'approved' && canPublish && <Button size="small" variant="contained" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</Button>}
                         </Stack>
@@ -299,6 +344,29 @@ export function ContentReviewPage() {
             <Button type="submit" color="error" variant="contained" disabled={loading || !rejectNote.trim()}>
               Reject revision
             </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+      <Dialog open={Boolean(assessmentTarget)} onClose={() => !loading && setAssessmentTarget(null)} fullWidth maxWidth="md">
+        <Box component="form" onSubmit={saveAssessment}>
+          <DialogTitle>Editorial suitability assessment</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Alert severity="info">Record observed content context only. This checklist does not determine a legal age rating.</Alert>
+              <Typography variant="body2" color="text.secondary">{assessmentTarget?.content?.name || `Catalog item ${assessmentTarget?.content_id}`} · Revision #{assessmentTarget?.revision}</Typography>
+              {assessmentCriteria.map((criterion) => <Card variant="outlined" key={criterion.id} sx={{ p: 1.5 }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+                  <Box sx={{ flex: 1 }}><Typography variant="subtitle2">{criterion.label}{criterion.label_bn ? ` · ${criterion.label_bn}` : ''}</Typography>{criterion.guidance && <Typography variant="caption" color="text.secondary">{criterion.guidance}</Typography>}</Box>
+                  <FormControl size="small" required sx={{ minWidth: 170 }}><InputLabel>Observed level</InputLabel><Select label="Observed level" value={assessmentAnswers[criterion.id]?.level || ''} onChange={(event) => setAssessmentAnswers((current) => ({ ...current, [criterion.id]: { ...current[criterion.id], level: event.target.value } }))}><MenuItem value="" disabled>Select level</MenuItem><MenuItem value="none">None observed</MenuItem><MenuItem value="mild">Mild</MenuItem><MenuItem value="moderate">Moderate</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="not_applicable">Not applicable</MenuItem></Select></FormControl>
+                  <TextField size="small" label="Evidence / notes" value={assessmentAnswers[criterion.id]?.notes || ''} onChange={(event) => setAssessmentAnswers((current) => ({ ...current, [criterion.id]: { ...current[criterion.id], notes: event.target.value } }))} inputProps={{ maxLength: 1000 }} />
+                </Stack>
+              </Card>)}
+              <TextField label="Overall reviewer notes" multiline minRows={2} value={assessmentNotes} onChange={(event) => setAssessmentNotes(event.target.value)} inputProps={{ maxLength: 2000 }} />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setAssessmentTarget(null)} disabled={loading}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={loading || assessmentCriteria.length === 0 || assessmentCriteria.some((criterion) => !assessmentAnswers[criterion.id]?.level)}>Save assessment</Button>
           </DialogActions>
         </Box>
       </Dialog>

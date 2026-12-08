@@ -152,6 +152,11 @@ Route::prefix('admin')->group(function () {
         Route::get('audit-logs/export', [\App\Http\Controllers\API\AdminAuditController::class, 'export'])->middleware('explicit.permission:audit.export');
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
+        Route::get('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'criteria']);
+        Route::post('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'storeCriterion'])->middleware('explicit.permission:content.suitability.manage');
+        Route::put('content/suitability/criteria/{criterion}', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'updateCriterion'])->middleware('explicit.permission:content.suitability.manage');
+        Route::get('content/reviews/{submission}/suitability', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'showAssessment'])->middleware('explicit.permission:content.suitability.review');
+        Route::put('content/reviews/{submission}/suitability', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'saveAssessment'])->middleware('explicit.permission:content.suitability.review');
         Route::get('content/release-calendar', [\App\Http\Controllers\API\AdminContentReleaseCalendarController::class, 'index'])->middleware('explicit.permission:content.view');
         Route::get('content/published-search', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'searchPublishedContent'])->middleware('explicit.permission:content.submit');
         Route::post('content/{content}/submit', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'submit'])->middleware('explicit.permission:content.submit');

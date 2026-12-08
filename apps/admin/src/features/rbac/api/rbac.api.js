@@ -31,6 +31,11 @@ export const rbacApi = {
   acceptInvitation: (data) =>
     axios.post('/api/admin/invitations/accept', data).then((response) => response.data),
   contentReviewQueue: (params) => axios.get(`${base}/content/review-queue`, { params }).then((response) => response.data),
+  contentSuitabilityCriteria: (params) => axios.get(`${base}/content/suitability/criteria`, { params }).then((response) => response.data),
+  createContentSuitabilityCriterion: (data) => axios.post(`${base}/content/suitability/criteria`, data).then((response) => response.data),
+  updateContentSuitabilityCriterion: (id, data) => axios.put(`${base}/content/suitability/criteria/${encodeURIComponent(id)}`, data).then((response) => response.data),
+  getContentSuitabilityAssessment: (id) => axios.get(`${base}/content/reviews/${id}/suitability`).then((response) => response.data),
+  saveContentSuitabilityAssessment: (id, data) => axios.put(`${base}/content/reviews/${id}/suitability`, data).then((response) => response.data),
   searchPublishedContent: (params) => axios.get(`${base}/content/published-search`, { params }).then((response) => response.data),
   contentReleaseCalendar: (params) => axios.get(`${base}/content/release-calendar`, { params }).then((response) => response.data),
   contentLicenseWindow: (type, id) =>

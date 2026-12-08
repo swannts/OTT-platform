@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AdminAuditLog;
 use App\Models\AdminContentReviewSubmission;
 use App\Services\Content\AdminContentPublicationService;
+use App\Services\Content\ContentSuitabilityService;
 use App\Support\Content\AdminContentSnapshot;
 use App\Support\Content\PublishedContentRevisionData;
 use App\Support\Rbac\ExplicitPermission;
@@ -94,6 +95,7 @@ class AdminContentWorkflowController extends Controller
                     'revision_kind' => $submission->revision_kind ?? 'initial',
                     'proposed_changes' => $submission->proposed_changes,
                     'submission_reason' => $submission->submission_reason,
+                    'suitability_assessment' => $submission->suitability_assessment,
                     'content' => $item ? $this->contentPayload($item, $contentType) : null,
                 ];
             })->values(),
@@ -189,15 +191,19 @@ class AdminContentWorkflowController extends Controller
         return response()->json(['data' => $this->submissionPayload($submission, $item, $contentType)], 201);
     }
 
-    public function approve(Request $request, int $submission): JsonResponse
+    public function approve(Request $request, int $submission, ContentSuitabilityService $suitability): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'content.approve'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.suitability.review'), 403);
         $data = $request->validate(['note' => ['sometimes', 'nullable', 'string', 'max:2000']]);
 
-        [$record, $item] = DB::transaction(function () use ($request, $submission, $data): array {
+        [$record, $item] = DB::transaction(function () use ($request, $submission, $data, $suitability): array {
             $record = AdminContentReviewSubmission::query()->lockForUpdate()->findOrFail($submission);
             abort_if($record->status !== 'in_review', 409, 'Only pending submissions can be approved.');
             abort_if((string) $record->submitted_by === (string) $request->user()->getKey(), 403, 'Reviewers cannot approve their own submission.');
+            $criteria = $suitability->activeCriteria(true);
+            $suitability->assertAssessmentCurrent($record->suitability_assessment, $criteria);
+            abort_if((string) ($record->suitability_assessment['assessed_by'] ?? '') === (string) $record->submitted_by, 409, 'The suitability assessment must be completed by a reviewer independent of the submitter.');
             $model = $this->contentModel($record->content_type);
             $item = $model::query()->lockForUpdate()->findOrFail($record->content_id);
             $currentSnapshot = $this->snapshot($item, $record->content_type);
@@ -230,7 +236,7 @@ class AdminContentWorkflowController extends Controller
             ])->save();
             $this->audit($request, 'content.approved', $record, ['status' => 'in_review'], ['status' => 'approved', 'revision' => $record->revision]);
             return [$record, $item];
-        });
+        }, 3);
 
         return response()->json(['data' => $this->submissionPayload($record, $item, $record->content_type)]);
     }
@@ -295,6 +301,7 @@ class AdminContentWorkflowController extends Controller
             'id' => $submission->id, 'content_id' => $submission->content_id, 'revision' => $submission->revision,
             'status' => $submission->status, 'revision_kind' => $submission->revision_kind ?? 'initial',
             'proposed_changes' => $submission->proposed_changes, 'submission_reason' => $submission->submission_reason,
+            'suitability_assessment' => $submission->suitability_assessment,
             'note' => $submission->review_note,
             'submitted_at' => $submission->submitted_at?->toIso8601String(),
             'reviewed_at' => $submission->reviewed_at?->toIso8601String(), 'content' => $this->contentPayload($item, $contentType),

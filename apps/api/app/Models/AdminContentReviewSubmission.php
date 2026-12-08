@@ -13,6 +13,7 @@ class AdminContentReviewSubmission extends Model
     protected $casts = [
         'snapshot' => 'array',
         'proposed_changes' => 'array',
+        'suitability_assessment' => 'array',
         'submitted_at' => 'immutable_datetime',
         'reviewed_at' => 'immutable_datetime',
     ];
