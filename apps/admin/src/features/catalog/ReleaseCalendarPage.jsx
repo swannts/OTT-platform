@@ -55,7 +55,15 @@ export function ReleaseCalendarPage() {
     if (!canView) return;
     setLoading(true); setError('');
     try {
-      const result = await rbacApi.contentReleaseCalendar({ ...filters, search: search || undefined, page: page + 1, per_page: rowsPerPage });
+      const result = await rbacApi.contentReleaseCalendar({
+        from: filters.from || undefined,
+        to: filters.to || undefined,
+        content_type: filters.content_type || undefined,
+        publication: filters.publication || undefined,
+        search: search || undefined,
+        page: page + 1,
+        per_page: rowsPerPage,
+      });
       setRows(result.data || []); setTotal(result.meta?.total || 0);
     } catch (cause) { setError(errorText(cause)); }
     finally { setLoading(false); }
