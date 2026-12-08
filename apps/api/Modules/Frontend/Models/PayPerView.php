@@ -4,6 +4,7 @@ namespace Modules\Frontend\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Episode\Models\Episode;
 use Modules\Frontend\Database\factories\PayPerViewFactory;
@@ -36,6 +37,30 @@ class PayPerView extends Model
         'access_duration',
         'available_for',
     ];
+
+    public function scopeAvailableForPlayback(Builder $query): Builder
+    {
+        return $query->where(function (Builder $access): void {
+            $access->where(function (Builder $notStarted): void {
+                $notStarted->whereNull('first_play_date')
+                    ->where(function (Builder $window): void {
+                        $window->whereNull('view_expiry_date')->orWhere('view_expiry_date', '>', now());
+                    });
+            })->orWhere(function (Builder $started): void {
+                $started->whereNotNull('first_play_date')
+                    ->where(function (Builder $duration): void {
+                        $duration->where('access_duration', '>', 0)
+                            ->whereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()])
+                            ->orWhere(function (Builder $legacy): void {
+                                $legacy->whereNull('access_duration')
+                                    ->where(function (Builder $window): void {
+                                        $window->whereNull('view_expiry_date')->orWhere('view_expiry_date', '>', now());
+                                    });
+                            });
+                    });
+            });
+        });
+    }
 
     // Define relationships, if needed
     

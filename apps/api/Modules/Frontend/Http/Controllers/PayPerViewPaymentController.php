@@ -901,7 +901,7 @@ class PayPerViewPaymentController extends Controller
                     })
                      ->where(function($q) {
                         $q->whereNull('first_play_date')
-                          ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
+                          ->orWhereNull('access_duration')->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
                     })
                     ->get()
                     ->groupBy('type')
@@ -934,7 +934,7 @@ class PayPerViewPaymentController extends Controller
                                 })
                                 ->where(function ($q) {
                                     $q->whereNull('first_play_date')
-                                        ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
+                                        ->orWhereNull('access_duration')->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
                                 });
                         })
                         ->get()
@@ -967,7 +967,7 @@ class PayPerViewPaymentController extends Controller
                                 })
                                 ->where(function ($q) {
                                     $q->whereNull('first_play_date')
-                                        ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
+                                        ->orWhereNull('access_duration')->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
                                 });
                         })
                         ->get()
@@ -1002,7 +1002,7 @@ class PayPerViewPaymentController extends Controller
                                 })
                                 ->where(function ($q) {
                                     $q->whereNull('first_play_date')
-                                        ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
+                                        ->orWhereNull('access_duration')->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
                                 });
                         })
                         ->get()
@@ -1031,7 +1031,7 @@ class PayPerViewPaymentController extends Controller
                                 })
                                 ->where(function ($q) {
                                     $q->whereNull('first_play_date')
-                                        ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
+                                        ->orWhereNull('access_duration')->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
                                 });
                         })
                         ->get()
@@ -1072,7 +1072,7 @@ class PayPerViewPaymentController extends Controller
                                 })
                                 ->where(function ($q) {
                                     $q->whereNull('first_play_date')
-                                        ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
+                                        ->orWhereNull('access_duration')->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
                                 });
                         })
                         ->get()
@@ -1110,23 +1110,16 @@ class PayPerViewPaymentController extends Controller
 
     public function setStartDate(Request $request)
     {
-        // dd($request->all());
-        $payPerView = PayPerView::where('user_id', $request->user_id)
-            ->where('movie_id', $request->entertainment_id)
-            ->where('type', $request->entertainment_type)
-            ->where(function ($query) {
-                $query->whereNull('view_expiry_date')
-                    ->orWhere('view_expiry_date', '>', now());
-            })
-            ->whereNull('first_play_date')
-            ->first();
+        $user = $request->user();
+        abort_unless($user, 401);
+        $data = $request->validate([
+            'entertainment_id' => ['required', 'string', 'max:64'],
+            'entertainment_type' => ['required', 'string', 'in:movie,tvshow,episode,video'],
+        ]);
+        $started = app(\Modules\Entertainment\Services\PlaybackEntitlementService::class)
+            ->startPpvPlayback($user, $data['entertainment_id'], $data['entertainment_type']);
 
-        if ($payPerView && is_null($payPerView->first_play_date)) {
-            $payPerView->first_play_date = now();
-            $payPerView->save();
-        }
-
-        return response()->json(['success' => true]);
+        return response()->json(['success' => $started]);
     }
 
     public function peyPerView()

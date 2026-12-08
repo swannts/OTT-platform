@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Device;
 use App\Models\User;
 use App\Models\UserMultiProfile;
+use Carbon\Carbon;
+use App\Services\Payments\PaymentFulfillmentService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -336,6 +338,61 @@ class PlaybackEntitlementTest extends TestCase
         DB::table('pay_per_views')->where('id', $purchaseId)->update(['view_expiry_date' => now()->subSecond()]);
         $this->expectException(AuthorizationException::class);
         app(PlaybackEntitlementService::class)->authorize($user, $contentId, 'movie', $profile->id, $request);
+    }
+
+    public function test_rental_keeps_availability_window_separate_and_enforces_first_play_duration(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $user = User::factory()->create();
+            $profile = $this->createProfile($user, false);
+            $this->activateProfile($user, $profile);
+            $contentId = $this->createContent('pay-per-view');
+            $purchase = app(PaymentFulfillmentService::class)->activatePayPerViewAccess(
+                $user->id,
+                (object) ['id' => $contentId, 'price' => 5, 'discount_percentage' => 0, 'purchase_type' => 'rental', 'available_for' => 30, 'access_duration' => 7],
+                'movie', 5, 'sslcommerz', 'ppv-rental-duration-test'
+            );
+            $this->assertSame(30, (int) $purchase->available_for);
+            $this->assertSame(7, (int) $purchase->access_duration);
+            $this->assertTrue(Carbon::parse($purchase->view_expiry_date)->greaterThan(now()->addDays(29)));
+
+            DB::table('verified_payments')->insert([
+                'gateway' => 'sslcommerz', 'provider_reference' => 'ppv-rental-duration-test',
+                'user_id' => $user->id, 'purchase_type' => 'pay_per_view', 'purchase_id' => $contentId,
+                'amount_minor' => 500, 'currency' => 'BDT', 'fulfillment_type' => 'pay_per_view',
+                'fulfillment_id' => $purchase->id, 'fulfilled_at' => now(),
+                'gateway_metadata' => json_encode(['status' => 'fulfilled']), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+
+            $request = request()->duplicate();
+            $request->setUserResolver(fn () => $user);
+            $entitlements = app(PlaybackEntitlementService::class);
+            $authorized = $entitlements->authorize($user, $contentId, 'movie', $profile->id, $request);
+            $this->assertSame($purchase->id, $authorized['pay_per_view_id']);
+            $this->assertTrue($entitlements->startPpvPlayback($user, $contentId, 'movie', $purchase->id));
+            $purchase->refresh();
+            $this->assertNotNull($purchase->first_play_date);
+            $this->assertNull($purchase->view_expiry_date);
+
+            Carbon::setTestNow(now()->addDay());
+            DB::table('verified_payments')->where('provider_reference', 'ppv-rental-duration-test')
+                ->update(['gateway_metadata' => json_encode(['status' => 'fulfilled', 'entitlement_revoked_at' => now()->toIso8601String()])]);
+            try {
+                $entitlements->authorize($user, $contentId, 'movie', $profile->id, $request);
+                $this->fail('A fully refunded rental must not retain access after first play.');
+            } catch (AuthorizationException) {
+                $this->assertTrue(true);
+            }
+
+            DB::table('verified_payments')->where('provider_reference', 'ppv-rental-duration-test')
+                ->update(['gateway_metadata' => json_encode(['status' => 'fulfilled'])]);
+            Carbon::setTestNow(now()->addDays(7));
+            $this->expectException(AuthorizationException::class);
+            $entitlements->authorize($user, $contentId, 'movie', $profile->id, $request);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_legacy_decrypt_endpoint_is_not_registered(): void

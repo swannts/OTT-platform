@@ -350,8 +350,14 @@ class PaymentFulfillmentService
         string $paymentType,
         string $transactionId
     ): PayPerView {
-        $accessDuration = (int) ($content->available_for ?? $content->access_duration ?? 2);
-        $viewExpiry = now()->addDays($accessDuration);
+        $availabilityDays = max(1, (int) ($content->available_for ?? 2));
+        $isRental = strtolower((string) ($content->purchase_type ?? 'rental')) === 'rental';
+        $configuredAccessDuration = (int) ($content->access_duration ?? 0);
+        // Compatibility for older catalog rows without the dedicated duration.
+        $accessDuration = $isRental
+            ? max(1, $configuredAccessDuration > 0 ? $configuredAccessDuration : $availabilityDays)
+            : null;
+        $viewExpiry = now()->addDays($availabilityDays);
 
         $ppv = PayPerView::create([
             'user_id' => $userId,
@@ -362,7 +368,7 @@ class PaymentFulfillmentService
             'discount_percentage' => $content->discount_percentage ?? 0,
             'view_expiry_date' => $viewExpiry,
             'access_duration' => $accessDuration,
-            'available_for' => $accessDuration,
+            'available_for' => $availabilityDays,
         ]);
 
         PayperviewTransaction::create([

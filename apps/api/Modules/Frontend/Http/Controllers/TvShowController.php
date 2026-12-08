@@ -480,14 +480,7 @@ class TvShowController extends Controller
         $hasPurchased = PayPerView::where('user_id', $userId)
             ->where('movie_id', $episodeId)
             ->where('type', 'episode')
-            ->where(function ($query) {
-                $query->whereNull('view_expiry_date')
-                    ->orWhere('view_expiry_date', '>', now());
-            })
-            ->where(function ($query) {
-                $query->whereNull('first_play_date')
-                    ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
-            })
+            ->availableForPlayback()
             ->exists();
 
         return response()->json([
@@ -537,14 +530,7 @@ class TvShowController extends Controller
         $hasPurchased = PayPerView::where('user_id', $userId)
             ->where('movie_id', $movieId)
             ->where('type', 'movie')
-            ->where(function ($query) {
-                $query->whereNull('view_expiry_date')
-                    ->orWhere('view_expiry_date', '>', now());
-            })
-            ->where(function ($query) {
-                $query->whereNull('first_play_date')
-                    ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?', [now()]);
-            })
+            ->availableForPlayback()
             ->exists();
 
         return response()->json([

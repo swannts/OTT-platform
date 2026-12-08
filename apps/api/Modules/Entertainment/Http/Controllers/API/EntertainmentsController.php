@@ -168,14 +168,7 @@ class EntertainmentsController extends Controller
         $purchasedIds = [];
         if ($user_id) {
             $purchasedItems = PayPerView::where('user_id', $user_id)
-                ->where(function($q) {
-                    $q->whereNull('view_expiry_date')
-                      ->orWhere('view_expiry_date', '>', now());
-                })
-                ->where(function($q) {
-                    $q->whereNull('first_play_date')
-                      ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
-                })
+                ->availableForPlayback()
                 ->select('movie_id', 'type')
                 ->get();
             
@@ -1133,6 +1126,7 @@ class EntertainmentsController extends Controller
                 
                 // OPTIMIZATION: Bulk fetch PayPerView purchases grouped by type
                 $purchasedIds = PayPerView::where('user_id', $user_id)
+                    ->availableForPlayback()
                     ->get()
                     ->groupBy('type')
                     ->map(function($items) {
@@ -2713,10 +2707,7 @@ class EntertainmentsController extends Controller
                 
                 // Optimized: Fetch all purchased IDs in one query, grouped by type for setContentAccess
                 $purchasedIds = PayPerView::where('user_id', $userId)
-                    ->where(function($q) {
-                        $q->whereNull('view_expiry_date')
-                          ->orWhere('view_expiry_date', '>', now());
-                    })
+                    ->availableForPlayback()
                     ->get()
                     ->groupBy('type')
                     ->map(function($items) {
@@ -4059,14 +4050,7 @@ class EntertainmentsController extends Controller
             $purchasedIds = [];
             if ($user_id) {
                 $purchasedItems = PayPerView::where('user_id', $user_id)
-                    ->where(function($q) {
-                        $q->whereNull('view_expiry_date')
-                          ->orWhere('view_expiry_date', '>', now());
-                    })
-                    ->where(function($q) {
-                        $q->whereNull('first_play_date')
-                          ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
-                    })
+                    ->availableForPlayback()
                     ->select('movie_id', 'type')
                     ->get();
                 

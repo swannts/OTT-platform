@@ -28,6 +28,7 @@ class RefundEntitlementService
             ->where('status', 'succeeded')
             ->sum('amount_minor');
         $fullRefund = $totalRefundedMinor >= (int) $payment->amount_minor;
+        $entitlementRevoked = $payment->fulfilled_at && ($fullRefund || (bool) $refund->revoke_entitlement);
         $meta = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
         $alreadySyncedMinor = (int) ($meta['refunded_minor'] ?? $meta['partial_refunded_minor'] ?? 0);
         if (! empty($meta['refund_entitlement_synced_at']) && $alreadySyncedMinor >= $totalRefundedMinor) {
@@ -48,6 +49,9 @@ class RefundEntitlementService
             'status' => $fullRefund ? 'refunded' : ($meta['status'] ?? ($payment->fulfilled_at ? 'fulfilled' : 'risk_rejected')),
             'refund_entitlement_synced_at' => $syncedAt,
         ];
+        if ($entitlementRevoked) {
+            $refundMeta['entitlement_revoked_at'] = $syncedAt;
+        }
         if ($fullRefund) {
             $refundMeta['refunded_minor'] = $totalRefundedMinor;
         } else {

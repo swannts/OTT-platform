@@ -1676,14 +1676,7 @@ public static function get_movie($movieId, $user_id, $profile_id, $device_id)
         return PayPerView::where('user_id', $userId)
             ->where('movie_id', $movieId)
             ->where('type', $type)
-            ->where(function ($query) {
-                $query->whereNull('view_expiry_date')
-                    ->orWhere('view_expiry_date', '>', now());
-            })
-            ->where(function ($query) {
-                $query->whereNull('first_play_date')
-                    ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
-            })
+            ->availableForPlayback()
             ->exists();
     }
 
