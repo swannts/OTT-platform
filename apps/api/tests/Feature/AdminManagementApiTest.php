@@ -104,7 +104,7 @@ class AdminManagementApiTest extends TestCase
 
             public function toDatabase(object $notifiable): array
             {
-                return ['subject' => 'Media processing complete', 'data' => [
+                return ['subject' => 'Media processing complete', 'action_url' => '/dashboard/support', 'data' => [
                     'notification_type' => 'transcode_completed',
                     'message' => 'The source asset is ready.',
                 ]];
@@ -118,6 +118,7 @@ class AdminManagementApiTest extends TestCase
             ->assertJsonPath('data.0.id', $notification->id)
             ->assertJsonPath('data.0.title', 'Media processing complete')
             ->assertJsonPath('data.0.message', 'The source asset is ready.')
+            ->assertJsonPath('data.0.action_url', '/dashboard/support')
             ->assertJsonPath('counts.unread', 1);
         $this->getJson('/api/admin/notifications/counts')
             ->assertOk()
@@ -161,6 +162,22 @@ class AdminManagementApiTest extends TestCase
         $otherNotification = $anotherUser->notifications()->firstOrFail();
 
         $this->patchJson("/api/admin/notifications/{$otherNotification->id}/read")->assertNotFound();
+
+        $this->admin->notify(new class extends BaseNotification
+        {
+            public function via(object $notifiable): array
+            {
+                return ['database'];
+            }
+
+            public function toDatabase(object $notifiable): array
+            {
+                return ['subject' => 'Unsafe external link', 'action_url' => 'https://example.invalid/'];
+            }
+        });
+        $unsafeLink = $this->admin->notifications()->latest()->firstOrFail();
+        $this->getJson('/api/admin/notifications?status=all')
+            ->assertOk()->assertJsonFragment(['id' => $unsafeLink->id, 'action_url' => null]);
     }
 
     public function test_role_details_cannot_expose_a_customer_role(): void
