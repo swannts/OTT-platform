@@ -67,6 +67,10 @@ export function TechnicalOperationsPage() {
   const [incidentMeta, setIncidentMeta] = useState({ last_page: 1, total: 0 });
   const [incidentFilters, setIncidentFilters] = useState({ status: '', severity: '', service: '' });
   const [playback, setPlayback] = useState([]);
+  const [playbackRecords, setPlaybackRecords] = useState([]);
+  const [playbackPage, setPlaybackPage] = useState(0);
+  const [playbackMeta, setPlaybackMeta] = useState({ last_page: 1, total: 0 });
+  const [playbackFilters, setPlaybackFilters] = useState({ hours: 24, event_code: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ title: '', summary: '', severity: 'medium', affected_services: [] });
@@ -75,8 +79,13 @@ export function TechnicalOperationsPage() {
       ...(canHealth ? [rbacApi.operationsHealth()] : []),
       ...(canLogs ? [rbacApi.operationsLogs({ per_page: 50 })] : []),
       ...(canJobs ? [rbacApi.operationsJobs({ per_page: 50 })] : []),
-      ...(canPlayback ? [rbacApi.operationsPlayback()] : []),
-    ]), [canHealth, canJobs, canLogs, canPlayback]);
+      ...(canPlayback ? [rbacApi.operationsPlayback({
+        hours: playbackFilters.hours,
+        event_code: playbackFilters.event_code || undefined,
+        page: playbackPage + 1,
+        per_page: 10,
+      })] : []),
+    ]), [canHealth, canJobs, canLogs, canPlayback, playbackFilters, playbackPage]);
 
   const applyOperations = useCallback((requests) => {
     let index = 0;
@@ -84,7 +93,14 @@ export function TechnicalOperationsPage() {
     if (canHealth) { const result = requests[index++]; if (result.status === 'fulfilled') setHealth(result.value.data); else failures.push('service health'); }
     if (canLogs) { const result = requests[index++]; if (result.status === 'fulfilled') setLogs(result.value.data || []); else failures.push('sanitized operations log'); }
     if (canJobs) { const result = requests[index++]; if (result.status === 'fulfilled') setJobs(result.value.data || []); else failures.push('failed jobs'); }
-    if (canPlayback) { const result = requests[index++]; if (result.status === 'fulfilled') setPlayback(result.value.data?.events || []); else failures.push('playback diagnostics'); }
+    if (canPlayback) {
+      const result = requests[index++];
+      if (result.status === 'fulfilled') {
+        setPlayback(result.value.data?.events || []);
+        setPlaybackRecords(result.value.data?.records || []);
+        setPlaybackMeta(result.value.data?.meta || { last_page: 1, total: 0 });
+      } else failures.push('playback diagnostics');
+    }
     if (failures.length) setError(`Could not load ${failures.join(', ')}.`);
   }, [canHealth, canJobs, canLogs, canPlayback]);
 
@@ -193,10 +209,27 @@ export function TechnicalOperationsPage() {
     </CardContent></Card>}
 
     {canPlayback && <Card sx={{ mb: 3 }}><CardContent>
-      <Typography variant="h6" sx={{ mb: 2 }}>Playback events · last 24 hours</Typography>
-      {playback.length ? <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
+        <Stack><Typography variant="h6">Playback diagnostics</Typography><Typography variant="body2" color="text.secondary">Recent client-reported events. Viewer and device identifiers are withheld.</Typography></Stack>
+        <Stack direction="row" spacing={1}>
+          <TextField select size="small" label="Time window" value={playbackFilters.hours} onChange={(event) => { setPlaybackPage(0); setPlaybackFilters((current) => ({ ...current, hours: Number(event.target.value) })); }} sx={{ minWidth: 145 }}>
+            {[24, 72, 168].map((hours) => <MenuItem key={hours} value={hours}>{hours === 24 ? 'Last 24 hours' : hours === 72 ? 'Last 3 days' : 'Last 7 days'}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Event type" value={playbackFilters.event_code} onChange={(event) => { setPlaybackPage(0); setPlaybackFilters((current) => ({ ...current, event_code: event.target.value })); }} sx={{ minWidth: 220 }}>
+            <MenuItem value="">All event types</MenuItem>{playback.map((event) => <MenuItem key={event.event_code} value={event.event_code}>{event.event_code}</MenuItem>)}
+          </TextField>
+        </Stack>
+      </Stack>
+      {playback.length ? <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 2 }}>
         {playback.map((event) => <Chip key={event.event_code} variant="outlined" label={`${event.event_code}: ${event.event_count}`} />)}
-      </Stack> : <Typography color="text.secondary">No playback diagnostic events in this window.</Typography>}
+      </Stack> : <Typography color="text.secondary" sx={{ mb: 2 }}>No playback diagnostic events in the selected window.</Typography>}
+      <Table size="small"><TableHead><TableRow><TableCell>Occurred at</TableCell><TableCell>Event</TableCell><TableCell>Content</TableCell><TableCell>Quality</TableCell><TableCell align="right">Duration</TableCell></TableRow></TableHead>
+        <TableBody>{playbackRecords.map((event, index) => <TableRow key={`${event.event_code}-${event.occurred_at}-${index}`}>
+          <TableCell>{event.occurred_at}</TableCell><TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace' }}>{event.event_code}</Typography></TableCell>
+          <TableCell>{event.content_type && event.content_id ? `${event.content_type} · ${event.content_id}` : '—'}</TableCell><TableCell>{event.quality || '—'}</TableCell><TableCell align="right">{event.duration_ms == null ? '—' : `${event.duration_ms} ms`}</TableCell>
+        </TableRow>)}{playbackRecords.length === 0 && <TableRow><TableCell colSpan={5} align="center">No matching diagnostic records.</TableCell></TableRow>}</TableBody>
+      </Table>
+      <TablePagination component="div" count={playbackMeta.total} page={playbackPage} onPageChange={(_, page) => setPlaybackPage(page)} rowsPerPage={10} rowsPerPageOptions={[10]} labelRowsPerPage="Events per page:" />
     </CardContent></Card>}
 
     {canLogs && <Card sx={{ mb: 3 }}><CardContent>

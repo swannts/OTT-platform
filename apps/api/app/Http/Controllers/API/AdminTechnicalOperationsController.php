@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Notifications\OperationsIncidentInAppNotification;
 use App\Notifications\OperationsIncidentAlert;
 use App\Services\AdminOperationsService;
+use App\Services\PlaybackOperationsService;
 use App\Support\Operations\OperationsEventLogger;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
@@ -26,16 +27,23 @@ class AdminTechnicalOperationsController extends Controller
         return response()->json(['data' => $operations->health()]);
     }
 
-    public function playback(): JsonResponse
+    public function playback(Request $request, PlaybackOperationsService $playback): JsonResponse
     {
         if (!Schema::hasTable('playback_diagnostic_events')) {
-            return response()->json(['data' => ['window_hours' => 24, 'events' => []]]);
+            return response()->json(['data' => ['window_hours' => 24, 'events' => [], 'records' => [], 'meta' => ['current_page' => 1, 'last_page' => 1, 'per_page' => 25, 'total' => 0]]]);
         }
-        $events = DB::table('playback_diagnostic_events')
-            ->select('event_code', DB::raw('count(*) as event_count'))
-            ->where('occurred_at', '>=', now()->subHours(24))
-            ->groupBy('event_code')->orderByDesc('event_count')->limit(30)->get();
-        return response()->json(['data' => ['window_hours' => 24, 'events' => $events]]);
+        $filters = $request->validate([
+            'hours' => ['sometimes', 'integer', Rule::in([24, 72, 168])],
+            'event_code' => ['sometimes', 'string', 'max:48', Rule::in([
+                'playback.startup_failed', 'playback.started', 'playback.rebuffered', 'playback.quality_changed',
+                'playback.client_error.network_error', 'playback.client_error.decoder_error',
+                'playback.client_error.manifest_error', 'playback.client_error.license_error', 'playback.client_error.unknown_error',
+            ])],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+        return response()->json(['data' => $playback->inspect(
+            (int) ($filters['hours'] ?? 24), $filters['event_code'] ?? null, (int) ($filters['per_page'] ?? 25),
+        )]);
     }
 
     public function logs(Request $request): JsonResponse

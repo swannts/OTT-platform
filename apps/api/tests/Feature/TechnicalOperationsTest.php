@@ -55,6 +55,32 @@ class TechnicalOperationsTest extends TestCase
             ->assertJsonPath('data.services.go_worker.status', 'not_configured');
     }
 
+    public function test_playback_diagnostics_are_filterable_paginated_and_do_not_expose_viewer_identifiers(): void
+    {
+        $operator = User::factory()->create();
+        $operator->assignRole('technical_operations_admin');
+        $viewer = User::factory()->create();
+        $session = (string) Str::uuid();
+        \Illuminate\Support\Facades\DB::table('playback_diagnostic_events')->insert([
+            ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $session, 'event_code' => 'playback.startup_failed', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subHours(2), 'duration_ms' => null, 'quality' => null, 'created_at' => now(), 'updated_at' => now()],
+            ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $session, 'event_code' => 'playback.started', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subDays(10), 'duration_ms' => 1500, 'quality' => '720p', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $this->actingAs($operator, 'sanctum')->getJson('/api/admin/operations/playback?hours=24&event_code=playback.startup_failed&per_page=1')
+            ->assertOk()->assertJsonPath('data.window_hours', 24)->assertJsonPath('data.meta.total', 1)
+            ->assertJsonPath('data.records.0.event_code', 'playback.startup_failed')
+            ->assertJsonPath('data.records.0.content_id', 'movie-uuid')
+            ->assertJsonMissing(['user_id' => $viewer->id])->assertJsonMissing(['device_id' => 987654])
+            ->assertJsonMissing(['session_id' => $session]);
+        $this->getJson('/api/admin/operations/playback?hours=72&event_code=playback.started')
+            ->assertOk()->assertJsonPath('data.meta.total', 0);
+        $this->getJson('/api/admin/operations/playback?hours=48')->assertUnprocessable();
+
+        $operator->removeRole('technical_operations_admin');
+        $operator->assignRole('customer_support');
+        $this->getJson('/api/admin/operations/playback')->assertForbidden();
+    }
+
     public function test_incident_lifecycle_is_permission_checked_and_audited(): void
     {
         $operator = User::factory()->create();
