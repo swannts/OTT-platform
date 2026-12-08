@@ -148,7 +148,7 @@ export function RoyaltiesPage() {
                     </Field.Select>
                     <Field.Text name="percentage_bps" size="small" label="Share (bps)" type="number" fullWidth={false} />
                     <Field.Text name="fixed_fee_minor" size="small" label="Fixed / MG (minor)" type="number" fullWidth={false} />
-                    <Field.Text name="effective_from" size="small" label="Effective From" type="date" fullWidth={false} InputLabelProps={{ shrink: true }} />
+                    <Field.DatePicker name="effective_from" size="small" label="Effective From" fullWidth={false} valueFormat="YYYY-MM-DD" />
                     <Button type="submit" variant="contained" disabled={!watchedPartnerId}>Create Rule</Button>
                   </Stack>
                 </Form>

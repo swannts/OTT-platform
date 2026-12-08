@@ -1410,7 +1410,7 @@ export function CatalogManagementPage() {
                 </Field.Select>
               </Grid>
               <Grid item xs={6} md={4}><Field.Text name="language" label="Language" /></Grid>
-              <Grid item xs={6} md={4}><Field.Text name="release_date" type="date" label="Release date" InputLabelProps={{ shrink: true }} /></Grid>
+              <Grid item xs={6} md={4}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
               <Grid item xs={12}><Field.Text name="short_description" label="Short description" multiline minRows={2} /></Grid>
               <Grid item xs={12} md={6}><Field.Text name="description" label="Description" multiline minRows={3} /></Grid>
               <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description in Bangla" multiline minRows={3} /></Grid>
@@ -1510,7 +1510,7 @@ export function CatalogManagementPage() {
               <Grid item xs={12} md={6}><Field.Text name="name_bn" label="Title in Bangla" /></Grid>
               <Grid item xs={6} md={4}><Field.Text name="episode_number" type="number" label="Episode number" inputProps={{ min: 1 }} /></Grid>
               <Grid item xs={6} md={4}><Field.Text name="duration" label="Duration" placeholder="00:45:00" /></Grid>
-              <Grid item xs={12} md={4}><Field.Text name="release_date" type="date" label="Release date" InputLabelProps={{ shrink: true }} /></Grid>
+              <Grid item xs={12} md={4}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
               <Grid item xs={12}><Field.Text name="poster_url" label="Poster URL" /></Grid>
               {canAttachMedia && <Grid item xs={12}><Field.Select name="media_asset_id" label="Source media asset"><MenuItem value="">No source asset</MenuItem>{watchedEpMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedEpMediaAssetId)) && <MenuItem value={String(watchedEpMediaAssetId)}>Currently linked asset #{watchedEpMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Field.Select></Grid>}
               <Grid item xs={12}><Field.Text name="short_desc" label="Short description" multiline minRows={2} /></Grid>
@@ -1588,7 +1588,7 @@ export function CatalogManagementPage() {
               </Field.Select>
               <Field.Text name="designation" label="Designation" />
               <Field.Text name="place_of_birth" label="Place of birth" />
-              <Field.Text name="dob" type="date" label="Date of birth" InputLabelProps={{ shrink: true }} />
+              <Field.DatePicker name="dob" label="Date of birth" valueFormat="YYYY-MM-DD" />
               <Field.Text name="tmdb_id" label="TMDB ID" />
               <Field.Text name="file_url" label="Photo URL" />
               <Field.Text name="bio" label="Bio" multiline minRows={3} />

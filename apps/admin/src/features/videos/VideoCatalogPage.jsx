@@ -600,7 +600,7 @@ export function VideoCatalogPage() {
                 <ArtworkField label="Thumbnail" value={watchedThumbnailUrl} onChange={(event) => editorMethods.setValue('thumbnail_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('thumbnail_url', file)} uploading={artworkUploading.thumbnail_url} disabled={editing ? !canUpdate : !canCreate} />
                 <ArtworkField label="TV poster" value={watchedPosterTvUrl} onChange={(event) => editorMethods.setValue('poster_tv_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_tv_url', file)} uploading={artworkUploading.poster_tv_url} disabled={editing ? !canUpdate : !canCreate} />
                 <Grid item xs={6} md={3}><Field.Text name="duration" label="Duration" placeholder="00:42:00" /></Grid>
-                <Grid item xs={6} md={3}><Field.Text name="release_date" type="date" label="Release date" InputLabelProps={{ shrink: true }} /></Grid>
+                <Grid item xs={6} md={3}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
                 <Grid item xs={12} md={4}><Field.Select name="access" label="Access"><MenuItem value="free">Free</MenuItem><MenuItem value="paid">Subscription plan</MenuItem><MenuItem value="pay-per-view">Pay per view</MenuItem></Field.Select></Grid>
                 {watchedAccess === 'paid' && <Grid item xs={12} md={4}><Field.Select name="plan_id" label="Subscription plan *"><MenuItem value="">Choose plan</MenuItem>{plans.map((plan) => <MenuItem key={plan.id} value={plan.id}>{plan.name} · Level {plan.level}</MenuItem>)}</Field.Select></Grid>}
                 {watchedAccess === 'pay-per-view' && <>

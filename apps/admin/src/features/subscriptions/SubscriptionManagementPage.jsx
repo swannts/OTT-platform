@@ -492,10 +492,10 @@ export function SubscriptionManagementPage() {
                 </Field.Select>
               </Grid>
               <Grid item xs={6} md={2}>
-                <Field.Text name="from" size="small" type="date" label="Created from" InputLabelProps={{ shrink: true }} />
+                <Field.DatePicker name="from" size="small" label="Created from" valueFormat="YYYY-MM-DD" />
               </Grid>
               <Grid item xs={6} md={2}>
-                <Field.Text name="to" size="small" type="date" label="Created through" InputLabelProps={{ shrink: true }} />
+                <Field.DatePicker name="to" size="small" label="Created through" valueFormat="YYYY-MM-DD" />
               </Grid>
               <Grid item xs={12} md={1}>
                 <Button type="submit" variant="contained" fullWidth sx={{ height: 40 }}>Filter</Button>
@@ -682,8 +682,8 @@ export function SubscriptionManagementPage() {
               }))}
             />
             <Stack direction="row" spacing={2}>
-              <Field.Text name="start_date" type="date" label="Starts" InputLabelProps={{ shrink: true }} />
-              <Field.Text name="expire_date" type="date" label="Expires" InputLabelProps={{ shrink: true }} />
+              <Field.DatePicker name="start_date" label="Starts" valueFormat="YYYY-MM-DD" />
+              <Field.DatePicker name="expire_date" label="Expires" valueFormat="YYYY-MM-DD" />
             </Stack>
             <Field.Text name="description" label="Description" multiline minRows={2} />
             <Field.Select name="status" label="Status"><MenuItem value="true">Active</MenuItem><MenuItem value="false">Inactive</MenuItem></Field.Select>

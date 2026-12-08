@@ -247,8 +247,8 @@ export function AdvertisingCampaignsPage() {
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <Field.Text name="duration" label="Duration (mm:ss)" placeholder="00:30" />
-          <Field.Text name="start_date" type="date" label="Starts on" InputLabelProps={{ shrink: true }} />
-          <Field.Text name="end_date" type="date" label="Ends on" InputLabelProps={{ shrink: true }} />
+          <Field.DatePicker name="start_date" label="Starts on" valueFormat="YYYY-MM-DD" />
+          <Field.DatePicker name="end_date" label="Ends on" valueFormat="YYYY-MM-DD" />
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <Field.Switch name="enable_skip" label="Allow skip" />

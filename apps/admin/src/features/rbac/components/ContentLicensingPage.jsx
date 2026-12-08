@@ -468,25 +468,21 @@ export function ContentLicensingPage() {
                     </Stack>
                     <Grid container spacing={1.5}>
                       <Grid item xs={12} md={6}>
-                        <Field.Text
+                        <Field.DateTimePicker
                           name="starts_at"
-                          type="datetime-local"
                           label="Starts at"
-                          InputLabelProps={{ shrink: true }}
-                          inputProps={{ max: endsAt || undefined }}
+                          valueFormat="YYYY-MM-DDTHH:mm"
                           disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
-                          helperText="Blank means playback is already available."
+                          slotProps={{ textField: { helperText: 'Blank means playback is already available.' } }}
                         />
                       </Grid>
                       <Grid item xs={12} md={6}>
-                        <Field.Text
+                        <Field.DateTimePicker
                           name="ends_at"
-                          type="datetime-local"
                           label="Ends at"
-                          InputLabelProps={{ shrink: true }}
-                          inputProps={{ min: startsAt || undefined }}
+                          valueFormat="YYYY-MM-DDTHH:mm"
                           disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
-                          helperText="Blank means playback does not expire."
+                          slotProps={{ textField: { helperText: 'Blank means playback does not expire.' } }}
                         />
                       </Grid>
                     </Grid>
@@ -593,8 +589,8 @@ export function ContentLicensingPage() {
               {canSchedule && <><Divider /><Typography variant="subtitle1" fontWeight={650}>Add rights record</Typography><Form methods={contractMethods} onSubmit={saveRightsContract}><Grid container spacing={1.5}>
                 <Grid item xs={12} md={6}><Field.Text name="licensor" required label="Licensor / rights holder" /></Grid>
                 <Grid item xs={12} md={6}><Field.Text name="contract_reference" required label="Contract reference" /></Grid>
-                <Grid item xs={12} md={6}><Field.Text name="rights_start_date" type="date" label="Rights start" InputLabelProps={{ shrink: true }} /></Grid>
-                <Grid item xs={12} md={6}><Field.Text name="rights_end_date" type="date" label="Rights end / expiry" InputLabelProps={{ shrink: true }} /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_start_date" label="Rights start" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_end_date" label="Rights end / expiry" valueFormat="YYYY-MM-DD" /></Grid>
                 <Grid item xs={12}><Field.Text name="territory_codes" required label="Territory codes" placeholder="BD, MY, ID" helperText="ISO alpha-2 country codes. Overlapping active contracts for the same title are blocked." /></Grid>
                 <Grid item xs={12}><Field.Text name="notes" multiline minRows={2} label="Internal rights notes" /></Grid>
                 <Grid item xs={12}><Button component="label" variant="outlined">{contractDocument?.name || 'Attach contract (PDF, DOC, DOCX · max 25 MB)'}<input hidden type="file" accept=".pdf,.doc,.docx" onChange={(event) => setContractDocument(event.target.files?.[0] || null)} /></Button></Grid>
@@ -646,8 +642,8 @@ export function ContentLicensingPage() {
               <Grid container spacing={1.5}>
                 <Grid item xs={12} md={6}><Field.Text name="licensor" required label="Licensor / rights holder" /></Grid>
                 <Grid item xs={12} md={6}><Field.Text name="contract_reference" required label="New contract reference" /></Grid>
-                <Grid item xs={12} md={6}><Field.Text name="rights_start_date" type="date" label="Rights start" InputLabelProps={{ shrink: true }} /></Grid>
-                <Grid item xs={12} md={6}><Field.Text name="rights_end_date" type="date" label="Rights end / expiry" InputLabelProps={{ shrink: true }} /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_start_date" label="Rights start" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_end_date" label="Rights end / expiry" valueFormat="YYYY-MM-DD" /></Grid>
                 <Grid item xs={12}><Field.Text name="territory_codes" required label="Territory codes" placeholder="BD, MY, ID" /></Grid>
                 <Grid item xs={12}><Field.Text name="notes" multiline minRows={2} label="Internal rights notes" /></Grid>
               </Grid>

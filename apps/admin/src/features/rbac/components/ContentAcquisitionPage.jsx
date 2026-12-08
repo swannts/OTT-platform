@@ -381,8 +381,8 @@ export function ContentAcquisitionPage() {
               <Field.Text name="territory_codes" label="Proposed territories (ISO codes, comma separated)" placeholder="BD, MY, ID" />
             </Stack>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-              <Field.Text name="proposed_rights_start_date" type="date" label="Proposed rights start" fullWidth={false} InputLabelProps={{ shrink: true }} />
-              <Field.Text name="proposed_rights_end_date" type="date" label="Proposed rights end" fullWidth={false} InputLabelProps={{ shrink: true }} />
+              <Field.DatePicker name="proposed_rights_start_date" label="Proposed rights start" fullWidth={false} valueFormat="YYYY-MM-DD" />
+              <Field.DatePicker name="proposed_rights_end_date" label="Proposed rights end" fullWidth={false} valueFormat="YYYY-MM-DD" />
             </Stack>
           </Stack>
         </DialogContent><DialogActions><Button onClick={() => setOpportunityDialog(false)}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>Save draft</Button></DialogActions></Form>

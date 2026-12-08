@@ -353,7 +353,7 @@ export function ContentReviewPage() {
               </Stack>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
                 <Stack width="100%" spacing={0.25}><Field.Text name="poster_url" size="small" label="Poster URL" /><Field.Checkbox name="clear_poster_url" label="Remove poster" slotProps={{ checkbox: { size: 'small' } }} /></Stack>
-                <Stack width="100%" spacing={0.25}><Field.Text name="release_date" size="small" label="Release date" type="date" InputLabelProps={{ shrink: true }} /><Field.Checkbox name="clear_release_date" label="Clear release date" slotProps={{ checkbox: { size: 'small' } }} /></Stack>
+                <Stack width="100%" spacing={0.25}><Field.DatePicker name="release_date" size="small" label="Release date" valueFormat="YYYY-MM-DD" /><Field.Checkbox name="clear_release_date" label="Clear release date" slotProps={{ checkbox: { size: 'small' } }} /></Stack>
               </Stack>
               <Field.Text name="reason" size="small" label="Change reason" required multiline minRows={2} inputProps={{ minLength: 8, maxLength: 1000 }} />
               <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }}>Submit metadata revision</Button>

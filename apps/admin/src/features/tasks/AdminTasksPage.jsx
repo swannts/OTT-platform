@@ -369,9 +369,9 @@ export function AdminTasksPage() {
               <MenuItem value="high">High</MenuItem>
               <MenuItem value="urgent">Urgent</MenuItem>
             </Field.Select>
-            <Field.Text name="due_at" type="datetime-local" label="Due date" InputLabelProps={{ shrink: true }} />
+            <Field.DateTimePicker name="due_at" label="Due date" valueFormat="YYYY-MM-DDTHH:mm" />
           </Stack>
-          <Field.Text name="reminder_at" type="datetime-local" label="Reminder time (optional)" InputLabelProps={{ shrink: true }} helperText="Send one in-app reminder to the assigned staff member. Uses your device time zone." />
+          <Field.DateTimePicker name="reminder_at" label="Reminder time (optional)" valueFormat="YYYY-MM-DDTHH:mm" slotProps={{ textField: { helperText: 'Send one in-app reminder to the assigned staff member. Uses your device time zone.' } }} />
           {canAssign && (
             <Field.Autocomplete
               name="assigned_to"

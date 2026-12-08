@@ -179,8 +179,8 @@ export function CustomerManagementPage() {
             <Field.Select name="device_presence" size="small" label="Registered devices" fullWidth={false} onChange={(event) => { filterMethods.setValue('device_presence', event.target.value); updateFilter('device_presence', event.target.value); }} sx={{ minWidth: 180, flex: '1 1 180px' }}>
               <MenuItem value="">Any device status</MenuItem><MenuItem value="registered">Has registered device</MenuItem><MenuItem value="none">No active devices</MenuItem>
             </Field.Select>
-            <Field.Text name="registered_from" type="date" size="small" label="Registered from (UTC)" fullWidth={false} InputLabelProps={{ shrink: true }} onChange={(event) => { filterMethods.setValue('registered_from', event.target.value); updateFilter('registered_from', event.target.value); }} sx={{ minWidth: 175, flex: '1 1 175px' }} />
-            <Field.Text name="registered_to" type="date" size="small" label="Registered to (UTC)" fullWidth={false} InputLabelProps={{ shrink: true }} onChange={(event) => { filterMethods.setValue('registered_to', event.target.value); updateFilter('registered_to', event.target.value); }} sx={{ minWidth: 175, flex: '1 1 175px' }} />
+            <Field.DatePicker name="registered_from" size="small" label="Registered from (UTC)" fullWidth={false} valueFormat="YYYY-MM-DD" onValueChange={(value) => updateFilter('registered_from', value)} sx={{ minWidth: 175, flex: '1 1 175px' }} />
+            <Field.DatePicker name="registered_to" size="small" label="Registered to (UTC)" fullWidth={false} valueFormat="YYYY-MM-DD" onValueChange={(value) => updateFilter('registered_to', value)} sx={{ minWidth: 175, flex: '1 1 175px' }} />
             <Button type="submit" variant="contained">Search</Button>
             <Button onClick={() => { filterMethods.reset(defaultFilterValues); setPagination((current) => ({ ...current, page: 0 })); setFilters(defaultFilterValues); }}>Reset</Button>
           </Stack>

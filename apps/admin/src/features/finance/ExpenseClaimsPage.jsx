@@ -203,7 +203,7 @@ export function ExpenseClaimsPage() {
             <Grid item xs={12} sm={6}><Field.Text name="supplier_name" label="Supplier name *" inputProps={{ maxLength: 160 }} /></Grid>
             <Grid item xs={12} sm={6}><Field.Text name="supplier_invoice_number" label="Supplier invoice number *" inputProps={{ maxLength: 120 }} /></Grid>
             <Grid item xs={12} sm={6}><Field.Select name="category" label="Expense category *">{categories.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</Field.Select></Grid>
-            <Grid item xs={12} sm={6}><Field.Text name="incurred_on" label="Invoice date *" type="date" InputLabelProps={{ shrink: true }} /></Grid>
+            <Grid item xs={12} sm={6}><Field.DatePicker name="incurred_on" label="Invoice date *" valueFormat="YYYY-MM-DD" /></Grid>
             <Grid item xs={12} sm={6}><Field.Text name="amount_minor" label="Amount (minor units) *" type="number" inputProps={{ min: 1, step: 1, max: 9223372036854775807 }} /></Grid>
             <Grid item xs={12} sm={6}><Field.Text name="currency" label="Currency code *" inputProps={{ minLength: 3, maxLength: 3 }} /></Grid>
             <Grid item xs={12}><Field.Text name="description" label="Description *" multiline minRows={2} inputProps={{ minLength: 5, maxLength: 5000 }} /></Grid>

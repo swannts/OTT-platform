@@ -132,23 +132,21 @@ export function AuditLogPage() {
                 fullWidth={false}
                 onChange={(event) => updateFilter('resource_id', event.target.value)}
               />
-              <Field.Text
+              <Field.DatePicker
                 name="from"
                 size="small"
-                type="date"
                 label="From"
                 fullWidth={false}
-                InputLabelProps={{ shrink: true }}
-                onChange={(event) => updateFilter('from', event.target.value)}
+                valueFormat="YYYY-MM-DD"
+                onValueChange={(value) => updateFilter('from', value)}
               />
-              <Field.Text
+              <Field.DatePicker
                 name="to"
                 size="small"
-                type="date"
                 label="To"
                 fullWidth={false}
-                InputLabelProps={{ shrink: true }}
-                onChange={(event) => updateFilter('to', event.target.value)}
+                valueFormat="YYYY-MM-DD"
+                onValueChange={(value) => updateFilter('to', value)}
               />
             </Stack>
           </Form>

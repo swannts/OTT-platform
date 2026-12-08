@@ -362,8 +362,8 @@ export function LiveTvOperationsPage() {
             <Field.Text name="title" label="Program title *" inputProps={{ maxLength: 180 }} />
             <Field.Text name="title_bn" label="Program title · Bangla" inputProps={{ maxLength: 180 }} />
             <Field.Select name="program_type" label="Program type">{['program', 'prayer', 'news', 'event', 'break'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}</Field.Select>
-            <Field.Text name="starts_at" type="datetime-local" label="Starts at (UTC) *" InputLabelProps={{ shrink: true }} />
-            <Field.Text name="ends_at" type="datetime-local" label="Ends at (UTC) *" InputLabelProps={{ shrink: true }} />
+            <Field.DateTimePicker name="starts_at" label="Starts at (UTC) *" valueFormat="YYYY-MM-DDTHH:mm" />
+            <Field.DateTimePicker name="ends_at" label="Ends at (UTC) *" valueFormat="YYYY-MM-DDTHH:mm" />
             <Field.Text name="description" multiline minRows={2} label="Description" />
             <Button type="submit" variant="contained" disabled={busy || !channels.length}>Add to schedule</Button>
           </Stack>

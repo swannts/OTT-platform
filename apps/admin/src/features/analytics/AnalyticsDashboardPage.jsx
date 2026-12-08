@@ -543,7 +543,7 @@ export function AnalyticsDashboardPage() {
           <Field.Select name="group" label="Report" size="small" fullWidth={false} sx={{ minWidth: 190 }}>
             {permissions.map((group) => <MenuItem key={group.key} value={group.key}>{group.label}</MenuItem>)}
           </Field.Select>
-          <Field.Text name="scheduled_at" label="Run at" type="datetime-local" size="small" fullWidth={false} InputLabelProps={{ shrink: true }} />
+          <Field.DateTimePicker name="scheduled_at" label="Run at" size="small" fullWidth={false} valueFormat="YYYY-MM-DDTHH:mm" />
           <Button type="submit" variant="contained" disabled={busy}>Schedule report</Button>
         </Stack>
       </Form>

@@ -79,8 +79,8 @@ export function ReleaseCalendarPage() {
       <Card><CardContent>
         <Form methods={filterMethods} onSubmit={applySearch}>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
-            <Field.Text name="from" size="small" label="From" type="date" fullWidth={false} InputLabelProps={{ shrink: true }} />
-            <Field.Text name="to" size="small" label="To" type="date" fullWidth={false} InputLabelProps={{ shrink: true }} />
+            <Field.DatePicker name="from" size="small" label="From" fullWidth={false} valueFormat="YYYY-MM-DD" />
+            <Field.DatePicker name="to" size="small" label="To" fullWidth={false} valueFormat="YYYY-MM-DD" />
             <Field.Select name="content_type" size="small" label="Catalog type" fullWidth={false} sx={{ minWidth: 175 }}><MenuItem value="">All types</MenuItem>{Object.entries(typeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</Field.Select>
             <Field.Select name="publication" size="small" label="Publication" fullWidth={false} sx={{ minWidth: 150 }}><MenuItem value="">All states</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="published">Published</MenuItem></Field.Select>
             <Field.Text name="search" size="small" label="Search title" fullWidth={false} sx={{ minWidth: 200 }} />

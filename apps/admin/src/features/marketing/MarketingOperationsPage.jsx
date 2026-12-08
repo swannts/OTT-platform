@@ -617,8 +617,8 @@ export function MarketingOperationsPage() {
         </Grid>
         <Typography variant="subtitle2" sx={{ pt: 0.5 }}>Publish window</Typography>
         <Grid container spacing={1.5}>
-          <Grid item xs={12} sm={6}><Field.Text name="starts_at" label="Starts at" type="datetime-local" InputLabelProps={{ shrink: true }} helperText="Blank means available immediately." /></Grid>
-          <Grid item xs={12} sm={6}><Field.Text name="ends_at" label="Ends at" type="datetime-local" InputLabelProps={{ shrink: true }} helperText="Optional end time." /></Grid>
+          <Grid item xs={12} sm={6}><Field.DateTimePicker name="starts_at" label="Starts at" valueFormat="YYYY-MM-DDTHH:mm" slotProps={{ textField: { helperText: 'Blank means available immediately.' } }} /></Grid>
+          <Grid item xs={12} sm={6}><Field.DateTimePicker name="ends_at" label="Ends at" valueFormat="YYYY-MM-DDTHH:mm" slotProps={{ textField: { helperText: 'Optional end time.' } }} /></Grid>
         </Grid>
         <Field.Select name="status" label="Publication status"><MenuItem value="true">Enabled</MenuItem><MenuItem value="false">Disabled</MenuItem></Field.Select>
         <Stack direction="row" spacing={1} justifyContent="flex-end">
@@ -888,11 +888,10 @@ export function MarketingOperationsPage() {
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
               <Typography variant="body2" color="text.secondary">Choose the date and time when this homepage layout should be published.</Typography>
-              <Field.Text
+              <Field.DateTimePicker
                 name="scheduled_at"
-                type="datetime-local"
                 label="Publish at *"
-                InputLabelProps={{ shrink: true }}
+                valueFormat="YYYY-MM-DDTHH:mm"
               />
             </Stack>
           </DialogContent>
@@ -943,18 +942,15 @@ export function MarketingOperationsPage() {
               <Typography variant="body2" color="text.secondary">
                 Choose the UTC publish window for <strong>{scheduleTarget?.name}</strong>.
               </Typography>
-              <Field.Text
+              <Field.DateTimePicker
                 name="scheduled_at"
-                type="datetime-local"
                 label="Schedule time (UTC) *"
-                InputLabelProps={{ shrink: true }}
+                valueFormat="YYYY-MM-DDTHH:mm"
               />
-              <Field.Text
+              <Field.DateTimePicker
                 name="expires_at"
-                type="datetime-local"
                 label="Expiry time (UTC, optional)"
-                InputLabelProps={{ shrink: true }}
-                inputProps={{ min: watchedScheduleAt || undefined }}
+                valueFormat="YYYY-MM-DDTHH:mm"
               />
             </Stack>
           </DialogContent>
