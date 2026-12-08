@@ -11,7 +11,7 @@ interface AdminTaskServiceInterface
     public function index(User $actor, array $filters): array;
 
     /** @return list<array<string, mixed>> */
-    public function assignees(User $actor, ?string $search = null): array;
+    public function assignees(User $actor, ?string $search): array;
 
     /** @return list<array<string, mixed>> */
     public function departments(User $actor): array;
