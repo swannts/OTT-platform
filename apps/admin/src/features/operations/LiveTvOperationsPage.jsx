@@ -21,6 +21,7 @@ import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -64,6 +65,11 @@ export function LiveTvOperationsPage() {
   const [schedules, setSchedules] = useState([]);
   const [probeResults, setProbeResults] = useState({});
   const [probingId, setProbingId] = useState('');
+  const [probeHistoryChannel, setProbeHistoryChannel] = useState(null);
+  const [probeHistory, setProbeHistory] = useState([]);
+  const [probeHistoryPage, setProbeHistoryPage] = useState(0);
+  const [probeHistoryTotal, setProbeHistoryTotal] = useState(0);
+  const [probeHistoryLoading, setProbeHistoryLoading] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -193,6 +199,22 @@ export function LiveTvOperationsPage() {
     }
   };
 
+  const loadProbeHistory = async (channel, page = 0) => {
+    if (!channel) return;
+    setProbeHistoryLoading(true);
+    setProbeHistoryChannel(channel);
+    setProbeHistoryPage(page);
+    try {
+      const response = await rbacApi.liveTvProbeHistory(channel.id, { page: page + 1, per_page: 20 });
+      setProbeHistory(response.data || []);
+      setProbeHistoryTotal(response.total || 0);
+    } catch (historyError) {
+      setError(errorMessage(historyError, `Could not load probe history for ${channel.name}.`));
+    } finally {
+      setProbeHistoryLoading(false);
+    }
+  };
+
   const submitChannelStatus = async (event) => {
     event.preventDefault();
     if (!statusTarget || statusReason.trim().length < 8) return;
@@ -274,9 +296,10 @@ export function LiveTvOperationsPage() {
                   <TableCell><Chip size="small" label={channel.status ? 'On air' : 'Off air'} color={channel.status ? 'success' : 'default'} /></TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                      <Button size="small" variant="outlined" disabled={busy || probingId === channel.id || !channel.server_url} onClick={() => probeChannel(channel)}>
+                      <Button size="small" variant="outlined" disabled={busy || probingId === channel.id || !channel.stream_configured} onClick={() => probeChannel(channel)}>
                         {probingId === channel.id ? 'Probing…' : 'Probe Stream'}
                       </Button>
+                      <Button size="small" onClick={() => loadProbeHistory(channel)}>History</Button>
                       {canUpdateChannel && <Button size="small" disabled={busy} onClick={() => openEditChannel(channel)}>Edit</Button>}
                       {canDeleteChannel && <Button size="small" color="error" disabled={busy} onClick={() => setDeleteChannelTarget(channel)}>Delete</Button>}
                       {canTakedown && (
@@ -318,6 +341,31 @@ export function LiveTvOperationsPage() {
       </Grid>
 
       {/* Channel Create / Edit Dialog */}
+      <Dialog open={Boolean(probeHistoryChannel)} onClose={() => setProbeHistoryChannel(null)} fullWidth maxWidth="md">
+        <DialogTitle>Stream probe history · {probeHistoryChannel?.name}</DialogTitle>
+        <DialogContent>
+          <Alert severity="info" sx={{ mb: 2 }}>History records endpoint reachability checks. It does not confirm playback, encoder, CDN, or viewer health.</Alert>
+          <Table size="small">
+            <TableHead><TableRow><TableCell>Checked</TableCell><TableCell>Result</TableCell><TableCell>HTTP</TableCell><TableCell>Latency</TableCell><TableCell>Manifest</TableCell><TableCell>Operator</TableCell></TableRow></TableHead>
+            <TableBody>
+              {probeHistoryLoading ? <TableRow><TableCell colSpan={6}>Loading probe history…</TableCell></TableRow> : probeHistory.map((event) => (
+                <TableRow key={event.id}>
+                  <TableCell>{event.checked_at ? new Date(event.checked_at).toLocaleString() : '—'}</TableCell>
+                  <TableCell><Chip size="small" label={event.result.reachable === true ? 'Reachable' : event.result.reachable === false ? (event.result.reason || 'Unreachable').replaceAll('_', ' ') : 'Probe unavailable'} color={event.result.reachable === true ? 'success' : 'error'} /></TableCell>
+                  <TableCell>{event.result.http_status ?? '—'}</TableCell>
+                  <TableCell>{event.result.latency_ms == null ? '—' : `${event.result.latency_ms} ms`}</TableCell>
+                  <TableCell>{event.result.hls_manifest_detected == null ? '—' : event.result.hls_manifest_detected ? 'HLS detected' : 'Not detected'}</TableCell>
+                  <TableCell>{event.checked_by || 'Unknown operator'}</TableCell>
+                </TableRow>
+              ))}
+              {!probeHistoryLoading && probeHistory.length === 0 && <TableRow><TableCell colSpan={6} align="center">No probe attempts are recorded for this channel.</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+          <TablePagination component="div" count={probeHistoryTotal} page={probeHistoryPage} onPageChange={(_, nextPage) => loadProbeHistory(probeHistoryChannel, nextPage)} rowsPerPage={20} rowsPerPageOptions={[20]} />
+        </DialogContent>
+        <DialogActions><Button onClick={() => setProbeHistoryChannel(null)}>Close</Button></DialogActions>
+      </Dialog>
+
       <Dialog open={channelDialogOpen} onClose={() => !busy && setChannelDialogOpen(false)} fullWidth maxWidth="sm">
         <Box component="form" onSubmit={saveChannel}>
           <DialogTitle>{editingChannel ? 'Edit Live TV channel' : 'Create Live TV channel'}</DialogTitle>

@@ -138,7 +138,7 @@
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | Channel EPG CRUD, State Transitions, Takedown/Restore | `api`, `admin` | `testing-deferred` | `AdminLiveTvOperationsController`, `LiveTvOperationsPage.jsx` |
-| Admin Live TV Channel CRUD & Allowlisted Stream Transport Probe | `api`, `admin` | `testing-deferred` | `AdminLiveTvOperationsController::storeChannel`/`updateChannel`/`destroyChannel`/`probeChannel`, `LiveTvOperationsPage.jsx` |
+| Admin Live TV Channel CRUD, Allowlisted Stream Probe & History | `api`, `admin` | `testing-deferred` | `AdminLiveTvOperationsController::storeChannel`/`updateChannel`/`destroyChannel`/`probeChannel`/`probeHistory`, channel-scoped sanitized audit history, `LiveTvOperationsPage.jsx`; probe is enabled using `stream_configured` without exposing the raw stream URL |
 | Customer Public EPG Endpoint & Now/Next UI | `api`, `web`, `mobile` | `testing-deferred` | `GET /api/v3/live-tv/schedules`, `LiveTvSection.tsx`, `apps/mobile/lib/screens/live_tv/` |
 
 ## 11. Customer-Facing Web and Mobile Feature Parity

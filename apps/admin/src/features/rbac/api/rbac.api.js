@@ -106,6 +106,7 @@ export const rbacApi = {
   updateLiveTvChannel: (id, data) => axios.put(`${base}/live-tv/operations/channels/${encodeURIComponent(id)}`, data).then((response) => response.data),
   deleteLiveTvChannel: (id) => axios.delete(`${base}/live-tv/operations/channels/${encodeURIComponent(id)}`).then((response) => response.data),
   probeLiveTvChannel: (id) => axios.post(`${base}/live-tv/operations/channels/${encodeURIComponent(id)}/probe`).then((response) => response.data),
+  liveTvProbeHistory: (id, params) => axios.get(`${base}/live-tv/operations/channels/${encodeURIComponent(id)}/probe-history`, { params }).then((response) => response.data),
   liveTvSchedules: (params) => axios.get(`${base}/live-tv/operations/schedules`, { params }).then((response) => response.data),
   createLiveTvSchedule: (data) => axios.post(`${base}/live-tv/operations/schedules`, data).then((response) => response.data),
   updateLiveTvSchedule: (id, data) => axios.put(`${base}/live-tv/operations/schedules/${id}`, data).then((response) => response.data),

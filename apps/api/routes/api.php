@@ -285,6 +285,7 @@ Route::prefix('admin')->group(function () {
         });
         Route::get('live-tv/operations/categories', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'categories'])->middleware('explicit.permission:operations.livetv.view');
         Route::get('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'channels'])->middleware('explicit.permission:operations.livetv.view');
+        Route::get('live-tv/operations/channels/{channel}/probe-history', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'probeHistory'])->whereUuid('channel')->middleware('explicit.permission:operations.livetv.view');
         Route::post('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'storeChannel']);
         Route::put('live-tv/operations/channels/{channel}', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'updateChannel']);
         Route::delete('live-tv/operations/channels/{channel}', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'destroyChannel']);

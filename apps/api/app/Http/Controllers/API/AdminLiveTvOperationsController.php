@@ -37,6 +37,48 @@ final class AdminLiveTvOperationsController extends Controller
         return response()->json(['data' => $channels]);
     }
 
+    public function probeHistory(Request $request, string $channel): JsonResponse
+    {
+        $this->authorizePermission($request, 'operations.livetv.view');
+        LiveTvChannel::query()->withTrashed()->whereKey($channel)->firstOrFail();
+        $filters = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        $page = \App\Models\AdminAuditLog::query()
+            ->with('actor:id,first_name,last_name')
+            ->where('resource_type', LiveTvChannel::class)
+            ->where('resource_id', $channel)
+            ->whereIn('action', ['livetv.channel.probed', 'livetv.channel.probe_rejected'])
+            ->orderByDesc('id')
+            ->paginate($filters['per_page'] ?? 20, ['id', 'actor_id', 'action', 'after_values', 'outcome', 'created_at']);
+
+        $page->through(static function (\App\Models\AdminAuditLog $event): array {
+            $details = is_array($event->after_values) ? $event->after_values : [];
+            $actorName = trim(implode(' ', array_filter([
+                $event->actor?->first_name,
+                $event->actor?->last_name,
+            ])));
+
+            return [
+                'id' => (int) $event->id,
+                'outcome' => $event->outcome,
+                'result' => [
+                    'reachable' => array_key_exists('reachable', $details) ? (bool) $details['reachable'] : null,
+                    'http_status' => isset($details['http_status']) ? (int) $details['http_status'] : null,
+                    'latency_ms' => isset($details['latency_ms']) ? (int) $details['latency_ms'] : null,
+                    'hls_manifest_detected' => array_key_exists('hls_manifest_detected', $details)
+                        ? (bool) $details['hls_manifest_detected'] : null,
+                    'reason' => isset($details['reason']) ? (string) $details['reason'] : null,
+                ],
+                'checked_by' => $actorName !== '' ? $actorName : null,
+                'checked_at' => $event->created_at?->toIso8601String(),
+            ];
+        });
+
+        return response()->json($page);
+    }
+
     public function categories(Request $request): JsonResponse
     {
         $this->authorizePermission($request, 'operations.livetv.view');
