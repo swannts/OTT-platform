@@ -1,0 +1,216 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
+import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import MenuItem from '@mui/material/MenuItem';
+import Select from '@mui/material/Select';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+
+import { DashboardContent } from 'src/layouts/dashboard';
+import { useAuthContext } from 'src/auth/hooks';
+import { hasPermission } from 'src/features/rbac/permissions';
+import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { tasksApi } from './tasks.api';
+
+const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', assigned_to: null };
+const errorMessage = (error) => error.response?.data?.message || 'The task operation could not be completed.';
+const dateLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : 'No deadline';
+const humanize = (value) => String(value || '').replaceAll('_', ' ');
+
+export function AdminTasksPage() {
+  const { user } = useAuthContext();
+  const canView = hasPermission(user, 'admin.tasks.view') || hasPermission(user, 'admin.tasks.create') || hasPermission(user, 'admin.tasks.assign');
+  const canCreate = hasPermission(user, 'admin.tasks.create');
+  const canAssign = hasPermission(user, 'admin.tasks.assign');
+  const [scope, setScope] = useState('assigned');
+  const [status, setStatus] = useState('');
+  const [priority, setPriority] = useState('');
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [rows, setRows] = useState([]);
+  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [form, setForm] = useState(emptyTask);
+  const [assignees, setAssignees] = useState([]);
+  const [assigneeSearch, setAssigneeSearch] = useState('');
+  const [selectedAssignee, setSelectedAssignee] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [comment, setComment] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!canView) return;
+    setLoading(true);
+    setError('');
+    try {
+      const result = await tasksApi.list({
+        scope, page: page + 1, per_page: 25,
+        ...(status ? { status } : {}), ...(priority ? { priority } : {}), ...(appliedSearch ? { search: appliedSearch } : {}),
+      });
+      setRows(result.data || []);
+      setMeta(result.meta || { current_page: page + 1, last_page: 1, per_page: 25, total: 0 });
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setLoading(false); }
+  }, [appliedSearch, canView, page, priority, scope, status]);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!editorOpen || !canAssign) return undefined;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await tasksApi.assignees(assigneeSearch.trim() ? { search: assigneeSearch.trim() } : {});
+        if (active) setAssignees(result.data || []);
+      } catch (cause) {
+        if (active) setError(errorMessage(cause));
+      }
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [assigneeSearch, canAssign, editorOpen]);
+
+  const openCreate = () => {
+    setForm(emptyTask);
+    setSelectedAssignee(null);
+    setAssigneeSearch('');
+    setError('');
+    setEditorOpen(true);
+  };
+
+  const saveTask = async (event) => {
+    event.preventDefault();
+    setSaving(true); setError(''); setNotice('');
+    try {
+      await tasksApi.create({
+        ...form,
+        due_at: form.due_at ? new Date(form.due_at).toISOString() : null,
+        ...(canAssign && selectedAssignee ? { assigned_to: selectedAssignee.id } : {}),
+      });
+      setEditorOpen(false); setNotice('Task created and recorded in its activity history.'); await load();
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setSaving(false); }
+  };
+
+  const openDetail = async (row) => {
+    try { setDetail((await tasksApi.get(row.id)).data); setComment(''); }
+    catch (cause) { setError(errorMessage(cause)); }
+  };
+
+  const updateStatus = async (row, nextStatus) => {
+    try {
+      const result = await tasksApi.update(row.id, { status: nextStatus });
+      setNotice(`Task marked ${humanize(nextStatus)}.`);
+      if (detail?.id === row.id) setDetail(result.data);
+      await load();
+    } catch (cause) { setError(errorMessage(cause)); }
+  };
+
+  const addComment = async (event) => {
+    event.preventDefault();
+    if (!detail || !comment.trim()) return;
+    setSaving(true); setError('');
+    try {
+      setDetail((await tasksApi.comment(detail.id, comment.trim())).data);
+      setComment('');
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setSaving(false); }
+  };
+
+  const title = useMemo(() => canAssign ? 'Administrative tasks' : 'My tasks', [canAssign]);
+  if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view administrative tasks.</Alert></DashboardContent>;
+
+  return <DashboardContent>
+    <Stack spacing={2.5}>
+      <RbacPageHeader title={title} description="Assign work to active staff, track deadlines and status, and keep comments and task history together." action={canCreate ? <Button variant="contained" onClick={openCreate}>Create task</Button> : null} />
+      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+      <Card sx={{ p: 2 }}>
+        <Stack component="form" onSubmit={(event) => { event.preventDefault(); if (search.trim() && search.trim().length < 2) { setError('Enter at least two characters to search tasks.'); return; } setError(''); setPage(0); setAppliedSearch(search.trim()); }} direction={{ xs: 'column', lg: 'row' }} spacing={1.5}>
+          <Select size="small" value={scope} onChange={(event) => { setScope(event.target.value); setPage(0); }} sx={{ minWidth: 160 }} aria-label="Task scope">
+            <MenuItem value="assigned">Assigned to me</MenuItem><MenuItem value="created">Created by me</MenuItem>{canAssign && <MenuItem value="all">All staff tasks</MenuItem>}
+          </Select>
+          <Select size="small" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task status filter">
+            <MenuItem value="">All statuses</MenuItem><MenuItem value="open">Open</MenuItem><MenuItem value="in_progress">In progress</MenuItem><MenuItem value="completed">Completed</MenuItem><MenuItem value="cancelled">Cancelled</MenuItem>
+          </Select>
+          <Select size="small" value={priority} onChange={(event) => { setPriority(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task priority filter">
+            <MenuItem value="">All priorities</MenuItem><MenuItem value="urgent">Urgent</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="low">Low</MenuItem>
+          </Select>
+          <TextField size="small" label="Search tasks" value={search} onChange={(event) => setSearch(event.target.value)} fullWidth />
+          <Button type="submit" variant="outlined">Search</Button>
+        </Stack>
+      </Card>
+      <TableContainer component={Card}>
+        <Table size="small">
+          <TableHead><TableRow><TableCell>Task</TableCell><TableCell>Assignee</TableCell><TableCell>Priority</TableCell><TableCell>Deadline</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+          <TableBody>
+            {loading && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
+            {!loading && rows.map((task) => <TableRow hover key={task.id}>
+              <TableCell><Typography variant="subtitle2">{task.title}</Typography><Typography variant="caption" color="text.secondary">{task.description || `Created ${dateLabel(task.created_at)}`}</Typography></TableCell>
+              <TableCell>{task.assignee || 'Unassigned'}</TableCell>
+              <TableCell><Chip size="small" label={humanize(task.priority)} color={task.priority === 'urgent' ? 'error' : task.priority === 'high' ? 'warning' : 'default'} /></TableCell>
+              <TableCell>{dateLabel(task.due_at)}</TableCell>
+              <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <Chip size="small" label={humanize(task.status)} />}</TableCell>
+              <TableCell align="right"><Button size="small" onClick={() => openDetail(task)}>Activity</Button></TableCell>
+            </TableRow>)}
+            {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
+          </TableBody>
+        </Table>
+        <TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} />
+      </TableContainer>
+    </Stack>
+
+    <Dialog open={editorOpen} onClose={() => !saving && setEditorOpen(false)} fullWidth maxWidth="sm">
+      <Box component="form" onSubmit={saveTask}>
+        <DialogTitle>Create administrative task</DialogTitle>
+        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+          <TextField required label="Task title" value={form.title} onChange={(event) => setForm((value) => ({ ...value, title: event.target.value }))} inputProps={{ maxLength: 160 }} />
+          <TextField multiline minRows={3} label="Description" value={form.description} onChange={(event) => setForm((value) => ({ ...value, description: event.target.value }))} inputProps={{ maxLength: 10000 }} />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <TextField select fullWidth label="Priority" value={form.priority} onChange={(event) => setForm((value) => ({ ...value, priority: event.target.value }))}><MenuItem value="low">Low</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="urgent">Urgent</MenuItem></TextField>
+            <TextField fullWidth type="datetime-local" label="Due date" value={form.due_at} onChange={(event) => setForm((value) => ({ ...value, due_at: event.target.value }))} InputLabelProps={{ shrink: true }} />
+          </Stack>
+          {canAssign && <Autocomplete options={assignees} value={selectedAssignee} inputValue={assigneeSearch} onInputChange={(_, value, reason) => { setAssigneeSearch(value); if (reason === 'input') setSelectedAssignee(null); }} onChange={(_, value) => setSelectedAssignee(value)} getOptionLabel={(option) => option.name || ''} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={(params) => <TextField {...params} label="Assign to" helperText="Search active staff. Leave blank to assign to yourself." />} />}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || !form.title.trim()}>Create task</Button></DialogActions>
+      </Box>
+    </Dialog>
+
+    <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} fullWidth maxWidth="md">
+      {detail && <>
+        <DialogTitle>{detail.title}</DialogTitle>
+        <DialogContent><Stack spacing={2}>
+          <Typography color="text.secondary">{detail.description || 'No description provided.'}</Typography>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.status)} /><Chip label={humanize(detail.priority)} /><Chip label={detail.assignee || 'Unassigned'} />{detail.due_at && <Chip label={`Due ${dateLabel(detail.due_at)}`} />}</Stack>
+          <Typography variant="subtitle2">Comments</Typography>
+          {(detail.comments || []).map((entry) => <Box key={entry.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}><Typography variant="body2">{entry.body}</Typography><Typography variant="caption" color="text.secondary">{entry.author} · {dateLabel(entry.created_at)}</Typography></Box>)}
+          <Box component="form" onSubmit={addComment}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField fullWidth size="small" label="Add an internal comment" value={comment} onChange={(event) => setComment(event.target.value)} inputProps={{ maxLength: 4000 }} /><Button type="submit" disabled={saving || !comment.trim()} variant="outlined">Comment</Button></Stack></Box>
+          <Typography variant="subtitle2">Activity history</Typography>
+          {(detail.events || []).map((event) => <Typography variant="body2" color="text.secondary" key={event.id}>{event.actor} {humanize(event.event)} · {dateLabel(event.created_at)}</Typography>)}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setDetail(null)}>Close</Button></DialogActions>
+      </>}
+    </Dialog>
+  </DashboardContent>;
+}

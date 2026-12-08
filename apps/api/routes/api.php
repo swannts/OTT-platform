@@ -93,6 +93,12 @@ Route::prefix('admin')->group(function () {
     Route::post('invitations/accept', [\App\Http\Controllers\API\AdminInvitationController::class, 'accept'])->middleware('throttle:5,1');
     Route::middleware(['auth:sanctum', 'explicit.permission:admin.access'])->group(function () {
         Route::get('approvals/inbox', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'index']);
+        Route::get('tasks/assignees', [\App\Http\Controllers\API\AdminTaskController::class, 'assignees'])->middleware('explicit.permission:admin.tasks.assign');
+        Route::get('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'index']);
+        Route::post('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'store'])->middleware('explicit.permission:admin.tasks.create');
+        Route::get('tasks/{task}', [\App\Http\Controllers\API\AdminTaskController::class, 'show'])->whereUuid('task');
+        Route::patch('tasks/{task}', [\App\Http\Controllers\API\AdminTaskController::class, 'update'])->whereUuid('task');
+        Route::post('tasks/{task}/comments', [\App\Http\Controllers\API\AdminTaskController::class, 'comment'])->whereUuid('task');
         Route::get('me', [\App\Http\Controllers\API\AdminApiController::class, 'me']);
         Route::post('logout', [\App\Http\Controllers\API\AdminApiController::class, 'logout']);
         Route::get('dashboard', [\App\Http\Controllers\API\AdminApiController::class, 'dashboard'])->middleware('explicit.permission:admin.dashboard.view');

@@ -1,0 +1,57 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Database\Seeders\RbacFoundationSeeder;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Tests\TestCase;
+
+class AdminTaskWorkflowTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RbacFoundationSeeder::class);
+    }
+
+    public function test_task_assignment_is_staff_scoped_audited_and_collaborative(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('platform_admin');
+        $assignee = User::factory()->create();
+        $assignee->assignRole('content_editor');
+        $outsider = User::factory()->create();
+        $outsider->assignRole('customer_support');
+
+        $this->actingAs($assignee, 'sanctum')->postJson('/api/admin/tasks', [
+            'title' => 'Personal task',
+            'assigned_to' => $manager->id,
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('admin_tasks', ['created_by' => $assignee->id]);
+
+        $taskId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+            'title' => 'Review subtitle package',
+            'description' => 'Check the Bangla subtitle timing.',
+            'priority' => 'high',
+            'assigned_to' => $assignee->id,
+        ])->assertCreated()->assertJsonPath('data.status', 'open')->json('data.id');
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $taskId);
+
+        $this->actingAs($assignee, 'sanctum')->getJson('/api/admin/tasks')
+            ->assertOk()->assertJsonFragment(['id' => $taskId, 'title' => 'Review subtitle package']);
+        $this->actingAs($outsider, 'sanctum')->getJson('/api/admin/tasks/'.$taskId)->assertNotFound();
+
+        $this->actingAs($assignee, 'sanctum')->patchJson('/api/admin/tasks/'.$taskId, ['status' => 'in_progress'])
+            ->assertOk()->assertJsonPath('data.status', 'in_progress');
+        $this->postJson('/api/admin/tasks/'.$taskId.'/comments', ['body' => 'Timing review has started.'])
+            ->assertCreated()->assertJsonPath('data.comments.0.body', 'Timing review has started.');
+
+        $this->assertDatabaseHas('admin_task_events', ['task_id' => $taskId, 'event_type' => 'created']);
+        $this->assertDatabaseHas('admin_task_events', ['task_id' => $taskId, 'event_type' => 'updated']);
+        $this->assertDatabaseHas('admin_task_comments', ['task_id' => $taskId, 'author_id' => $assignee->id]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.task.created', 'resource_id' => $taskId]);
+    }
+}

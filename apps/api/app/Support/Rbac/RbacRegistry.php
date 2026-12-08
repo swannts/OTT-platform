@@ -14,6 +14,9 @@ final class RbacRegistry
         return [
             'admin.access' => 'Sign in to the administrative application.',
             'admin.dashboard.view' => 'View the administrative dashboard.',
+            'admin.tasks.view' => 'View tasks assigned to or created by the current administrator.',
+            'admin.tasks.create' => 'Create administrative tasks for self or an authorized assignee.',
+            'admin.tasks.assign' => 'View and assign administrative tasks across active staff.',
             'admin.users.view' => 'View customer accounts.',
             'admin.users.create' => 'Create customer accounts.',
             'admin.users.update' => 'Update customer accounts.',
@@ -136,6 +139,7 @@ final class RbacRegistry
                 'operations.livetv.view', 'analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view',
                 'analytics.playback.view', 'operations.health.view', 'settings.general.manage', 'audit.view',
                 'admin.staff.view',
+                'admin.tasks.assign',
                 'cms.pages.view', 'cms.pages.approve',
             ],
             'content_manager' => ['admin.access', 'admin.dashboard.view', 'content.view', 'content.create', 'content.update', 'content.delete', 'content.publish', 'content.unpublish', 'content.schedule', 'content.suitability.manage', 'licensing.acquisition.view', 'licensing.acquisition.manage', 'media.view', 'media.update'],
@@ -154,6 +158,8 @@ final class RbacRegistry
         // administrative role can inspect media, while media mutations remain separately gated.
         foreach ($rolePermissions as &$permissions) {
             $permissions[] = 'media.preview';
+            $permissions[] = 'admin.tasks.view';
+            $permissions[] = 'admin.tasks.create';
         }
         unset($permissions);
 

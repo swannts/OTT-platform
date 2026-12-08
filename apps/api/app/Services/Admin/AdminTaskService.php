@@ -1,0 +1,261 @@
+<?php
+
+namespace App\Services\Admin;
+
+use App\Models\User;
+use App\Support\Rbac\AdminAuditLogger;
+use App\Support\Rbac\ExplicitPermission;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class AdminTaskService
+{
+    public function index(User $actor, array $filters): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        $scope = $filters['scope'] ?? 'assigned';
+        $canAssign = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        abort_if($scope === 'all' && ! $canAssign, 403);
+
+        $query = DB::table('admin_tasks as tasks')
+            ->leftJoin('users as assignees', 'assignees.id', '=', 'tasks.assigned_to')
+            ->select([
+                'tasks.id', 'tasks.title', 'tasks.description', 'tasks.status', 'tasks.priority',
+                'tasks.due_at', 'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to',
+                'tasks.created_at', 'tasks.updated_at', 'assignees.first_name as assignee_first_name',
+                'assignees.last_name as assignee_last_name',
+            ]);
+
+        if ($scope === 'assigned') $query->where('tasks.assigned_to', $actor->getKey());
+        elseif ($scope === 'created') $query->where('tasks.created_by', $actor->getKey());
+        elseif (! $canAssign) $query->where(fn ($q) => $q->where('tasks.assigned_to', $actor->getKey())->orWhere('tasks.created_by', $actor->getKey()));
+
+        if (isset($filters['status'])) $query->where('tasks.status', $filters['status']);
+        if (isset($filters['priority'])) $query->where('tasks.priority', $filters['priority']);
+        if (isset($filters['search'])) {
+            $term = addcslashes($filters['search'], '%_\\').'%';
+            $query->where('tasks.title', 'like', $term);
+        }
+
+        $tasks = $query->orderByRaw("CASE tasks.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END")
+            ->orderByRaw("CASE tasks.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END")
+            ->orderByRaw('tasks.due_at IS NULL')
+            ->orderBy('tasks.due_at')
+            ->orderByDesc('tasks.created_at')
+            ->paginate($filters['per_page'] ?? 25);
+
+        return [
+            'data' => collect($tasks->items())->map(fn (object $task): array => $this->taskPayload($task))->values(),
+            'meta' => ['current_page' => $tasks->currentPage(), 'last_page' => $tasks->lastPage(), 'per_page' => $tasks->perPage(), 'total' => $tasks->total()],
+        ];
+    }
+
+    public function assignees(User $actor, ?string $search): array
+    {
+        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
+        $query = User::query()->where('status', 1)->where('is_banned', 0)
+            ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true));
+        if ($search !== null && trim($search) !== '') {
+            $term = '%'.addcslashes(trim($search), '%_\\').'%';
+            $query->where(fn ($users) => $users->where('first_name', 'like', $term)->orWhere('last_name', 'like', $term)->orWhere('email', 'like', $term));
+        }
+
+        return $query->orderBy('first_name')->limit(50)->get(['id', 'first_name', 'last_name', 'email'])
+            ->map(fn (User $user): array => ['id' => $user->id, 'name' => $this->userName($user->first_name, $user->last_name, $user->email)])->all();
+    }
+
+    public function show(User $actor, string $taskId): array
+    {
+        $task = $this->visibleTaskQuery($actor)->where('tasks.id', $taskId)->first();
+        abort_unless($task !== null, 404);
+
+        $payload = $this->taskPayload($task);
+        $payload['comments'] = DB::table('admin_task_comments as comments')
+            ->join('users', 'users.id', '=', 'comments.author_id')
+            ->where('comments.task_id', $taskId)->orderByDesc('comments.created_at')
+            ->limit(200)->get(['comments.id', 'comments.body', 'comments.created_at', 'users.first_name', 'users.last_name', 'users.email'])
+            ->reverse()->values()
+            ->map(fn (object $comment): array => [
+                'id' => $comment->id,
+                'body' => $comment->body,
+                'author' => $this->userName($comment->first_name, $comment->last_name, $comment->email),
+                'created_at' => $comment->created_at,
+            ])->all();
+        $payload['events'] = DB::table('admin_task_events as events')
+            ->join('users', 'users.id', '=', 'events.actor_id')
+            ->where('events.task_id', $taskId)->orderByDesc('events.created_at')->limit(200)
+            ->get(['events.id', 'events.event_type', 'events.before_values', 'events.after_values', 'events.created_at', 'users.first_name', 'users.last_name', 'users.email'])
+            ->map(fn (object $event): array => [
+                'id' => $event->id,
+                'event' => $event->event_type,
+                'before' => $event->before_values ? json_decode($event->before_values, true) : null,
+                'after' => $event->after_values ? json_decode($event->after_values, true) : null,
+                'actor' => $this->userName($event->first_name, $event->last_name, $event->email),
+                'created_at' => $event->created_at,
+            ])->all();
+
+        return $payload;
+    }
+
+    public function create(User $actor, array $data, AdminAuditLogger $audit): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.create'), 403);
+        $assigneeId = isset($data['assigned_to']) ? (int) $data['assigned_to'] : (int) $actor->getKey();
+        if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
+        $this->assertActiveStaff($assigneeId);
+
+        $id = (string) Str::uuid7();
+        DB::transaction(function () use ($actor, $data, $assigneeId, $id, $audit): void {
+            $now = now('UTC');
+            DB::table('admin_tasks')->insert([
+                'id' => $id,
+                'title' => trim($data['title']),
+                'description' => isset($data['description']) ? trim($data['description']) : null,
+                'status' => 'open',
+                'priority' => $data['priority'] ?? 'normal',
+                'due_at' => $data['due_at'] ?? null,
+                'created_by' => $actor->getKey(),
+                'assigned_to' => $assigneeId,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $this->event($id, $actor, 'created', null, ['status' => 'open', 'assigned_to' => $assigneeId]);
+            $audit->record($actor, 'admin.task.created', 'admin_task', $id, null, ['status' => 'open', 'assigned_to' => $assigneeId]);
+        }, 3);
+
+        return $this->show($actor, $id);
+    }
+
+    public function update(User $actor, string $taskId, array $data, AdminAuditLogger $audit): array
+    {
+        DB::transaction(function () use ($actor, $taskId, $data, $audit): void {
+            $task = DB::table('admin_tasks')->where('id', $taskId)->lockForUpdate()->first();
+            abort_unless($task !== null && $this->canAccess($actor, $task), 404);
+            $isAssigner = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+            $isCreator = (int) $task->created_by === (int) $actor->getKey();
+            $isAssignee = (int) $task->assigned_to === (int) $actor->getKey();
+            $changes = [];
+
+            foreach (['title', 'description', 'priority', 'due_at'] as $field) {
+                if (! array_key_exists($field, $data)) continue;
+                abort_unless($isAssigner || $isCreator, 403);
+                $changes[$field] = $field === 'title' ? trim((string) $data[$field]) : ($field === 'description' && is_string($data[$field]) ? trim($data[$field]) : $data[$field]);
+            }
+            if (array_key_exists('assigned_to', $data)) {
+                abort_unless($isAssigner, 403);
+                $assigneeId = $data['assigned_to'] === null ? null : (int) $data['assigned_to'];
+                if ($assigneeId !== null) $this->assertActiveStaff($assigneeId);
+                $changes['assigned_to'] = $assigneeId;
+            }
+            if (isset($data['status']) && $data['status'] !== $task->status) {
+                abort_unless($isAssigner || $isCreator || $isAssignee, 403);
+                abort_if(in_array($task->status, ['completed', 'cancelled'], true) && $data['status'] !== 'open' && ! $isAssigner, 403, 'Only a task administrator can change a closed task.');
+                $changes['status'] = $data['status'];
+                $changes['completed_at'] = $data['status'] === 'completed' ? now('UTC') : null;
+            }
+
+            if ($changes === []) return;
+            $before = ['status' => $task->status, 'priority' => $task->priority, 'due_at' => $task->due_at, 'assigned_to' => $task->assigned_to];
+            $after = array_intersect_key($changes, array_flip(['status', 'priority', 'due_at', 'assigned_to']));
+            $changedFields = array_keys($changes);
+            $changes['updated_at'] = now('UTC');
+            DB::table('admin_tasks')->where('id', $taskId)->update($changes);
+            $this->event($taskId, $actor, 'updated', $before, $after ?: ['fields' => $changedFields]);
+            $audit->record($actor, 'admin.task.updated', 'admin_task', $taskId, $before, $after ?: ['fields' => $changedFields]);
+        }, 3);
+
+        return $this->show($actor, $taskId);
+    }
+
+    public function comment(User $actor, string $taskId, string $body, AdminAuditLogger $audit): array
+    {
+        DB::transaction(function () use ($actor, $taskId, $body, $audit): void {
+            $task = DB::table('admin_tasks')->where('id', $taskId)->lockForUpdate()->first();
+            abort_unless($task !== null && $this->canAccess($actor, $task), 404);
+            $commentId = (string) Str::uuid7();
+            DB::table('admin_task_comments')->insert([
+                'id' => $commentId, 'task_id' => $taskId, 'author_id' => $actor->getKey(),
+                'body' => trim($body), 'created_at' => now('UTC'),
+            ]);
+            $this->event($taskId, $actor, 'commented', null, ['comment_id' => $commentId]);
+            $audit->record($actor, 'admin.task.commented', 'admin_task', $taskId, null, ['comment_id' => $commentId]);
+        }, 3);
+
+        return $this->show($actor, $taskId);
+    }
+
+    private function visibleTaskQuery(User $actor)
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        $query = DB::table('admin_tasks as tasks')->leftJoin('users as assignees', 'assignees.id', '=', 'tasks.assigned_to')
+            ->select([
+                'tasks.id', 'tasks.title', 'tasks.description', 'tasks.status', 'tasks.priority', 'tasks.due_at',
+                'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to', 'tasks.created_at', 'tasks.updated_at',
+                'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name',
+            ]);
+        if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
+            $query->where(fn ($q) => $q->where('tasks.created_by', $actor->getKey())->orWhere('tasks.assigned_to', $actor->getKey()));
+        }
+        return $query;
+    }
+
+    private function canAccess(User $actor, object $task): bool
+    {
+        return $this->canViewTasks($actor)
+            && (ExplicitPermission::allows($actor, 'admin.tasks.assign')
+                || (int) $task->created_by === (int) $actor->getKey()
+                || (int) $task->assigned_to === (int) $actor->getKey());
+    }
+
+    private function assertActiveStaff(int $userId): void
+    {
+        $isStaff = User::query()->whereKey($userId)->where('status', 1)->where('is_banned', 0)
+            ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true))
+            ->exists();
+        abort_unless($isStaff, 422, 'Tasks can only be assigned to active administrative staff.');
+    }
+
+    private function canViewTasks(User $actor): bool
+    {
+        return ExplicitPermission::allows($actor, 'admin.tasks.view')
+            || ExplicitPermission::allows($actor, 'admin.tasks.create')
+            || ExplicitPermission::allows($actor, 'admin.tasks.assign');
+    }
+
+    private function taskPayload(object $task): array
+    {
+        return [
+            'id' => (string) $task->id,
+            'title' => $task->title,
+            'description' => $task->description,
+            'status' => $task->status,
+            'priority' => $task->priority,
+            'due_at' => $task->due_at,
+            'completed_at' => $task->completed_at,
+            'created_by' => (int) $task->created_by,
+            'assigned_to' => $task->assigned_to === null ? null : (int) $task->assigned_to,
+            'assignee' => $task->assigned_to === null ? null : $this->userName($task->assignee_first_name, $task->assignee_last_name),
+            'created_at' => $task->created_at,
+            'updated_at' => $task->updated_at,
+        ];
+    }
+
+    private function userName(?string $first, ?string $last, ?string $fallback = null): string
+    {
+        return trim(($first ?? '').' '.($last ?? '')) ?: ($fallback ?: 'Administrative user');
+    }
+
+    private function event(string $taskId, User $actor, string $event, ?array $before, ?array $after): void
+    {
+        DB::table('admin_task_events')->insert([
+            'id' => (string) Str::uuid7(),
+            'task_id' => $taskId,
+            'actor_id' => $actor->getKey(),
+            'event_type' => $event,
+            'before_values' => $before ? json_encode($before, JSON_THROW_ON_ERROR) : null,
+            'after_values' => $after ? json_encode($after, JSON_THROW_ON_ERROR) : null,
+            'created_at' => now('UTC'),
+        ]);
+    }
+}

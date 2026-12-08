@@ -50,6 +50,12 @@ export const navData = [
         icon: ICONS.invoice,
         permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve'],
       },
+      {
+        title: 'Administrative tasks',
+        path: '/dashboard/tasks',
+        icon: ICONS.job,
+        permissions: ['admin.tasks.view', 'admin.tasks.create', 'admin.tasks.assign'],
+      },
     ],
   },
   {
