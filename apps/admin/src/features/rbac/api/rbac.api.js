@@ -18,6 +18,12 @@ export const rbacApi = {
   departmentStaffOptions: (params) => axios.get(`${base}/departments/staff-options`, { params }).then((response) => response.data),
   createDepartment: (data) => axios.post(`${base}/departments`, data).then((response) => response.data),
   updateDepartment: (id, data) => axios.put(`${base}/departments/${encodeURIComponent(id)}`, data).then((response) => response.data),
+  listPartners: (params) => axios.get(`${base}/partners`, { params }).then((response) => response.data),
+  getPartner: (id) => axios.get(`${base}/partners/${encodeURIComponent(id)}`).then((response) => response.data),
+  createPartner: (data) => axios.post(`${base}/partners`, data).then((response) => response.data),
+  updatePartner: (id, data) => axios.put(`${base}/partners/${encodeURIComponent(id)}`, data).then((response) => response.data),
+  submitPartner: (id, data) => axios.post(`${base}/partners/${encodeURIComponent(id)}/submit`, data).then((response) => response.data),
+  decidePartner: (id, data) => axios.post(`${base}/partners/${encodeURIComponent(id)}/decision`, data).then((response) => response.data),
   inviteStaff: (data) =>
     axios.post(`${base}/staff/invitations`, data).then((response) => response.data),
   updateStaffRoles: (id, data) =>

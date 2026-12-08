@@ -50,13 +50,16 @@ export function requiredPermissionsForPath(pathname) {
     return ['content.submit', 'content.review', 'content.approve', 'content.publish'];
   }
   if (normalizedPath === '/dashboard/approvals') {
-    return ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve'];
+    return ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve'];
   }
   if (normalizedPath === '/dashboard/tasks') {
     return ['admin.tasks.view', 'admin.tasks.create', 'admin.tasks.assign'];
   }
   if (normalizedPath === '/dashboard/access/departments') {
     return ['admin.departments.view', 'admin.departments.manage'];
+  }
+  if (normalizedPath === '/dashboard/partners') {
+    return ['partners.directory.view', 'partners.directory.manage', 'partners.directory.approve'];
   }
   if (normalizedPath === '/dashboard/content/acquisition') {
     return ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'];

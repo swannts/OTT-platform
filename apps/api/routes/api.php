@@ -225,6 +225,15 @@ Route::prefix('admin')->group(function () {
             Route::post('opportunities/{opportunity}/submit', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'submitOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
             Route::post('opportunities/{opportunity}/decision', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'decideOpportunity'])->middleware('explicit.permission:licensing.acquisition.approve');
         });
+
+        Route::prefix('partners')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminPartnerController::class, 'index']);
+            Route::get('/{partner}', [\App\Http\Controllers\API\AdminPartnerController::class, 'show'])->whereUuid('partner');
+            Route::post('/', [\App\Http\Controllers\API\AdminPartnerController::class, 'store'])->middleware('explicit.permission:partners.directory.manage');
+            Route::put('/{partner}', [\App\Http\Controllers\API\AdminPartnerController::class, 'update'])->whereUuid('partner')->middleware('explicit.permission:partners.directory.manage');
+            Route::post('/{partner}/submit', [\App\Http\Controllers\API\AdminPartnerController::class, 'submit'])->whereUuid('partner')->middleware('explicit.permission:partners.directory.manage');
+            Route::post('/{partner}/decision', [\App\Http\Controllers\API\AdminPartnerController::class, 'decide'])->whereUuid('partner')->middleware('explicit.permission:partners.directory.approve');
+        });
         Route::get('live-tv/operations/categories', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'categories'])->middleware('explicit.permission:operations.livetv.view');
         Route::get('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'channels'])->middleware('explicit.permission:operations.livetv.view');
         Route::post('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'storeChannel']);

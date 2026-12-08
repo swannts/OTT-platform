@@ -28,15 +28,16 @@ import { RbacPageHeader } from './RbacPageHeader';
 const APPROVAL_PERMISSIONS = [
   'content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve',
   'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve',
+  'partners.directory.approve',
 ];
 const DOMAIN_NAMES = {
   content: 'Content review', acquisition: 'Acquisition', media: 'Media replacement',
-  campaigns: 'Campaigns', refunds: 'Refunds', expenses: 'Expense claims', budgets: 'Budgets',
+  campaigns: 'Campaigns', refunds: 'Refunds', expenses: 'Expense claims', budgets: 'Budgets', partners: 'Partner onboarding',
 };
 const DOMAIN_PERMISSIONS = {
   content: 'content.approve', acquisition: 'licensing.acquisition.approve', media: 'media.quality.review',
   campaigns: 'marketing.campaigns.approve', refunds: 'finance.refunds.approve',
-  expenses: 'finance.expenses.approve', budgets: 'finance.budgets.approve',
+  expenses: 'finance.expenses.approve', budgets: 'finance.budgets.approve', partners: 'partners.directory.approve',
 };
 
 export function AdminApprovalInboxPage() {

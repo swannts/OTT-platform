@@ -48,7 +48,7 @@ export const navData = [
         title: 'Approval inbox',
         path: '/dashboard/approvals',
         icon: ICONS.invoice,
-        permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve'],
+        permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve'],
       },
       {
         title: 'Administrative tasks',
@@ -127,6 +127,17 @@ export const navData = [
     items: [
       { title: 'Customer accounts', path: '/dashboard/customers', icon: ICONS.user, permission: 'admin.users.view' },
       { title: 'Customer support', path: '/dashboard/support', icon: ICONS.chat, permissions: ['support.accounts.view', 'support.tickets.manage'] },
+    ],
+  },
+  {
+    subheader: 'Commercial partners',
+    items: [
+      {
+        title: 'Partner directory',
+        path: '/dashboard/partners',
+        icon: ICONS.user,
+        permissions: ['partners.directory.view', 'partners.directory.manage', 'partners.directory.approve'],
+      },
     ],
   },
   {

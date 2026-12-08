@@ -16,6 +16,7 @@ final class AdminApprovalInboxService
         'refunds' => ['permission' => 'finance.refunds.approve', 'table' => 'refund_requests', 'owner' => 'requested_by', 'status' => 'pending', 'date' => 'created_at', 'route' => '/dashboard/finance', 'type' => 'Refund'],
         'expenses' => ['permission' => 'finance.expenses.approve', 'table' => 'finance_expense_claims', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/expenses', 'type' => 'Expense claim'],
         'budgets' => ['permission' => 'finance.budgets.approve', 'table' => 'finance_budget_versions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/budgets', 'type' => 'Budget revision'],
+        'partners' => ['permission' => 'partners.directory.approve', 'table' => 'commercial_partners', 'owner' => 'submitted_by', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/partners', 'type' => 'Partner onboarding'],
     ];
 
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
@@ -100,6 +101,10 @@ final class AdminApprovalInboxService
                 break;
             case 'budgets':
                 $summary = trim($row->budget_period.' · '.ucfirst($row->budget_category).' · '.number_format(((int) $row->amount_minor) / 100, 2).' '.strtoupper($row->budget_currency));
+                break;
+            case 'partners':
+                $title = $row->display_name ?: $row->legal_name ?: $title;
+                $summary = ucfirst((string) $row->partner_type).' partner onboarding';
                 break;
         }
 
