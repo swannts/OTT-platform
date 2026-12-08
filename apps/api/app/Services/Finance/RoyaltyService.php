@@ -21,8 +21,8 @@ class RoyaltyService
             $this->accounting->assertPeriodWritable($period);
 
             $rule = DB::table('royalty_rules')->where('id', $ruleId)->lockForUpdate()->first();
-            if (! $rule || $rule->status !== 'approved') {
-                throw new RuntimeException('Royalty statement generation requires an approved royalty rule.');
+            if (! $rule || ! in_array($rule->status, ['approved', 'superseded'], true)) {
+                throw new RuntimeException('Royalty statement generation requires an approved rule version.');
             }
 
             $periodStart = \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $period.'-01', 'UTC')->startOfMonth();
@@ -41,6 +41,9 @@ class RoyaltyService
                 if ($effectiveTo->lt($effectiveEnd)) {
                     $effectiveEnd = $effectiveTo;
                 }
+            }
+            if ($effectiveEnd->lt($effectiveStart)) {
+                throw new RuntimeException("Period [{$period}] is outside the effective window for royalty rule [{$rule->id}].");
             }
 
             $contentScopeKey = ($rule->content_type && $rule->content_id)

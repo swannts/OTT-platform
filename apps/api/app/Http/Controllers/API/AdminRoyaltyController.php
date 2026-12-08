@@ -49,34 +49,42 @@ class AdminRoyaltyController extends Controller
             abort(422, 'Both content_type and content_id must be provided together when scoping a rule to content.');
         }
 
-        $latestVersion = (int) DB::table('royalty_rules')
-            ->where('partner_id', $data['partner_id'])
-            ->max('rule_version');
-
         $id = (string) Str::uuid7();
-        $now = now('UTC');
-        DB::table('royalty_rules')->insert([
-            'id' => $id,
-            'partner_id' => $data['partner_id'],
-            'content_type' => $data['content_type'] ?? null,
-            'content_id' => $data['content_id'] ?? null,
-            'rule_version' => $latestVersion + 1,
-            'licensing_model' => $data['licensing_model'],
-            'percentage_bps' => $data['percentage_bps'] ?? null,
-            'fixed_fee_minor' => (int) ($data['fixed_fee_minor'] ?? 0),
-            'minimum_guarantee_minor' => (int) ($data['minimum_guarantee_minor'] ?? 0),
-            'currency' => strtoupper($data['currency'] ?? 'BDT'),
-            'allocation_rule' => $data['allocation_rule'] ?? 'contract_explicit',
-            'effective_from' => $data['effective_from'],
-            'effective_to' => $data['effective_to'] ?? null,
-            'status' => 'draft',
-            'created_by' => $request->user()->getKey(),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $audit->record($request->user(), 'finance.royalty.rule_created', 'royalty_rule', $id, null, $data);
+        $rule = DB::transaction(function () use ($id, $data, $request, $audit): object {
+            // Serialize version allocation on the partner row so concurrent rule
+            // submissions cannot receive the same historical version number.
+            $partner = DB::table('commercial_partners')->where('id', $data['partner_id'])->lockForUpdate()->first();
+            abort_unless((bool) $partner, 422, 'The selected commercial partner no longer exists.');
+            $latestVersion = (int) DB::table('royalty_rules')
+                ->where('partner_id', $data['partner_id'])
+                ->max('rule_version');
 
-        return response()->json(['data' => DB::table('royalty_rules')->where('id', $id)->first()], 201);
+            $now = now('UTC');
+            DB::table('royalty_rules')->insert([
+                'id' => $id,
+                'partner_id' => $data['partner_id'],
+                'content_type' => $data['content_type'] ?? null,
+                'content_id' => $data['content_id'] ?? null,
+                'rule_version' => $latestVersion + 1,
+                'licensing_model' => $data['licensing_model'],
+                'percentage_bps' => $data['percentage_bps'] ?? null,
+                'fixed_fee_minor' => (int) ($data['fixed_fee_minor'] ?? 0),
+                'minimum_guarantee_minor' => (int) ($data['minimum_guarantee_minor'] ?? 0),
+                'currency' => strtoupper($data['currency'] ?? 'BDT'),
+                'allocation_rule' => $data['allocation_rule'] ?? 'contract_explicit',
+                'effective_from' => $data['effective_from'],
+                'effective_to' => $data['effective_to'] ?? null,
+                'status' => 'draft',
+                'created_by' => $request->user()->getKey(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $audit->record($request->user(), 'finance.royalty.rule_created', 'royalty_rule', $id, null, $data);
+
+            return DB::table('royalty_rules')->where('id', $id)->first();
+        }, 3);
+
+        return response()->json(['data' => $rule], 201);
     }
 
     public function approveRule(Request $request, string $rule, AdminAuditLogger $audit): JsonResponse
@@ -87,14 +95,29 @@ class AdminRoyaltyController extends Controller
             abort_unless((bool) $row, 404);
             abort_if((int) $row->created_by === (int) $request->user()->getKey(), 403, 'Independent reviewer required.');
             abort_unless($row->status === 'draft', 409, 'Only draft rules can be approved.');
+            DB::table('commercial_partners')->where('id', $row->partner_id)->lockForUpdate()->first();
 
-            DB::table('royalty_rules')
+            $previousRules = DB::table('royalty_rules')
                 ->where('partner_id', $row->partner_id)
                 ->where('id', '!=', $rule)
                 ->where('status', 'approved')
                 ->when($row->content_type, fn ($q) => $q->where('content_type', $row->content_type)->where('content_id', $row->content_id))
                 ->when(! $row->content_type, fn ($q) => $q->whereNull('content_type')->whereNull('content_id'))
-                ->update(['status' => 'superseded', 'updated_at' => now('UTC')]);
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            $newEffectiveFrom = \Illuminate\Support\Carbon::parse((string) $row->effective_from, 'UTC');
+            foreach ($previousRules as $previous) {
+                $endBeforeNextRule = $newEffectiveFrom->copy()->subDay()->toDateString();
+                $previousEffectiveTo = $previous->effective_to
+                    ? min((string) $previous->effective_to, $endBeforeNextRule)
+                    : $endBeforeNextRule;
+                DB::table('royalty_rules')->where('id', $previous->id)->update([
+                    'status' => 'superseded',
+                    'effective_to' => $previousEffectiveTo,
+                    'updated_at' => now('UTC'),
+                ]);
+            }
 
             DB::table('royalty_rules')->where('id', $rule)->update([
                 'status' => 'approved',
