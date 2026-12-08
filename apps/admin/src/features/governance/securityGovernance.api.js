@@ -13,6 +13,7 @@ export const securityGovernanceApi = {
   revokeDelegation: (id) => axios.post(`${API}/delegations/${id}/revoke`).then((r) => r.data),
   resetStaffMfa: (staffId, reason) => axios.post(`${API}/mfa/${staffId}/reset`, { reason }).then((r) => r.data),
   recordAccessReview: (data) => axios.post(`${API}/access-reviews`, data).then((r) => r.data.data),
+  accessReviewSubjects: (params) => axios.get(`${API}/access-review-subjects`, { params }).then((r) => r.data),
   storeCase: (data) => axios.post(`${API}/cases`, data).then((r) => r.data.data),
   resolveCase: (id, data) => axios.post(`${API}/cases/${id}/resolve`, data).then((r) => r.data.data),
 };

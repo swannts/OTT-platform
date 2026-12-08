@@ -33,7 +33,8 @@ class AdminSecurityGovernanceController extends Controller
                     ->orderByDesc('d.created_at')->limit(50)->get(),
                 'access_reviews' => DB::table('admin_access_reviews as ar')
                     ->leftJoin('users as u', 'u.id', '=', 'ar.subject_staff_id')
-                    ->select('ar.*', 'u.email as staff_email')
+                    ->select('ar.id', 'ar.subject_staff_id', 'ar.decision', 'ar.notes', 'ar.snapshot_hash', 'ar.snapshot_role_count',
+                        'ar.snapshot_permission_count', 'ar.reviewed_by', 'ar.reviewed_at', 'u.email as staff_email')
                     ->orderByDesc('ar.reviewed_at')->limit(50)->get(),
                 'security_cases' => DB::table('admin_security_cases')->orderByDesc('created_at')->limit(50)->get(),
                 'active_staff_sessions' => DB::table('personal_access_tokens as t')
@@ -451,21 +452,122 @@ class AdminSecurityGovernanceController extends Controller
             'notes' => ['required', 'string', 'min:5', 'max:500'],
         ]);
 
-        $id = (string) Str::uuid7();
-        $now = now('UTC');
-        DB::table('admin_access_reviews')->insert([
-            'id' => $id,
-            'subject_staff_id' => (int) $data['subject_staff_id'],
-            'decision' => $data['decision'],
-            'notes' => trim($data['notes']),
-            'reviewed_by' => $request->user()->getKey(),
-            'reviewed_at' => $now,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $audit->record($request->user(), 'security.access_review.recorded', 'admin_access_review', $id, null, $data);
+        $review = DB::transaction(function () use ($request, $data, $audit): object {
+            $subject = User::query()->whereKey((int) $data['subject_staff_id'])->lockForUpdate()->firstOrFail();
+            abort_if((int) $subject->getKey() === (int) $request->user()->getKey(), 403, 'Staff may not certify their own access.');
+            abort_unless((int) $subject->status === 1 && ! $subject->is_banned
+                && $subject->roles()->where('roles.is_admin_role', true)->where('roles.is_active', true)->exists(),
+                422, 'Choose an active administrative staff account.');
 
-        return response()->json(['data' => DB::table('admin_access_reviews')->where('id', $id)->first()], 201);
+            $snapshot = $this->accessReviewSnapshot($subject->fresh());
+            $snapshotJson = json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            $snapshotHash = hash('sha256', json_encode($this->canonicalizeAccessSnapshot($snapshot), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $id = (string) Str::uuid7();
+            $now = now('UTC');
+            DB::table('admin_access_reviews')->insert([
+                'id' => $id,
+                'subject_staff_id' => (int) $subject->getKey(),
+                'decision' => $data['decision'],
+                'notes' => trim($data['notes']),
+                'access_snapshot' => $snapshotJson,
+                'snapshot_hash' => $snapshotHash,
+                'snapshot_role_count' => count($snapshot['roles']),
+                'snapshot_permission_count' => count($snapshot['effective_permissions']),
+                'reviewed_by' => $request->user()->getKey(),
+                'reviewed_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $audit->record($request->user(), 'security.access_review.recorded', 'admin_access_review', $id, null, [
+                'subject_staff_id' => (int) $subject->getKey(), 'decision' => $data['decision'],
+                'snapshot_hash' => $snapshotHash, 'role_count' => count($snapshot['roles']),
+                'permission_count' => count($snapshot['effective_permissions']), 'notes' => trim($data['notes']),
+            ]);
+
+            return DB::table('admin_access_reviews')->where('id', $id)->first();
+        }, 3);
+
+        return response()->json(['data' => $review], 201);
+    }
+
+    public function accessReviewSubjects(Request $request): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.approve'), 403);
+        $filters = $request->validate([
+            'search' => ['sometimes', 'string', 'max:120'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+        $query = User::query()->where('status', 1)->where('is_banned', 0)
+            ->where('id', '<>', $request->user()->getKey())
+            ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true));
+        if (! empty($filters['search'])) {
+            $term = '%'.addcslashes(trim($filters['search']), '%_\\').'%';
+            $query->where(fn ($users) => $users->where('email', 'like', $term)
+                ->orWhere('first_name', 'like', $term)->orWhere('last_name', 'like', $term));
+        }
+        $page = $query->with(['roles.permissions', 'permissions'])->orderBy('first_name')->orderBy('id')
+            ->paginate((int) ($filters['per_page'] ?? 50));
+
+        return response()->json([
+            'data' => collect($page->items())->map(fn (User $subject): array => $this->accessReviewSnapshot($subject))->values(),
+            'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()],
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function accessReviewSnapshot(User $subject): array
+    {
+        $roles = $subject->roles->filter(fn ($role): bool => (bool) $role->is_admin_role && (bool) $role->is_active)
+            ->sortBy('name')->values()->map(fn ($role): array => [
+                'name' => (string) $role->name,
+                'permissions' => $role->permissions->pluck('name')->map(fn ($name): string => (string) $name)->sort()->values()->all(),
+            ])->all();
+        $directPermissions = $subject->permissions->pluck('name')->map(fn ($name): string => (string) $name)->sort()->values()->all();
+        $effectivePermissions = collect($roles)->flatMap(fn (array $role): array => $role['permissions'])
+            ->merge($directPermissions)->unique()->sort()->values()->all();
+        $now = now('UTC');
+        $temporaryPermissions = DB::table('admin_temporary_permissions')->where('grantee_id', $subject->getKey())
+            ->where('status', 'active')->whereNull('revoked_at')->where('expires_at', '>', $now)
+            ->orderBy('permission')->get(['permission', 'department_scope', 'expires_at'])->map(fn (object $grant): array => (array) $grant)->all();
+        $delegations = DB::table('admin_approval_delegations')->where(function ($query) use ($subject): void {
+            $query->where('delegator_id', $subject->getKey())->orWhere('delegate_id', $subject->getKey());
+        })->where('status', 'active')->whereNull('revoked_at')->where('starts_at', '<=', $now)->where('expires_at', '>', $now)
+            ->orderBy('domain')->get(['delegator_id', 'delegate_id', 'domain', 'starts_at', 'expires_at'])->map(fn (object $delegation): array => (array) $delegation)->all();
+        $mfa = DB::table('admin_mfa_enrollments')->where('user_id', $subject->getKey())->first(['enrolled_at', 'last_verified_at']);
+        $sessions = DB::table('personal_access_tokens')->where('tokenable_type', User::class)
+            ->where('tokenable_id', $subject->getKey())
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', $now))
+            ->orderByDesc('last_used_at')
+            ->get(['name', 'last_used_at', 'created_at'])->map(fn (object $session): array => (array) $session)->all();
+
+        return [
+            'staff_id' => (int) $subject->getKey(),
+            'name' => trim((string) $subject->first_name.' '.(string) $subject->last_name) ?: (string) $subject->email,
+            'email' => (string) $subject->email,
+            'roles' => $roles,
+            'direct_permissions' => $directPermissions,
+            'effective_permissions' => $effectivePermissions,
+            'temporary_permissions' => $temporaryPermissions,
+            'approval_delegations' => $delegations,
+            'mfa' => ['enrolled' => $mfa?->enrolled_at !== null, 'last_verified_at' => $mfa?->last_verified_at],
+            'privileged_sessions' => $sessions,
+        ];
+    }
+
+    /** @param array<string, mixed> $snapshot
+     *  @return array<string, mixed>
+     */
+    private function canonicalizeAccessSnapshot(array $snapshot): array
+    {
+        $normalize = function (array $value) use (&$normalize): array {
+            foreach ($value as $key => $item) {
+                if (is_array($item)) $value[$key] = $normalize($item);
+            }
+            if (! array_is_list($value)) ksort($value);
+            return $value;
+        };
+
+        return $normalize($snapshot);
     }
 
     public function storeSecurityCase(Request $request, AdminAuditLogger $audit): JsonResponse

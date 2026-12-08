@@ -22,10 +22,13 @@ import {
   TableHead,
   TableRow,
   Tabs,
+  TextField,
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { useAuthContext } from 'src/auth/hooks';
+import { hasPermission } from 'src/features/rbac/permissions';
 import { securityGovernanceApi } from './securityGovernance.api';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
@@ -36,8 +39,16 @@ const CaseSchema = zod.object({
 });
 
 export function SecurityGovernancePage() {
+  const { user } = useAuthContext();
+  const canReviewAccess = hasPermission(user, 'security.governance.approve');
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/governance/security', SECURITY_GOVERNANCE_TABS, 'cases');
   const [data, setData] = useState(null);
+  const [reviewSubjects, setReviewSubjects] = useState([]);
+  const [reviewSearch, setReviewSearch] = useState('');
+  const [selectedReviewStaffId, setSelectedReviewStaffId] = useState('');
+  const [reviewDecision, setReviewDecision] = useState('certified');
+  const [reviewNotes, setReviewNotes] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -46,6 +57,18 @@ export function SecurityGovernancePage() {
     resolver: zodResolver(CaseSchema),
     defaultValues: { case_type: 'fraud', severity: 'medium', summary: '' },
   });
+
+  const loadReviewSubjects = useCallback(async () => {
+    if (!canReviewAccess) return;
+    try {
+      const result = await securityGovernanceApi.accessReviewSubjects({ per_page: 100, search: reviewSearch.trim() || undefined });
+      setReviewSubjects(result?.data || []);
+      setSelectedReviewStaffId((current) => result?.data?.some((subject) => String(subject.staff_id) === current)
+        ? current : String(result?.data?.[0]?.staff_id || ''));
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load staff access for review.');
+    }
+  }, [canReviewAccess, reviewSearch]);
 
   const load = useCallback(async () => {
     setError('');
@@ -59,12 +82,39 @@ export function SecurityGovernancePage() {
   }, [mfaMethods]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (tab !== 'access-reviews' || !canReviewAccess) return undefined;
+    const timeout = setTimeout(loadReviewSubjects, 250);
+    return () => clearTimeout(timeout);
+  }, [tab, canReviewAccess, loadReviewSubjects]);
 
   const openCase = caseMethods.handleSubmit(async (formData) => {
     await securityGovernanceApi.storeCase(formData);
     caseMethods.reset({ case_type: 'fraud', severity: 'medium', summary: '' });
     await load();
   });
+
+  const submitAccessReview = async (event) => {
+    event.preventDefault();
+    if (!selectedReviewStaffId || reviewNotes.trim().length < 5) return;
+    setReviewBusy(true);
+    setError('');
+    try {
+      await securityGovernanceApi.recordAccessReview({
+        subject_staff_id: Number(selectedReviewStaffId), decision: reviewDecision, notes: reviewNotes.trim(),
+      });
+      setNotice('Access review recorded with a hash-verified snapshot of the staff member’s current access.');
+      setReviewNotes('');
+      setReviewDecision('certified');
+      await Promise.all([load(), loadReviewSubjects()]);
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to record this access review.');
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const selectedReviewSubject = reviewSubjects.find((subject) => String(subject.staff_id) === selectedReviewStaffId);
 
   return (
     <DashboardContent maxWidth="xl">
@@ -229,26 +279,62 @@ export function SecurityGovernancePage() {
         )}
 
         {tab === 'access-reviews' && (
-          <Card>
-            <CardContent>
-              <TableContainer>
-                <Table size="small">
-                  <TableHead><TableRow><TableCell>Staff</TableCell><TableCell>Decision</TableCell><TableCell>Notes</TableCell><TableCell>Reviewed At</TableCell></TableRow></TableHead>
-                  <TableBody>
-                    {(data?.access_reviews || []).map((ar) => (
-                      <TableRow key={ar.id}>
-                        <TableCell>{ar.staff_email || ar.subject_staff_id}</TableCell>
-                        <TableCell><Chip size="small" label={ar.decision} /></TableCell>
-                        <TableCell>{ar.notes}</TableCell>
-                        <TableCell>{ar.reviewed_at}</TableCell>
-                      </TableRow>
-                    ))}
-                    {(data?.access_reviews || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No access reviews recorded.</TableCell></TableRow>}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </CardContent>
-          </Card>
+          <Stack spacing={2}>
+            {canReviewAccess && <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Review current staff access</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Review active roles, effective permissions, temporary grants, and approval delegations. Your own account is excluded.
+                </Typography>
+                <Stack component="form" spacing={2} onSubmit={submitAccessReview}>
+                  <TextField fullWidth label="Search staff by name or email" value={reviewSearch} onChange={(event) => setReviewSearch(event.target.value)} />
+                  <TextField select fullWidth label="Staff account" value={selectedReviewStaffId} onChange={(event) => setSelectedReviewStaffId(event.target.value)}>
+                    {reviewSubjects.map((subject) => <MenuItem key={subject.staff_id} value={String(subject.staff_id)}>{subject.name} · {subject.email}</MenuItem>)}
+                  </TextField>
+                  {selectedReviewSubject && <Card variant="outlined"><CardContent>
+                    <Typography variant="subtitle2">Roles</Typography>
+                    <Typography variant="body2" sx={{ mb: 1 }}>{selectedReviewSubject.roles.map((role) => role.name).join(', ') || 'No active admin roles'}</Typography>
+                    <Typography variant="subtitle2">Effective permissions ({selectedReviewSubject.effective_permissions.length})</Typography>
+                    <Typography variant="body2" sx={{ maxHeight: 120, overflow: 'auto', overflowWrap: 'anywhere' }}>{selectedReviewSubject.effective_permissions.join(', ') || 'None'}</Typography>
+                    <Typography variant="body2" sx={{ mt: 1 }}>Temporary grants: {selectedReviewSubject.temporary_permissions.length ? selectedReviewSubject.temporary_permissions.map((grant) => `${grant.permission}${grant.department_scope ? ` (${grant.department_scope})` : ''} until ${grant.expires_at}`).join('; ') : 'None'}</Typography>
+                    <Typography variant="body2">Approval delegations: {selectedReviewSubject.approval_delegations.length ? selectedReviewSubject.approval_delegations.map((delegation) => `${delegation.domain} · ${Number(delegation.delegator_id) === selectedReviewSubject.staff_id ? `delegated to #${delegation.delegate_id}` : `delegated by #${delegation.delegator_id}`} until ${delegation.expires_at}`).join('; ') : 'None'}</Typography>
+                    <Typography variant="body2">MFA enrolled: {selectedReviewSubject.mfa.enrolled ? 'Yes' : 'No'} · Last verified: {selectedReviewSubject.mfa.last_verified_at || 'Never recorded'}</Typography>
+                    <Typography variant="body2">Active privileged sessions: {selectedReviewSubject.privileged_sessions.length ? selectedReviewSubject.privileged_sessions.map((session) => `${session.name} · last used ${session.last_used_at || 'never'}`).join('; ') : 'None'}</Typography>
+                  </CardContent></Card>}
+                  {reviewDecision === 'revoke_required' && <Alert severity="warning">This flags access for correction. It does not automatically remove roles or permissions; apply the change through the staff access controls and record the follow-up separately.</Alert>}
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField select fullWidth label="Review decision" value={reviewDecision} onChange={(event) => setReviewDecision(event.target.value)}>
+                      <MenuItem value="certified">Access certified</MenuItem>
+                      <MenuItem value="revoke_required">Access correction required</MenuItem>
+                    </TextField>
+                    <TextField fullWidth multiline minRows={2} label="Review notes *" value={reviewNotes} onChange={(event) => setReviewNotes(event.target.value)} inputProps={{ minLength: 5, maxLength: 500 }} />
+                    <Button type="submit" variant="contained" disabled={reviewBusy || !selectedReviewSubject || reviewNotes.trim().length < 5}>{reviewBusy ? 'Saving…' : 'Record review'}</Button>
+                  </Stack>
+                </Stack>
+              </CardContent>
+            </Card>}
+            <Card>
+              <CardContent>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Staff</TableCell><TableCell>Decision</TableCell><TableCell>Access snapshot</TableCell><TableCell>Notes</TableCell><TableCell>Reviewed At</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {(data?.access_reviews || []).map((ar) => (
+                        <TableRow key={ar.id}>
+                          <TableCell>{ar.staff_email || ar.subject_staff_id}</TableCell>
+                          <TableCell><Chip size="small" label={ar.decision === 'revoke_required' ? 'Correction required' : ar.decision} color={ar.decision === 'revoke_required' ? 'warning' : 'success'} /></TableCell>
+                          <TableCell>{ar.snapshot_role_count ?? '—'} roles · {ar.snapshot_permission_count ?? '—'} permissions<Typography variant="caption" display="block" color="text.secondary">{ar.snapshot_hash ? `SHA-256 ${ar.snapshot_hash.slice(0, 12)}…` : 'Legacy review without snapshot'}</Typography></TableCell>
+                          <TableCell>{ar.notes}</TableCell>
+                          <TableCell>{ar.reviewed_at}</TableCell>
+                        </TableRow>
+                      ))}
+                      {(data?.access_reviews || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No access reviews recorded.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Stack>
         )}
       </Stack>
     </DashboardContent>
