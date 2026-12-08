@@ -17,12 +17,25 @@ class RoyaltyService
 
     public function generateStatement(User $actor, string $ruleId, string $period, int $deductionsMinor = 0): object
     {
-        $this->accounting->assertPeriodWritable($period);
-
         return DB::transaction(function () use ($actor, $ruleId, $period, $deductionsMinor): object {
+            $this->accounting->assertPeriodWritable($period);
+
             $rule = DB::table('royalty_rules')->where('id', $ruleId)->lockForUpdate()->first();
             if (! $rule || $rule->status !== 'approved') {
                 throw new RuntimeException('Royalty statement generation requires an approved royalty rule.');
+            }
+
+            $periodStart = \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $period.'-01', 'UTC')->startOfMonth();
+            $periodEnd = $periodStart->copy()->endOfMonth();
+            $effectiveFrom = \Illuminate\Support\Carbon::parse((string) $rule->effective_from, 'UTC')->startOfDay();
+            if ($periodEnd->lt($effectiveFrom)) {
+                throw new RuntimeException("Period [{$period}] precedes the rule effective_from date [{$rule->effective_from}].");
+            }
+            if ($rule->effective_to !== null) {
+                $effectiveTo = \Illuminate\Support\Carbon::parse((string) $rule->effective_to, 'UTC')->endOfDay();
+                if ($periodStart->gt($effectiveTo)) {
+                    throw new RuntimeException("Period [{$period}] is after the rule effective_to date [{$rule->effective_to}].");
+                }
             }
 
             $existing = DB::table('royalty_statements')
@@ -34,21 +47,49 @@ class RoyaltyService
                 throw new RuntimeException('A royalty statement already exists for this partner, rule, and period.');
             }
 
-            $eligibleRevenue = 0;
             if ($rule->content_type && $rule->content_id) {
-                $eligibleRevenue = (int) DB::table('verified_payments as vp')
+                $duplicateScope = DB::table('royalty_statements as s')
+                    ->join('royalty_rules as r', 'r.id', '=', 's.rule_id')
+                    ->where('s.partner_id', $rule->partner_id)
+                    ->where('s.period', $period)
+                    ->where('r.content_type', $rule->content_type)
+                    ->where('r.content_id', (int) $rule->content_id)
+                    ->exists();
+                if ($duplicateScope) {
+                    throw new RuntimeException('A royalty statement already exists for this partner, content, and period.');
+                }
+            }
+
+            $grossRevenue = 0;
+            $refundedMinor = 0;
+            if ($rule->content_type && $rule->content_id) {
+                $typeCandidates = $rule->content_type === 'tvshow' ? ['tvshow', 'tv_show'] : [$rule->content_type];
+                $paymentQuery = DB::table('verified_payments as vp')
+                    ->leftJoin('pay_per_views as ppv', function ($join): void {
+                        $join->on('ppv.id', '=', 'vp.fulfillment_id')
+                            ->where('vp.fulfillment_type', '=', 'pay_per_view');
+                    })
                     ->where('vp.purchase_type', 'pay_per_view')
                     ->where('vp.purchase_id', (int) $rule->content_id)
                     ->where('vp.currency', $rule->currency)
                     ->whereNotNull('vp.fulfilled_at')
                     ->whereRaw("DATE_FORMAT(vp.fulfilled_at, '%Y-%m') = ?", [$period])
-                    ->where(function ($q): void {
-                        $q->whereNull('vp.gateway_metadata->status')
-                            ->orWhere('vp.gateway_metadata->status', '<>', 'refunded');
-                    })
-                    ->sum('vp.amount_minor');
+                    ->where(function ($typeFilter) use ($typeCandidates): void {
+                        $typeFilter->whereIn('ppv.type', $typeCandidates)
+                            ->orWhereIn('vp.gateway_metadata->content_type', $typeCandidates);
+                    });
+
+                $paymentIds = (clone $paymentQuery)->pluck('vp.id')->all();
+                if ($paymentIds !== []) {
+                    $grossRevenue = (int) DB::table('verified_payments')->whereIn('id', $paymentIds)->sum('amount_minor');
+                    $refundedMinor = (int) DB::table('refund_requests')
+                        ->whereIn('verified_payment_id', $paymentIds)
+                        ->where('status', 'succeeded')
+                        ->sum('amount_minor');
+                }
             }
 
+            $eligibleRevenue = max(0, $grossRevenue - $refundedMinor);
             $netEligible = max(0, $eligibleRevenue - max(0, $deductionsMinor));
             $calculated = 0;
             if ($rule->licensing_model === 'fixed_fee') {
@@ -67,10 +108,14 @@ class RoyaltyService
                 'period' => $period,
                 'rule_id' => $rule->id,
                 'rule_version' => (int) $rule->rule_version,
+                'content_type' => $rule->content_type,
+                'content_id' => $rule->content_id ? (int) $rule->content_id : null,
                 'licensing_model' => $rule->licensing_model,
                 'percentage_bps' => $rule->percentage_bps,
                 'fixed_fee_minor' => (int) $rule->fixed_fee_minor,
                 'minimum_guarantee_minor' => (int) $rule->minimum_guarantee_minor,
+                'gross_revenue_minor' => $grossRevenue,
+                'refunded_minor' => $refundedMinor,
                 'eligible_revenue_minor' => $eligibleRevenue,
                 'deductions_minor' => max(0, $deductionsMinor),
                 'captured_at' => now('UTC')->toIso8601String(),

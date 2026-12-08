@@ -184,6 +184,8 @@ class AdminFinanceAccountingController extends Controller
             'period' => ['required', 'regex:/^\d{4}-\d{2}$/'],
             'reference_no' => ['required', 'string', 'max:120'],
             'currency' => ['sometimes', 'string', 'size:3'],
+            'store_id' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'sandbox' => ['sometimes', 'boolean'],
             'lines' => ['required', 'array', 'min:1', 'max:500'],
             'lines.*.tran_id' => ['required', 'string', 'max:191'],
             'lines.*.bank_tran_id' => ['sometimes', 'nullable', 'string', 'max:191'],
@@ -199,7 +201,9 @@ class AdminFinanceAccountingController extends Controller
             $data['period'],
             trim($data['reference_no']),
             $data['currency'] ?? 'BDT',
-            $data['lines']
+            $data['lines'],
+            $data['store_id'] ?? null,
+            (bool) ($data['sandbox'] ?? false)
         );
 
         return response()->json(['data' => $batch], 201);

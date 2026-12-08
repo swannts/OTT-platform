@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Setting;
 use App\Support\Rbac\ExplicitPermission;
 use Closure;
 use Illuminate\Http\Request;
@@ -16,6 +17,18 @@ class RequireExplicitPermission
 
         if (!$user) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        if ($permission === 'admin.access'
+            && ! $request->is('api/admin/security/mfa/*')
+            && (string) Setting::get('admin_mfa_enforced', '0') === '1') {
+            $token = $user->currentAccessToken();
+            if ($token && ! $token->can('mfa:verified')) {
+                return response()->json([
+                    'message' => 'Staff MFA verification is required for this session.',
+                    'mfa_required' => true,
+                ], 403);
+            }
         }
 
         if (!ExplicitPermission::allows($user, $permission)) {

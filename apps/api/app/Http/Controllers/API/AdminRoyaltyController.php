@@ -45,6 +45,9 @@ class AdminRoyaltyController extends Controller
         if (in_array($data['licensing_model'], ['revenue_share', 'minimum_guarantee'], true) && ! isset($data['percentage_bps'])) {
             abort(422, 'Explicit contractual percentage_bps is required for revenue share or minimum guarantee rules.');
         }
+        if (empty($data['content_type']) !== empty($data['content_id'])) {
+            abort(422, 'Both content_type and content_id must be provided together when scoping a rule to content.');
+        }
 
         $latestVersion = (int) DB::table('royalty_rules')
             ->where('partner_id', $data['partner_id'])
@@ -84,6 +87,14 @@ class AdminRoyaltyController extends Controller
             abort_unless((bool) $row, 404);
             abort_if((int) $row->created_by === (int) $request->user()->getKey(), 403, 'Independent reviewer required.');
             abort_unless($row->status === 'draft', 409, 'Only draft rules can be approved.');
+
+            DB::table('royalty_rules')
+                ->where('partner_id', $row->partner_id)
+                ->where('id', '!=', $rule)
+                ->where('status', 'approved')
+                ->when($row->content_type, fn ($q) => $q->where('content_type', $row->content_type)->where('content_id', $row->content_id))
+                ->when(! $row->content_type, fn ($q) => $q->whereNull('content_type')->whereNull('content_id'))
+                ->update(['status' => 'superseded', 'updated_at' => now('UTC')]);
 
             DB::table('royalty_rules')->where('id', $rule)->update([
                 'status' => 'approved',

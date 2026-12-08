@@ -4,8 +4,10 @@ namespace App\Support\Rbac;
 
 use App\Models\Permission;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
-/** Checks Spatie grants directly, without consulting Laravel Gate overrides. */
+/** Checks Spatie grants and active temporary permissions directly, without consulting Laravel Gate overrides. */
 final class ExplicitPermission
 {
     public static function allows(User $user, string $name): bool
@@ -29,9 +31,22 @@ final class ExplicitPermission
             return false;
         }
 
-        return $user->permissions()->whereKey($permission->getKey())->exists()
+        if ($user->permissions()->whereKey($permission->getKey())->exists()
             || $user->roles()->where('roles.is_active', true)->whereHas('permissions', static function ($query) use ($permission): void {
                 $query->whereKey($permission->getKey());
-            })->exists();
+            })->exists()) {
+            return true;
+        }
+
+        if (Schema::hasTable('admin_temporary_permissions')) {
+            return DB::table('admin_temporary_permissions')
+                ->where('grantee_id', $user->getKey())
+                ->where('permission', $name)
+                ->where('status', 'active')
+                ->where('expires_at', '>', now('UTC'))
+                ->exists();
+        }
+
+        return false;
     }
 }

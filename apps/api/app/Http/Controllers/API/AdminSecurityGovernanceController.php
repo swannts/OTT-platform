@@ -63,11 +63,50 @@ class AdminSecurityGovernanceController extends Controller
     public function revokeStaffSession(Request $request, int $tokenId, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
+        $isStaffToken = DB::table('personal_access_tokens as t')
+            ->join('users as u', 'u.id', '=', 't.tokenable_id')
+            ->where('t.id', $tokenId)
+            ->where('t.tokenable_type', User::class)
+            ->whereExists(function ($q): void {
+                $q->selectRaw('1')
+                    ->from('model_has_roles')
+                    ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+                    ->whereColumn('model_has_roles.model_id', 'u.id')
+                    ->where('model_has_roles.model_type', User::class)
+                    ->where('roles.is_admin_role', true);
+            })
+            ->exists();
+        abort_unless($isStaffToken, 404, 'Staff session token not found.');
+
         $deleted = DB::table('personal_access_tokens')->where('id', $tokenId)->delete();
         abort_unless($deleted > 0, 404);
         $audit->record($request->user(), 'security.staff_session.revoked', 'personal_access_token', $tokenId, null, []);
 
         return response()->json(['message' => 'Privileged session revoked.']);
+    }
+
+    public function verifyMfaSession(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        $data = $request->validate([
+            'password' => ['required', 'string'],
+        ]);
+
+        $user = $request->user();
+        if (! \Illuminate\Support\Facades\Hash::check($data['password'], (string) $user->password)) {
+            abort(422, 'Invalid verification credentials.');
+        }
+
+        $token = $user->currentAccessToken();
+        if ($token) {
+            $abilities = is_array($token->abilities) ? $token->abilities : ['*'];
+            if (! in_array('mfa:verified', $abilities, true)) {
+                $abilities[] = 'mfa:verified';
+            }
+            $token->forceFill(['abilities' => $abilities])->save();
+        }
+        $audit->record($user, 'security.mfa_session.verified', User::class, $user->getKey(), null, []);
+
+        return response()->json(['message' => 'Staff MFA session verified.']);
     }
 
     public function requestTemporaryPermission(Request $request, AdminAuditLogger $audit): JsonResponse
@@ -80,6 +119,17 @@ class AdminSecurityGovernanceController extends Controller
             'expires_at' => ['required', 'date', 'after:now'],
             'reason' => ['required', 'string', 'min:5', 'max:500'],
         ]);
+
+        $registry = \App\Support\Rbac\RbacRegistry::permissions();
+        abort_unless(isset($registry[trim($data['permission'])]), 422, 'Unknown permission identifier.');
+
+        $eligibleStaff = User::query()
+            ->whereKey((int) $data['grantee_id'])
+            ->where('status', 1)
+            ->where('is_banned', 0)
+            ->whereHas('roles', fn ($q) => $q->where('roles.is_admin_role', true)->where('roles.is_active', true))
+            ->exists();
+        abort_unless($eligibleStaff, 422, 'Temporary permissions can only be granted to active staff accounts.');
 
         $id = (string) Str::uuid7();
         $now = now('UTC');
@@ -107,6 +157,7 @@ class AdminSecurityGovernanceController extends Controller
             $row = DB::table('admin_temporary_permissions')->where('id', $grant)->lockForUpdate()->first();
             abort_unless((bool) $row, 404);
             abort_if((int) $row->requested_by === (int) $request->user()->getKey(), 403, 'Independent approver required.');
+            abort_unless(ExplicitPermission::allows($request->user(), (string) $row->permission), 403, 'Approver cannot grant a permission they do not hold.');
             DB::table('admin_temporary_permissions')->where('id', $grant)->update([
                 'status' => 'active',
                 'approved_by' => $request->user()->getKey(),
@@ -127,11 +178,25 @@ class AdminSecurityGovernanceController extends Controller
         $data = $request->validate([
             'delegator_id' => ['required', 'integer', 'exists:users,id'],
             'delegate_id' => ['required', 'integer', 'exists:users,id', 'different:delegator_id'],
-            'domain' => ['required', 'string', 'max:64'],
+            'domain' => ['required', 'in:content,acquisition,media,media_quality,campaigns,refunds,expenses,budgets,partners,pages,faqs,blogs,advertising,privacy'],
             'starts_at' => ['required', 'date'],
             'expires_at' => ['required', 'date', 'after:starts_at'],
             'reason' => ['required', 'string', 'min:5', 'max:500'],
         ]);
+
+        if ((int) $data['delegator_id'] !== (int) $request->user()->getKey()) {
+            abort_unless(ExplicitPermission::allows($request->user(), 'admin.roles.manage'), 403, 'You may only delegate your own approvals unless authorized to manage roles.');
+        }
+
+        foreach ([(int) $data['delegator_id'], (int) $data['delegate_id']] as $staffId) {
+            $eligible = User::query()
+                ->whereKey($staffId)
+                ->where('status', 1)
+                ->where('is_banned', 0)
+                ->whereHas('roles', fn ($q) => $q->where('roles.is_admin_role', true)->where('roles.is_active', true))
+                ->exists();
+            abort_unless($eligible, 422, 'Both delegator and delegate must be active staff accounts.');
+        }
 
         $id = (string) Str::uuid7();
         $now = now('UTC');

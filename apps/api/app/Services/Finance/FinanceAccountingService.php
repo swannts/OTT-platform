@@ -50,7 +50,7 @@ class FinanceAccountingService
 
     public function assertPeriodWritable(string $period): void
     {
-        $row = DB::table('finance_periods')->where('period', $period)->first();
+        $row = DB::table('finance_periods')->where('period', $period)->lockForUpdate()->first();
         if ($row && in_array($row->status, ['closed', 'locked'], true)) {
             throw new RuntimeException("Financial period [{$period}] is {$row->status} and cannot accept new postings.");
         }
@@ -59,11 +59,11 @@ class FinanceAccountingService
     /**
      * @param  array<int, array<string, mixed>>  $lines
      */
-    public function importSettlementBatch(User $actor, string $period, string $referenceNo, string $currency, array $lines): object
+    public function importSettlementBatch(User $actor, string $period, string $referenceNo, string $currency, array $lines, ?string $storeId = null, bool $sandbox = false): object
     {
-        $this->assertPeriodWritable($period);
+        return DB::transaction(function () use ($actor, $period, $referenceNo, $currency, $lines, $storeId, $sandbox): object {
+            $this->assertPeriodWritable($period);
 
-        return DB::transaction(function () use ($actor, $period, $referenceNo, $currency, $lines): object {
             $existing = DB::table('finance_settlement_batches')->where('reference_no', $referenceNo)->first();
             if ($existing) {
                 throw new RuntimeException("Settlement batch [{$referenceNo}] already exists.");
@@ -84,20 +84,59 @@ class FinanceAccountingService
                 ->get()
                 ->keyBy('provider_reference');
 
+            $paymentIds = $payments->pluck('id')->all();
+            $alreadySettledPaymentIds = $paymentIds !== []
+                ? DB::table('finance_settlement_lines')
+                    ->whereIn('verified_payment_id', $paymentIds)
+                    ->where('match_status', 'matched')
+                    ->pluck('verified_payment_id')
+                    ->all()
+                : [];
+            $seenTranIds = [];
+
             $insertLines = [];
             foreach ($lines as $line) {
                 $tranId = trim((string) $line['tran_id']);
+                $lineBankTranId = isset($line['bank_tran_id']) ? trim((string) $line['bank_tran_id']) : '';
                 $gross = (int) $line['gross_minor'];
                 $fee = (int) ($line['gateway_fee_minor'] ?? 0);
                 $net = (int) $line['net_minor'];
                 $lineCurrency = strtoupper(trim((string) ($line['currency'] ?? $currency)));
 
                 $payment = $payments->get($tranId);
+                $paymentMeta = $payment && is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
+                $paymentSandbox = (bool) ($paymentMeta['sandbox'] ?? false);
+                $paymentStoreId = trim((string) ($paymentMeta['store_id'] ?? ''));
+
                 $matchStatus = 'unmatched';
                 $note = null;
-                if (! $payment) {
+                if (isset($seenTranIds[$tranId])) {
+                    $matchStatus = 'mismatch';
+                    $mismatched++;
+                    $note = 'Duplicate tran_id within settlement batch.';
+                } elseif (! $payment) {
                     $mismatched++;
                     $note = 'No matching VerifiedPayment record found.';
+                } elseif (in_array($payment->id, $alreadySettledPaymentIds, true)) {
+                    $matchStatus = 'mismatch';
+                    $mismatched++;
+                    $note = 'VerifiedPayment is already allocated to a prior settlement.';
+                } elseif ($payment->fulfilled_at === null && trim((string) ($payment->bank_tran_id ?? '')) === '') {
+                    $matchStatus = 'mismatch';
+                    $mismatched++;
+                    $note = 'Payment is not in a collected/fulfilled state.';
+                } elseif ($paymentSandbox !== $sandbox) {
+                    $matchStatus = 'mismatch';
+                    $mismatched++;
+                    $note = 'Payment sandbox/production environment does not match settlement batch.';
+                } elseif ($storeId !== null && $storeId !== '' && $paymentStoreId !== '' && $paymentStoreId !== $storeId) {
+                    $matchStatus = 'mismatch';
+                    $mismatched++;
+                    $note = 'Payment merchant store_id does not match settlement batch.';
+                } elseif ($lineBankTranId !== '' && trim((string) ($payment->bank_tran_id ?? '')) !== '' && $lineBankTranId !== trim((string) $payment->bank_tran_id)) {
+                    $matchStatus = 'mismatch';
+                    $mismatched++;
+                    $note = 'Bank transaction ID does not match VerifiedPayment.';
                 } elseif ((int) $payment->amount_minor !== $gross || strtoupper((string) $payment->currency) !== $lineCurrency) {
                     $matchStatus = 'mismatch';
                     $mismatched++;
@@ -109,7 +148,9 @@ class FinanceAccountingService
                 } else {
                     $matchStatus = 'matched';
                     $matched++;
+                    $alreadySettledPaymentIds[] = $payment->id;
                 }
+                $seenTranIds[$tranId] = true;
 
                 $totalGross += $gross;
                 $totalFee += $fee;
@@ -178,6 +219,9 @@ class FinanceAccountingService
             }
             if ($batch->status === 'posted') {
                 return $batch;
+            }
+            if ((int) $batch->mismatch_count > 0 || $batch->status !== 'reconciled') {
+                throw new RuntimeException('Only fully reconciled settlement batches with zero mismatches can be posted to the general ledger.');
             }
             $this->assertPeriodWritable((string) $batch->period);
 

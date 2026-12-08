@@ -42,6 +42,19 @@ class AdminSubscriptionOpsController extends Controller
             'idempotency_key' => ['required', 'uuid'],
         ]);
 
+        if (empty($data['subscription_id']) && empty($data['plan_id'])) {
+            abort(422, 'Either subscription_id or plan_id is required.');
+        }
+
+        if (! empty($data['subscription_id'])) {
+            $ownedActive = Subscription::query()
+                ->whereKey((int) $data['subscription_id'])
+                ->where('user_id', (int) $data['user_id'])
+                ->where('status', 'active')
+                ->exists();
+            abort_unless($ownedActive, 422, 'Target subscription must belong to the customer and be currently active.');
+        }
+
         $existing = DB::table('subscription_adjustments')->where('idempotency_key', $data['idempotency_key'])->first();
         if ($existing) {
             return response()->json(['data' => $existing]);
@@ -98,22 +111,42 @@ class AdminSubscriptionOpsController extends Controller
 
             // Apply governed complimentary grant / extension without fabricating financial records.
             if ($row->subscription_id) {
-                $sub = Subscription::query()->whereKey($row->subscription_id)->lockForUpdate()->firstOrFail();
+                $sub = Subscription::query()
+                    ->whereKey($row->subscription_id)
+                    ->where('user_id', $row->user_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                abort_unless($sub->status === 'active', 409, 'Replaced or inactive subscriptions cannot be reactivated.');
+                $hasNewerActive = Subscription::query()
+                    ->where('user_id', $row->user_id)
+                    ->where('status', 'active')
+                    ->where('id', '>', $sub->id)
+                    ->exists();
+                abort_if($hasNewerActive, 409, 'A newer active subscription exists; apply the adjustment to the current subscription.');
+
                 $base = $sub->end_date && Carbon::parse($sub->end_date)->isFuture() ? Carbon::parse($sub->end_date) : $now;
                 $sub->forceFill([
-                    'status' => 'active',
                     'end_date' => $base->copy()->addDays((int) $row->days),
                 ])->save();
+                \App\Models\User::query()->whereKey($row->user_id)->update(['is_subscribe' => 1]);
             } elseif ($row->plan_id) {
                 $plan = Plan::query()->findOrFail($row->plan_id);
-                $latest = Subscription::query()->where('user_id', $row->user_id)->where('status', 'active')->latest('id')->first();
+                $latest = Subscription::query()
+                    ->where('user_id', $row->user_id)
+                    ->where('status', 'active')
+                    ->lockForUpdate()
+                    ->latest('id')
+                    ->first();
                 $base = $latest && $latest->end_date && Carbon::parse($latest->end_date)->isFuture() ? Carbon::parse($latest->end_date) : $now;
+                if ($latest) {
+                    $latest->forceFill(['status' => 'inactive'])->save();
+                }
                 Subscription::query()->create([
                     'plan_id' => $plan->id,
                     'user_id' => $row->user_id,
                     'name' => $plan->name.' (Governed '.$row->adjustment_type.')',
-                    'identifier' => $plan->identifier,
-                    'type' => $plan->duration ?? 'month',
+                    'identifier' => 'governed:'.$row->adjustment_type.':'.$row->id,
+                    'type' => $plan->duration ?? 'day',
                     'duration' => (string) $row->days,
                     'level' => $plan->level ?? 1,
                     'amount' => 0,
@@ -124,6 +157,7 @@ class AdminSubscriptionOpsController extends Controller
                     'end_date' => $base->copy()->addDays((int) $row->days),
                     'payment_id' => null,
                 ]);
+                \App\Models\User::query()->whereKey($row->user_id)->update(['is_subscribe' => 1]);
             }
 
             DB::table('subscription_adjustments')->where('id', $adjustment)->update([
@@ -152,13 +186,41 @@ class AdminSubscriptionOpsController extends Controller
 
         $updated = DB::transaction(function () use ($ppvId, $data, $request, $audit): PayPerView {
             $ppv = PayPerView::query()->lockForUpdate()->findOrFail($ppvId);
+            $isRevoked = DB::table('payperviewstransactions as pt')
+                ->join('verified_payments as vp', function ($join): void {
+                    $join->on('vp.gateway', '=', 'pt.payment_type')
+                        ->on('vp.provider_reference', '=', 'pt.transaction_id')
+                        ->on('vp.user_id', '=', 'pt.user_id');
+                })
+                ->where('pt.pay_per_view_id', $ppv->id)
+                ->where('vp.purchase_type', 'pay_per_view')
+                ->where(function ($q): void {
+                    $q->where('vp.gateway_metadata->status', 'refunded')
+                        ->orWhereNotNull('vp.gateway_metadata->entitlement_revoked_at');
+                })
+                ->exists();
+            abort_if($isRevoked, 409, 'Refunded or revoked PPV rentals cannot be extended.');
+
             $now = now('UTC');
-            $base = $ppv->view_expiry_date && Carbon::parse($ppv->view_expiry_date)->isFuture()
-                ? Carbon::parse($ppv->view_expiry_date)
-                : $now;
-            $before = ['view_expiry_date' => $ppv->view_expiry_date];
-            $ppv->forceFill(['view_expiry_date' => $base->copy()->addDays((int) $data['days'])])->save();
-            $audit->record($request->user(), 'ppv.rental.extended', PayPerView::class, $ppv->id, $before, ['view_expiry_date' => $ppv->view_expiry_date, 'reason' => trim($data['reason'])]);
+            $before = ['view_expiry_date' => $ppv->view_expiry_date, 'access_duration' => $ppv->access_duration];
+            if ($ppv->first_play_date !== null && (int) ($ppv->access_duration ?? 0) > 0) {
+                $firstPlay = Carbon::parse($ppv->first_play_date);
+                $currentEnd = $firstPlay->copy()->addDays((int) $ppv->access_duration);
+                $newDuration = $currentEnd->isFuture()
+                    ? (int) $ppv->access_duration + (int) $data['days']
+                    : (int) ceil($firstPlay->floatDiffInDays($now)) + (int) $data['days'];
+                $ppv->forceFill(['access_duration' => $newDuration])->save();
+            } else {
+                $base = $ppv->view_expiry_date && Carbon::parse($ppv->view_expiry_date)->isFuture()
+                    ? Carbon::parse($ppv->view_expiry_date)
+                    : $now;
+                $ppv->forceFill(['view_expiry_date' => $base->copy()->addDays((int) $data['days'])])->save();
+            }
+            $audit->record($request->user(), 'ppv.rental.extended', PayPerView::class, $ppv->id, $before, [
+                'view_expiry_date' => $ppv->view_expiry_date,
+                'access_duration' => $ppv->access_duration,
+                'reason' => trim($data['reason']),
+            ]);
 
             return $ppv->fresh();
         }, 3);
