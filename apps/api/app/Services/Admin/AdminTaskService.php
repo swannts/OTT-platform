@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Notifications\AdminTaskActivityNotification;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -80,6 +81,97 @@ final class AdminTaskService
 
         return $query->orderBy('name')->get(['id', 'name', 'slug'])
             ->map(fn (object $department): array => ['id' => (string) $department->id, 'name' => $department->name, 'slug' => $department->slug])->all();
+    }
+
+    public function recurringIndex(User $actor): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        $query = DB::table('admin_recurring_tasks as schedules')
+            ->leftJoin('users as assignees', 'assignees.id', '=', 'schedules.assigned_to')
+            ->select([
+                'schedules.id', 'schedules.title', 'schedules.cadence', 'schedules.priority',
+                'schedules.assigned_to', 'schedules.next_run_at', 'schedules.last_spawned_for',
+                'schedules.is_active', 'schedules.created_by', 'schedules.created_at',
+                'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name',
+                'assignees.email as assignee_email',
+            ]);
+        if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
+            $query->where(fn ($q) => $q->where('schedules.created_by', $actor->getKey())
+                ->orWhere('schedules.assigned_to', $actor->getKey()));
+        }
+
+        return $query->orderBy('schedules.is_active', 'desc')->orderBy('schedules.next_run_at')->limit(100)
+            ->get()->map(fn (object $row): array => [
+                'id' => (string) $row->id,
+                'title' => $row->title,
+                'cadence' => $row->cadence,
+                'priority' => $row->priority,
+                'assigned_to' => $row->assigned_to === null ? null : (int) $row->assigned_to,
+                'assignee' => $row->assigned_to === null ? null : $this->userName($row->assignee_first_name, $row->assignee_last_name, $row->assignee_email),
+                'next_run_at' => $row->next_run_at,
+                'last_spawned_for' => $row->last_spawned_for,
+                'is_active' => (bool) $row->is_active,
+                'created_by' => (int) $row->created_by,
+                'created_at' => $row->created_at,
+            ])->all();
+    }
+
+    public function createRecurring(User $actor, array $data, AdminAuditLogger $audit): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.create'), 403);
+        $assigneeId = isset($data['assigned_to']) ? (int) $data['assigned_to'] : (int) $actor->getKey();
+        if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
+        $this->assertActiveStaff($assigneeId);
+
+        $id = (string) Str::uuid7();
+        DB::transaction(function () use ($actor, $assigneeId, $data, $audit, $id): void {
+            if ($assigneeId !== (int) $actor->getKey()) {
+                User::query()->whereKey($assigneeId)->lockForUpdate()->first();
+                $this->assertActiveStaff($assigneeId);
+            }
+            $now = now('UTC');
+            $values = [
+                'title' => trim($data['title']),
+                'cadence' => $data['cadence'],
+                'priority' => $data['priority'],
+                'assigned_to' => $assigneeId,
+                'next_run_at' => Carbon::parse($data['next_run_at'])->utc()->toDateTimeString(),
+                'is_active' => true,
+                'created_by' => $actor->getKey(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+            DB::table('admin_recurring_tasks')->insert(['id' => $id] + $values);
+            $audit->record($actor, 'admin.recurring_task.created', 'admin_recurring_task', $id, null, $values);
+        }, 3);
+
+        return collect($this->recurringIndex($actor))->firstWhere('id', $id) ?? [];
+    }
+
+    public function setRecurringActive(User $actor, string $scheduleId, bool $active, AdminAuditLogger $audit): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign')
+            || ExplicitPermission::allows($actor, 'admin.tasks.create'), 403);
+
+        DB::transaction(function () use ($actor, $scheduleId, $active, $audit): void {
+            $schedule = DB::table('admin_recurring_tasks')->where('id', $scheduleId)->lockForUpdate()->first();
+            abort_unless($schedule !== null, 404);
+            $canManageAll = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+            abort_unless($canManageAll || ((int) $schedule->created_by === (int) $actor->getKey()
+                && ExplicitPermission::allows($actor, 'admin.tasks.create')), 403);
+            if ((bool) $schedule->is_active === $active) return;
+
+            DB::table('admin_recurring_tasks')->where('id', $scheduleId)->update([
+                'is_active' => $active,
+                'updated_at' => now('UTC'),
+            ]);
+            $audit->record($actor, $active ? 'admin.recurring_task.resumed' : 'admin.recurring_task.paused', 'admin_recurring_task', $scheduleId,
+                ['is_active' => (bool) $schedule->is_active], ['is_active' => $active]);
+        }, 3);
+
+        return collect($this->recurringIndex($actor))->firstWhere('id', $scheduleId) ?? [];
     }
 
     public function assignees(User $actor, ?string $search): array

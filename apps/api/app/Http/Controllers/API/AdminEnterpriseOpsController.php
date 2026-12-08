@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Setting;
+use App\Services\Admin\AdminTaskService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
@@ -24,7 +25,7 @@ class AdminEnterpriseOpsController extends Controller
         'tv_min_version',
     ];
 
-    public function overview(Request $request): JsonResponse
+    public function overview(Request $request, AdminTaskService $tasks): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'settings.general.manage') || ExplicitPermission::allows($request->user(), 'operations.health.view'), 403);
 
@@ -60,7 +61,10 @@ class AdminEnterpriseOpsController extends Controller
                 'feature_flags' => DB::table('platform_feature_flags')->orderBy('flag_key')->get(),
                 'translations' => DB::table('platform_translation_overrides')->orderBy('locale')->orderBy('translation_key')->limit(100)->get(),
                 'approval_policies' => DB::table('admin_approval_policies')->orderBy('domain')->get(),
-                'recurring_tasks' => DB::table('admin_recurring_tasks')->orderBy('next_run_at')->limit(50)->get(),
+                'recurring_tasks' => (ExplicitPermission::allows($request->user(), 'admin.tasks.view')
+                    || ExplicitPermission::allows($request->user(), 'admin.tasks.create')
+                    || ExplicitPermission::allows($request->user(), 'admin.tasks.assign'))
+                    ? $tasks->recurringIndex($request->user()) : [],
                 'platform_settings' => $safeSettings,
                 'playback_by_platform' => $devicePlayback,
             ],
@@ -231,7 +235,7 @@ class AdminEnterpriseOpsController extends Controller
         return response()->json(['data' => DB::table('admin_approval_policies')->where('domain', trim($data['domain']))->first()]);
     }
 
-    public function storeRecurringTask(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function storeRecurringTask(Request $request, AdminTaskService $tasks, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'admin.tasks.create'), 403);
         $data = $request->validate([
@@ -242,22 +246,6 @@ class AdminEnterpriseOpsController extends Controller
             'next_run_at' => ['required', 'date'],
         ]);
 
-        $id = (string) Str::uuid7();
-        $now = now('UTC');
-        DB::table('admin_recurring_tasks')->insert([
-            'id' => $id,
-            'title' => trim($data['title']),
-            'cadence' => $data['cadence'],
-            'priority' => $data['priority'],
-            'assigned_to' => $data['assigned_to'] ?? null,
-            'next_run_at' => date('Y-m-d H:i:s', strtotime((string) $data['next_run_at'])),
-            'is_active' => true,
-            'created_by' => $request->user()->getKey(),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $audit->record($request->user(), 'admin.recurring_task.created', 'admin_recurring_task', $id, null, $data);
-
-        return response()->json(['data' => DB::table('admin_recurring_tasks')->where('id', $id)->first()], 201);
+        return response()->json(['data' => $tasks->createRecurring($request->user(), $data, $audit)], 201);
     }
 }

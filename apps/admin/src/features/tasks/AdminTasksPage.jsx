@@ -49,6 +49,13 @@ const BulkAssignSchema = zod.object({
 const CommentSchema = zod.object({
   comment: zod.string().trim().min(1, 'Comment is required.').max(4000),
 });
+const RecurringTaskSchema = zod.object({
+  title: zod.string().trim().min(3, 'Enter at least three characters.').max(191),
+  cadence: zod.string().default('weekly'),
+  priority: zod.string().default('normal'),
+  next_run_at: zod.string().min(1, 'Choose the first run time.'),
+  assigned_to: zod.any().nullable().optional().default(null),
+});
 const errorMessage = (error) => error.response?.data?.message || 'The task operation could not be completed.';
 const dateLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : 'No deadline';
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
@@ -72,6 +79,9 @@ export function AdminTasksPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [assignees, setAssignees] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [recurringRows, setRecurringRows] = useState([]);
+  const [recurringEditorOpen, setRecurringEditorOpen] = useState(false);
+  const [recurringBusyId, setRecurringBusyId] = useState('');
   const [assigneeSearch, setAssigneeSearch] = useState('');
   const [detail, setDetail] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -87,6 +97,10 @@ export function AdminTasksPage() {
   const taskMethods = useForm({ resolver: zodResolver(TaskSchema), defaultValues: emptyTask });
   const bulkAssignMethods = useForm({ resolver: zodResolver(BulkAssignSchema), defaultValues: { assigned_to: null } });
   const commentMethods = useForm({ resolver: zodResolver(CommentSchema), defaultValues: { comment: '' } });
+  const recurringMethods = useForm({
+    resolver: zodResolver(RecurringTaskSchema),
+    defaultValues: { title: '', cadence: 'weekly', priority: 'normal', next_run_at: '', assigned_to: null },
+  });
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -103,7 +117,16 @@ export function AdminTasksPage() {
     finally { setLoading(false); }
   }, [appliedSearch, canView, deadline, page, priority, scope, status]);
 
+  const loadRecurring = useCallback(async () => {
+    if (!canView) return;
+    try {
+      const result = await tasksApi.recurring();
+      setRecurringRows(result.data || []);
+    } catch (cause) { setError(errorMessage(cause)); }
+  }, [canView]);
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadRecurring(); }, [loadRecurring]);
   useEffect(() => { setSelectedTaskIds([]); }, [appliedSearch, deadline, page, priority, scope, status]);
 
   useEffect(() => {
@@ -124,7 +147,7 @@ export function AdminTasksPage() {
   }, []);
 
   useEffect(() => {
-    if ((!editorOpen && !bulkAssignOpen) || !canAssign) return undefined;
+    if ((!editorOpen && !bulkAssignOpen && !recurringEditorOpen) || !canAssign) return undefined;
     let active = true;
     const timer = setTimeout(async () => {
       try {
@@ -135,13 +158,45 @@ export function AdminTasksPage() {
       }
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [assigneeSearch, bulkAssignOpen, canAssign, editorOpen]);
+  }, [assigneeSearch, bulkAssignOpen, canAssign, editorOpen, recurringEditorOpen]);
 
   const openCreate = () => {
     taskMethods.reset(emptyTask);
     setAssigneeSearch('');
     setError('');
     setEditorOpen(true);
+  };
+
+  const openRecurringCreate = () => {
+    recurringMethods.reset({ title: '', cadence: 'weekly', priority: 'normal', next_run_at: '', assigned_to: null });
+    setAssigneeSearch('');
+    setError('');
+    setRecurringEditorOpen(true);
+  };
+
+  const saveRecurringTask = recurringMethods.handleSubmit(async (data) => {
+    setSaving(true); setError(''); setNotice('');
+    try {
+      await tasksApi.createRecurring({
+        title: data.title.trim(), cadence: data.cadence, priority: data.priority,
+        next_run_at: new Date(data.next_run_at).toISOString(),
+        ...(canAssign && data.assigned_to ? { assigned_to: data.assigned_to.id } : {}),
+      });
+      setRecurringEditorOpen(false);
+      setNotice('Recurring task schedule created. It will create tasks at its scheduled run time.');
+      await loadRecurring();
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setSaving(false); }
+  });
+
+  const setRecurringActive = async (schedule) => {
+    setRecurringBusyId(schedule.id); setError(''); setNotice('');
+    try {
+      await tasksApi.setRecurringActive(schedule.id, !schedule.is_active);
+      setNotice(`Recurring schedule ${schedule.is_active ? 'paused' : 'resumed'}.`);
+      await loadRecurring();
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setRecurringBusyId(''); }
   };
 
   const saveTask = taskMethods.handleSubmit(async (data) => {
@@ -244,6 +299,37 @@ export function AdminTasksPage() {
       <RbacPageHeader title={title} description="Assign work to active staff, track deadlines and status, and keep comments and task history together." action={canCreate ? <Button variant="contained" onClick={openCreate}>Create task</Button> : null} />
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+      {canCreate && <Card sx={{ p: 2 }}>
+        <Stack spacing={1.5}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1}>
+            <Box sx={{ flexGrow: 1 }}>
+              <Typography variant="h6">Recurring task schedules</Typography>
+              <Typography variant="body2" color="text.secondary">Automatically create a fresh task on each scheduled daily, weekly, or monthly run.</Typography>
+            </Box>
+            <Button variant="outlined" onClick={openRecurringCreate}>Create recurring schedule</Button>
+          </Stack>
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Schedule</TableCell><TableCell>Cadence</TableCell><TableCell>Assignee</TableCell><TableCell>Next run</TableCell><TableCell>Status</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
+              <TableBody>
+                {recurringRows.map((schedule) => {
+                  const canManageSchedule = canAssign || String(schedule.created_by) === String(user?.id);
+                  return <TableRow key={schedule.id}>
+                    <TableCell><Typography variant="subtitle2">{schedule.title}</Typography><Typography variant="caption" color="text.secondary">{humanize(schedule.priority)} priority</Typography></TableCell>
+                    <TableCell>{humanize(schedule.cadence)}</TableCell>
+                    <TableCell>{schedule.assignee || 'Unassigned'}</TableCell>
+                    <TableCell>{dateLabel(schedule.next_run_at)}</TableCell>
+                    <TableCell><Chip size="small" label={schedule.is_active ? 'Active' : 'Paused'} color={schedule.is_active ? 'success' : 'default'} /></TableCell>
+                    <TableCell align="right">{canManageSchedule && <Button size="small" disabled={recurringBusyId === schedule.id} onClick={() => setRecurringActive(schedule)}>{schedule.is_active ? 'Pause' : 'Resume'}</Button>}</TableCell>
+                  </TableRow>;
+                })}
+                {recurringRows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 2 }}>No recurring schedules are visible to you.</Typography></TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          <Typography variant="caption" color="text.secondary">Schedules are processed by the configured Laravel scheduler. Pausing a schedule does not cancel tasks it already created.</Typography>
+        </Stack>
+      </Card>}
       <Card sx={{ p: 2 }}>
         <Form methods={filterMethods} onSubmit={handleSearch}>
           <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5}>
@@ -300,6 +386,7 @@ export function AdminTasksPage() {
               <MenuItem value="">All priorities</MenuItem>
               <MenuItem value="urgent">Urgent</MenuItem>
               <MenuItem value="high">High</MenuItem>
+              <MenuItem value="medium">Medium</MenuItem>
               <MenuItem value="normal">Normal</MenuItem>
               <MenuItem value="low">Low</MenuItem>
             </Field.Select>
@@ -385,6 +472,7 @@ export function AdminTasksPage() {
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <Field.Select name="priority" label="Priority">
               <MenuItem value="low">Low</MenuItem>
+              <MenuItem value="medium">Medium</MenuItem>
               <MenuItem value="normal">Normal</MenuItem>
               <MenuItem value="high">High</MenuItem>
               <MenuItem value="urgent">Urgent</MenuItem>
@@ -409,6 +497,38 @@ export function AdminTasksPage() {
           )}
         </Stack></DialogContent>
         <DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving}>Create task</Button></DialogActions>
+      </Form>
+    </Dialog>
+
+    <Dialog open={recurringEditorOpen} onClose={() => !saving && setRecurringEditorOpen(false)} fullWidth maxWidth="sm">
+      <Form methods={recurringMethods} onSubmit={saveRecurringTask}>
+        <DialogTitle>Create recurring task schedule</DialogTitle>
+        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+          <Field.Text name="title" label="Task title *" inputProps={{ maxLength: 191 }} />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Field.Select name="cadence" label="Repeat">
+              <MenuItem value="daily">Daily</MenuItem><MenuItem value="weekly">Weekly</MenuItem><MenuItem value="monthly">Monthly</MenuItem>
+            </Field.Select>
+            <Field.Select name="priority" label="Priority">
+              <MenuItem value="low">Low</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="medium">Medium</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="urgent">Urgent</MenuItem>
+            </Field.Select>
+          </Stack>
+          <Field.Text name="next_run_at" type="datetime-local" label="First run *" InputLabelProps={{ shrink: true }} helperText="Uses your device time zone; later runs follow the selected cadence." />
+          {canAssign && <Field.Autocomplete
+            name="assigned_to"
+            label="Assign generated tasks to"
+            helperText="Leave blank to assign generated tasks to you."
+            options={assignees}
+            inputValue={assigneeSearch}
+            onInputChange={(_, value, reason) => {
+              setAssigneeSearch(value);
+              if (reason === 'input') recurringMethods.setValue('assigned_to', null);
+            }}
+            getOptionLabel={(option) => option?.name || ''}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+          />}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setRecurringEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving}>Create schedule</Button></DialogActions>
       </Form>
     </Dialog>
 

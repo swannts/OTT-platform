@@ -190,6 +190,40 @@ class AdminTaskWorkflowTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_recurring_task_schedules_are_scoped_audited_and_pauseable(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('platform_admin');
+        $assignee = User::factory()->create();
+        $assignee->assignRole('content_editor');
+        $outsider = User::factory()->create();
+        $outsider->assignRole('customer_support');
+
+        $scheduleId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks/recurring', [
+            'title' => 'Review weekly caption quality',
+            'cadence' => 'weekly',
+            'priority' => 'high',
+            'assigned_to' => $assignee->id,
+            'next_run_at' => '2026-12-15T09:00:00Z',
+        ])->assertCreated()->assertJsonPath('data.assignee', trim($assignee->first_name.' '.$assignee->last_name))
+            ->assertJsonPath('data.cadence', 'weekly')->json('data.id');
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $scheduleId);
+        $this->assertDatabaseHas('admin_recurring_tasks', ['id' => $scheduleId, 'created_by' => $manager->id, 'assigned_to' => $assignee->id, 'is_active' => true]);
+
+        $this->actingAs($assignee, 'sanctum')->getJson('/api/admin/tasks/recurring')
+            ->assertOk()->assertJsonFragment(['id' => $scheduleId]);
+        $this->actingAs($outsider, 'sanctum')->getJson('/api/admin/tasks/recurring')->assertOk()->assertJsonCount(0, 'data');
+        $this->actingAs($assignee, 'sanctum')->patchJson('/api/admin/tasks/recurring/'.$scheduleId, ['is_active' => false])->assertForbidden();
+
+        $this->actingAs($manager, 'sanctum')->patchJson('/api/admin/tasks/recurring/'.$scheduleId, ['is_active' => false])
+            ->assertOk()->assertJsonPath('data.is_active', false);
+        $this->patchJson('/api/admin/tasks/recurring/'.$scheduleId, ['is_active' => true])
+            ->assertOk()->assertJsonPath('data.is_active', true);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.recurring_task.created', 'resource_id' => $scheduleId]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.recurring_task.paused', 'resource_id' => $scheduleId]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.recurring_task.resumed', 'resource_id' => $scheduleId]);
+    }
+
     public function test_task_reminder_is_delivered_once_and_recorded(): void
     {
         Carbon::setTestNow('2026-12-08 12:00:00 UTC');

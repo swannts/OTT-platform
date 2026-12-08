@@ -133,6 +133,9 @@ Route::prefix('admin')->group(function () {
         Route::post('automation/executions/{execution}/retry', [\App\Http\Controllers\API\AdminAutomationController::class, 'retryExecution'])->whereUuid('execution')->middleware('explicit.permission:operations.automation.manage');
         Route::get('tasks/assignees', [\App\Http\Controllers\API\AdminTaskController::class, 'assignees'])->middleware('explicit.permission:admin.tasks.assign');
         Route::get('tasks/departments', [\App\Http\Controllers\API\AdminTaskController::class, 'departments']);
+        Route::get('tasks/recurring', [\App\Http\Controllers\API\AdminTaskController::class, 'recurringIndex']);
+        Route::post('tasks/recurring', [\App\Http\Controllers\API\AdminTaskController::class, 'storeRecurring'])->middleware('explicit.permission:admin.tasks.create');
+        Route::patch('tasks/recurring/{schedule}', [\App\Http\Controllers\API\AdminTaskController::class, 'setRecurringActive'])->middleware('explicit.permission:admin.tasks.create')->whereUuid('schedule');
         Route::get('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'index']);
         Route::post('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'store'])->middleware('explicit.permission:admin.tasks.create');
         Route::post('tasks/bulk', [\App\Http\Controllers\API\AdminTaskController::class, 'bulkUpdate']);
