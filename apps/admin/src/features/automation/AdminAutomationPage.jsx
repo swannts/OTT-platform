@@ -42,7 +42,7 @@ export function AdminAutomationPage() {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [history, setHistory] = useState(null);
-  const [form, setForm] = useState({ name: '', breach_kind: 'first_response', reason: '' });
+  const [form, setForm] = useState({ name: '', breach_kind: 'first_response', action_type: 'notify_ticket_assignee', reason: '' });
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -60,7 +60,7 @@ export function AdminAutomationPage() {
     event.preventDefault(); setError(''); setNotice('');
     try {
       await automationApi.createRule(form);
-      setOpen(false); setForm({ name: '', breach_kind: 'first_response', reason: '' });
+      setOpen(false); setForm({ name: '', breach_kind: 'first_response', action_type: 'notify_ticket_assignee', reason: '' });
       setNotice('Automation rule saved as a draft. Review its scope, then activate it.'); await load();
     } catch (cause) { setError(errorMessage(cause)); }
   };
@@ -88,12 +88,12 @@ export function AdminAutomationPage() {
         {!canView ? <Alert severity="warning">You do not have permission to view automation rules.</Alert> : <>
           <Card sx={{ p: 2.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={2} sx={{ mb: 2 }}>
-              <div><Typography variant="h6">Automation rules</Typography><Typography variant="body2" color="text.secondary">Currently supported: a breached support SLA notifies its active assigned staff member in-app.</Typography></div>
-              {canManage && <Button variant="contained" onClick={() => { setForm({ name: '', breach_kind: 'first_response', reason: '' }); setOpen(true); }}>Create rule</Button>}
+              <div><Typography variant="h6">Automation rules</Typography><Typography variant="body2" color="text.secondary">Supported actions are limited to notifying the assigned staff member or creating one idempotent follow-up task.</Typography></div>
+              {canManage && <Button variant="contained" onClick={() => { setForm({ name: '', breach_kind: 'first_response', action_type: 'notify_ticket_assignee', reason: '' }); setOpen(true); }}>Create rule</Button>}
             </Stack>
             {loading ? <Typography color="text.secondary">Loading rules…</Typography> : rules.length === 0 ? <Alert severity="info">No automation rules have been created.</Alert> :
               <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Trigger</TableCell><TableCell>Action</TableCell><TableCell>Version</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>
-                {rules.map((rule) => <TableRow key={rule.id} hover><TableCell>{rule.name}</TableCell><TableCell>{label(rule.breach_kind)} SLA breach</TableCell><TableCell>Notify ticket assignee</TableCell><TableCell>v{rule.version}</TableCell><TableCell><Chip size="small" label={rule.status} color={rule.status === 'active' ? 'success' : 'default'} /></TableCell><TableCell>{dateLabel(rule.updated_at)}</TableCell><TableCell align="right"><Button size="small" onClick={() => showHistory(rule)}>History</Button>{canManage && rule.status !== 'active' && <Button size="small" onClick={() => setSelected({ id: rule.id, nextStatus: 'active', reason: '' })}>Activate</Button>}{canManage && rule.status === 'active' && <Button size="small" color="warning" onClick={() => setSelected({ id: rule.id, nextStatus: 'paused', reason: '' })}>Pause</Button>}</TableCell></TableRow>)}
+                {rules.map((rule) => <TableRow key={rule.id} hover><TableCell>{rule.name}</TableCell><TableCell>{label(rule.breach_kind)} SLA breach</TableCell><TableCell>{rule.action_type === 'create_assignee_task' ? 'Create follow-up task' : 'Notify ticket assignee'}</TableCell><TableCell>v{rule.version}</TableCell><TableCell><Chip size="small" label={rule.status} color={rule.status === 'active' ? 'success' : 'default'} /></TableCell><TableCell>{dateLabel(rule.updated_at)}</TableCell><TableCell align="right"><Button size="small" onClick={() => showHistory(rule)}>History</Button>{canManage && rule.status !== 'active' && <Button size="small" onClick={() => setSelected({ id: rule.id, nextStatus: 'active', reason: '' })}>Activate</Button>}{canManage && rule.status === 'active' && <Button size="small" color="warning" onClick={() => setSelected({ id: rule.id, nextStatus: 'paused', reason: '' })}>Pause</Button>}</TableCell></TableRow>)}
               </TableBody></Table></TableContainer>}
           </Card>
           <Card sx={{ p: 2.5 }}>
@@ -105,9 +105,10 @@ export function AdminAutomationPage() {
         </>}
       </Stack>
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="sm"><form onSubmit={createRule}><DialogTitle>Create automation rule</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Alert severity="info">This rule only creates an in-app notice for the assigned active staff member. It does not message customers or change ticket status.</Alert>
+        <Alert severity="info">The rule is limited to support SLA breaches. It can notify active assigned staff or create one follow-up task; it never contacts customers or changes ticket status.</Alert>
         <TextField required label="Rule name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} inputProps={{ maxLength: 120 }} />
         <TextField select label="Trigger" value={form.breach_kind} onChange={(event) => setForm({ ...form, breach_kind: event.target.value })}><MenuItem value="first_response">First response SLA is overdue</MenuItem><MenuItem value="resolution">Resolution SLA is overdue</MenuItem></TextField>
+        <TextField select label="Action" value={form.action_type} onChange={(event) => setForm({ ...form, action_type: event.target.value })}><MenuItem value="notify_ticket_assignee">Notify assigned staff in-app</MenuItem><MenuItem value="create_assignee_task">Create a follow-up task</MenuItem></TextField>
         <TextField required multiline minRows={2} label="Reason for creating this rule" value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} inputProps={{ maxLength: 500 }} />
       </Stack></DialogContent><DialogActions><Button onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" variant="contained">Save draft</Button></DialogActions></form></Dialog>
       <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth="sm"><form onSubmit={changeStatus}><DialogTitle>{selected?.nextStatus === 'active' ? 'Activate rule' : 'Pause rule'}</DialogTitle><DialogContent><TextField required fullWidth multiline minRows={2} sx={{ mt: 1 }} label="Reason" value={selected?.reason || ''} onChange={(event) => setSelected({ ...selected, reason: event.target.value })} inputProps={{ maxLength: 500 }} /></DialogContent><DialogActions><Button onClick={() => setSelected(null)}>Cancel</Button><Button type="submit" variant="contained">Confirm</Button></DialogActions></form></Dialog>

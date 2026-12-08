@@ -142,6 +142,32 @@ final class AdminTaskService
         return $this->show($actor, $id);
     }
 
+    /** Creates a source-linked task inside the caller's already claimed automation transaction. */
+    public function createFromAutomation(User $actor, User $assignee, string $title, string $description, array $source, AdminAuditLogger $audit): string
+    {
+        $this->assertActiveStaff((int) $assignee->getKey());
+        $id = (string) Str::uuid7();
+        $now = now('UTC');
+        $values = ['status' => 'open', 'priority' => 'high', 'assigned_to' => (int) $assignee->getKey(), 'automation_source' => $source];
+
+        DB::table('admin_tasks')->insert([
+            'id' => $id,
+            'title' => mb_substr($title, 0, 160),
+            'description' => $description,
+            'status' => 'open',
+            'priority' => 'high',
+            'created_by' => $actor->getKey(),
+            'assigned_to' => $assignee->getKey(),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $this->event($id, $actor, 'created', null, $values);
+        $audit->record($actor, 'admin.task.automation_created', 'admin_task', $id, null, $values);
+        $assignee->notify(new AdminTaskActivityNotification($id, 'Support follow-up task', $title));
+
+        return $id;
+    }
+
     public function update(User $actor, string $taskId, array $data, AdminAuditLogger $audit): array
     {
         DB::transaction(function () use ($actor, $taskId, $data, $audit): void {

@@ -10,6 +10,11 @@ use Illuminate\Support\Str;
 
 final class AdminAutomationService
 {
+    public function __construct(
+        private readonly AdminTaskService $tasks,
+        private readonly AdminAuditLogger $audit,
+    ) {}
+
     public function index(array $filters): array
     {
         $query = DB::table('admin_automation_rules')->orderByDesc('updated_at');
@@ -58,7 +63,7 @@ final class AdminAutomationService
             $now = now('UTC');
             $values = [
                 'name' => trim($data['name']), 'trigger_type' => 'support.sla_breached',
-                'action_type' => 'notify_ticket_assignee', 'breach_kind' => $data['breach_kind'],
+                'action_type' => $data['action_type'] ?? 'notify_ticket_assignee', 'breach_kind' => $data['breach_kind'],
                 'status' => 'draft', 'version' => 1, 'created_by' => $actor->id,
                 'updated_by' => $actor->id, 'change_reason' => trim($data['reason']),
                 'created_at' => $now, 'updated_at' => $now,
@@ -92,11 +97,12 @@ final class AdminAutomationService
         }, 3);
     }
 
-    /** Processes only the supported SLA-breach trigger and database-notification action. */
+    /** Processes the supported SLA-breach trigger with allowlisted in-app actions. */
     public function processSupportSlaBreaches(int $limit = 500): int
     {
         $rules = DB::table('admin_automation_rules')->where('status', 'active')
-            ->where('trigger_type', 'support.sla_breached')->where('action_type', 'notify_ticket_assignee')->get();
+            ->where('trigger_type', 'support.sla_breached')
+            ->whereIn('action_type', ['notify_ticket_assignee', 'create_assignee_task'])->get();
         $processed = 0;
         foreach ($rules as $rule) {
             if (! in_array($rule->breach_kind, ['first_response', 'resolution'], true)) continue;
@@ -114,7 +120,7 @@ final class AdminAutomationService
                 $ticket = DB::table('support_tickets')->where('public_id', $failedRun->source_id)->first(['id', 'public_id', 'assigned_to', 'subject', 'first_response_due_at', 'resolution_due_at']);
                 if ($ticket) {
                     $dueAt = $kind === 'first_response' ? $ticket->first_response_due_at : $ticket->resolution_due_at;
-                    $this->executeNotification($rule, $ticket, $kind, hash('sha256', implode('|', [$ticket->public_id, $kind, $dueAt])));
+                    $this->executeAction($rule, $ticket, $kind, hash('sha256', implode('|', [$ticket->public_id, $kind, $dueAt])));
                     $processed++;
                 }
             }
@@ -136,7 +142,7 @@ final class AdminAutomationService
             foreach ($tickets as $ticket) {
                 $dueAt = $kind === 'first_response' ? $ticket->first_response_due_at : $ticket->resolution_due_at;
                 $key = hash('sha256', implode('|', [$ticket->public_id, $kind, $dueAt]));
-                $this->executeNotification($rule, $ticket, $kind, $key);
+                $this->executeAction($rule, $ticket, $kind, $key);
                 $processed++;
             }
         }
@@ -144,7 +150,7 @@ final class AdminAutomationService
         return $processed;
     }
 
-    private function executeNotification(object $rule, object $ticket, string $kind, string $key): void
+    private function executeAction(object $rule, object $ticket, string $kind, string $key): void
     {
         $executionId = null;
         $claimed = false;
@@ -153,7 +159,7 @@ final class AdminAutomationService
                 $currentRule = DB::table('admin_automation_rules')->where('id', $rule->id)->lockForUpdate()->first();
                 if (! $currentRule || $currentRule->status !== 'active'
                     || $currentRule->trigger_type !== 'support.sla_breached'
-                    || $currentRule->action_type !== 'notify_ticket_assignee') return [null, false];
+                    || ! in_array($currentRule->action_type, ['notify_ticket_assignee', 'create_assignee_task'], true)) return [null, false];
                 DB::table('admin_automation_executions')->insertOrIgnore([
                     'id' => (string) Str::uuid7(), 'rule_id' => $rule->id, 'rule_version' => $currentRule->version,
                     'idempotency_key' => $key, 'source_type' => 'support_ticket', 'source_id' => $ticket->public_id,
@@ -190,24 +196,46 @@ final class AdminAutomationService
                 if (! $run || $run->status !== 'running') return;
                 if (! $currentRule || $currentRule->status !== 'active'
                     || $currentRule->trigger_type !== 'support.sla_breached'
-                    || $currentRule->action_type !== 'notify_ticket_assignee') {
+                    || ! in_array($currentRule->action_type, ['notify_ticket_assignee', 'create_assignee_task'], true)) {
                     DB::table('admin_automation_executions')->where('id', $executionId)->update(['status' => 'skipped', 'completed_at' => now('UTC'), 'updated_at' => now('UTC')]);
                     return;
                 }
-                $assignee = User::query()->whereKey($ticket->assigned_to)->where('status', 1)->where('is_banned', 0)
+                $currentTicket = DB::table('support_tickets')->where('public_id', $ticket->public_id)->lockForUpdate()->first();
+                if (! $currentTicket || $currentTicket->assigned_to === null
+                    || ($kind === 'resolution' && (in_array($currentTicket->status, ['resolved', 'closed'], true) || $currentTicket->resolved_at !== null))) {
+                    DB::table('admin_automation_executions')->where('id', $executionId)->update(['status' => 'skipped', 'completed_at' => now('UTC'), 'updated_at' => now('UTC')]);
+                    return;
+                }
+                $assignee = User::query()->whereKey($currentTicket->assigned_to)->where('status', 1)->where('is_banned', 0)
                     ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true))->first();
                 if (! $assignee) {
                     DB::table('admin_automation_executions')->where('id', $executionId)->update(['status' => 'skipped', 'completed_at' => now('UTC'), 'updated_at' => now('UTC')]);
                     return;
                 }
-                $assignee->notify(new SupportSlaAutomationNotification($kind));
+                if ($currentRule->action_type === 'notify_ticket_assignee') {
+                    $assignee->notify(new SupportSlaAutomationNotification($kind));
+                } else {
+                    $creator = User::query()->findOrFail($currentRule->created_by);
+                    $title = 'Support '.$kind.' SLA breach: '.mb_substr($currentTicket->subject, 0, 90);
+                    $taskId = $this->tasks->createFromAutomation(
+                        $creator,
+                        $assignee,
+                        $title,
+                        'Follow up on the '.$kind.' SLA breach for support ticket '.$currentTicket->public_id.'.',
+                        ['rule_id' => $currentRule->id, 'ticket_id' => $currentTicket->public_id, 'breach_kind' => $kind],
+                        $this->audit,
+                    );
+                    DB::table('admin_automation_executions')->where('id', $executionId)->update([
+                        'context' => json_encode(['ticket_id' => $currentTicket->public_id, 'breach_kind' => $kind, 'task_id' => $taskId], JSON_THROW_ON_ERROR),
+                    ]);
+                }
                 DB::table('admin_automation_executions')->where('id', $executionId)->update(['status' => 'completed', 'completed_at' => now('UTC'), 'updated_at' => now('UTC')]);
             }, 3);
         } catch (\Throwable $exception) {
             $run = $executionId ? DB::table('admin_automation_executions')->where('id', $executionId)->first() : null;
             if ($run && $claimed && $run->status === 'running') {
                 $failureReason = (int) $run->attempt_count < 5
-                    ? 'Notification delivery failed; an automatic retry remains.'
+                    ? 'Automation action failed; an automatic retry remains.'
                     : 'Automatic retry limit reached; an administrator must investigate this execution.';
                 DB::table('admin_automation_executions')->where('id', $run->id)->update([
                     'status' => 'failed', 'failure_reason' => $failureReason, 'updated_at' => now('UTC'),

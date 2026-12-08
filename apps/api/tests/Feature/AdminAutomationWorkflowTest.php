@@ -68,4 +68,51 @@ class AdminAutomationWorkflowTest extends TestCase
             Carbon::setTestNow();
         }
     }
+
+    public function test_approved_sla_automation_creates_one_audited_assignee_task(): void
+    {
+        Carbon::setTestNow('2026-12-08 18:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+            $assignee = User::factory()->create();
+            $assignee->assignRole('customer_support');
+            $customer = User::factory()->create();
+
+            $ruleId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/automation/rules', [
+                'name' => 'Create a task for late resolutions',
+                'breach_kind' => 'resolution',
+                'action_type' => 'create_assignee_task',
+                'reason' => 'Create auditable follow-up work for overdue resolution cases.',
+            ])->assertCreated()->assertJsonPath('data.action_type', 'create_assignee_task')->json('data.id');
+            $this->patchJson('/api/admin/automation/rules/'.$ruleId.'/status', [
+                'status' => 'active', 'reason' => 'Enable approved follow-up task creation.',
+            ])->assertOk();
+
+            $ticketId = (string) Str::uuid7();
+            \Illuminate\Support\Facades\DB::table('support_tickets')->insert([
+                'public_id' => $ticketId, 'customer_id' => $customer->id, 'created_by' => $customer->id,
+                'assigned_to' => $assignee->id, 'subject' => 'Cannot load purchased movie', 'description' => 'The player returns an error.',
+                'category' => 'playback', 'priority' => 'high', 'status' => 'open',
+                'sla_resolution_minutes' => 30, 'resolution_due_at' => now('UTC')->subMinute(),
+                'created_at' => now('UTC')->subHour(), 'updated_at' => now('UTC'),
+            ]);
+
+            $automation = app(AdminAutomationService::class);
+            $this->assertSame(1, $automation->processSupportSlaBreaches());
+            $this->assertSame(0, $automation->processSupportSlaBreaches());
+
+            $task = \Illuminate\Support\Facades\DB::table('admin_tasks')->where('assigned_to', $assignee->id)->first();
+            $this->assertNotNull($task);
+            $this->assertSame('high', $task->priority);
+            $this->assertStringContainsString($ticketId, $task->description);
+            $this->assertSame(1, \Illuminate\Support\Facades\DB::table('admin_tasks')->where('assigned_to', $assignee->id)->count());
+            $this->assertDatabaseHas('admin_task_events', ['task_id' => $task->id, 'event_type' => 'created']);
+            $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.task.automation_created', 'resource_id' => $task->id]);
+            $this->assertSame(1, $assignee->notifications()->where('type', \App\Notifications\AdminTaskActivityNotification::class)->count());
+            $this->assertDatabaseHas('admin_automation_executions', ['rule_id' => $ruleId, 'status' => 'completed']);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
 }
