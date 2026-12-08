@@ -238,6 +238,9 @@ class AdminContentWorkflowController extends Controller
         return [
             'id' => (string) $item->getKey(),
             'name' => $name,
+            'name_bn' => $item->getAttribute('name_bn'),
+            'description' => $item->getAttribute('description'),
+            'description_bn' => $item->getAttribute('description_bn'),
             'type' => match ($contentType) {
                 'video' => 'Standalone video',
                 'episode' => 'Episode',

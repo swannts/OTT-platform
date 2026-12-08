@@ -185,7 +185,12 @@ export function ContentReviewPage() {
                       <TableCell sx={{ maxWidth: 340 }}>
                         {row.revision_kind === 'published_update' ? <Stack spacing={0.25}>
                           <Typography variant="caption" color="text.secondary">Reason: {row.submission_reason || '—'}</Typography>
-                          {Object.entries(row.proposed_changes || {}).map(([field, value]) => <Typography key={field} variant="caption"><strong>{field.replaceAll('_', ' ')}:</strong> {value === null ? 'Clear value' : String(value).slice(0, 160)}</Typography>)}
+                          {Object.entries(row.proposed_changes || {}).map(([field, value]) => {
+                            const currentValue = row.content?.[field];
+                            const current = currentValue === null || currentValue === undefined || currentValue === '' ? '—' : String(currentValue).slice(0, 100);
+                            const proposed = value === null || value === '' ? 'Clear value' : String(value).slice(0, 100);
+                            return <Typography key={field} variant="caption"><strong>{field.replaceAll('_', ' ')}:</strong> {current} → {proposed}</Typography>;
+                          })}
                         </Stack> : <Typography variant="caption">Initial catalog submission</Typography>}
                       </TableCell>
                       <TableCell><Chip size="small" color={row.status === 'approved' ? 'success' : 'warning'} label={row.status} /></TableCell>

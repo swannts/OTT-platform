@@ -79,6 +79,7 @@ class AdminContentWorkflowTest extends TestCase
         $this->assertSame('Reviewable film updated', $revision['proposed_changes']['name']);
         $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/content/review-queue?content_type=entertainment')
             ->assertOk()->assertJsonPath('data.0.revision_kind', 'published_update')
+            ->assertJsonPath('data.0.content.name', 'Reviewable film')
             ->assertJsonPath('data.0.proposed_changes.name', 'Reviewable film updated');
 
         $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/reviews/{$revision['id']}/approve", [])->assertForbidden();
