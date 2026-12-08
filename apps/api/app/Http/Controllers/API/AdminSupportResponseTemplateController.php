@@ -16,7 +16,7 @@ final class AdminSupportResponseTemplateController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $this->authorize($request, 'support.templates.view');
+        $this->authorizePermission($request, 'support.templates.view');
 
         $query = DB::table('support_response_templates');
         if (! ExplicitPermission::allows($request->user(), 'support.templates.manage')) $query->where('is_active', true);
@@ -27,7 +27,7 @@ final class AdminSupportResponseTemplateController extends Controller
 
     public function store(Request $request, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'support.templates.manage');
+        $this->authorizePermission($request, 'support.templates.manage');
         $data = $this->validated($request);
         $now = now('UTC');
         $template = DB::transaction(function () use ($data, $request, $audit, $now): object {
@@ -48,7 +48,7 @@ final class AdminSupportResponseTemplateController extends Controller
 
     public function update(Request $request, string $template, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'support.templates.manage');
+        $this->authorizePermission($request, 'support.templates.manage');
         $data = $this->validated($request);
         $updated = DB::transaction(function () use ($data, $request, $audit, $template): object {
             $row = DB::table('support_response_templates')->where('id', $template)->lockForUpdate()->first();
@@ -92,7 +92,7 @@ final class AdminSupportResponseTemplateController extends Controller
             ->when($reason !== null, fn ($items) => $items->put('reason', $reason))->all();
     }
 
-    private function authorize(Request $request, string $permission): void
+    private function authorizePermission(Request $request, string $permission): void
     {
         abort_unless($request->user() && ExplicitPermission::allows($request->user(), $permission), 403);
     }

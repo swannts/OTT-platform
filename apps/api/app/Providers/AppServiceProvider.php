@@ -3,6 +3,9 @@
 namespace App\Providers;
 
 use App\Services\ChatGTPService;
+use App\Services\Media\BunnyStreamProvider;
+use App\Services\Media\MediaProviderManager;
+use App\Services\Media\S3MediaProvider;
 use App\Services\ShortDrama\ShortDramaPluginInstaller;
 use App\Support\OpenApi\OpenApiExamplesTransformer;
 use Dedoc\Scramble\Scramble;
@@ -27,6 +30,13 @@ class AppServiceProvider extends ServiceProvider
         $this->app->useLangPath($this->app->basePath('lang'));
 
         $this->app->singleton(ShortDramaPluginInstaller::class);
+        $this->app->singleton(MediaProviderManager::class, function ($app): MediaProviderManager {
+            return new MediaProviderManager([
+                'bunny' => $app->make(BunnyStreamProvider::class),
+                's3' => $app->make(S3MediaProvider::class)->withDriverKey('s3'),
+                'r2' => $app->make(S3MediaProvider::class)->withDriverKey('r2'),
+            ]);
+        });
 
         ini_set('memory_limit', '512M');
         if ($this->app->environment('local')) {

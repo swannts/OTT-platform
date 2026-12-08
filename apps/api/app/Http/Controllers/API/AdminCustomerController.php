@@ -19,7 +19,7 @@ final class AdminCustomerController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $this->authorize($request, 'admin.users.view');
+        $this->authorizePermission($request, 'admin.users.view');
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:120'], 'status' => ['sometimes', 'nullable', 'in:active,suspended,banned'],
             'registered_from' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'registered_to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
@@ -108,7 +108,7 @@ final class AdminCustomerController extends Controller
 
     public function show(Request $request, int $customer, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'admin.users.view');
+        $this->authorizePermission($request, 'admin.users.view');
         $actor = $request->user();
         $user = $this->customer($customer);
         $profileColumns = ['id', 'name', 'avatar', 'created_at'];
@@ -191,7 +191,7 @@ final class AdminCustomerController extends Controller
 
     public function update(Request $request, int $customer, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'admin.users.update');
+        $this->authorizePermission($request, 'admin.users.update');
         $user = $this->customer($customer);
         $data = $request->validate([
             'first_name' => ['sometimes', 'nullable', 'string', 'max:100'], 'last_name' => ['sometimes', 'nullable', 'string', 'max:100'],
@@ -214,13 +214,13 @@ final class AdminCustomerController extends Controller
 
     public function setStatus(Request $request, int $customer, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'admin.users.suspend');
+        $this->authorizePermission($request, 'admin.users.suspend');
         $data = $request->validate(['status' => ['required', 'in:active,suspended,banned'], 'reason' => ['required', 'string', 'min:5', 'max:1000']]);
-        if ($data['status'] === 'banned') $this->authorize($request, 'admin.users.ban');
+        if ($data['status'] === 'banned') $this->authorizePermission($request, 'admin.users.ban');
         $result = DB::transaction(function () use ($customer, $data, $request, $audit): array {
             $user = User::query()->whereDoesntHave('roles')->lockForUpdate()->findOrFail($customer);
             if ((bool) $user->is_banned && $data['status'] !== 'banned') {
-                $this->authorize($request, 'admin.users.ban');
+                $this->authorizePermission($request, 'admin.users.ban');
             }
             $before = ['status' => (int) $user->status, 'is_banned' => (bool) $user->is_banned];
             $user->forceFill(['status' => $data['status'] === 'active' ? 1 : 0, 'is_banned' => $data['status'] === 'banned' ? 1 : 0])->save();
@@ -240,7 +240,7 @@ final class AdminCustomerController extends Controller
 
     public function sendPasswordReset(Request $request, int $customer, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'admin.users.update');
+        $this->authorizePermission($request, 'admin.users.update');
         $user = $this->customer($customer);
         $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:1000']]);
         $status = $user->email ? Password::sendResetLink(['email' => $user->email]) : null;
@@ -252,13 +252,13 @@ final class AdminCustomerController extends Controller
 
     public function notes(Request $request, int $customer): JsonResponse
     {
-        $this->authorize($request, 'admin.users.view'); $this->customer($customer);
+        $this->authorizePermission($request, 'admin.users.view'); $this->customer($customer);
         return response()->json(['data' => DB::table('admin_customer_notes')->where('customer_id', $customer)->orderByDesc('id')->paginate(50)]);
     }
 
     public function addNote(Request $request, int $customer, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'admin.users.update'); $this->customer($customer);
+        $this->authorizePermission($request, 'admin.users.update'); $this->customer($customer);
         $data = $request->validate(['note' => ['required', 'string', 'min:3', 'max:4000']]);
         $id = DB::transaction(function () use ($customer, $data, $request, $audit): int {
             $id = DB::table('admin_customer_notes')->insertGetId(['customer_id' => $customer, 'author_id' => $request->user()->id, 'note' => trim($data['note']), 'created_at' => now(), 'updated_at' => now()]);
@@ -269,7 +269,7 @@ final class AdminCustomerController extends Controller
     }
 
     private function customer(int $id): User { return User::query()->whereDoesntHave('roles')->findOrFail($id); }
-    private function authorize(Request $request, string $permission): void { abort_unless($request->user() && ExplicitPermission::allows($request->user(), $permission), 403); }
+    private function authorizePermission(Request $request, string $permission): void { abort_unless($request->user() && ExplicitPermission::allows($request->user(), $permission), 403); }
 
     private function customerSubscriptions(?\Closure $constraints = null): \Closure
     {

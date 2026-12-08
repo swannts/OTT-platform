@@ -17,7 +17,7 @@ final class AdminContentAcquisitionController extends Controller
 {
     public function licensors(Request $request): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.view');
+        $this->authorizePermission($request, 'licensing.acquisition.view');
         $filters = $request->validate([
             'search' => ['sometimes', 'string', 'max:120'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -37,7 +37,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function storeLicensor(Request $request, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.manage');
+        $this->authorizePermission($request, 'licensing.acquisition.manage');
         $data = $this->validateLicensor($request);
         $id = (string) Str::uuid7();
 
@@ -54,7 +54,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function updateLicensor(Request $request, string $licensor, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.manage');
+        $this->authorizePermission($request, 'licensing.acquisition.manage');
         $data = $this->validateLicensor($request, true);
 
         $after = DB::transaction(function () use ($request, $licensor, $data, $audit): object {
@@ -80,7 +80,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function opportunities(Request $request): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.view');
+        $this->authorizePermission($request, 'licensing.acquisition.view');
         $filters = $request->validate([
             'search' => ['sometimes', 'string', 'max:120'],
             'stage' => ['sometimes', Rule::in(['draft', 'in_review', 'approved_to_negotiate', 'rejected'])],
@@ -108,7 +108,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function storeOpportunity(Request $request, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.manage');
+        $this->authorizePermission($request, 'licensing.acquisition.manage');
         $data = $this->validateOpportunity($request);
         $id = (string) Str::uuid7();
 
@@ -127,7 +127,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function updateOpportunity(Request $request, string $opportunity, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.manage');
+        $this->authorizePermission($request, 'licensing.acquisition.manage');
         $data = $this->validateOpportunity($request);
 
         $id = DB::transaction(function () use ($request, $opportunity, $data, $audit): string {
@@ -149,7 +149,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function submitOpportunity(Request $request, string $opportunity, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.manage');
+        $this->authorizePermission($request, 'licensing.acquisition.manage');
         $after = DB::transaction(function () use ($request, $opportunity, $audit): object {
             $row = DB::table('content_acquisition_opportunities')->where('id', $opportunity)->lockForUpdate()->first();
             abort_if(! $row, 404);
@@ -168,7 +168,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function decideOpportunity(Request $request, string $opportunity, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.approve');
+        $this->authorizePermission($request, 'licensing.acquisition.approve');
         $data = $request->validate([
             'decision' => ['required', Rule::in(['approved_to_negotiate', 'rejected'])],
             'reason' => ['required', 'string', 'min:8', 'max:1000'],
@@ -198,7 +198,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function negotiationHistory(Request $request, string $opportunity): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.view');
+        $this->authorizePermission($request, 'licensing.acquisition.view');
         $this->assertNegotiationAllowed($opportunity);
 
         $actorId = $request->user()->getKey();
@@ -224,7 +224,7 @@ final class AdminContentAcquisitionController extends Controller
 
     public function recordNegotiation(Request $request, string $opportunity, AdminTaskService $tasks, AdminAuditLogger $audit): JsonResponse
     {
-        $this->authorize($request, 'licensing.acquisition.manage');
+        $this->authorizePermission($request, 'licensing.acquisition.manage');
         $data = $request->validate([
             'idempotency_key' => ['required', 'uuid'],
             'contact_method' => ['required', Rule::in(['email', 'phone', 'meeting', 'other'])],
@@ -371,7 +371,7 @@ final class AdminContentAcquisitionController extends Controller
         return $payload;
     }
 
-    private function authorize(Request $request, string $permission): void
+    private function authorizePermission(Request $request, string $permission): void
     {
         abort_unless(ExplicitPermission::allows($request->user(), $permission), 403);
     }
