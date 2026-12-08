@@ -56,12 +56,13 @@ export function MediaManagementPage() {
   const canArchive = permissions.has('media.delete');
   const canManageProcessing = permissions.has('media.processing.manage');
   const canRestore = permissions.has('media.archive.restore');
+  const canShareSearches = permissions.has('media.saved_searches.share');
   const canUpload = permissions.has('media.upload');
   const canApproveReplacements = permissions.has('media.quality.review');
 
   const content = {
     overview: <MediaOverview />,
-    library: <MediaLibrary canDelete={canArchive} canRetry={canRetry} />,
+    library: <MediaLibrary canDelete={canArchive} canRetry={canRetry} canShareSearches={canShareSearches} />,
     artwork: <MediaArtworkPanel canUpload={canUpload} />,
     processing: <MediaProcessingQueue canManage={canManageProcessing} />,
     quality: <MediaQualityQueue />,

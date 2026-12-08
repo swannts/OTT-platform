@@ -16,6 +16,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControl from '@mui/material/FormControl';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import IconButton from '@mui/material/IconButton';
 import InputLabel from '@mui/material/InputLabel';
@@ -23,6 +24,7 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import Skeleton from '@mui/material/Skeleton';
+import Switch from '@mui/material/Switch';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -65,7 +67,7 @@ function sameFilters(left, right) {
   return normalize(left) === normalize(right);
 }
 
-export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
+export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, onRefresh }) {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [applied, setApplied] = useState({});
   const [savedSearches, setSavedSearches] = useState([]);
@@ -73,6 +75,7 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
   const [saveSearchOpen, setSaveSearchOpen] = useState(false);
   const [deleteSearchOpen, setDeleteSearchOpen] = useState(false);
   const [savedSearchName, setSavedSearchName] = useState('');
+  const [shareSearch, setShareSearch] = useState(false);
   const [savedSearchError, setSavedSearchError] = useState('');
   const [savedSearchBusy, setSavedSearchBusy] = useState(false);
   const [assets, setAssets] = useState([]);
@@ -87,6 +90,7 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
   const [menu, setMenu] = useState({ anchor: null, asset: null });
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState('');
+  const selectedSearch = savedSearches.find((item) => item.id === selectedSavedSearch);
 
   const load = useCallback(async (nextPage = page, nextPageSize = pageSize, nextFilters = applied) => {
     const params = Object.fromEntries(Object.entries({ ...nextFilters, page: nextPage + 1, per_page: nextPageSize }).filter(([, value]) => value !== '' && value != null));
@@ -144,15 +148,32 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
     setSavedSearchBusy(true);
     setSavedSearchError('');
     try {
-      const response = await mediaApi.createSavedSearch({ name: savedSearchName.trim(), filters: applied });
+      const response = await mediaApi.createSavedSearch({ name: savedSearchName.trim(), filters: applied, is_shared: shareSearch });
       const created = response.data;
       setSavedSearches((current) => [...current, created].sort((left, right) => left.name.localeCompare(right.name)));
       setSelectedSavedSearch(created.id);
       setSavedSearchName('');
+      setShareSearch(false);
       setSaveSearchOpen(false);
-      setNotice(`Saved “${created.name}” for your account.`);
+      setNotice(created.is_shared ? `Shared “${created.name}” with media staff.` : `Saved “${created.name}” for your account.`);
     } catch (cause) {
       setSavedSearchError(cause.response?.data?.message || Object.values(cause.response?.data?.errors || {}).flat()[0] || 'This saved search could not be created.');
+    } finally {
+      setSavedSearchBusy(false);
+    }
+  };
+
+  const updateSearchSharing = async () => {
+    if (!selectedSearch?.owned_by_me || !canShareSearches) return;
+    setSavedSearchBusy(true);
+    setSavedSearchError('');
+    try {
+      const nextShared = !selectedSearch.is_shared;
+      await mediaApi.setSavedSearchSharing(selectedSearch.id, nextShared);
+      setSavedSearches((current) => current.map((item) => item.id === selectedSearch.id ? { ...item, is_shared: nextShared } : item));
+      setNotice(nextShared ? `“${selectedSearch.name}” is now shared with media staff.` : `“${selectedSearch.name}” is private again.`);
+    } catch (cause) {
+      setSavedSearchError(cause.response?.data?.message || 'Sharing could not be updated.');
     } finally {
       setSavedSearchBusy(false);
     }
@@ -228,14 +249,16 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
             </ToggleButtonGroup>
             {selected.length > 0 && canDelete && <Button color="error" variant="outlined" onClick={() => setConfirmOpen(true)}>Archive selected ({selected.length})</Button>}
           </Stack>
+          {savedSearchError && <Alert severity="error">{savedSearchError}</Alert>}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }}>
             <TextField select size="small" label="Saved searches" value={selectedSavedSearch} onChange={(event) => selectSavedSearch(event.target.value)} sx={{ minWidth: { xs: '100%', sm: 260 } }}>
               <MenuItem value="">Choose a saved search</MenuItem>
-              {savedSearches.map((saved) => <MenuItem key={saved.id} value={saved.id}>{saved.name}</MenuItem>)}
+              {savedSearches.map((saved) => <MenuItem key={saved.id} value={saved.id}>{saved.name}{saved.is_shared ? ` · Shared by ${saved.owned_by_me ? 'you' : saved.owner_name}` : ''}</MenuItem>)}
             </TextField>
-            <Button variant="outlined" disabled={!Object.keys(applied).length} onClick={() => { setSavedSearchError(''); setSaveSearchOpen(true); }}>Save current filters</Button>
-            <Button color="error" disabled={!selectedSavedSearch} onClick={() => { setSavedSearchError(''); setDeleteSearchOpen(true); }}>Delete saved search</Button>
-            <Typography variant="caption" color="text.secondary">Only you can see your saved searches.</Typography>
+            <Button variant="outlined" disabled={!Object.keys(applied).length} onClick={() => { setSavedSearchError(''); setShareSearch(false); setSaveSearchOpen(true); }}>Save current filters</Button>
+            {canShareSearches && selectedSearch?.owned_by_me && <Button disabled={savedSearchBusy} onClick={updateSearchSharing}>{selectedSearch.is_shared ? 'Make private' : 'Share with media staff'}</Button>}
+            <Button color="error" disabled={!selectedSearch?.owned_by_me} onClick={() => { setSavedSearchError(''); setDeleteSearchOpen(true); }}>Delete saved search</Button>
+            <Typography variant="caption" color="text.secondary">Private searches stay in your account. Shared searches are visible to staff with media access.</Typography>
           </Stack>
         </Stack>
       </CardContent></Card>
@@ -300,9 +323,10 @@ export function MediaLibrary({ canDelete, canRetry, onRefresh }) {
         <Stack component="form" onSubmit={saveSearch}>
           <DialogTitle>Save media search</DialogTitle>
           <DialogContent><Stack spacing={1.5} sx={{ pt: 1 }}>
-            <Typography variant="body2" color="text.secondary">Save the currently applied filters to your staff account. To replace a saved search, delete it and save the updated filters with the same name.</Typography>
+            <Typography variant="body2" color="text.secondary">Save the applied filters privately, or share them with media staff who can view the library. To replace a search, delete it and save the updated filters with the same name.</Typography>
             {savedSearchError && <Alert severity="error">{savedSearchError}</Alert>}
             <TextField autoFocus required fullWidth label="Search name" value={savedSearchName} onChange={(event) => setSavedSearchName(event.target.value)} inputProps={{ minLength: 2, maxLength: 80 }} />
+            {canShareSearches && <FormControlLabel control={<Switch checked={shareSearch} onChange={(event) => setShareSearch(event.target.checked)} />} label="Share with media staff" />}
           </Stack></DialogContent>
           <DialogActions><Button onClick={() => setSaveSearchOpen(false)} disabled={savedSearchBusy}>Cancel</Button><Button type="submit" variant="contained" disabled={savedSearchBusy || savedSearchName.trim().length < 2}>{savedSearchBusy ? 'Saving…' : 'Save search'}</Button></DialogActions>
         </Stack>

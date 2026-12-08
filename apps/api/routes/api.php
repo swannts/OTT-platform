@@ -304,6 +304,7 @@ Route::prefix('admin')->group(function () {
         Route::get('media/storage', [\App\Http\Controllers\API\AdminMediaController::class, 'storage'])->middleware('explicit.permission:media.storage.view');
         Route::get('media/saved-searches', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'index'])->middleware('explicit.permission:media.view');
         Route::post('media/saved-searches', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'store'])->middleware('explicit.permission:media.view');
+        Route::put('media/saved-searches/{savedSearchId}/sharing', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'updateSharing'])->whereUuid('savedSearchId')->middleware('explicit.permission:media.saved_searches.share');
         Route::delete('media/saved-searches/{savedSearchId}', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'destroy'])->whereUuid('savedSearchId')->middleware('explicit.permission:media.view');
         Route::get('media/assets', [\App\Http\Controllers\API\AdminMediaController::class, 'index'])->middleware('explicit.permission:media.view');
         Route::get('media/archived', [\App\Http\Controllers\API\AdminMediaController::class, 'archived'])->middleware('explicit.permission:media.view');
