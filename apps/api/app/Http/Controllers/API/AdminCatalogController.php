@@ -3,13 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
-use App\Jobs\ImportCastCrewJob;
-use App\Jobs\ImportEpisodesJob;
-use App\Jobs\ImportGenresJob;
-use App\Jobs\ImportMoviesJob;
-use App\Jobs\ImportSeasonsJob;
-use App\Jobs\ImportTvShowsJob;
-use App\Jobs\ImportVideosJob;
+use App\Jobs\RunCatalogImportJob;
 use App\Models\AdminContentReviewSubmission;
 use App\Services\Content\CatalogImportPreflightService;
 use App\Support\Rbac\AdminAuditLogger;
@@ -782,31 +776,38 @@ class AdminCatalogController extends Controller
         }
 
         $userId = $request->user()->getKey();
+        $runId = (string) Str::uuid7();
+        DB::table('catalog_import_runs')->insert([
+            'id' => $runId,
+            'requested_by' => $userId,
+            'entity_type' => $data['entity_type'],
+            'cast_crew_type' => $data['entity_type'] === 'cast_crew' ? ($data['cast_crew_type'] ?? 'actor') : null,
+            'source_filename' => mb_substr($request->file('file')->getClientOriginalName(), 0, 255),
+            'file_path' => $path,
+            'status' => 'queued',
+            'queued_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
-        match ($data['entity_type']) {
-            'movies' => ImportMoviesJob::dispatch($path, $userId),
-            'tvshows' => ImportTvShowsJob::dispatch($path, $userId),
-            'seasons' => ImportSeasonsJob::dispatch($path, $userId),
-            'episodes' => ImportEpisodesJob::dispatch($path, $userId),
-            'videos' => ImportVideosJob::dispatch($path, $userId),
-            'cast_crew' => ImportCastCrewJob::dispatch($path, $userId, $data['cast_crew_type'] ?? 'actor'),
-            'genres' => ImportGenresJob::dispatch($path, $userId),
-        };
+        RunCatalogImportJob::dispatch($runId);
 
         $audit->record(
             $request->user(),
             'catalog.bulk_import.dispatched',
             'catalog_import',
+            $runId,
             null,
-            null,
-            ['entity_type' => $data['entity_type'], 'file_path' => $path],
+            ['entity_type' => $data['entity_type'], 'source_filename' => mb_substr($request->file('file')->getClientOriginalName(), 0, 255)],
         );
 
         return response()->json([
             'data' => [
                 'entity_type' => $data['entity_type'],
+                'id' => $runId,
+                'file_name' => mb_substr($request->file('file')->getClientOriginalName(), 0, 255),
                 'file_path' => $path,
-                'status' => 'queued',
+                'status' => DB::table('catalog_import_runs')->where('id', $runId)->value('status') ?? 'queued',
                 'validation' => [
                     'status' => 'sample_passed',
                     'scope' => 'full_file',

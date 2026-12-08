@@ -230,6 +230,9 @@ export function CatalogManagementPage() {
   const [importFile, setImportFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
+  const [importRuns, setImportRuns] = useState([]);
+  const [importPage, setImportPage] = useState(0);
+  const [importMeta, setImportMeta] = useState({ total: 0 });
 
   useEffect(() => {
     if (!canView) return;
@@ -250,6 +253,37 @@ export function CatalogManagementPage() {
       .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category))))
       .catch(() => setMediaAssets([]));
   }, [canAttachMedia, canView]);
+
+  const loadImportRuns = useCallback(async (page = importPage) => {
+    const response = await catalogApi.listImports({ page: page + 1, per_page: 20 });
+    setImportMeta(response.meta || { total: 0 });
+    return response.data || [];
+  }, [importPage]);
+
+  useEffect(() => {
+    if (tab !== 4) return undefined;
+
+    let active = true;
+    let timer;
+    const refresh = async () => {
+      try {
+        const runs = await loadImportRuns();
+        if (!active) return;
+        setImportRuns(runs);
+        if (runs.some((run) => ['queued', 'processing', 'retrying'].includes(run.status))) {
+          timer = setTimeout(refresh, 5000);
+        }
+      } catch (cause) {
+        if (active) setError(firstError(cause, 'Could not load import history.'));
+      }
+    };
+
+    refresh();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [loadImportRuns, tab]);
 
   useEffect(() => {
     if (!entDialogOpen) return undefined;
@@ -705,9 +739,12 @@ export function CatalogManagementPage() {
     setImportResult(null);
     try {
       const res = await catalogApi.bulkImport(importEntity, importFile, importCastType);
-      setImportResult(res.data || res);
+      const result = res.data || res;
+      setImportResult(result);
+      setImportPage(0);
+      setImportRuns(await loadImportRuns(0));
       setImportFile(null);
-      setNotice(`Bulk import queued for ${humanize(importEntity)}.`);
+      setNotice(`Bulk import ${humanize(result.status)} for ${humanize(importEntity)}.`);
     } catch (cause) {
       setError(firstError(cause, 'Bulk import upload failed.'));
     } finally {
@@ -899,6 +936,14 @@ export function CatalogManagementPage() {
                     </Table>
                   </TableContainer>
                 )}
+                <TablePagination
+                  component="div"
+                  count={importMeta.total || 0}
+                  page={importPage}
+                  rowsPerPage={20}
+                  rowsPerPageOptions={[20]}
+                  onPageChange={(_, value) => setImportPage(value)}
+                />
               </CardContent>
             </Card>
 
@@ -1113,8 +1158,9 @@ export function CatalogManagementPage() {
         )}
 
         {tab === 4 && (
-          <Card>
-            <CardContent>
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
               <Typography variant="h6" sx={{ mb: 1 }}>Bulk catalog import</Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 Upload a CSV or Excel spreadsheet (.csv, .xlsx, .xls, max 10 MB) to queue a background import job.
@@ -1145,13 +1191,46 @@ export function CatalogManagementPage() {
                   </Button>
                   {importResult && (
                     <Alert severity="info">
-                      Queued <strong>{humanize(importResult.entity_type)}</strong> import ({importResult.status}) · {importResult.file_path}
+                      Queued <strong>{humanize(importResult.entity_type)}</strong> import ({importResult.status}) · {importResult.file_name || importFile?.name}
                     </Alert>
                   )}
                 </Stack>
               </Box>
-            </CardContent>
-          </Card>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
+                  “Finished” means the background import job exited. The current legacy import jobs do not provide row-by-row success and error summaries.
+                </Typography>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Recent import runs</Typography>
+                {importRuns.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">No catalog imports have been submitted by your account.</Typography>
+                ) : (
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead><TableRow>
+                        <TableCell>File</TableCell><TableCell>Entity</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell>
+                        <TableCell>Queued</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Issue</TableCell>
+                      </TableRow></TableHead>
+                      <TableBody>{importRuns.map((run) => (
+                        <TableRow key={run.id}>
+                          <TableCell>{run.file_name}</TableCell>
+                          <TableCell>{humanize(run.entity_type)}</TableCell>
+                          <TableCell><Chip size="small" label={humanize(run.status)} color={run.status === 'finished' ? 'success' : run.status === 'failed' ? 'error' : run.status === 'retrying' ? 'warning' : 'default'} /></TableCell>
+                          <TableCell>{run.attempts} / 3</TableCell>
+                          <TableCell>{run.queued_at ? new Date(run.queued_at).toLocaleString() : '—'}</TableCell>
+                          <TableCell>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</TableCell>
+                          <TableCell>{run.finished_at ? new Date(run.finished_at).toLocaleString() : '—'}</TableCell>
+                          <TableCell>{run.error_code || '—'}</TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </Table>
+                  </TableContainer>
+                )}
+              </CardContent>
+            </Card>
+          </Stack>
         )}
       </Stack>
 

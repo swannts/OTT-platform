@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Jobs\RunCatalogImportJob;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
@@ -35,6 +36,31 @@ class AdminCatalogImportPreflightTest extends TestCase
             ->assertJsonPath('data.status', 'validation_failed')
             ->assertJsonStructure(['errors' => ['file']]);
         Queue::assertNothingPushed();
+    }
+
+    public function test_valid_catalog_import_creates_a_private_run_record_and_queues_the_tracked_job(): void
+    {
+        Queue::fake();
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $response = $this->actingAs($editor, 'sanctum')->post('/api/admin/catalog/import', [
+            'entity_type' => 'genres',
+            'file' => UploadedFile::fake()->createWithContent('genres.csv', "Name,Description,Status,Image URL\nHistory,Stories,Active,https://example.test/history.jpg\n"),
+        ], ['Accept' => 'application/json']);
+
+        $response->assertAccepted()->assertJsonPath('data.status', 'queued')->assertJsonPath('data.file_name', 'genres.csv');
+        $runId = $response->json('data.id');
+        $this->assertDatabaseHas('catalog_import_runs', [
+            'id' => $runId, 'requested_by' => $editor->id, 'entity_type' => 'genres', 'status' => 'queued',
+        ]);
+        Queue::assertPushed(RunCatalogImportJob::class, fn (RunCatalogImportJob $job): bool => $job->runId === $runId);
+
+        $this->getJson('/api/admin/catalog/import-runs')->assertOk()
+            ->assertJsonPath('data.0.id', $runId)
+            ->assertJsonMissingPath('data.0.file_path');
+        $other = User::factory()->create();
+        $other->assignRole('content_manager');
+        $this->actingAs($other, 'sanctum')->getJson('/api/admin/catalog/import-runs')->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_catalog_import_requires_create_permission_even_when_user_can_update(): void

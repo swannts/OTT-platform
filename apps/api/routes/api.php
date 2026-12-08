@@ -239,6 +239,7 @@ Route::prefix('admin')->group(function () {
         Route::patch('cast-crew/{castCrew}', [\App\Http\Controllers\API\AdminCatalogController::class, 'updateCastCrew'])->middleware('explicit.permission:content.update');
         Route::delete('cast-crew/{castCrew}', [\App\Http\Controllers\API\AdminCatalogController::class, 'destroyCastCrew'])->middleware('explicit.permission:content.delete');
         Route::post('catalog/import', [\App\Http\Controllers\API\AdminCatalogController::class, 'bulkImport'])->middleware('explicit.permission:content.create');
+        Route::get('catalog/import-runs', [\App\Http\Controllers\API\AdminCatalogImportRunController::class, 'index'])->middleware('explicit.permission:content.view');
         Route::get('content/{contentType}/{contentId}/license-window', [\App\Http\Controllers\API\AdminContentLicensingController::class, 'show']);
         Route::put('content/{contentType}/{contentId}/license-window', [\App\Http\Controllers\API\AdminContentLicensingController::class, 'update'])->middleware('explicit.permission:content.schedule');
         Route::get('content-rights/contracts', [\App\Http\Controllers\API\AdminContentRightsController::class, 'index'])->middleware('explicit.permission:content.view');
