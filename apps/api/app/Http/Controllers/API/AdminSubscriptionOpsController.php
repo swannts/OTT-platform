@@ -109,7 +109,10 @@ class AdminSubscriptionOpsController extends Controller
                 return DB::table('subscription_adjustments')->where('id', $adjustment)->first();
             }
 
-            // Apply governed complimentary grant / extension without fabricating financial records.
+            // Serialize adjustments with payments/renewals/refunds via customer row lock.
+            \App\Models\User::query()->whereKey($row->user_id)->lockForUpdate()->firstOrFail();
+
+            // Apply governed complimentary grant / extension without fabricating financial records or deactivating paid periods.
             if ($row->subscription_id) {
                 $sub = Subscription::query()
                     ->whereKey($row->subscription_id)
@@ -138,9 +141,6 @@ class AdminSubscriptionOpsController extends Controller
                     ->latest('id')
                     ->first();
                 $base = $latest && $latest->end_date && Carbon::parse($latest->end_date)->isFuture() ? Carbon::parse($latest->end_date) : $now;
-                if ($latest) {
-                    $latest->forceFill(['status' => 'inactive'])->save();
-                }
                 Subscription::query()->create([
                     'plan_id' => $plan->id,
                     'user_id' => $row->user_id,
@@ -153,12 +153,15 @@ class AdminSubscriptionOpsController extends Controller
                     'total_amount' => 0,
                     'status' => 'active',
                     'is_trial' => 0,
-                    'start_date' => $now,
+                    'start_date' => $base,
                     'end_date' => $base->copy()->addDays((int) $row->days),
                     'payment_id' => null,
                 ]);
                 \App\Models\User::query()->whereKey($row->user_id)->update(['is_subscribe' => 1]);
             }
+
+            \Illuminate\Support\Facades\Cache::forget("user:{$row->user_id}:subscription");
+            \Illuminate\Support\Facades\Cache::forget("user:{$row->user_id}:entitlements");
 
             DB::table('subscription_adjustments')->where('id', $adjustment)->update([
                 'status' => 'applied',

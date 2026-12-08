@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Security\TotpService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -85,28 +87,159 @@ class AdminSecurityGovernanceController extends Controller
         return response()->json(['message' => 'Privileged session revoked.']);
     }
 
+    public function enrollMfa(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        $user = $request->user();
+        $secret = TotpService::generateSecret();
+        $recoveryCodes = [];
+        $hashedCodes = [];
+        for ($i = 0; $i < 6; $i++) {
+            $code = strtoupper(Str::random(4).'-'.Str::random(4));
+            $recoveryCodes[] = $code;
+            $hashedCodes[] = hash('sha256', $code);
+        }
+
+        $now = now('UTC');
+        DB::table('admin_mfa_enrollments')->updateOrInsert(
+            ['user_id' => $user->getKey()],
+            [
+                'id' => (string) Str::uuid7(),
+                'totp_secret_encrypted' => Crypt::encryptString($secret),
+                'recovery_codes_json' => json_encode($hashedCodes),
+                'enrolled_at' => null,
+                'updated_at' => $now,
+                'created_at' => $now,
+            ]
+        );
+        $audit->record($user, 'security.mfa.enrollment_initiated', User::class, $user->getKey(), null, []);
+
+        return response()->json([
+            'data' => [
+                'secret' => $secret,
+                'otpauth_uri' => 'otpauth://totp/OTTAdmin:'.rawurlencode((string) $user->email).'?secret='.$secret.'&issuer=OTTAdmin',
+                'recovery_codes' => $recoveryCodes,
+            ],
+        ]);
+    }
+
+    public function confirmMfa(Request $request, AdminAuditLogger $audit): JsonResponse
+    {
+        $data = $request->validate(['code' => ['required', 'string', 'min:6', 'max:16']]);
+        $user = $request->user();
+        $enrollment = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->first();
+        abort_unless((bool) $enrollment, 404, 'MFA enrollment has not been initiated.');
+
+        $secret = Crypt::decryptString((string) $enrollment->totp_secret_encrypted);
+        abort_unless(TotpService::verifyCode($secret, $data['code']), 422, 'Invalid TOTP verification code.');
+
+        $now = now('UTC');
+        DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
+            'enrolled_at' => $now,
+            'last_verified_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $this->recordSessionMfaVerification($request, $user, 'totp');
+        $audit->record($user, 'security.mfa.enrolled', User::class, $user->getKey(), null, []);
+
+        return response()->json(['message' => 'Staff MFA enrolled and session verified.']);
+    }
+
     public function verifyMfaSession(Request $request, AdminAuditLogger $audit): JsonResponse
     {
         $data = $request->validate([
-            'password' => ['required', 'string'],
+            'code' => ['required', 'string', 'min:6', 'max:32'],
         ]);
 
         $user = $request->user();
-        if (! \Illuminate\Support\Facades\Hash::check($data['password'], (string) $user->password)) {
-            abort(422, 'Invalid verification credentials.');
-        }
+        $enrollment = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->whereNotNull('enrolled_at')->first();
+        abort_unless((bool) $enrollment, 403, 'MFA is not enrolled for this staff account.');
 
-        $token = $user->currentAccessToken();
-        if ($token) {
-            $abilities = is_array($token->abilities) ? $token->abilities : ['*'];
-            if (! in_array('mfa:verified', $abilities, true)) {
-                $abilities[] = 'mfa:verified';
+        $secret = Crypt::decryptString((string) $enrollment->totp_secret_encrypted);
+        $method = 'totp';
+        $verified = TotpService::verifyCode($secret, $data['code']);
+
+        if (! $verified && ! empty($enrollment->recovery_codes_json)) {
+            $hashes = json_decode((string) $enrollment->recovery_codes_json, true);
+            $candidateHash = hash('sha256', strtoupper(trim($data['code'])));
+            if (is_array($hashes)) {
+                $idx = array_search($candidateHash, $hashes, true);
+                if ($idx !== false) {
+                    unset($hashes[$idx]);
+                    DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
+                        'recovery_codes_json' => json_encode(array_values($hashes)),
+                        'updated_at' => now('UTC'),
+                    ]);
+                    $verified = true;
+                    $method = 'recovery_code';
+                }
             }
-            $token->forceFill(['abilities' => $abilities])->save();
         }
-        $audit->record($user, 'security.mfa_session.verified', User::class, $user->getKey(), null, []);
 
-        return response()->json(['message' => 'Staff MFA session verified.']);
+        abort_unless($verified, 422, 'Invalid MFA verification code.');
+
+        DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
+            'last_verified_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+        $this->recordSessionMfaVerification($request, $user, $method);
+        $audit->record($user, 'security.mfa_session.verified', User::class, $user->getKey(), null, ['method' => $method]);
+
+        return response()->json(['message' => 'Staff MFA session verified.', 'method' => $method]);
+    }
+
+    private function recordSessionMfaVerification(Request $request, User $user, string $method): void
+    {
+        $token = $user->currentAccessToken();
+        $tokenId = $token && isset($token->id) ? (int) $token->id : null;
+        $sessionId = $request->hasSession() ? $request->session()->getId() : null;
+        $now = now('UTC');
+        $expiresAt = $now->copy()->addHours(8);
+
+        if ($tokenId !== null) {
+            DB::table('admin_session_mfa_verifications')->updateOrInsert(
+                ['token_id' => $tokenId],
+                ['id' => (string) Str::uuid7(), 'user_id' => $user->getKey(), 'session_id' => null, 'method' => $method, 'verified_at' => $now, 'expires_at' => $expiresAt, 'updated_at' => $now, 'created_at' => $now]
+            );
+        } elseif ($sessionId !== null) {
+            DB::table('admin_session_mfa_verifications')->updateOrInsert(
+                ['session_id' => $sessionId],
+                ['id' => (string) Str::uuid7(), 'user_id' => $user->getKey(), 'token_id' => null, 'method' => $method, 'verified_at' => $now, 'expires_at' => $expiresAt, 'updated_at' => $now, 'created_at' => $now]
+            );
+        }
+    }
+
+    public function revokeTemporaryPermission(Request $request, string $grant, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.approve'), 403);
+        $now = now('UTC');
+        $updated = DB::table('admin_temporary_permissions')->where('id', $grant)->whereNull('revoked_at')->update([
+            'status' => 'revoked',
+            'revoked_at' => $now,
+            'updated_at' => $now,
+        ]);
+        abort_unless($updated > 0, 404);
+        $audit->record($request->user(), 'security.temp_permission.revoked', 'admin_temporary_permission', $grant, null, []);
+
+        return response()->json(['message' => 'Temporary permission revoked.']);
+    }
+
+    public function revokeDelegation(Request $request, string $delegation, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
+        $row = DB::table('admin_approval_delegations')->where('id', $delegation)->first();
+        abort_unless((bool) $row, 404);
+        if ((int) $row->delegator_id !== (int) $request->user()->getKey()) {
+            abort_unless(ExplicitPermission::allows($request->user(), 'admin.roles.manage'), 403);
+        }
+        $now = now('UTC');
+        DB::table('admin_approval_delegations')->where('id', $delegation)->update([
+            'status' => 'revoked',
+            'revoked_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $audit->record($request->user(), 'security.delegation.revoked', 'admin_approval_delegation', $delegation, null, []);
+
+        return response()->json(['message' => 'Approval delegation revoked.']);
     }
 
     public function requestTemporaryPermission(Request $request, AdminAuditLogger $audit): JsonResponse

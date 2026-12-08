@@ -184,7 +184,7 @@ class AdminFinanceAccountingController extends Controller
             'period' => ['required', 'regex:/^\d{4}-\d{2}$/'],
             'reference_no' => ['required', 'string', 'max:120'],
             'currency' => ['sometimes', 'string', 'size:3'],
-            'store_id' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'store_id' => ['required', 'string', 'max:120'],
             'sandbox' => ['sometimes', 'boolean'],
             'lines' => ['required', 'array', 'min:1', 'max:500'],
             'lines.*.tran_id' => ['required', 'string', 'max:191'],
@@ -280,37 +280,41 @@ class AdminFinanceAccountingController extends Controller
             'period' => ['required', 'regex:/^\d{4}-\d{2}$/'],
             'idempotency_key' => ['required', 'uuid'],
         ]);
-        $accounting->assertPeriodWritable($data['period']);
+        $id = DB::transaction(function () use ($data, $request, $accounting, $audit): string {
+            $accounting->assertPeriodWritable($data['period']);
 
-        $existing = DB::table('finance_ap_ar_documents')->where('idempotency_key', $data['idempotency_key'])->first();
-        if ($existing) {
-            return response()->json(['data' => $existing]);
-        }
+            $existing = DB::table('finance_ap_ar_documents')->where('idempotency_key', $data['idempotency_key'])->first();
+            if ($existing) {
+                return (string) $existing->id;
+            }
 
-        $id = (string) Str::uuid7();
-        $now = now('UTC');
-        $tax = (int) ($data['tax_minor'] ?? 0);
-        $total = (int) $data['subtotal_minor'] + $tax;
-        DB::table('finance_ap_ar_documents')->insert([
-            'id' => $id,
-            'doc_type' => $data['doc_type'],
-            'doc_number' => trim($data['doc_number']),
-            'counterparty_name' => trim($data['counterparty_name']),
-            'counterparty_ref' => $data['counterparty_ref'] ?? null,
-            'currency' => strtoupper($data['currency'] ?? 'BDT'),
-            'subtotal_minor' => (int) $data['subtotal_minor'],
-            'tax_minor' => $tax,
-            'total_minor' => $total,
-            'settled_minor' => 0,
-            'status' => 'pending_approval',
-            'due_date' => $data['due_date'] ?? null,
-            'period' => $data['period'],
-            'submitted_by' => $request->user()->getKey(),
-            'idempotency_key' => $data['idempotency_key'],
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $audit->record($request->user(), 'finance.document.created', 'finance_ap_ar_document', $id, null, $data);
+            $id = (string) Str::uuid7();
+            $now = now('UTC');
+            $tax = (int) ($data['tax_minor'] ?? 0);
+            $total = (int) $data['subtotal_minor'] + $tax;
+            DB::table('finance_ap_ar_documents')->insert([
+                'id' => $id,
+                'doc_type' => $data['doc_type'],
+                'doc_number' => trim($data['doc_number']),
+                'counterparty_name' => trim($data['counterparty_name']),
+                'counterparty_ref' => $data['counterparty_ref'] ?? null,
+                'currency' => strtoupper($data['currency'] ?? 'BDT'),
+                'subtotal_minor' => (int) $data['subtotal_minor'],
+                'tax_minor' => $tax,
+                'total_minor' => $total,
+                'settled_minor' => 0,
+                'status' => 'pending_approval',
+                'due_date' => $data['due_date'] ?? null,
+                'period' => $data['period'],
+                'submitted_by' => $request->user()->getKey(),
+                'idempotency_key' => $data['idempotency_key'],
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $audit->record($request->user(), 'finance.document.created', 'finance_ap_ar_document', $id, null, $data);
+
+            return $id;
+        }, 3);
 
         return response()->json(['data' => DB::table('finance_ap_ar_documents')->where('id', $id)->first()], 201);
     }

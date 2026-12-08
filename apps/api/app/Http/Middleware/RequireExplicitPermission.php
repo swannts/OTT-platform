@@ -6,6 +6,8 @@ use App\Models\Setting;
 use App\Support\Rbac\ExplicitPermission;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Permission middleware that bypasses Gate::before role shortcuts. */
@@ -21,12 +23,35 @@ class RequireExplicitPermission
 
         if ($permission === 'admin.access'
             && ! $request->is('api/admin/security/mfa/*')
-            && (string) Setting::get('admin_mfa_enforced', '0') === '1') {
+            && (string) Setting::get('admin_mfa_enforced', '0') === '1'
+            && Schema::hasTable('admin_session_mfa_verifications')) {
             $token = $user->currentAccessToken();
-            if ($token && ! $token->can('mfa:verified')) {
+            $tokenId = $token && isset($token->id) ? (int) $token->id : null;
+            $sessionId = $request->hasSession() ? $request->session()->getId() : null;
+
+            $mfaVerified = ($tokenId !== null || $sessionId !== null) && DB::table('admin_session_mfa_verifications')
+                ->where('user_id', $user->getKey())
+                ->where('expires_at', '>', now('UTC'))
+                ->where(function ($q) use ($tokenId, $sessionId): void {
+                    if ($tokenId !== null) {
+                        $q->where('token_id', $tokenId);
+                    }
+                    if ($sessionId !== null) {
+                        $tokenId !== null ? $q->orWhere('session_id', $sessionId) : $q->where('session_id', $sessionId);
+                    }
+                })
+                ->exists();
+
+            if (! $mfaVerified) {
+                $enrolled = Schema::hasTable('admin_mfa_enrollments')
+                    && DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->whereNotNull('enrolled_at')->exists();
+
                 return response()->json([
-                    'message' => 'Staff MFA verification is required for this session.',
+                    'message' => $enrolled
+                        ? 'Staff MFA verification is required for this session.'
+                        : 'Staff MFA enrollment is required before accessing administrative endpoints.',
                     'mfa_required' => true,
+                    'mfa_enrolled' => $enrolled,
                 ], 403);
             }
         }

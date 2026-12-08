@@ -50,6 +50,15 @@ class FinanceAccountingService
 
     public function assertPeriodWritable(string $period): void
     {
+        $now = now('UTC');
+        DB::table('finance_periods')->insertOrIgnore([
+            'id' => (string) Str::uuid7(),
+            'period' => $period,
+            'status' => 'open',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
         $row = DB::table('finance_periods')->where('period', $period)->lockForUpdate()->first();
         if ($row && in_array($row->status, ['closed', 'locked'], true)) {
             throw new RuntimeException("Financial period [{$period}] is {$row->status} and cannot accept new postings.");
@@ -121,22 +130,22 @@ class FinanceAccountingService
                     $matchStatus = 'mismatch';
                     $mismatched++;
                     $note = 'VerifiedPayment is already allocated to a prior settlement.';
-                } elseif ($payment->fulfilled_at === null && trim((string) ($payment->bank_tran_id ?? '')) === '') {
+                } elseif ($payment->fulfilled_at === null) {
                     $matchStatus = 'mismatch';
                     $mismatched++;
-                    $note = 'Payment is not in a collected/fulfilled state.';
+                    $note = 'Payment has not been fulfilled.';
                 } elseif ($paymentSandbox !== $sandbox) {
                     $matchStatus = 'mismatch';
                     $mismatched++;
                     $note = 'Payment sandbox/production environment does not match settlement batch.';
-                } elseif ($storeId !== null && $storeId !== '' && $paymentStoreId !== '' && $paymentStoreId !== $storeId) {
+                } elseif ($storeId === null || $storeId === '' || $paymentStoreId === '' || $paymentStoreId !== $storeId) {
                     $matchStatus = 'mismatch';
                     $mismatched++;
-                    $note = 'Payment merchant store_id does not match settlement batch.';
-                } elseif ($lineBankTranId !== '' && trim((string) ($payment->bank_tran_id ?? '')) !== '' && $lineBankTranId !== trim((string) $payment->bank_tran_id)) {
+                    $note = 'Payment merchant store_id is missing or does not match settlement batch.';
+                } elseif ($lineBankTranId === '' || trim((string) ($payment->bank_tran_id ?? '')) === '' || $lineBankTranId !== trim((string) $payment->bank_tran_id)) {
                     $matchStatus = 'mismatch';
                     $mismatched++;
-                    $note = 'Bank transaction ID does not match VerifiedPayment.';
+                    $note = 'Bank transaction ID is missing or does not match VerifiedPayment.';
                 } elseif ((int) $payment->amount_minor !== $gross || strtoupper((string) $payment->currency) !== $lineCurrency) {
                     $matchStatus = 'mismatch';
                     $mismatched++;
@@ -160,8 +169,9 @@ class FinanceAccountingService
                     'id' => (string) Str::uuid7(),
                     'batch_id' => $batchId,
                     'tran_id' => $tranId,
-                    'bank_tran_id' => isset($line['bank_tran_id']) ? trim((string) $line['bank_tran_id']) : null,
+                    'bank_tran_id' => $lineBankTranId !== '' ? $lineBankTranId : null,
                     'verified_payment_id' => $payment?->id,
+                    'allocated_payment_id' => $matchStatus === 'matched' ? $payment?->id : null,
                     'gross_minor' => $gross,
                     'gateway_fee_minor' => $fee,
                     'net_minor' => $net,

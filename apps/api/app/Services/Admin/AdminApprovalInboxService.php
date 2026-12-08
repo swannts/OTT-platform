@@ -31,9 +31,25 @@ final class AdminApprovalInboxService
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
     public function pending(User $user, ?string $domain, int $page, int $perPage, string $assignment = 'all'): array
     {
+        $delegatedDomains = \Illuminate\Support\Facades\Schema::hasTable('admin_approval_delegations')
+            ? DB::table('admin_approval_delegations as d')
+                ->join('users as delegator', 'delegator.id', '=', 'd.delegator_id')
+                ->where('d.delegate_id', $user->getKey())
+                ->where('d.status', 'active')
+                ->whereNull('d.revoked_at')
+                ->where('d.starts_at', '<=', now('UTC'))
+                ->where('d.expires_at', '>', now('UTC'))
+                ->where('delegator.status', 1)
+                ->where('delegator.is_banned', 0)
+                ->pluck('d.domain')
+                ->all()
+            : [];
+
         if ($domain !== null) {
             abort_unless(isset(self::SOURCES[$domain]), 422);
-            abort_unless(ExplicitPermission::allows($user, self::SOURCES[$domain]['permission']), 403);
+            $allowed = ExplicitPermission::allows($user, self::SOURCES[$domain]['permission'])
+                || in_array($domain, $delegatedDomains, true);
+            abort_unless($allowed, 403);
         }
 
         $limit = $page * $perPage;
@@ -42,7 +58,7 @@ final class AdminApprovalInboxService
 
         foreach (self::SOURCES as $key => $source) {
             if ($domain !== null && $domain !== $key) continue;
-            if (! ExplicitPermission::allows($user, $source['permission'])) continue;
+            if (! ExplicitPermission::allows($user, $source['permission']) && ! in_array($key, $delegatedDomains, true)) continue;
 
             $stateColumn = $source['state'] ?? 'status';
             $query = DB::table($source['table'])->select($source['table'].'.*')

@@ -40,11 +40,24 @@ class PublicExperienceController extends Controller
 
     public function activeDisplayAds(Request $request): JsonResponse
     {
-        if (! Schema::hasTable('ad_display_campaigns')) {
+        if (! Schema::hasTable('ad_display_campaigns') || ! Schema::hasTable('ad_delivery_tokens')) {
             return response()->json(['data' => []]);
         }
 
+        $userId = $request->user()?->getKey();
+        $ipHash = hash('sha256', (string) ($request->ip() ?: 'unknown'));
         $consentGranted = $request->boolean('consent', false);
+
+        if ($userId !== null && Schema::hasTable('marketing_consents')) {
+            $dbConsent = DB::table('marketing_consents')
+                ->where('user_id', $userId)
+                ->where('channel', 'advertising')
+                ->value('consented');
+            if ($dbConsent !== null) {
+                $consentGranted = (bool) $dbConsent;
+            }
+        }
+
         $campaigns = DB::table('ad_display_campaigns')
             ->where('status', 'active')
             ->when(! $consentGranted, fn ($q) => $q->where('consent_required', false))
@@ -52,16 +65,64 @@ class PublicExperienceController extends Controller
             ->limit(20)
             ->get(['id', 'name', 'format', 'pacing_mode', 'frequency_cap_per_day', 'consent_required']);
 
-        return response()->json(['data' => $campaigns]);
+        $now = now('UTC');
+        $todayStart = $now->copy()->startOfDay();
+        $deliveries = [];
+
+        foreach ($campaigns as $campaign) {
+            if ((int) $campaign->frequency_cap_per_day > 0) {
+                $todayImpressions = DB::table('ad_delivery_events')
+                    ->where('campaign_id', $campaign->id)
+                    ->where('event_type', 'impression')
+                    ->where('occurred_at', '>=', $todayStart)
+                    ->when($userId !== null, fn ($q) => $q->where('user_id', $userId))
+                    ->count();
+                if ($todayImpressions >= (int) $campaign->frequency_cap_per_day) {
+                    continue;
+                }
+            }
+
+            $deliveryId = (string) Str::uuid7();
+            DB::table('ad_delivery_tokens')->insert([
+                'id' => $deliveryId,
+                'campaign_id' => $campaign->id,
+                'user_id' => $userId,
+                'ip_hash' => $ipHash,
+                'issued_at' => $now,
+                'expires_at' => $now->copy()->addMinutes(30),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $deliveries[] = [
+                'delivery_id' => $deliveryId,
+                'id' => $campaign->id,
+                'name' => $campaign->name,
+                'format' => $campaign->format,
+                'consent_required' => (bool) $campaign->consent_required,
+            ];
+        }
+
+        return response()->json(['data' => $deliveries]);
     }
 
     public function trackAdEvent(Request $request): JsonResponse
     {
         $data = $request->validate([
+            'delivery_id' => ['required', 'uuid'],
             'campaign_id' => ['required', 'uuid', 'exists:ad_display_campaigns,id'],
             'event_type' => ['required', 'in:impression,completion,click'],
             'consent_verified' => ['required', 'boolean'],
         ]);
+
+        $token = DB::table('ad_delivery_tokens')
+            ->where('id', $data['delivery_id'])
+            ->where('campaign_id', $data['campaign_id'])
+            ->where('expires_at', '>', now('UTC'))
+            ->first();
+        if (! $token) {
+            return response()->json(['message' => 'Invalid or expired advertisement delivery token.'], 403);
+        }
 
         $campaign = DB::table('ad_display_campaigns')->where('id', $data['campaign_id'])->first();
         if (! $campaign || $campaign->status !== 'active') {
@@ -72,18 +133,19 @@ class PublicExperienceController extends Controller
         }
 
         $now = now('UTC');
-        DB::table('ad_delivery_events')->insert([
+        $inserted = DB::table('ad_delivery_events')->insertOrIgnore([
             'id' => (string) Str::uuid7(),
             'campaign_id' => $data['campaign_id'],
+            'delivery_id' => $data['delivery_id'],
             'event_type' => $data['event_type'],
-            'user_id' => $request->user()?->getKey(),
+            'user_id' => $request->user()?->getKey() ?? $token->user_id,
             'consent_verified' => (bool) $data['consent_verified'],
             'occurred_at' => $now,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
 
-        return response()->json(['status' => 'recorded'], 201);
+        return response()->json(['status' => $inserted > 0 ? 'recorded' : 'already_recorded'], $inserted > 0 ? 201 : 200);
     }
 
     public function homepageExperiment(Request $request): JsonResponse

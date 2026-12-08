@@ -39,12 +39,33 @@ final class ExplicitPermission
         }
 
         if (Schema::hasTable('admin_temporary_permissions')) {
-            return DB::table('admin_temporary_permissions')
+            $grants = DB::table('admin_temporary_permissions')
                 ->where('grantee_id', $user->getKey())
                 ->where('permission', $name)
                 ->where('status', 'active')
+                ->whereNull('revoked_at')
                 ->where('expires_at', '>', now('UTC'))
-                ->exists();
+                ->get(['department_scope']);
+
+            foreach ($grants as $grant) {
+                $scope = trim((string) ($grant->department_scope ?? ''));
+                if ($scope === '') {
+                    return true;
+                }
+                if (Schema::hasTable('admin_department_staff') && Schema::hasTable('admin_departments')) {
+                    $inDepartment = DB::table('admin_department_staff as ds')
+                        ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+                        ->where('ds.user_id', $user->getKey())
+                        ->where('d.is_active', true)
+                        ->where(function ($q) use ($scope): void {
+                            $q->where('d.slug', $scope)->orWhere('d.id', $scope);
+                        })
+                        ->exists();
+                    if ($inDepartment) {
+                        return true;
+                    }
+                }
+            }
         }
 
         return false;

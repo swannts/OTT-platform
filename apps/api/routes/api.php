@@ -372,12 +372,16 @@ Route::prefix('admin')->group(function () {
         Route::post('ppv/rentals/{ppvId}/extend', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'extendPpvRental'])->whereNumber('ppvId')->middleware('explicit.permission:ppv.operations.view');
         Route::get('ppv/revenue-report', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'ppvRevenueReport'])->middleware('explicit.permission:ppv.operations.view');
         Route::get('security/governance/overview', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'overview'])->middleware('explicit.permission:security.governance.view');
+        Route::post('security/mfa/enroll', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'enrollMfa']);
+        Route::post('security/mfa/confirm', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'confirmMfa']);
         Route::post('security/mfa/verify', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'verifyMfaSession']);
         Route::put('security/governance/mfa-policy', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'updateMfaPolicy'])->middleware('explicit.permission:security.governance.manage');
         Route::delete('security/governance/sessions/{tokenId}', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeStaffSession'])->whereNumber('tokenId')->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/temporary-permissions', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'requestTemporaryPermission'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/temporary-permissions/{grant}/approve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'approveTemporaryPermission'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/temporary-permissions/{grant}/revoke', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeTemporaryPermission'])->middleware('explicit.permission:security.governance.approve');
         Route::post('security/governance/delegations', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeDelegation'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/delegations/{delegation}/revoke', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeDelegation'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/access-reviews', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'recordAccessReview'])->middleware('explicit.permission:security.governance.approve');
         Route::post('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeSecurityCase'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/cases/{caseId}/resolve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'resolveSecurityCase'])->middleware('explicit.permission:security.governance.approve');

@@ -31,12 +31,21 @@ class RoyaltyService
             if ($periodEnd->lt($effectiveFrom)) {
                 throw new RuntimeException("Period [{$period}] precedes the rule effective_from date [{$rule->effective_from}].");
             }
+            $effectiveStart = $effectiveFrom->gt($periodStart) ? $effectiveFrom : $periodStart;
+            $effectiveEnd = $periodEnd;
             if ($rule->effective_to !== null) {
                 $effectiveTo = \Illuminate\Support\Carbon::parse((string) $rule->effective_to, 'UTC')->endOfDay();
                 if ($periodStart->gt($effectiveTo)) {
                     throw new RuntimeException("Period [{$period}] is after the rule effective_to date [{$rule->effective_to}].");
                 }
+                if ($effectiveTo->lt($effectiveEnd)) {
+                    $effectiveEnd = $effectiveTo;
+                }
             }
+
+            $contentScopeKey = ($rule->content_type && $rule->content_id)
+                ? "{$rule->content_type}:{$rule->content_id}"
+                : "rule:{$rule->id}";
 
             $existing = DB::table('royalty_statements')
                 ->where('partner_id', $rule->partner_id)
@@ -62,6 +71,7 @@ class RoyaltyService
 
             $grossRevenue = 0;
             $refundedMinor = 0;
+            $paymentIds = [];
             if ($rule->content_type && $rule->content_id) {
                 $typeCandidates = $rule->content_type === 'tvshow' ? ['tvshow', 'tv_show'] : [$rule->content_type];
                 $paymentQuery = DB::table('verified_payments as vp')
@@ -73,7 +83,7 @@ class RoyaltyService
                     ->where('vp.purchase_id', (int) $rule->content_id)
                     ->where('vp.currency', $rule->currency)
                     ->whereNotNull('vp.fulfilled_at')
-                    ->whereRaw("DATE_FORMAT(vp.fulfilled_at, '%Y-%m') = ?", [$period])
+                    ->whereBetween('vp.fulfilled_at', [$effectiveStart->toDateTimeString(), $effectiveEnd->toDateTimeString()])
                     ->where(function ($typeFilter) use ($typeCandidates): void {
                         $typeFilter->whereIn('ppv.type', $typeCandidates)
                             ->orWhereIn('vp.gateway_metadata->content_type', $typeCandidates);
@@ -106,10 +116,12 @@ class RoyaltyService
 
             $inputs = [
                 'period' => $period,
+                'effective_window' => [$effectiveStart->toIso8601String(), $effectiveEnd->toIso8601String()],
                 'rule_id' => $rule->id,
                 'rule_version' => (int) $rule->rule_version,
                 'content_type' => $rule->content_type,
                 'content_id' => $rule->content_id ? (int) $rule->content_id : null,
+                'payment_ids' => $paymentIds,
                 'licensing_model' => $rule->licensing_model,
                 'percentage_bps' => $rule->percentage_bps,
                 'fixed_fee_minor' => (int) $rule->fixed_fee_minor,
@@ -130,6 +142,7 @@ class RoyaltyService
                 'partner_id' => $rule->partner_id,
                 'rule_id' => $rule->id,
                 'rule_version' => (int) $rule->rule_version,
+                'content_scope_key' => $contentScopeKey,
                 'period' => $period,
                 'currency' => $rule->currency,
                 'eligible_revenue_minor' => $eligibleRevenue,
