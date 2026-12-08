@@ -1140,7 +1140,7 @@ export function CatalogManagementPage() {
                     {importFile ? importFile.name : 'Choose CSV / XLSX file'}
                     <input hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
                   </Button>
-                  <Button type="submit" variant="contained" disabled={importing || !importFile || (!canCreate && !canUpdate)}>
+                  <Button type="submit" variant="contained" disabled={importing || !importFile || !canCreate}>
                     {importing ? 'Uploading…' : 'Start bulk import'}
                   </Button>
                   {importResult && (

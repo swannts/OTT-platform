@@ -753,11 +753,7 @@ class AdminCatalogController extends Controller
 
     public function bulkImport(Request $request, AdminAuditLogger $audit, CatalogImportPreflightService $preflight): JsonResponse
     {
-        abort_unless(
-            ExplicitPermission::allows($request->user(), 'content.create')
-                || ExplicitPermission::allows($request->user(), 'content.update'),
-            403,
-        );
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.create'), 403);
 
         $data = $request->validate([
             'entity_type' => ['required', 'string', Rule::in(['movies', 'tvshows', 'seasons', 'episodes', 'videos', 'cast_crew', 'genres'])],

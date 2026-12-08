@@ -37,6 +37,21 @@ class AdminCatalogImportPreflightTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_catalog_import_requires_create_permission_even_when_user_can_update(): void
+    {
+        Queue::fake();
+        $editor = User::factory()->create();
+        $editor->givePermissionTo('content.update');
+
+        $response = $this->actingAs($editor, 'sanctum')->post('/api/admin/catalog/import', [
+            'entity_type' => 'genres',
+            'file' => UploadedFile::fake()->createWithContent('genres.csv', "Name,Description,Status,Image URL\nHistory,Stories,Active,https://example.test/history.jpg\n"),
+        ], ['Accept' => 'application/json']);
+
+        $response->assertForbidden();
+        Queue::assertNothingPushed();
+    }
+
     public function test_genre_import_preflight_checks_rows_beyond_the_old_sample_limit(): void
     {
         Queue::fake();
