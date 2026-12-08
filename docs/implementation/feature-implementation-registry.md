@@ -77,7 +77,7 @@
 
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
-| UUIDv7 licensor directory and maker-checker acquisition pipeline | `api`, `admin` | `testing-deferred` | `content_acquisition_licensors`, `content_acquisition_opportunities`, `AdminContentAcquisitionController`, `/dashboard/content/acquisition`; reviewer approval authorizes negotiation only and does not create rights or payment records. Focused workflow tests are present but unexecuted. Contract negotiation and signed-rights linkage remain incomplete. |
+| UUIDv7 licensor directory, maker-checker acquisition pipeline, and append-only negotiation contact history | `api`, `admin` | `testing-deferred` | `content_acquisition_licensors`, `content_acquisition_opportunities`, `content_acquisition_negotiation_logs`, `AdminContentAcquisitionController`, `/dashboard/content/acquisition`; reviewer approval authorizes negotiation only, after which staff can record audited contact summaries/follow-up. No signed rights or payment records are created. Focused workflow coverage was extended but remains unexecuted. Structured terms, contract linkage and legal/financial workflow remain incomplete. |
 | Playback License Windows & ISO Territories | `api`, `admin` | `testing-deferred` | `AdminContentLicensingController`, `PlaybackEntitlementService` |
 | Rights Contracts CRUD, PDF/DOCX Upload, Overlap Check | `api`, `admin` | `testing-deferred` | `AdminContentRightsController`, `ContentLicensingPage.jsx` |
 | Contract Deactivate & Replace Workflows | `api`, `admin` | `testing-deferred` | `AdminContentRightsController::deactivate`, `replace`, `ContentLicensingPage.jsx` |

@@ -195,6 +195,65 @@ final class AdminContentAcquisitionController extends Controller
         return response()->json(['data' => $this->opportunityPayload($after)]);
     }
 
+    public function negotiationHistory(Request $request, string $opportunity): JsonResponse
+    {
+        $this->authorize($request, 'licensing.acquisition.view');
+        $this->assertNegotiationAllowed($opportunity);
+
+        $entries = DB::table('content_acquisition_negotiation_logs as logs')
+            ->leftJoin('users', 'users.id', '=', 'logs.recorded_by')
+            ->where('logs.opportunity_id', $opportunity)
+            ->orderByDesc('logs.created_at')->orderByDesc('logs.id')
+            ->limit(100)
+            ->get(['logs.id', 'logs.contact_method', 'logs.summary', 'logs.follow_up', 'logs.created_at', DB::raw("NULLIF(TRIM(CONCAT(COALESCE(users.first_name, ''), ' ', COALESCE(users.last_name, ''))), '') as recorder_name")]);
+
+        return response()->json(['data' => $entries]);
+    }
+
+    public function recordNegotiation(Request $request, string $opportunity, AdminAuditLogger $audit): JsonResponse
+    {
+        $this->authorize($request, 'licensing.acquisition.manage');
+        $data = $request->validate([
+            'contact_method' => ['required', Rule::in(['email', 'phone', 'meeting', 'other'])],
+            'summary' => ['required', 'string', 'min:8', 'max:5000'],
+            'follow_up' => ['nullable', 'string', 'max:5000'],
+        ]);
+        $id = (string) Str::uuid7();
+
+        $entry = DB::transaction(function () use ($request, $opportunity, $data, $id, $audit): object {
+            $this->assertNegotiationAllowed($opportunity, true);
+            DB::table('content_acquisition_negotiation_logs')->insert([
+                'id' => $id,
+                'opportunity_id' => $opportunity,
+                'contact_method' => $data['contact_method'],
+                'summary' => trim($data['summary']),
+                'follow_up' => isset($data['follow_up']) ? trim($data['follow_up']) : null,
+                'recorded_by' => $request->user()->getKey(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $audit->record($request->user(), 'content_acquisition.negotiation.recorded', 'content_acquisition_opportunity', $opportunity, null, [
+                'negotiation_log_id' => $id,
+                'contact_method' => $data['contact_method'],
+            ]);
+
+            return DB::table('content_acquisition_negotiation_logs')->where('id', $id)->first();
+        }, 3);
+
+        return response()->json(['data' => $entry], 201);
+    }
+
+    private function assertNegotiationAllowed(string $opportunity, bool $lock = false): object
+    {
+        $query = DB::table('content_acquisition_opportunities')->where('id', $opportunity);
+        if ($lock) $query->lockForUpdate();
+        $row = $query->first();
+        abort_if(! $row, 404);
+        abort_unless($row->stage === 'approved_to_negotiate', 409, 'Negotiation history is available only after independent approval to negotiate.');
+
+        return $row;
+    }
+
     private function validateLicensor(Request $request, bool $updating = false): array
     {
         return $request->validate([

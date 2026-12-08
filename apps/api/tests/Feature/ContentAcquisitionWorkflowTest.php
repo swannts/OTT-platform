@@ -74,4 +74,39 @@ class ContentAcquisitionWorkflowTest extends TestCase
             'proposal_rationale' => 'The offer requires an unavailable supplier account.',
         ])->assertUnprocessable();
     }
+
+    public function test_negotiation_history_is_append_only_audited_and_only_available_after_independent_approval(): void
+    {
+        $licensorId = $this->postJson('/api/admin/content-acquisitions/licensors', ['legal_name' => 'Negotiation House'])
+            ->assertCreated()->json('data.id');
+        $opportunityId = $this->postJson('/api/admin/content-acquisitions/opportunities', [
+            'licensor_id' => $licensorId,
+            'content_type' => 'movie',
+            'content_title' => 'A Quiet River',
+            'proposal_rationale' => 'Review this title for a missing local audience segment.',
+        ])->assertCreated()->json('data.id');
+
+        $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations", [
+            'contact_method' => 'email', 'summary' => 'Initial rights contact was made with the licensor.',
+        ])->assertStatus(409);
+
+        $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/submit")->assertOk();
+        $reviewer = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $reviewer->assignRole('content_reviewer');
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/decision", [
+            'decision' => 'approved_to_negotiate', 'reason' => 'Proceed to discuss a possible license with the supplier.',
+        ])->assertOk();
+
+        $this->actingAs($this->manager, 'sanctum')->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations", [
+            'contact_method' => 'meeting',
+            'summary' => 'Discussed delivery materials and requested a rights summary.',
+            'follow_up' => 'Ask the licensor to send the requested materials.',
+        ])->assertCreated()->assertJsonPath('data.contact_method', 'meeting');
+
+        $this->getJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations")
+            ->assertOk()->assertJsonPath('data.0.summary', 'Discussed delivery materials and requested a rights summary.');
+        $this->assertDatabaseHas('admin_audit_logs', [
+            'action' => 'content_acquisition.negotiation.recorded', 'resource_id' => $opportunityId,
+        ]);
+    }
 }

@@ -273,6 +273,8 @@ Route::prefix('admin')->group(function () {
             Route::put('opportunities/{opportunity}', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'updateOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
             Route::post('opportunities/{opportunity}/submit', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'submitOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
             Route::post('opportunities/{opportunity}/decision', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'decideOpportunity'])->middleware('explicit.permission:licensing.acquisition.approve');
+            Route::get('opportunities/{opportunity}/negotiations', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'negotiationHistory'])->middleware('explicit.permission:licensing.acquisition.view');
+            Route::post('opportunities/{opportunity}/negotiations', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'recordNegotiation'])->middleware('explicit.permission:licensing.acquisition.manage');
         });
 
         Route::prefix('partners')->group(function (): void {

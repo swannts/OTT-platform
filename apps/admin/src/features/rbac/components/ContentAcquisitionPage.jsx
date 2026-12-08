@@ -65,6 +65,9 @@ export function ContentAcquisitionPage() {
   const [decisionTarget, setDecisionTarget] = useState(null);
   const [decision, setDecision] = useState('approved_to_negotiate');
   const [decisionReason, setDecisionReason] = useState('');
+  const [negotiationTarget, setNegotiationTarget] = useState(null);
+  const [negotiationEntries, setNegotiationEntries] = useState([]);
+  const [negotiationForm, setNegotiationForm] = useState({ contact_method: 'email', summary: '', follow_up: '' });
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('');
@@ -178,6 +181,35 @@ export function ContentAcquisitionPage() {
     }, decision === 'rejected' ? 'Opportunity rejected with an audit reason.' : 'Opportunity approved to proceed to negotiation.');
   };
 
+  const openNegotiations = async (opportunity) => {
+    setError('');
+    try {
+      const result = await rbacApi.contentAcquisitionNegotiations(opportunity.id);
+      setNegotiationEntries(result.data || []);
+      setNegotiationTarget(opportunity);
+      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '' });
+    } catch (loadError) {
+      setError(firstError(loadError, 'Negotiation history could not be loaded.'));
+    }
+  };
+
+  const recordNegotiation = async (event) => {
+    event.preventDefault();
+    if (!negotiationTarget) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await rbacApi.recordContentAcquisitionNegotiation(negotiationTarget.id, negotiationForm);
+      const result = await rbacApi.contentAcquisitionNegotiations(negotiationTarget.id);
+      setNegotiationEntries(result.data || []);
+      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '' });
+      setMessage('Negotiation update recorded in the opportunity history.');
+    } catch (actionError) {
+      setError(firstError(actionError, 'The negotiation update could not be recorded.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!hasAnyPermission(user, ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'])) {
     return <DashboardContent><Alert severity="warning">You do not have permission to access content acquisition.</Alert></DashboardContent>;
   }
@@ -214,6 +246,7 @@ export function ContentAcquisitionPage() {
                   <TableCell><Stack direction="row" spacing={0.5}>
                     {canManage && ['draft', 'rejected'].includes(item.stage) && <><Button size="small" onClick={() => openOpportunity(item)}>Edit</Button><Button size="small" onClick={() => submitOpportunity(item)} disabled={busy}>Submit</Button></>}
                     {canApprove && item.stage === 'in_review' && <><Button size="small" onClick={() => { setDecisionTarget(item); setDecision('approved_to_negotiate'); }}>Review</Button></>}
+                    {item.stage === 'approved_to_negotiate' && <Button size="small" onClick={() => openNegotiations(item)}>Negotiation history</Button>}
                   </Stack></TableCell>
                 </TableRow>)}
                 {!opportunities.length && <TableRow><TableCell colSpan={6} align="center">No acquisition opportunities match this search.</TableCell></TableRow>}
@@ -268,6 +301,40 @@ export function ContentAcquisitionPage() {
           <TextField select label="Decision" value={decision} onChange={(event) => setDecision(event.target.value)}><MenuItem value="approved_to_negotiate">Approve to negotiate</MenuItem><MenuItem value="rejected">Reject</MenuItem></TextField>
           <TextField required multiline minRows={3} label="Decision reason" value={decisionReason} onChange={(event) => setDecisionReason(event.target.value)} inputProps={{ minLength: 8, maxLength: 1000 }} />
         </Stack></DialogContent><DialogActions><Button onClick={() => setDecisionTarget(null)}>Cancel</Button><Button type="submit" variant="contained" color={decision === 'rejected' ? 'error' : 'primary'} disabled={busy}>Record decision</Button></DialogActions></Box>
+      </Dialog>
+
+        <Dialog open={Boolean(negotiationTarget)} onClose={() => !busy && setNegotiationTarget(null)} fullWidth maxWidth="md">
+        <DialogTitle>Negotiation history</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            {error && <Alert severity="error">{error}</Alert>}
+            {message && <Alert severity="success">{message}</Alert>}
+            <Alert severity="info">Record factual contact summaries and follow-up tasks only. This history does not approve commercial terms, create a contract, grant rights, or authorize payment.</Alert>
+            <Typography variant="subtitle2">{negotiationTarget?.content_title} · {negotiationTarget?.licensor_display_name || negotiationTarget?.licensor_name}</Typography>
+            {negotiationEntries.length ? negotiationEntries.map((entry) => (
+              <Card variant="outlined" key={entry.id} sx={{ p: 1.5 }}>
+                <Stack direction="row" justifyContent="space-between" spacing={1}>
+                  <Chip size="small" label={entry.contact_method} />
+                  <Typography variant="caption" color="text.secondary">{entry.recorder_name || 'Former staff'} · {new Date(entry.created_at).toLocaleString()}</Typography>
+                </Stack>
+                <Typography sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>{entry.summary}</Typography>
+                {entry.follow_up && <Typography variant="body2" color="text.secondary" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>Follow-up: {entry.follow_up}</Typography>}
+              </Card>
+            )) : <Typography color="text.secondary">No negotiation updates recorded yet.</Typography>}
+            {canManage && <Box component="form" onSubmit={recordNegotiation}>
+              <Stack spacing={1.5}>
+                <Typography variant="subtitle1">Record an update</Typography>
+                <TextField select label="Contact method" value={negotiationForm.contact_method} onChange={(event) => setNegotiationForm({ ...negotiationForm, contact_method: event.target.value })}>
+                  <MenuItem value="email">Email</MenuItem><MenuItem value="phone">Phone</MenuItem><MenuItem value="meeting">Meeting</MenuItem><MenuItem value="other">Other</MenuItem>
+                </TextField>
+                <TextField required multiline minRows={3} label="Contact summary" helperText="Do not enter proposed prices or other terms that require formal approval." value={negotiationForm.summary} onChange={(event) => setNegotiationForm({ ...negotiationForm, summary: event.target.value })} inputProps={{ minLength: 8, maxLength: 5000 }} />
+                <TextField multiline minRows={2} label="Follow-up" value={negotiationForm.follow_up} onChange={(event) => setNegotiationForm({ ...negotiationForm, follow_up: event.target.value })} inputProps={{ maxLength: 5000 }} />
+                <Button type="submit" variant="contained" disabled={busy}>Add to history</Button>
+              </Stack>
+            </Box>}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setNegotiationTarget(null)} disabled={busy}>Close</Button></DialogActions>
       </Dialog>
     </DashboardContent>
   );

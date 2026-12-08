@@ -68,6 +68,8 @@ export const rbacApi = {
   updateContentAcquisitionOpportunity: (id, data) => axios.put(`${base}/content-acquisitions/opportunities/${encodeURIComponent(id)}`, data).then((response) => response.data),
   submitContentAcquisitionOpportunity: (id) => axios.post(`${base}/content-acquisitions/opportunities/${encodeURIComponent(id)}/submit`).then((response) => response.data),
   decideContentAcquisitionOpportunity: (id, data) => axios.post(`${base}/content-acquisitions/opportunities/${encodeURIComponent(id)}/decision`, data).then((response) => response.data),
+  contentAcquisitionNegotiations: (id) => axios.get(`${base}/content-acquisitions/opportunities/${encodeURIComponent(id)}/negotiations`).then((response) => response.data),
+  recordContentAcquisitionNegotiation: (id, data) => axios.post(`${base}/content-acquisitions/opportunities/${encodeURIComponent(id)}/negotiations`, data).then((response) => response.data),
   submitContent: (id, data = {}) => axios.post(`${base}/content/${encodeURIComponent(id)}/submit`, data).then((response) => response.data),
   submitContentRevision: (type, id, data) => axios.post(`${base}/content/${encodeURIComponent(type)}/${encodeURIComponent(id)}/revisions`, data).then((response) => response.data),
   approveContent: (id, data) => axios.post(`${base}/content/reviews/${id}/approve`, data).then((response) => response.data),
