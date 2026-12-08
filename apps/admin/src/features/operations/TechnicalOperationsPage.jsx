@@ -65,10 +65,11 @@ export function TechnicalOperationsPage() {
   const [incidents, setIncidents] = useState([]);
   const [incidentPage, setIncidentPage] = useState(0);
   const [incidentMeta, setIncidentMeta] = useState({ last_page: 1, total: 0 });
+  const [incidentFilters, setIncidentFilters] = useState({ status: '', severity: '', service: '' });
   const [playback, setPlayback] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ title: '', summary: '', severity: 'medium' });
+  const [form, setForm] = useState({ title: '', summary: '', severity: 'medium', affected_services: [] });
 
   const loadOperations = useCallback(() => Promise.allSettled([
       ...(canHealth ? [rbacApi.operationsHealth()] : []),
@@ -90,13 +91,17 @@ export function TechnicalOperationsPage() {
   const loadIncidents = useCallback(async (page = incidentPage) => {
     if (!canIncidents) return;
     try {
-      const result = await rbacApi.operationsIncidents({ page: page + 1, per_page: 5 });
+      const result = await rbacApi.operationsIncidents({
+        page: page + 1,
+        per_page: 5,
+        ...Object.fromEntries(Object.entries(incidentFilters).filter(([, value]) => value)),
+      });
       setIncidents(result.data || []);
       setIncidentMeta(result.meta || { last_page: 1, total: result.data?.length || 0 });
     } catch {
       setError((current) => current || 'Could not load incidents.');
     }
-  }, [canIncidents, incidentPage]);
+  }, [canIncidents, incidentFilters, incidentPage]);
 
   const refresh = useCallback(async () => {
     setError('');
@@ -132,8 +137,8 @@ export function TechnicalOperationsPage() {
   const createIncident = (event) => {
     event.preventDefault();
     return runAction(async () => {
-      await rbacApi.createOperationsIncident({ ...form, affected_services: [] });
-      setForm({ title: '', summary: '', severity: 'medium' });
+      await rbacApi.createOperationsIncident(form);
+      setForm({ title: '', summary: '', severity: 'medium', affected_services: [] });
     });
   };
 
@@ -223,13 +228,29 @@ export function TechnicalOperationsPage() {
           <TextField select label="Severity" value={form.severity} onChange={(event) => setForm({ ...form, severity: event.target.value })}>
             {['low', 'medium', 'high', 'critical'].map((severity) => <MenuItem key={severity} value={severity}>{severity}</MenuItem>)}
           </TextField>
+          <TextField select SelectProps={{ multiple: true }} label="Affected services" value={form.affected_services} onChange={(event) => setForm({ ...form, affected_services: event.target.value })}>
+            {['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((service) => <MenuItem key={service} value={service}>{service.replaceAll('_', ' ')}</MenuItem>)}
+          </TextField>
           <Button type="submit" variant="contained" disabled={busy}>Create incident</Button>
         </Stack>
       </CardContent></Card></Grid>
       <Grid item xs={12} md={7}><Card><CardContent>
-        <Typography variant="h6" sx={{ mb: 2 }}>Incident log</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
+          <Typography variant="h6">Incident log</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <TextField select size="small" label="Status" value={incidentFilters.status} onChange={(event) => { setIncidentPage(0); setIncidentFilters((current) => ({ ...current, status: event.target.value })); }} sx={{ minWidth: 135 }}>
+              <MenuItem value="">All statuses</MenuItem>{['open', 'acknowledged', 'resolved'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Severity" value={incidentFilters.severity} onChange={(event) => { setIncidentPage(0); setIncidentFilters((current) => ({ ...current, severity: event.target.value })); }} sx={{ minWidth: 135 }}>
+              <MenuItem value="">All severities</MenuItem>{['low', 'medium', 'high', 'critical'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Service" value={incidentFilters.service} onChange={(event) => { setIncidentPage(0); setIncidentFilters((current) => ({ ...current, service: event.target.value })); }} sx={{ minWidth: 155 }}>
+              <MenuItem value="">All services</MenuItem>{['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}
+            </TextField>
+          </Stack>
+        </Stack>
         <Stack spacing={1.5}>{incidents.map((incident) => <Stack key={incident.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-          <Stack><Typography variant="subtitle2">{incident.title}</Typography><Typography variant="body2" color="text.secondary">{incident.summary}</Typography><Typography variant="caption">{incident.severity} · opened {incident.created_at}</Typography></Stack>
+          <Stack><Typography variant="subtitle2">{incident.title}</Typography><Typography variant="body2" color="text.secondary">{incident.summary}</Typography><Typography variant="caption">{incident.severity} · {(incident.affected_services || []).map((service) => service.replaceAll('_', ' ')).join(', ') || 'services not specified'} · opened {incident.created_at}</Typography></Stack>
           <Stack direction="row" spacing={1} alignItems="center"><Chip size="small" label={incident.status} />
             {incident.status === 'open' && <Button size="small" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'acknowledged' }))}>Acknowledge</Button>}
             {incident.status !== 'resolved' && <Button size="small" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'resolved' }))}>Resolve</Button>}

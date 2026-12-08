@@ -109,12 +109,17 @@ class AdminTechnicalOperationsController extends Controller
     {
         $validated = $request->validate([
             'status' => ['sometimes', Rule::in(['open', 'acknowledged', 'resolved'])],
+            'severity' => ['sometimes', Rule::in(['low', 'medium', 'high', 'critical'])],
+            'service' => ['sometimes', Rule::in(['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
         $query = DB::table('operations_incidents')->orderByDesc('created_at');
         if (isset($validated['status'])) $query->where('status', $validated['status']);
+        if (isset($validated['severity'])) $query->where('severity', $validated['severity']);
+        if (isset($validated['service'])) $query->whereJsonContains('affected_services', $validated['service']);
         $page = $query->paginate((int) ($validated['per_page'] ?? 25));
-        return response()->json(['data' => $page->items(), 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()]]);
+        $items = collect($page->items())->map(fn (object $incident): array => $this->normalizeIncident($incident))->values();
+        return response()->json(['data' => $items, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()]]);
     }
 
     public function createIncident(Request $request, AdminAuditLogger $audit): JsonResponse
@@ -138,7 +143,7 @@ class AdminTechnicalOperationsController extends Controller
         });
         $this->notifyIncidentRoute($incident);
 
-        return response()->json(['data' => $incident], 201);
+        return response()->json(['data' => $this->normalizeIncident($incident)], 201);
     }
 
     public function updateIncident(int $incident, Request $request, AdminAuditLogger $audit): JsonResponse
@@ -181,7 +186,20 @@ class AdminTechnicalOperationsController extends Controller
             $this->notifyIncidentRoute($result['incident']);
         }
 
-        return response()->json(['data' => $result['incident']]);
+        return response()->json(['data' => $this->normalizeIncident($result['incident'])]);
+    }
+
+    /** @return array<string, mixed> */
+    private function normalizeIncident(object $incident): array
+    {
+        $data = (array) $incident;
+        $services = $data['affected_services'] ?? null;
+        if (is_string($services)) {
+            $services = json_decode($services, true);
+        }
+        $data['affected_services'] = is_array($services) ? array_values($services) : [];
+
+        return $data;
     }
 
     private function notifyIncidentRoute(object $incident): void

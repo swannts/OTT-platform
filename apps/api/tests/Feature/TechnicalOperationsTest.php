@@ -62,7 +62,8 @@ class TechnicalOperationsTest extends TestCase
         $incident = $this->actingAs($operator, 'sanctum')->postJson('/api/admin/operations/incidents', [
             'title' => 'Queue processing delay', 'summary' => 'The worker backlog is above the normal range.',
             'severity' => 'high', 'affected_services' => ['rabbitmq', 'go_worker'],
-        ])->assertCreated()->assertJsonPath('data.status', 'open')->json('data');
+        ])->assertCreated()->assertJsonPath('data.status', 'open')
+            ->assertJsonPath('data.affected_services.0', 'rabbitmq')->json('data');
 
         $customer = User::factory()->create();
         $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['assigned_to' => $customer->id])->assertStatus(422);
@@ -72,6 +73,10 @@ class TechnicalOperationsTest extends TestCase
             ->assertOk()->assertJsonPath('data.status', 'resolved')->assertJsonPath('data.resolved_by', $operator->id);
         $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['status' => 'acknowledged'])->assertStatus(409);
         $this->getJson('/api/admin/operations/incidents?status=resolved')->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson('/api/admin/operations/incidents?severity=high&service=go_worker')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $incident['id'])
+            ->assertJsonPath('data.0.affected_services.1', 'go_worker');
+        $this->getJson('/api/admin/operations/incidents?service=cdn')->assertOk()->assertJsonCount(0, 'data');
 
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'operations.incident.created', 'resource_id' => (string) $incident['id']]);
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'operations.incident.updated', 'resource_id' => (string) $incident['id']]);
