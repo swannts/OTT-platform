@@ -11,12 +11,14 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   MenuItem,
+  ListItemText,
   Stack,
   Tab,
   Table,
@@ -56,6 +58,17 @@ export function SecurityGovernancePage() {
   const [reviewDecision, setReviewDecision] = useState('certified');
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewSubjectOverride, setReviewSubjectOverride] = useState(null);
+  const [activeReviewCampaignId, setActiveReviewCampaignId] = useState('');
+  const [reviewCampaigns, setReviewCampaigns] = useState([]);
+  const [reviewAssignments, setReviewAssignments] = useState([]);
+  const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
+  const [campaignName, setCampaignName] = useState('');
+  const [campaignDueAt, setCampaignDueAt] = useState('');
+  const [campaignSubjectIds, setCampaignSubjectIds] = useState([]);
+  const [campaignReviewerIds, setCampaignReviewerIds] = useState([]);
+  const [campaignBusy, setCampaignBusy] = useState(false);
+  const reviewSubjectsRequest = useRef(0);
   const [caseHistoryId, setCaseHistoryId] = useState('');
   const [caseEvents, setCaseEvents] = useState([]);
   const [caseNoteDraft, setCaseNoteDraft] = useState('');
@@ -78,16 +91,31 @@ export function SecurityGovernancePage() {
   });
 
   const loadReviewSubjects = useCallback(async () => {
-    if (!canReviewAccess) return;
+    if (!canReviewAccess && !canManageSecurity) return;
+    const requestSequence = ++reviewSubjectsRequest.current;
     try {
       const result = await securityGovernanceApi.accessReviewSubjects({ per_page: 100, search: reviewSearch.trim() || undefined });
-      setReviewSubjects(result?.data || []);
-      setSelectedReviewStaffId((current) => result?.data?.some((subject) => String(subject.staff_id) === current)
-        ? current : String(result?.data?.[0]?.staff_id || ''));
+      if (requestSequence !== reviewSubjectsRequest.current) return;
+      const subjects = result?.data || [];
+      setReviewSubjects((current) => [...new Map([...current, ...subjects].map((subject) => [String(subject.staff_id), subject])).values()]);
+      setSelectedReviewStaffId((current) => current || String(subjects[0]?.staff_id || ''));
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load staff access for review.');
+      if (requestSequence === reviewSubjectsRequest.current) setError(e?.response?.data?.message || e?.message || 'Unable to load staff access for review.');
     }
-  }, [canReviewAccess, reviewSearch]);
+  }, [canManageSecurity, canReviewAccess, reviewSearch]);
+
+  const loadCampaignWork = useCallback(async () => {
+    try {
+      const [campaigns, assignments] = await Promise.all([
+        securityGovernanceApi.accessReviewCampaigns(),
+        canReviewAccess ? securityGovernanceApi.accessReviewAssignments() : Promise.resolve([]),
+      ]);
+      setReviewCampaigns(campaigns || []);
+      setReviewAssignments(assignments || []);
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load access review campaigns.');
+    }
+  }, [canReviewAccess]);
 
   const load = useCallback(async () => {
     setError('');
@@ -120,10 +148,15 @@ export function SecurityGovernancePage() {
     return () => clearTimeout(timeout);
   }, [tab, loadSecurityCases]);
   useEffect(() => {
-    if (tab !== 'access-reviews' || !canReviewAccess) return undefined;
+    if (tab !== 'access-reviews' || (!canReviewAccess && !canManageSecurity)) return undefined;
     const timeout = setTimeout(loadReviewSubjects, 250);
     return () => clearTimeout(timeout);
-  }, [tab, canReviewAccess, loadReviewSubjects]);
+  }, [tab, canManageSecurity, canReviewAccess, loadReviewSubjects]);
+  useEffect(() => {
+    if (tab !== 'access-reviews') return undefined;
+    const timeout = setTimeout(loadCampaignWork, 250);
+    return () => clearTimeout(timeout);
+  }, [tab, loadCampaignWork]);
 
   const openCase = caseMethods.handleSubmit(async (formData) => {
     await securityGovernanceApi.storeCase(formData);
@@ -140,15 +173,62 @@ export function SecurityGovernancePage() {
     try {
       await securityGovernanceApi.recordAccessReview({
         subject_staff_id: Number(selectedReviewStaffId), decision: reviewDecision, notes: reviewNotes.trim(),
+        ...(activeReviewCampaignId ? { campaign_id: activeReviewCampaignId } : {}),
       });
       setNotice('Access review recorded with a hash-verified snapshot of the staff member’s current access.');
       setReviewNotes('');
       setReviewDecision('certified');
-      await Promise.all([load(), loadReviewSubjects()]);
+      setReviewSubjectOverride(null);
+      setActiveReviewCampaignId('');
+      await Promise.all([load(), loadReviewSubjects(), loadCampaignWork()]);
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Unable to record this access review.');
     } finally {
       setReviewBusy(false);
+    }
+  };
+
+  const loadAssignedReview = async (assignment) => {
+    setError('');
+    const requestSequence = ++reviewSubjectsRequest.current;
+    try {
+      const result = await securityGovernanceApi.accessReviewSubjects({ staff_id: assignment.subject_staff_id, per_page: 1 });
+      if (requestSequence !== reviewSubjectsRequest.current) return;
+      const subject = result?.data?.[0];
+      if (!subject) throw new Error('The assigned staff account is no longer eligible for review.');
+      setReviewSubjects((current) => [...new Map([...current, subject].map((item) => [String(item.staff_id), item])).values()]);
+      setReviewSubjectOverride(subject);
+      setSelectedReviewStaffId(String(subject.staff_id));
+      setActiveReviewCampaignId(assignment.campaign_id);
+      setReviewDecision('certified');
+      setReviewNotes('');
+      setNotice(`${assignment.campaign_name}: review the current access snapshot and record the assigned certification.`);
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load the assigned staff access.');
+    }
+  };
+
+  const submitReviewCampaign = async (event) => {
+    event.preventDefault();
+    if (!campaignName.trim() || !campaignDueAt || !campaignSubjectIds.length || !campaignReviewerIds.length) return;
+    setCampaignBusy(true);
+    setError('');
+    try {
+      await securityGovernanceApi.createAccessReviewCampaign({
+        name: campaignName.trim(), due_at: new Date(campaignDueAt).toISOString(),
+        subject_staff_ids: campaignSubjectIds.map(Number), reviewer_staff_ids: campaignReviewerIds.map(Number),
+      });
+      setCampaignDialogOpen(false);
+      setCampaignName('');
+      setCampaignDueAt('');
+      setCampaignSubjectIds([]);
+      setCampaignReviewerIds([]);
+      setNotice('Access review campaign created and assignments distributed to independent reviewers.');
+      await loadCampaignWork();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to create this access review campaign.');
+    } finally {
+      setCampaignBusy(false);
     }
   };
 
@@ -204,7 +284,22 @@ export function SecurityGovernancePage() {
     }
   };
 
-  const selectedReviewSubject = reviewSubjects.find((subject) => String(subject.staff_id) === selectedReviewStaffId);
+  const selectedReviewSubject = reviewSubjectOverride?.staff_id === Number(selectedReviewStaffId)
+    ? reviewSubjectOverride : reviewSubjects.find((subject) => String(subject.staff_id) === selectedReviewStaffId);
+  const reviewSubjectOptions = selectedReviewSubject && !reviewSubjects.some((subject) => String(subject.staff_id) === String(selectedReviewSubject.staff_id))
+    ? [selectedReviewSubject, ...reviewSubjects] : reviewSubjects;
+  const currentUserReviewer = canReviewAccess && user?.id && !reviewSubjects.some((subject) => String(subject.staff_id) === String(user.id))
+    ? [{ staff_id: user.id, name: user.name || user.email, email: user.email, effective_permissions: user.permissions || [] }] : [];
+  const reviewerOptions = [...reviewSubjects, ...currentUserReviewer].filter((subject) =>
+    subject.effective_permissions?.includes('security.governance.approve')
+    || subject.temporary_permissions?.some((grant) => grant.permission === 'security.governance.approve'));
+  const searchTerm = reviewSearch.trim().toLocaleLowerCase();
+  const visibleReviewSubjects = searchTerm
+    ? reviewSubjects.filter((subject) => `${subject.name} ${subject.email}`.toLocaleLowerCase().includes(searchTerm))
+    : reviewSubjects;
+  const visibleReviewerOptions = searchTerm
+    ? reviewerOptions.filter((subject) => `${subject.name} ${subject.email}`.toLocaleLowerCase().includes(searchTerm))
+    : reviewerOptions;
   const securityCases = caseListing?.data || [];
   const caseHistoryCase = securityCases.find((item) => item.id === caseHistoryId);
   const updateCaseFilter = (key, value) => {
@@ -408,16 +503,46 @@ export function SecurityGovernancePage() {
 
         {tab === 'access-reviews' && (
           <Stack spacing={2}>
+            <Card>
+              <CardContent>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mb: 2 }}>
+                  <Box>
+                    <Typography variant="h6">Review cycles</Typography>
+                    <Typography variant="body2" color="text.secondary">Assign active staff access reviews to independent security reviewers with a due date.</Typography>
+                  </Box>
+                  {canManageSecurity && <Button variant="contained" onClick={() => setCampaignDialogOpen(true)}>Create review cycle</Button>}
+                </Stack>
+                {canManageSecurity && !canReviewAccess && <TextField fullWidth size="small" label="Search active staff for cycle selection" value={reviewSearch} onChange={(event) => setReviewSearch(event.target.value)} sx={{ mb: 2 }} />}
+                {reviewCampaigns.length ? <Stack spacing={1}>{reviewCampaigns.map((campaign) => (
+                  <Box key={campaign.id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                    <Box><Typography variant="subtitle2">{campaign.name}</Typography><Typography variant="caption" color="text.secondary">Due {new Date(campaign.due_at).toLocaleString()} · Created by {campaign.creator_email || 'staff'}</Typography></Box>
+                    <Chip size="small" label={`${campaign.completed_items}/${campaign.total_items} complete`} color={campaign.status === 'completed' ? 'success' : new Date(campaign.due_at) < new Date() ? 'error' : 'default'} />
+                  </Box>
+                ))}</Stack> : <Typography variant="body2" color="text.secondary">No review cycles have been created.</Typography>}
+              </CardContent>
+            </Card>
+            {canReviewAccess && reviewAssignments.length > 0 && <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Reviews assigned to you</Typography>
+                <Stack spacing={1}>{reviewAssignments.map((assignment) => (
+                  <Box key={assignment.id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                    <Box><Typography variant="subtitle2">{`${assignment.first_name || ''} ${assignment.last_name || ''}`.trim() || assignment.email}</Typography><Typography variant="caption" color="text.secondary">{assignment.campaign_name} · due {new Date(assignment.due_at).toLocaleString()}</Typography></Box>
+                    <Button size="small" onClick={() => loadAssignedReview(assignment)}>Review access</Button>
+                  </Box>
+                ))}</Stack>
+              </CardContent>
+            </Card>}
             {canReviewAccess && <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 1 }}>Review current staff access</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                   Review active roles, effective permissions, temporary grants, and approval delegations. Your own account is excluded.
                 </Typography>
+                {activeReviewCampaignId && <Alert severity="info">This certification will complete the assigned review cycle item.</Alert>}
                 <Stack component="form" spacing={2} onSubmit={submitAccessReview}>
                   <TextField fullWidth label="Search staff by name or email" value={reviewSearch} onChange={(event) => setReviewSearch(event.target.value)} />
-                  <TextField select fullWidth label="Staff account" value={selectedReviewStaffId} onChange={(event) => setSelectedReviewStaffId(event.target.value)}>
-                    {reviewSubjects.map((subject) => <MenuItem key={subject.staff_id} value={String(subject.staff_id)}>{subject.name} · {subject.email}</MenuItem>)}
+                  <TextField select fullWidth label="Staff account" value={selectedReviewStaffId} onChange={(event) => { setSelectedReviewStaffId(event.target.value); setReviewSubjectOverride(null); setActiveReviewCampaignId(''); }}>
+                    {reviewSubjectOptions.map((subject) => <MenuItem key={subject.staff_id} value={String(subject.staff_id)}>{subject.name} · {subject.email}</MenuItem>)}
                   </TextField>
                   {selectedReviewSubject && <Card variant="outlined"><CardContent>
                     <Typography variant="subtitle2">Roles</Typography>
@@ -475,6 +600,23 @@ export function SecurityGovernancePage() {
               <Button onClick={() => setCaseTransition(null)} disabled={caseTransitionBusy}>Cancel</Button>
               <Button type="submit" variant="contained" disabled={caseTransitionBusy || caseTransitionNote.trim().length < 5}>{caseTransitionBusy ? 'Saving…' : 'Confirm'}</Button>
             </DialogActions>
+          </Box>
+        </Dialog>
+        <Dialog open={campaignDialogOpen} onClose={() => !campaignBusy && setCampaignDialogOpen(false)} fullWidth maxWidth="md">
+          <Box component="form" onSubmit={submitReviewCampaign}>
+            <DialogTitle>Create staff access review cycle</DialogTitle>
+            <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+              <Alert severity="info">The campaign records review assignments and completion. Reviewers cannot certify their own account; access correction is still applied through the staff access controls.</Alert>
+              <TextField required label="Cycle name" value={campaignName} onChange={(event) => setCampaignName(event.target.value)} inputProps={{ maxLength: 160 }} />
+              <TextField required type="datetime-local" label="Due at" value={campaignDueAt} onChange={(event) => setCampaignDueAt(event.target.value)} InputLabelProps={{ shrink: true }} />
+              <TextField select required SelectProps={{ multiple: true, renderValue: (selected) => selected.map((id) => reviewSubjects.find((subject) => String(subject.staff_id) === String(id))?.name || String(id)).join(', ') }} label="Staff to review" value={campaignSubjectIds} onChange={(event) => setCampaignSubjectIds(event.target.value)} helperText="Choose from active staff. Use the search field above to narrow the options; selected staff remain selected as you search.">
+                {visibleReviewSubjects.map((subject) => <MenuItem key={subject.staff_id} value={String(subject.staff_id)}><Checkbox checked={campaignSubjectIds.includes(String(subject.staff_id))} /><ListItemText primary={subject.name} secondary={subject.email} /></MenuItem>)}
+              </TextField>
+              <TextField select required SelectProps={{ multiple: true, renderValue: (selected) => selected.map((id) => reviewerOptions.find((subject) => String(subject.staff_id) === String(id))?.name || String(id)).join(', ') }} label="Independent reviewers" value={campaignReviewerIds} onChange={(event) => setCampaignReviewerIds(event.target.value)} helperText="Only staff with access-review approval permission can be selected.">
+                {visibleReviewerOptions.map((subject) => <MenuItem key={subject.staff_id} value={String(subject.staff_id)}><Checkbox checked={campaignReviewerIds.includes(String(subject.staff_id))} /><ListItemText primary={subject.name} secondary={subject.email} /></MenuItem>)}
+              </TextField>
+            </Stack></DialogContent>
+            <DialogActions><Button onClick={() => setCampaignDialogOpen(false)} disabled={campaignBusy}>Cancel</Button><Button type="submit" variant="contained" disabled={campaignBusy || !campaignName.trim() || !campaignDueAt || !campaignSubjectIds.length || !campaignReviewerIds.length}>{campaignBusy ? 'Creating…' : 'Create cycle'}</Button></DialogActions>
           </Box>
         </Dialog>
       </Stack>

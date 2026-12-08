@@ -389,7 +389,10 @@ Route::prefix('admin')->group(function () {
         Route::post('security/governance/delegations', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeDelegation'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/delegations/{delegation}/revoke', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeDelegation'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/access-reviews', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'recordAccessReview'])->middleware('explicit.permission:security.governance.approve');
-        Route::get('security/governance/access-review-subjects', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewSubjects'])->middleware('explicit.permission:security.governance.approve');
+        Route::get('security/governance/access-review-subjects', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewSubjects']);
+        Route::get('security/governance/access-review-campaigns', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewCampaigns']);
+        Route::get('security/governance/access-review-assignments', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'assignedAccessReviewItems'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/access-review-campaigns', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'createAccessReviewCampaign'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeSecurityCase'])->middleware('explicit.permission:security.governance.manage');
         Route::get('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'securityCases'])->middleware('explicit.permission:security.governance.view');
         Route::post('security/governance/cases/{caseId}/resolve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'resolveSecurityCase'])->middleware('explicit.permission:security.governance.approve');

@@ -68,4 +68,52 @@ class AdminAccessReviewTest extends TestCase
 
         $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/security/governance/access-review-subjects')->assertForbidden();
     }
+
+    public function test_access_review_campaign_assigns_independent_reviewers_and_tracks_completion(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('super-admin');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('platform_admin');
+        $subject = User::factory()->create();
+        $subject->assignRole('technical_operations_admin');
+
+        $campaign = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/security/governance/access-review-campaigns', [
+            'name' => 'Q4 privileged access review',
+            'due_at' => now()->addDays(14)->toIso8601String(),
+            'subject_staff_ids' => [$subject->id],
+            'reviewer_staff_ids' => [$reviewer->id],
+        ])->assertCreated()->json('data');
+
+        $this->assertTrue(Str::isUuid($campaign['id']));
+        $unauthorizedReviewer = User::factory()->create();
+        $unauthorizedReviewer->assignRole('platform_admin');
+        $this->actingAs($unauthorizedReviewer, 'sanctum')->postJson('/api/admin/security/governance/access-reviews', [
+            'subject_staff_id' => $subject->id, 'campaign_id' => $campaign['id'],
+            'decision' => 'certified', 'notes' => 'This reviewer was not assigned to the campaign item.',
+        ])->assertForbidden();
+
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/security/governance/access-review-assignments')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.campaign_id', $campaign['id'])
+            ->assertJsonPath('data.0.subject_staff_id', $subject->id);
+
+        $review = $this->postJson('/api/admin/security/governance/access-reviews', [
+            'subject_staff_id' => $subject->id, 'campaign_id' => $campaign['id'],
+            'decision' => 'certified', 'notes' => 'Operations access is appropriate for assigned responsibilities.',
+        ])->assertCreated()->json('data');
+
+        $this->assertSame($campaign['id'], $review['campaign_id']);
+        $this->assertDatabaseHas('admin_access_review_campaign_items', [
+            'campaign_id' => $campaign['id'], 'subject_staff_id' => $subject->id,
+            'reviewer_staff_id' => $reviewer->id, 'status' => 'completed', 'review_id' => $review['id'],
+        ]);
+        $this->assertDatabaseHas('admin_access_review_campaigns', ['id' => $campaign['id'], 'status' => 'completed']);
+
+        $this->actingAs($manager, 'sanctum')->postJson('/api/admin/security/governance/access-review-campaigns', [
+            'name' => 'Invalid self-review cycle',
+            'due_at' => now()->addDays(14)->toIso8601String(),
+            'subject_staff_ids' => [$reviewer->id],
+            'reviewer_staff_ids' => [$reviewer->id],
+        ])->assertUnprocessable();
+    }
 }
