@@ -61,14 +61,31 @@ class TechnicalOperationsTest extends TestCase
         $operator->assignRole('technical_operations_admin');
         $viewer = User::factory()->create();
         $session = (string) Str::uuid();
+        $successfulSession = (string) Str::uuid();
+        $ambiguousSession = (string) Str::uuid();
         \Illuminate\Support\Facades\DB::table('playback_diagnostic_events')->insert([
             ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $session, 'event_code' => 'playback.startup_failed', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subHours(2), 'duration_ms' => null, 'quality' => null, 'created_at' => now(), 'updated_at' => now()],
             ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $session, 'event_code' => 'playback.started', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subDays(10), 'duration_ms' => 1500, 'quality' => '720p', 'created_at' => now(), 'updated_at' => now()],
+            ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $successfulSession, 'event_code' => 'playback.started', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subHour(), 'duration_ms' => 900, 'quality' => '1080p', 'created_at' => now(), 'updated_at' => now()],
+            ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $ambiguousSession, 'event_code' => 'playback.startup_failed', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subMinutes(3), 'duration_ms' => null, 'quality' => null, 'created_at' => now(), 'updated_at' => now()],
+            ['user_id' => $viewer->id, 'device_id' => 987654, 'session_id' => $ambiguousSession, 'event_code' => 'playback.started', 'content_type' => 'movie', 'content_id' => 'movie-uuid', 'occurred_at' => now()->subMinutes(2), 'duration_ms' => 1100, 'quality' => '720p', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        \Illuminate\Support\Facades\DB::table('playback_sessions')->insert([
+            'session_id' => $successfulSession, 'user_id' => $viewer->id, 'device_token_id' => 987654, 'profile_id' => 123,
+            'content_id' => 'movie-uuid', 'content_type' => 'movie', 'last_heartbeat_at' => now(),
+            'expires_at' => now()->addMinute(), 'ended_at' => null, 'created_at' => now()->subMinutes(20), 'updated_at' => now(),
         ]);
 
         $this->actingAs($operator, 'sanctum')->getJson('/api/admin/operations/playback?hours=24&event_code=playback.startup_failed&per_page=1')
-            ->assertOk()->assertJsonPath('data.window_hours', 24)->assertJsonPath('data.meta.total', 1)
+            ->assertOk()->assertJsonPath('data.window_hours', 24)->assertJsonPath('data.meta.total', 2)
             ->assertJsonPath('data.records.0.event_code', 'playback.startup_failed')
+            ->assertJsonPath('data.summary.active_sessions', 1)
+            ->assertJsonPath('data.summary.active_accounts', 1)
+            ->assertJsonPath('data.summary.startup_success_rate_percent', 50)
+            ->assertJsonPath('data.summary.startup_ambiguous_sessions_excluded', 1)
+            ->assertJsonPath('data.summary.average_startup_ms', 1000)
+            ->assertJsonPath('data.viewer_trend.6.sessions', 1)
+            ->assertJsonPath('data.viewer_trend.6.accounts', 1)
             ->assertJsonPath('data.records.0.content_id', 'movie-uuid')
             ->assertJsonMissing(['user_id' => $viewer->id])->assertJsonMissing(['device_id' => 987654])
             ->assertJsonMissing(['session_id' => $session]);

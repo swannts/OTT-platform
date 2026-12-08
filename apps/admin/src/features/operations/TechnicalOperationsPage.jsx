@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -68,6 +69,8 @@ export function TechnicalOperationsPage() {
   const [incidentFilters, setIncidentFilters] = useState({ status: '', severity: '', service: '' });
   const [playback, setPlayback] = useState([]);
   const [playbackRecords, setPlaybackRecords] = useState([]);
+  const [playbackSummary, setPlaybackSummary] = useState(null);
+  const [viewerTrend, setViewerTrend] = useState([]);
   const [playbackPage, setPlaybackPage] = useState(0);
   const [playbackMeta, setPlaybackMeta] = useState({ last_page: 1, total: 0 });
   const [playbackFilters, setPlaybackFilters] = useState({ hours: 24, event_code: '' });
@@ -99,6 +102,8 @@ export function TechnicalOperationsPage() {
         setPlayback(result.value.data?.events || []);
         setPlaybackRecords(result.value.data?.records || []);
         setPlaybackMeta(result.value.data?.meta || { last_page: 1, total: 0 });
+        setPlaybackSummary(result.value.data?.summary || null);
+        setViewerTrend(result.value.data?.viewer_trend || []);
       } else failures.push('playback diagnostics');
     }
     if (failures.length) setError(`Could not load ${failures.join(', ')}.`);
@@ -159,7 +164,7 @@ export function TechnicalOperationsPage() {
   };
 
   return <DashboardContent>
-    <RbacPageHeader title="Technical operations" description="Live dependency checks, bounded failure queues, playback error aggregates, and an audited incident workflow." />
+    <RbacPageHeader title="Technical operations" description="Live dependency checks, playback activity and quality signals, bounded failure queues, and audited incident response." />
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
     <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}><Button onClick={refresh} disabled={busy}>Refresh</Button></Stack>
 
@@ -210,7 +215,7 @@ export function TechnicalOperationsPage() {
 
     {canPlayback && <Card sx={{ mb: 3 }}><CardContent>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
-        <Stack><Typography variant="h6">Playback diagnostics</Typography><Typography variant="body2" color="text.secondary">Recent client-reported events. Viewer and device identifiers are withheld.</Typography></Stack>
+        <Stack><Typography variant="h6">Playback monitoring</Typography><Typography variant="body2" color="text.secondary">Server-authorized sessions and client-reported playback outcomes. Personal viewer and device identifiers are withheld.</Typography></Stack>
         <Stack direction="row" spacing={1}>
           <TextField select size="small" label="Time window" value={playbackFilters.hours} onChange={(event) => { setPlaybackPage(0); setPlaybackFilters((current) => ({ ...current, hours: Number(event.target.value) })); }} sx={{ minWidth: 145 }}>
             {[24, 72, 168].map((hours) => <MenuItem key={hours} value={hours}>{hours === 24 ? 'Last 24 hours' : hours === 72 ? 'Last 3 days' : 'Last 7 days'}</MenuItem>)}
@@ -220,6 +225,46 @@ export function TechnicalOperationsPage() {
           </TextField>
         </Stack>
       </Stack>
+      <Grid container spacing={1.5} sx={{ mb: 2 }}>
+        {[
+          { label: 'Active playback sessions', value: playbackSummary?.active_sessions, detail: 'Unexpired server heartbeat leases' },
+          { label: 'Accounts in active sessions', value: playbackSummary?.active_accounts, detail: 'Distinct signed-in accounts' },
+          { label: 'Startup success', value: playbackSummary?.startup_success_rate_percent == null ? 'Not enough data' : `${playbackSummary.startup_success_rate_percent}%`, detail: `${playbackSummary?.startup_outcome_sessions || 0} unambiguous session outcomes` },
+          { label: 'Average startup latency', value: playbackSummary?.average_startup_ms == null ? 'Not reported' : `${playbackSummary.average_startup_ms} ms`, detail: `${playbackSummary?.startup_latency_samples || 0} client-reported samples` },
+        ].map((metric) => <Grid item xs={12} sm={6} md={3} key={metric.label}>
+          <Box sx={{ height: '100%', p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1.5 }}>
+            <Typography variant="caption" color="text.secondary">{metric.label}</Typography>
+            <Typography variant="h5" sx={{ my: 0.5 }}>{metric.value ?? 'Unavailable'}</Typography>
+            <Typography variant="caption" color="text.secondary">{metric.detail}</Typography>
+          </Box>
+        </Grid>)}
+      </Grid>
+      <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, p: 2, mb: 2 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between" sx={{ mb: 1.5 }}>
+          <Stack><Typography variant="subtitle1">Authorized playback activity · last 7 days</Typography><Typography variant="caption" color="text.secondary">Daily server-authorized playback sessions and distinct signed-in accounts.</Typography></Stack>
+          <Stack direction="row" spacing={1.5}>
+            <Typography variant="caption"><Box component="span" sx={{ display: 'inline-block', width: 9, height: 9, bgcolor: 'primary.main', borderRadius: '50%', mr: 0.5 }} />Sessions</Typography>
+            <Typography variant="caption"><Box component="span" sx={{ display: 'inline-block', width: 9, height: 9, bgcolor: 'success.main', borderRadius: '50%', mr: 0.5 }} />Accounts</Typography>
+          </Stack>
+        </Stack>
+        {viewerTrend.length ? <Box role="img" aria-label="Bar chart showing daily authorized playback sessions and distinct accounts over the last seven days" sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 1, alignItems: 'end' }}>
+          {viewerTrend.map((day) => {
+            const scale = Math.max(1, ...viewerTrend.map((item) => item.sessions));
+            return <Stack key={day.date} spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+              <Typography variant="caption" color="text.secondary">{day.sessions} / {day.accounts}</Typography>
+              <Stack direction="row" spacing={0.5} alignItems="end" sx={{ height: 104, width: '100%', justifyContent: 'center', borderBottom: 1, borderColor: 'divider' }}>
+                <Box title={`${day.sessions} sessions`} sx={{ width: '30%', minWidth: 6, maxWidth: 18, height: `${Math.max(day.sessions ? 5 : 0, (day.sessions / scale) * 100)}%`, bgcolor: 'primary.main', borderRadius: '4px 4px 0 0' }} />
+                <Box title={`${day.accounts} accounts`} sx={{ width: '30%', minWidth: 6, maxWidth: 18, height: `${Math.max(day.accounts ? 5 : 0, (day.accounts / scale) * 100)}%`, bgcolor: 'success.main', borderRadius: '4px 4px 0 0' }} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">{day.date.slice(5)}</Typography>
+            </Stack>;
+          })}
+        </Box> : <Typography variant="body2" color="text.secondary">Playback session history is unavailable.</Typography>}
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Session counts measure authorization and heartbeat activity; they do not represent anonymous web visits or independently verified video starts.</Typography>
+      </Box>
+      {playbackSummary && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+        Startup rates use client-reported session outcomes; sessions reporting both success and failure are excluded ({playbackSummary.startup_ambiguous_sessions_excluded || 0} excluded). Failure rate: {playbackSummary.startup_failure_rate_percent == null ? 'not enough data' : `${playbackSummary.startup_failure_rate_percent}%`} · Rebuffer events: {playbackSummary.rebuffer_events ?? 'unavailable'} · Client errors: {playbackSummary.client_error_events ?? 'unavailable'}.
+      </Typography>}
       {playback.length ? <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 2 }}>
         {playback.map((event) => <Chip key={event.event_code} variant="outlined" label={`${event.event_code}: ${event.event_count}`} />)}
       </Stack> : <Typography color="text.secondary" sx={{ mb: 2 }}>No playback diagnostic events in the selected window.</Typography>}

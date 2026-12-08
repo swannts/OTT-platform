@@ -29,9 +29,6 @@ class AdminTechnicalOperationsController extends Controller
 
     public function playback(Request $request, PlaybackOperationsService $playback): JsonResponse
     {
-        if (!Schema::hasTable('playback_diagnostic_events')) {
-            return response()->json(['data' => ['window_hours' => 24, 'events' => [], 'records' => [], 'meta' => ['current_page' => 1, 'last_page' => 1, 'per_page' => 25, 'total' => 0]]]);
-        }
         $filters = $request->validate([
             'hours' => ['sometimes', 'integer', Rule::in([24, 72, 168])],
             'event_code' => ['sometimes', 'string', 'max:48', Rule::in([
