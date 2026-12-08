@@ -8,6 +8,8 @@ use App\Models\MediaAsset;
 use App\Models\MediaAssetTrack;
 use App\Models\MediaProcessingJob;
 use App\Models\MediaUploadSession;
+use App\Models\MediaUploadBatchItem;
+use App\Services\Media\MediaUploadBatchService;
 use App\Services\EventPublisher;
 use App\Services\Upload\FileUploadValidationService;
 use App\Services\Media\MediaReadinessService;
@@ -549,6 +551,7 @@ class AdminMediaController extends Controller
             'replaces_asset_id' => ['sometimes', 'integer', 'min:1'],
             'category' => ['sometimes', 'string', 'in:movie,episode,trailer,teaser,standalone_video,promotional_video,video'],
             'display_name' => ['sometimes', 'string', 'max:255'],
+            'batch_item_id' => ['sometimes', 'uuid'],
         ]);
         $replacesAssetId = isset($data['replaces_asset_id']) ? (int) $data['replaces_asset_id'] : null;
         $previous = null;
@@ -566,6 +569,15 @@ class AdminMediaController extends Controller
         $category = $data['category'] ?? $previous?->category ?? 'video';
         $displayName = trim($data['display_name'] ?? pathinfo($name, PATHINFO_FILENAME));
         abort_if($displayName === '', 422, 'Enter a display name for the media asset.');
+        $batchService = app(MediaUploadBatchService::class);
+        if (! empty($data['batch_item_id'])) {
+            $batchService->assertItemMatches($data['batch_item_id'], (int) $request->user()->id, $name, (int) $data['size_bytes'], $category, $displayName, $replacesAssetId);
+            if (empty($data['session_id'])) {
+                $boundSession = MediaUploadBatchItem::query()->whereKey($data['batch_item_id'])
+                    ->where('user_id', $request->user()->id)->value('upload_session_id');
+                if ($boundSession) $data['session_id'] = $boundSession;
+            }
+        }
 
         $selectedProvider = app(MediaProviderManager::class)->defaultKey();
         if (! empty($data['session_id'])) {
@@ -575,7 +587,11 @@ class AdminMediaController extends Controller
         }
         abort_unless(in_array($selectedProvider, ['local', 'bunny'], true), 503, 'The configured media provider is not supported.');
         if ($selectedProvider === 'bunny') {
-            return $this->beginBunnyUpload($request, $name, (int) $data['size_bytes'], $category, $displayName, $replacesAssetId, $data['session_id'] ?? null, app(BunnyStreamProvider::class));
+            $response = $this->beginBunnyUpload($request, $name, (int) $data['size_bytes'], $category, $displayName, $replacesAssetId, $data['session_id'] ?? null, app(BunnyStreamProvider::class));
+            if (! empty($data['batch_item_id']) && isset($response->getData(true)['data']['id'])) {
+                $batchService->bindSession($data['batch_item_id'], (int) $request->user()->id, $response->getData(true)['data']['id']);
+            }
+            return $response;
         }
 
         $chunkCount = (int) ceil($data['size_bytes'] / self::CHUNK_SIZE);
@@ -587,6 +603,7 @@ class AdminMediaController extends Controller
                 && $session->original_name === $name && (int) $session->total_size === (int) $data['size_bytes']
                 && $session->replaces_asset_id === $replacesAssetId && $session->category === $category
                 && $session->display_name === $displayName, 409, 'Upload session cannot be resumed for this file.');
+            if (! empty($data['batch_item_id'])) $batchService->bindSession($data['batch_item_id'], (int) $request->user()->id, $session->id);
             return response()->json(['data' => $this->uploadPayload($session)], 200);
         }
         $session = DB::transaction(function () use ($request, $name, $data, $replacesAssetId, $chunkCount, $category, $displayName): MediaUploadSession {
@@ -606,6 +623,7 @@ class AdminMediaController extends Controller
                 'replaces_asset_id' => $replacesAssetId, 'expires_at' => now()->addHours(24),
             ]);
         });
+        if (! empty($data['batch_item_id'])) $batchService->bindSession($data['batch_item_id'], (int) $request->user()->id, $session->id);
         return response()->json(['data' => $this->uploadPayload($session)], 201);
     }
 
@@ -673,6 +691,7 @@ class AdminMediaController extends Controller
                     $locked->asset->forceFill(['upload_status' => 'cancelled', 'status' => 'failed', 'failure_code' => 'upload_cancelled'])->save();
                 }
                 $audit->record($request->user(), 'media.upload.cancelled', MediaUploadSession::class, $locked->id, ['provider' => $locked->provider], ['status' => 'cancelled']);
+                app(MediaUploadBatchService::class)->markSession($locked->id, 'cancelled');
             });
 
             return response()->json(['data' => ['id' => $session, 'cancelled' => true]]);
@@ -691,6 +710,7 @@ class AdminMediaController extends Controller
                     $locked->asset->forceFill(['upload_status' => 'cancelled', 'status' => 'failed', 'failure_code' => 'upload_cancelled', 'provider_deleted_at' => now()])->save();
                 }
                 $audit->record($request->user(), 'media.upload.cancelled', MediaUploadSession::class, $locked->id, ['provider' => 'bunny'], ['status' => 'cancelled']);
+                app(MediaUploadBatchService::class)->markSession($locked->id, 'cancelled');
             });
             return response()->json(['data' => ['id' => $session, 'cancelled' => true]]);
         }
@@ -702,6 +722,7 @@ class AdminMediaController extends Controller
             $before = ['status' => $locked->status];
             $locked->update(['status' => 'cancelled']);
             $audit->record($request->user(), 'media.upload.cancelled', MediaUploadSession::class, $locked->id, $before, ['status' => 'cancelled']);
+            app(MediaUploadBatchService::class)->markSession($locked->id, 'cancelled');
             return true;
         });
         if ($cancelled) Storage::disk('private')->deleteDirectory("media/uploads/{$session}");
@@ -756,6 +777,7 @@ class AdminMediaController extends Controller
             $duplicate = MediaAsset::query()->where('sha256', $sha)->first();
             if ($duplicate) {
                 MediaUploadSession::query()->whereKey($session->id)->where('status', 'assembling')->update(['status' => 'duplicate']);
+                app(MediaUploadBatchService::class)->markSession($session->id, 'duplicate', (int) $duplicate->id);
                 $disk->deleteDirectory("media/uploads/{$session->id}");
                 return response()->json(['data' => [
                     'upload_complete' => false, 'duplicate' => true,
@@ -799,6 +821,7 @@ class AdminMediaController extends Controller
                     'idempotency_key' => hash('sha256', 'transcode:'.$asset->id.':v'.$asset->version),
                 ]);
                 $locked->update(['status' => 'completed']);
+                app(MediaUploadBatchService::class)->markSession($locked->id, 'completed', (int) $asset->id);
                 $audit->record($request->user(), 'media.upload.completed', MediaAsset::class, $asset->id, null, ['version' => 1, 'size_bytes' => $total]);
                 return [$asset, $job];
             });
@@ -907,6 +930,7 @@ class AdminMediaController extends Controller
                 $locked = MediaUploadSession::query()->whereKey($session->id)->lockForUpdate()->firstOrFail();
                 abort_unless($locked->status === 'uploading', 409, 'Upload session changed before completion.');
                 $locked->update(['status' => 'completed']);
+                app(MediaUploadBatchService::class)->markSession($locked->id, 'completed', (int) $session->media_asset_id);
                 $job->update(['status' => 'processing', 'started_at' => now(), 'stage' => 'provider_encoding']);
                 $audit->record($request->user(), 'media.upload.completed', MediaAsset::class, $session->media_asset_id, ['provider' => 'bunny'], ['provider_video_id' => $session->provider_video_id]);
             });

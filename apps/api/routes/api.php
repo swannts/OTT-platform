@@ -323,6 +323,11 @@ Route::prefix('admin')->group(function () {
         Route::post('media/processing-jobs/{job}/cancel', [\App\Http\Controllers\API\AdminMediaController::class, 'cancelProcessingJob'])->middleware('explicit.permission:media.processing.manage');
         Route::post('media/assets/{asset}/restore', [\App\Http\Controllers\API\AdminMediaController::class, 'restore'])->middleware('explicit.permission:media.archive.restore');
         Route::put('media/assets/{asset}/content', [\App\Http\Controllers\API\AdminMediaController::class, 'attachToContent']);
+        Route::get('media/upload-batches', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'index']);
+        Route::post('media/upload-batches', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'store'])->middleware(['explicit.permission:media.upload', 'throttle:10,1']);
+        Route::get('media/upload-batches/{batch}', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'show'])->whereUuid('batch');
+        Route::post('media/upload-batches/{batch}/items/{item}/cancel', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'cancelItem'])->whereUuid('batch')->whereUuid('item')->middleware('explicit.permission:media.upload');
+        Route::post('media/upload-batches/{batch}/items/{item}/fail', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'failItem'])->whereUuid('batch')->whereUuid('item')->middleware('explicit.permission:media.upload');
         Route::post('media/uploads', [\App\Http\Controllers\API\AdminMediaController::class, 'beginUpload'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
         Route::delete('media/uploads/{session}', [\App\Http\Controllers\API\AdminMediaController::class, 'cancelUpload'])->middleware('explicit.permission:media.upload');
         Route::put('media/uploads/{session}/chunks/{index}', [\App\Http\Controllers\API\AdminMediaController::class, 'uploadChunk'])->whereNumber('index')->middleware(['explicit.permission:media.upload', 'throttle:120,1']);

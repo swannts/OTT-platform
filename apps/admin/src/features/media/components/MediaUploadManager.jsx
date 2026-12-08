@@ -45,12 +45,20 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   const [dragOver, setDragOver] = useState(false);
   const [fileDialogOpen, setFileDialogOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  const [batchHistory, setBatchHistory] = useState([]);
   const tasks = useRef(new Map());
   const queue = useRef([]);
   const active = useRef(0);
   const concurrencyRef = useRef(concurrency);
   const startQueueRef = useRef(null);
   useEffect(() => { concurrencyRef.current = concurrency; }, [concurrency]);
+  const refreshBatchHistory = useCallback(async () => {
+    try {
+      const response = await mediaApi.uploadBatches({ per_page: 8 });
+      setBatchHistory(response.data?.data || []);
+    } catch { /* Batch history is supplementary to the active upload queue. */ }
+  }, []);
+  useEffect(() => { refreshBatchHistory(); }, [refreshBatchHistory]);
   const refreshRows = useCallback(() => setItems(Array.from(tasks.current.values()).map((task) => ({ ...task, file: undefined }))), []);
 
   const updateTask = useCallback((id, changes) => {
@@ -71,7 +79,8 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     let sessionId = window.localStorage.getItem(key);
     const begin = (id) => mediaApi.beginUpload({
       file_name: task.file.name, size_bytes: task.file.size, display_name: task.displayName,
-      category: task.category, ...(task.replacesAssetId ? { replaces_asset_id: task.replacesAssetId } : {}), ...(id ? { session_id: id } : {}),
+      category: task.category, batch_item_id: task.batchItemId,
+      ...(task.replacesAssetId ? { replaces_asset_id: task.replacesAssetId } : {}), ...(id ? { session_id: id } : {}),
     });
     let session;
     if (sessionId) {
@@ -141,6 +150,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       const result = completion.data || {};
       window.localStorage.removeItem(key);
       updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded; Bunny is processing the new version.' : 'Upload completed; Bunny is processing the video.' });
+      refreshBatchHistory();
       onCompleted?.(result);
       return;
     }
@@ -206,6 +216,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       if (error.response?.status === 409 && duplicate?.duplicate) {
         window.localStorage.removeItem(key);
         updateTask(task.id, { status: 'duplicate', message: `Exact duplicate of asset ${duplicate.existing_asset_id}.` });
+        refreshBatchHistory();
         return;
       }
       throw error;
@@ -214,6 +225,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     window.localStorage.removeItem(key);
     if (result.duplicate) {
       updateTask(task.id, { status: 'duplicate', message: `Exact duplicate of asset ${result.existing_asset_id}.` });
+      refreshBatchHistory();
       return;
     }
     if (result.processing_queue === 'unavailable') {
@@ -221,8 +233,9 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     } else {
       updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded as a new version and processing was queued.' : 'Upload completed and processing was queued.' });
     }
+    refreshBatchHistory();
     onCompleted?.(result);
-  }, [onCompleted, updateTask, waitIfPaused]);
+  }, [onCompleted, refreshBatchHistory, updateTask, waitIfPaused]);
 
   const startQueue = useCallback(() => {
     while (active.current < concurrencyRef.current && queue.current.length > 0) {
@@ -233,19 +246,23 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       updateTask(id, { status: 'uploading', error: '' });
       uploadTask(task)
         .catch((error) => {
-          if (!isCancelled(task)) updateTask(id, { status: 'failed', error: errorMessage(error) });
+          if (!isCancelled(task)) {
+            mediaApi.failUploadBatchItem(task.batchId, task.batchItemId).catch(() => {});
+            updateTask(id, { status: 'failed', error: errorMessage(error) });
+            refreshBatchHistory();
+          }
         })
         .finally(() => {
           active.current -= 1;
           startQueueRef.current?.();
         });
     }
-  }, [isCancelled, updateTask, uploadTask]);
+  }, [isCancelled, refreshBatchHistory, updateTask, uploadTask]);
 
   useEffect(() => { startQueueRef.current = startQueue; }, [startQueue]);
   useEffect(() => { startQueue(); }, [concurrency, startQueue]);
 
-  const addFiles = (fileList) => {
+  const addFiles = async (fileList) => {
     if (replacementAsset && !['ready', 'failed'].includes(replacementAsset.status)) {
       setNotice('Wait for the latest source version to finish processing before uploading another replacement.');
       return;
@@ -257,18 +274,30 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     const selectedFiles = Array.from(fileList || []);
     const files = replacementAsset ? selectedFiles.slice(0, 1) : selectedFiles;
     if (replacementAsset && selectedFiles.length > 1) setNotice('Only one replacement source can be queued for this asset at a time.');
-    const added = [];
+    const pending = [];
     for (const file of files) {
       const displayName = replacementAsset?.display_name || file.name.replace(/\.[^.]+$/, '').trim();
       if (Array.from(tasks.current.values()).some((task) => task.file.name === file.name && task.file.size === file.size && !['failed', 'cancelled'].includes(task.status))) continue;
-      const id = window.crypto.randomUUID();
-      const task = { id, file, displayName, category: replacementAsset?.category || category, replacesAssetId: replacementAsset?.id || null, status: 'queued', progress: 0, uploadedBytes: 0, totalBytes: file.size, cancelled: false, paused: false };
-      tasks.current.set(id, task);
-      queue.current.push(id);
-      added.push(id);
+      pending.push({ file, displayName, category: replacementAsset?.category || category, replaces_asset_id: replacementAsset?.id || null });
     }
-    if (added.length) {
-      setNotice(`${added.length} file${added.length === 1 ? '' : 's'} added to the upload queue.`);
+    if (pending.length) {
+      try {
+        const created = await mediaApi.createUploadBatch(pending.map(({ file, ...item }) => ({ file_name: file.name, size_bytes: file.size, ...item })));
+        const manifestItems = created.data?.items || [];
+        if (manifestItems.length !== pending.length) throw new Error('The server did not return all registered batch items.');
+        pending.forEach(({ file, displayName, category: itemCategory, replaces_asset_id }, index) => {
+          const manifestItem = manifestItems[index];
+          const id = window.crypto.randomUUID();
+          const task = { id, file, displayName, category: itemCategory, replacesAssetId: replaces_asset_id, batchId: created.data.id, batchItemId: manifestItem.id, status: 'queued', progress: 0, uploadedBytes: 0, totalBytes: file.size, cancelled: false, paused: false };
+          tasks.current.set(id, task);
+          queue.current.push(id);
+        });
+        setNotice(`${pending.length} file${pending.length === 1 ? '' : 's'} registered in batch ${created.data.id.slice(0, 8)} and added to the upload queue.`);
+        refreshBatchHistory();
+      } catch (error) {
+        setNotice(`Could not register this upload batch: ${errorMessage(error)}`);
+        return;
+      }
       refreshRows();
       startQueue();
     }
@@ -312,11 +341,14 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     let cancellationError = null;
     if (task.sessionId) {
       try { await mediaApi.cancelUpload(task.sessionId); } catch (error) { cancellationError = errorMessage(error); }
+    } else if (task.batchId && task.batchItemId) {
+      try { await mediaApi.cancelUploadBatchItem(task.batchId, task.batchItemId); } catch (error) { cancellationError = errorMessage(error); }
     }
     const message = cancellationError
       ? `The transfer stopped, but provider cleanup failed: ${cancellationError}`
       : task.provider === 'bunny' ? 'Upload cancelled and the linked Bunny video was deleted.' : 'Upload cancelled; temporary chunks were removed.';
     updateTask(id, { status: 'cancelled', error: '', message });
+    refreshBatchHistory();
   };
 
   useEffect(() => () => {
@@ -332,6 +364,24 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       {notice && <Alert severity="info" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card><CardContent>
         <Stack spacing={2}>
+          {batchHistory.length > 0 && <Box>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+              <Typography variant="subtitle2">Recent upload batches</Typography>
+              <Button size="small" onClick={refreshBatchHistory}>Refresh</Button>
+            </Stack>
+            <Stack spacing={0.75}>
+              {batchHistory.slice(0, 5).map((batch) => <Box key={batch.id} sx={{ px: 1.25, py: 0.75, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Typography variant="body2">{batch.items?.length || batch.item_count} file{(batch.items?.length || batch.item_count) === 1 ? '' : 's'} · {batch.id.slice(0, 8)}</Typography>
+                  <Typography variant="caption" sx={{ textTransform: 'capitalize' }}>{batch.status}</Typography>
+                </Stack>
+                <Stack sx={{ mt: 0.5 }}>
+                  {batch.items?.slice(0, 5).map((item) => <Typography key={item.id} variant="caption" color="text.secondary">{item.original_name} · {item.status}</Typography>)}
+                  {(batch.items?.length || 0) > 5 && <Typography variant="caption" color="text.secondary">and {batch.items.length - 5} more files</Typography>}
+                </Stack>
+              </Box>)}
+            </Stack>
+          </Box>}
           <Box>
             <Typography variant="h6">Upload manager</Typography>
             <Typography variant="body2" color="text.secondary">Resumable uploads. The local pipeline verifies chunk checksums; Bunny Stream uploads directly with TUS.{replacementAsset ? ` This upload creates a replacement version for ${replacementAsset.display_name || replacementAsset.original_name}.` : ''}</Typography>

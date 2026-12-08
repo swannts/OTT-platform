@@ -25,6 +25,10 @@ export const mediaApi = {
   quality: (assetId) => axios.get(`${API}/assets/${encodeURIComponent(assetId)}/quality`).then((response) => response.data),
   refreshProvider: (assetId) => axios.post(`${API}/assets/${encodeURIComponent(assetId)}/refresh-provider`).then((response) => response.data),
   providerStatus: () => axios.get(`${API}/provider-status`).then((response) => response.data),
+  uploadBatches: (params) => axios.get(`${API}/upload-batches`, { params }).then((response) => response.data),
+  createUploadBatch: (items) => axios.post(`${API}/upload-batches`, { items }).then((response) => response.data),
+  cancelUploadBatchItem: (batchId, itemId) => axios.post(`${API}/upload-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/cancel`).then((response) => response.data),
+  failUploadBatchItem: (batchId, itemId) => axios.post(`${API}/upload-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/fail`).then((response) => response.data),
   beginUpload: (data) => axios.post(`${API}/uploads`, data).then((response) => response.data),
   uploadChunk: (sessionId, index, formData, config = {}) =>
     axios.put(`${API}/uploads/${encodeURIComponent(sessionId)}/chunks/${index}`, formData, config).then((response) => response.data),

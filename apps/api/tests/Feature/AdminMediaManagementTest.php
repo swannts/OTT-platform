@@ -47,6 +47,43 @@ class AdminMediaManagementTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_upload_batch_manifests_are_owner_scoped_and_bind_exact_file_details(): void
+    {
+        $owner = User::factory()->create();
+        $owner->assignRole('media_manager');
+        $batch = $this->actingAs($owner, 'sanctum')->postJson('/api/admin/media/upload-batches', [
+            'items' => [[
+                'file_name' => 'batch-film.mp4', 'display_name' => 'Batch film', 'category' => 'movie', 'size_bytes' => 2048,
+            ]],
+        ])->assertCreated()->json('data');
+        $itemId = $batch['items'][0]['id'];
+
+        $this->postJson('/api/admin/media/uploads', [
+            'file_name' => 'different.mp4', 'display_name' => 'Batch film', 'category' => 'movie', 'size_bytes' => 2048,
+            'batch_item_id' => $itemId,
+        ])->assertStatus(409);
+
+        $sessionId = $this->postJson('/api/admin/media/uploads', [
+            'file_name' => 'batch-film.mp4', 'display_name' => 'Batch film', 'category' => 'movie', 'size_bytes' => 2048,
+            'batch_item_id' => $itemId,
+        ])->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('media_upload_batch_items', [
+            'id' => $itemId, 'user_id' => $owner->id, 'upload_session_id' => $sessionId, 'status' => 'uploading',
+        ]);
+
+        $this->postJson("/api/admin/media/upload-batches/{$batch['id']}/items/{$itemId}/fail")
+            ->assertOk()->assertJsonPath('data.status', 'failed');
+        $this->postJson('/api/admin/media/uploads', [
+            'file_name' => 'batch-film.mp4', 'display_name' => 'Batch film', 'category' => 'movie', 'size_bytes' => 2048,
+            'batch_item_id' => $itemId,
+        ])->assertOk()->assertJsonPath('data.id', $sessionId);
+        $this->assertDatabaseHas('media_upload_batch_items', ['id' => $itemId, 'status' => 'uploading']);
+
+        $other = User::factory()->create();
+        $other->assignRole('media_manager');
+        $this->actingAs($other, 'sanctum')->getJson("/api/admin/media/upload-batches/{$batch['id']}")->assertNotFound();
+    }
+
     public function test_upload_completion_rejects_missing_parts_and_releases_session_for_recovery(): void
     {
         $mediaManager = User::factory()->create();
