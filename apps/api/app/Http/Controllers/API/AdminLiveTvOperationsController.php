@@ -143,7 +143,7 @@ final class AdminLiveTvOperationsController extends Controller
         return response()->json(['data' => ['id' => $channel, 'deleted' => true]]);
     }
 
-    public function probeChannel(Request $request, string $channel): JsonResponse
+    public function probeChannel(Request $request, string $channel, AdminAuditLogger $audit): JsonResponse
     {
         $this->authorizePermission($request, 'operations.livetv.view');
         $item = LiveTvChannel::query()->with('TvChannelStreamContentMappings')->whereKey($channel)->firstOrFail();
@@ -154,12 +154,18 @@ final class AdminLiveTvOperationsController extends Controller
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
         $host = strtolower((string) ($parts['host'] ?? ''));
         abort_unless(in_array($scheme, ['http', 'https'], true) && $host !== '' && !isset($parts['user']) && !isset($parts['pass']), 422, 'Stream URL must be a valid http or https URL.');
+        $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        abort_unless($port >= 1 && $port <= 65535, 422, 'Stream URL port is invalid.');
 
         $resolvedIps = $this->resolvePublicHostIps($host);
-        abort_if($resolvedIps === null, 422, 'Stream URL resolves to a disallowed private, loopback, or reserved IP address.');
+        if ($resolvedIps === null) {
+            $audit->record($request->user(), 'livetv.channel.probe_rejected', LiveTvChannel::class, (string) $item->getKey(), null, ['reason' => 'disallowed_address'], 'failure');
+            abort(422, 'Stream URL resolves to a disallowed private, loopback, or reserved IP address.');
+        }
 
         $checkedAt = now('UTC')->toIso8601String();
         if ($resolvedIps === []) {
+            $audit->record($request->user(), 'livetv.channel.probed', LiveTvChannel::class, (string) $item->getKey(), null, ['reachable' => false, 'reason' => 'dns_resolution_empty']);
             return response()->json([
                 'data' => [
                     'channel_id' => (string) $item->getKey(),
@@ -173,31 +179,25 @@ final class AdminLiveTvOperationsController extends Controller
             ]);
         }
 
+        $curlOptions = [];
+        if (! filter_var($host, FILTER_VALIDATE_IP)) {
+            abort_unless(defined('CURLOPT_RESOLVE'), 503, 'Safe stream probe DNS pinning is unavailable.');
+            $addresses = implode(',', array_map(static fn (string $ip): string => str_contains($ip, ':') ? '['.$ip.']' : $ip, $resolvedIps));
+            $curlOptions[constant('CURLOPT_RESOLVE')] = ["{$host}:{$port}:{$addresses}"];
+        }
+
         $start = hrtime(true);
         try {
             $response = Http::timeout(5)
                 ->connectTimeout(5)
-                ->withOptions(['allow_redirects' => false])
+                ->withOptions(['allow_redirects' => false, 'proxy' => [], 'curl' => $curlOptions])
                 ->withHeaders(['Range' => 'bytes=0-8191'])
                 ->get($url);
-            $latencyMs = (int) round((hrtime(true) - $start) / 1_000_000);
-            $status = $response->status();
-            $body = substr($response->body(), 0, 8192);
-            $contentType = strtolower((string) $response->header('Content-Type'));
-            $hlsDetected = str_contains($body, '#EXTM3U') || str_contains($contentType, 'mpegurl');
-
-            return response()->json([
-                'data' => [
-                    'channel_id' => (string) $item->getKey(),
-                    'reachable' => $status >= 200 && $status < 400,
-                    'http_status' => $status,
-                    'latency_ms' => $latencyMs,
-                    'hls_manifest_detected' => $hlsDetected,
-                    'checked_at' => $checkedAt,
-                ],
-            ]);
         } catch (\Throwable) {
             $latencyMs = (int) round((hrtime(true) - $start) / 1_000_000);
+            $audit->record($request->user(), 'livetv.channel.probed', LiveTvChannel::class, (string) $item->getKey(), null, [
+                'reachable' => false, 'reason' => 'probe_failed_or_timed_out', 'latency_ms' => $latencyMs,
+            ]);
 
             return response()->json([
                 'data' => [
@@ -211,6 +211,27 @@ final class AdminLiveTvOperationsController extends Controller
                 ],
             ]);
         }
+
+        $latencyMs = (int) round((hrtime(true) - $start) / 1_000_000);
+        $status = $response->status();
+        $body = substr($response->body(), 0, 8192);
+        $contentType = strtolower((string) $response->header('Content-Type'));
+        $hlsDetected = str_contains($body, '#EXTM3U') || str_contains($contentType, 'mpegurl');
+        $audit->record($request->user(), 'livetv.channel.probed', LiveTvChannel::class, (string) $item->getKey(), null, [
+            'reachable' => $status >= 200 && $status < 400, 'http_status' => $status,
+            'latency_ms' => $latencyMs, 'hls_manifest_detected' => $hlsDetected,
+        ]);
+
+        return response()->json([
+            'data' => [
+                'channel_id' => (string) $item->getKey(),
+                'reachable' => $status >= 200 && $status < 400,
+                'http_status' => $status,
+                'latency_ms' => $latencyMs,
+                'hls_manifest_detected' => $hlsDetected,
+                'checked_at' => $checkedAt,
+            ],
+        ]);
     }
 
     public function schedules(Request $request): JsonResponse
