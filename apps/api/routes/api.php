@@ -196,6 +196,16 @@ Route::prefix('admin')->group(function () {
         Route::post('content-rights/contracts/{contract}/replace', [\App\Http\Controllers\API\AdminContentRightsController::class, 'replace'])->whereNumber('contract')->middleware('explicit.permission:content.schedule');
         Route::post('content-rights/contracts/{contract}/document', [\App\Http\Controllers\API\AdminContentRightsController::class, 'uploadDocument'])->whereNumber('contract')->middleware('explicit.permission:content.schedule');
         Route::get('content-rights/contracts/{contract}/document', [\App\Http\Controllers\API\AdminContentRightsController::class, 'downloadDocument'])->whereNumber('contract')->middleware('explicit.permission:content.view');
+        Route::prefix('content-acquisitions')->group(function (): void {
+            Route::get('licensors', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'licensors'])->middleware('explicit.permission:licensing.acquisition.view');
+            Route::post('licensors', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'storeLicensor'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::put('licensors/{licensor}', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'updateLicensor'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::get('opportunities', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'opportunities'])->middleware('explicit.permission:licensing.acquisition.view');
+            Route::post('opportunities', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'storeOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::put('opportunities/{opportunity}', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'updateOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::post('opportunities/{opportunity}/submit', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'submitOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::post('opportunities/{opportunity}/decision', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'decideOpportunity'])->middleware('explicit.permission:licensing.acquisition.approve');
+        });
         Route::get('live-tv/operations/categories', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'categories'])->middleware('explicit.permission:operations.livetv.view');
         Route::get('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'channels'])->middleware('explicit.permission:operations.livetv.view');
         Route::post('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'storeChannel']);

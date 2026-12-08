@@ -1,0 +1,77 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Database\Seeders\RbacFoundationSeeder;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Tests\TestCase;
+
+class ContentAcquisitionWorkflowTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private User $manager;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RbacFoundationSeeder::class);
+        $this->manager = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $this->manager->assignRole('content_manager');
+        $this->actingAs($this->manager, 'sanctum');
+    }
+
+    public function test_acquisition_is_audited_and_only_approved_for_negotiation_by_an_independent_reviewer(): void
+    {
+        $licensorId = $this->postJson('/api/admin/content-acquisitions/licensors', [
+            'legal_name' => 'Noor Distribution House',
+            'display_name' => 'Noor Distribution',
+            'primary_contact_email' => 'rights@example.test',
+        ])->assertCreated()->json('data.id');
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $licensorId);
+
+        $opportunityId = $this->postJson('/api/admin/content-acquisitions/opportunities', [
+            'licensor_id' => $licensorId,
+            'content_type' => 'documentary',
+            'content_title' => 'Stories of the Delta',
+            'content_title_bn' => 'বদ্বীপের গল্প',
+            'proposal_rationale' => 'This documentary fills a verified gap in the current regional catalog.',
+            'territory_codes' => [],
+        ])->assertCreated()->assertJsonPath('data.stage', 'draft')->json('data.id');
+
+        $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/submit")
+            ->assertOk()->assertJsonPath('data.stage', 'in_review');
+        $this->manager->givePermissionTo('licensing.acquisition.approve');
+        $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/decision", [
+            'decision' => 'approved_to_negotiate',
+            'reason' => 'Proceed to commercial negotiation with the rights holder.',
+        ])->assertForbidden();
+
+        $reviewer = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $reviewer->assignRole('content_reviewer');
+        $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/decision", [
+            'decision' => 'approved_to_negotiate',
+            'reason' => 'Proceed to commercial negotiation with the rights holder.',
+        ])->assertOk()->assertJsonPath('data.stage', 'approved_to_negotiate');
+
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'content_acquisition.opportunity.approved_to_negotiate', 'resource_id' => $opportunityId]);
+    }
+
+    public function test_inactive_licensors_cannot_be_used_for_new_opportunities(): void
+    {
+        $licensorId = $this->postJson('/api/admin/content-acquisitions/licensors', ['legal_name' => 'Inactive Supplier'])
+            ->assertCreated()->json('data.id');
+        $this->putJson("/api/admin/content-acquisitions/licensors/{$licensorId}", [
+            'legal_name' => 'Inactive Supplier', 'status' => 'inactive',
+        ])->assertUnprocessable()->assertJsonValidationErrors('status_reason');
+        $this->putJson("/api/admin/content-acquisitions/licensors/{$licensorId}", [
+            'legal_name' => 'Inactive Supplier', 'status' => 'inactive', 'status_reason' => 'The supplier contact is no longer active.',
+        ])->assertOk();
+
+        $this->postJson('/api/admin/content-acquisitions/opportunities', [
+            'licensor_id' => $licensorId, 'content_type' => 'movie', 'content_title' => 'Unavailable offer',
+            'proposal_rationale' => 'The offer requires an unavailable supplier account.',
+        ])->assertUnprocessable();
+    }
+}

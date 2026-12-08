@@ -85,6 +85,12 @@ export const navData = [
         icon: ICONS.lock,
         permission: 'content.view',
       },
+      {
+        title: 'Content acquisition',
+        path: '/dashboard/content/acquisition',
+        icon: ICONS.invoice,
+        permissions: ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'],
+      },
     ],
   },
   {
