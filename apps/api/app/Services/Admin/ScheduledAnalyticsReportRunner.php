@@ -3,6 +3,7 @@
 namespace App\Services\Admin;
 
 use App\Models\User;
+use App\Notifications\AdminAnalyticsReportNotification;
 use App\Services\AdminAnalyticsService;
 use App\Support\Operations\OperationsEventLogger;
 use App\Support\Rbac\ExplicitPermission;
@@ -56,6 +57,7 @@ final class ScheduledAnalyticsReportRunner
                     'status' => 'failed', 'error_code' => 'recovery_attempts_exhausted',
                     'result' => null, 'generated_at' => null, 'claim_token' => null, 'claimed_at' => null, 'updated_at' => $now,
                 ]);
+                $this->notifyOwner((int) $report->requested_by, $id, $report->metric_group, 'failed');
                 return null;
             }
 
@@ -100,8 +102,23 @@ final class ScheduledAnalyticsReportRunner
 
     private function finish(int $id, string $claimToken, array $changes): void
     {
-        DB::table('analytics_report_runs')->where('id', $id)->where('status', 'processing')->where('claim_token', $claimToken)->update($changes + [
-            'claim_token' => null, 'claimed_at' => null, 'updated_at' => now(),
-        ]);
+        DB::transaction(function () use ($id, $claimToken, $changes): void {
+            $updated = DB::table('analytics_report_runs')->where('id', $id)->where('status', 'processing')->where('claim_token', $claimToken)->update($changes + [
+                'claim_token' => null, 'claimed_at' => null, 'updated_at' => now(),
+            ]);
+            if ($updated !== 1 || ! in_array($changes['status'] ?? null, ['ready', 'failed'], true)) return;
+
+            $report = DB::table('analytics_report_runs')->where('id', $id)->first(['requested_by', 'metric_group']);
+            if ($report !== null) $this->notifyOwner((int) $report->requested_by, $id, $report->metric_group, $changes['status']);
+        }, 3);
+    }
+
+    private function notifyOwner(int $userId, int $reportId, string $metricGroup, string $status): void
+    {
+        $user = User::query()->find($userId);
+        $permission = AdminAnalyticsService::GROUP_PERMISSIONS[$metricGroup] ?? null;
+        if (! $user || ! $permission || ! ExplicitPermission::allows($user, 'analytics.export') || ! ExplicitPermission::allows($user, $permission)) return;
+
+        $user->notify(new AdminAnalyticsReportNotification($reportId, $metricGroup, $status));
     }
 }

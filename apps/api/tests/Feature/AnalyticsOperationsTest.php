@@ -92,6 +92,10 @@ class AnalyticsOperationsTest extends TestCase
         Artisan::call('analytics:generate-scheduled-reports');
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'status' => 'ready']);
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'attempts' => 1, 'claim_token' => null, 'claimed_at' => null]);
+        $notification = $manager->notifications()->where('type', \App\Notifications\AdminAnalyticsReportNotification::class)->firstOrFail();
+        $this->assertSame('/dashboard/analytics', data_get($notification->data, 'action_url'));
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/notifications')->assertOk()
+            ->assertJsonPath('data.0.action_url', '/dashboard/analytics');
         $this->getJson('/api/admin/analytics/reports/'.$report['id'])->assertOk()->assertJsonPath('data.status', 'ready');
         $this->getJson('/api/admin/analytics/reports')->assertOk()->assertJsonPath('data.0.attempts', 1)->assertJsonPath('data.0.claimed_at', null);
 
@@ -126,6 +130,7 @@ class AnalyticsOperationsTest extends TestCase
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $staleId, 'status' => 'ready', 'attempts' => 2, 'claim_token' => null]);
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $activeId, 'status' => 'processing', 'attempts' => 1]);
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $exhaustedId, 'status' => 'failed', 'error_code' => 'recovery_attempts_exhausted', 'attempts' => 3]);
+        $this->assertSame(2, $manager->notifications()->where('type', \App\Notifications\AdminAnalyticsReportNotification::class)->count());
         Artisan::call('analytics:generate-scheduled-reports');
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $staleId, 'status' => 'ready', 'attempts' => 2]);
         Carbon::setTestNow();
@@ -143,6 +148,7 @@ class AnalyticsOperationsTest extends TestCase
         Carbon::setTestNow('2026-11-24 10:02:00');
         Artisan::call('analytics:generate-scheduled-reports');
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'status' => 'failed', 'error_code' => 'permission_revoked']);
+        $this->assertSame(0, $manager->notifications()->where('type', \App\Notifications\AdminAnalyticsReportNotification::class)->count());
         $this->getJson('/api/admin/analytics/reports/'.$report['id'])->assertForbidden();
         Carbon::setTestNow();
     }
