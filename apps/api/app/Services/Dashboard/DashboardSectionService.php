@@ -30,10 +30,12 @@ class DashboardSectionService
     /**
      * @return array<int, array<string, mixed>>
      */
-    public function getPayPerViewUnlockedContent(Request $request, ?int $limit = null): array
+    public function getPayPerViewUnlockedContent(Request $request, ?int $limit = null, ?array $configuredIds = null): array
     {
+        if ($configuredIds === []) return [];
+
         $userId = $request->query('user_id');
-        $limit = $limit === null ? null : max(1, min($limit, 100));
+        $limit = $configuredIds !== null ? null : ($limit === null ? null : max(1, min($limit, 100)));
 
         $movies = $this->formatPpvCollection(
             MoviesResource::collection(
@@ -41,7 +43,8 @@ class DashboardSectionService
                     Entertainment::where('movie_access', 'pay-per-view')
                         ->where('type', 'movie')
                         ->where('status', 1)
-                        ->whereNull('deleted_at'),
+                        ->whereNull('deleted_at')
+                        ->when($configuredIds !== null, fn (Builder $query) => $query->whereIn('id', $configuredIds)),
                     $request
                 )->when($limit !== null, fn (Builder $query) => $query->limit($limit))->get()
             ),
@@ -55,6 +58,7 @@ class DashboardSectionService
                     ->where('type', 'tvshow')
                     ->where('status', 1)
                     ->whereNull('deleted_at')
+                    ->when($configuredIds !== null, fn (Builder $query) => $query->whereIn('id', $configuredIds))
                     ->when($limit !== null, fn (Builder $query) => $query->limit($limit))->get()
             ),
             $userId,
@@ -66,7 +70,8 @@ class DashboardSectionService
                 $this->applyProfileRestrictions(
                     Video::where('access', 'pay-per-view')
                         ->where('status', 1)
-                        ->whereNull('deleted_at'),
+                        ->whereNull('deleted_at')
+                        ->when($configuredIds !== null, fn (Builder $query) => $query->whereIn('id', $configuredIds)),
                     $request
                 )->when($limit !== null, fn (Builder $query) => $query->limit($limit))->get()
             ),
@@ -79,6 +84,7 @@ class DashboardSectionService
                 Season::where('access', 'pay-per-view')
                     ->where('status', 1)
                     ->whereNull('deleted_at')
+                    ->when($configuredIds !== null, fn (Builder $query) => $query->whereIn('id', $configuredIds))
                     ->when($limit !== null, fn (Builder $query) => $query->limit($limit))->get()
             ),
             $userId,
@@ -90,7 +96,8 @@ class DashboardSectionService
                 $this->applyProfileRestrictions(
                     Episode::where('access', 'pay-per-view')
                         ->where('status', 1)
-                        ->whereNull('deleted_at'),
+                        ->whereNull('deleted_at')
+                        ->when($configuredIds !== null, fn (Builder $query) => $query->whereIn('id', $configuredIds)),
                     $request
                 )->when($limit !== null, fn (Builder $query) => $query->limit($limit))->get()
             ),
@@ -98,7 +105,12 @@ class DashboardSectionService
             $request
         );
 
-        return array_merge($movies, $tvshows, $videos, $seasons, $episodes);
+        $content = array_merge($movies, $tvshows, $videos, $seasons, $episodes);
+        if ($configuredIds === null) return $content;
+
+        $contentById = collect($content)->keyBy(fn (array $item): string => (string) ($item['id'] ?? ''));
+
+        return collect($configuredIds)->map(fn ($id) => $contentById->get((string) $id))->filter()->values()->all();
     }
 
     public function getSliderData(string $type, int|string $typeId, mixed $userId = null, ?Request $request = null): mixed

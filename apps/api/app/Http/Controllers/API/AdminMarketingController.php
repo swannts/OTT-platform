@@ -8,12 +8,14 @@ use App\Models\MarketingConsent;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use App\Services\Marketing\HomepageSectionContentService;
+use App\Services\Marketing\HomepagePayPerViewCatalogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Modules\Banner\Models\Banner;
 use Modules\Coupon\Models\Coupon;
 
@@ -26,6 +28,7 @@ class AdminMarketingController extends Controller
         'popular-tvshows' => 'tvshow',
         'popular-movies' => 'movie',
         'live-now' => 'live_tv',
+        'pay-per-view' => 'pay_per_view',
     ];
     private const HOMEPAGE_SECTION_TITLES = [
         'latest-movies' => ['Trending Now', 'এখন ট্রেন্ডিং'],
@@ -36,7 +39,7 @@ class AdminMarketingController extends Controller
         'pay-per-view' => ['Pay-Per-View Exclusives', 'পে-পার-ভিউ এক্সক্লুসিভ'],
     ];
 
-    public function homepageConfig(): JsonResponse
+    public function homepageConfig(HomepagePayPerViewCatalogService $payPerViewCatalog): JsonResponse
     {
         $config = $this->readHomepageConfig();
         $stored = DB::table('web_homepage_configs')->where('id', 1)->first(['draft_config']);
@@ -46,22 +49,35 @@ class AdminMarketingController extends Controller
 
         return response()->json(['data' => $config + [
             'latest_movies' => $this->resolveHomepageMovies($config),
-            'selected_items' => $this->resolveHomepageSelections($config),
+            'selected_items' => $this->resolveHomepageSelections($config, $payPerViewCatalog),
             'draft_config' => $draft,
             'draft_latest_movies' => $draft ? $this->resolveHomepageMovies($draft) : [],
-            'draft_selected_items' => $draft ? $this->resolveHomepageSelections($draft) : [],
+            'draft_selected_items' => $draft ? $this->resolveHomepageSelections($draft, $payPerViewCatalog) : [],
         ]]);
     }
 
-    public function homepageCatalog(Request $request): JsonResponse
+    public function homepageCatalog(Request $request, HomepagePayPerViewCatalogService $payPerViewCatalog): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:120'],
-            'content_type' => ['sometimes', Rule::in(['movie', 'tvshow', 'live_tv'])],
+            'content_type' => ['sometimes', Rule::in(['movie', 'tvshow', 'live_tv', 'pay_per_view'])],
             'page' => ['sometimes', 'integer', 'min:1'],
         ]);
         $contentType = $filters['content_type'] ?? 'movie';
+        if ($contentType === 'pay_per_view') {
+            $page = $payPerViewCatalog->query($filters['search'] ?? null)
+                ->paginate(20, ['id', 'name', 'name_bn', 'poster_image', 'type'], 'page', (int) ($filters['page'] ?? 1));
+            $page->getCollection()->transform(fn ($item) => (array) [
+                'id' => (string) $item->id,
+                'name' => $item->name,
+                'name_bn' => $item->name_bn,
+                'poster_image' => $item->poster_image,
+                'type' => $item->type,
+            ]);
+
+            return response()->json(['data' => $page]);
+        }
         $query = $contentType === 'live_tv'
             ? DB::table('live_tv_channel')->where('status', 1)->whereNull('deleted_at')
             : DB::table('entertainments')->where('type', $contentType)->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
@@ -81,10 +97,10 @@ class AdminMarketingController extends Controller
         return response()->json(['data' => $page]);
     }
 
-    public function updateHomepageConfig(Request $request): JsonResponse
+    public function updateHomepageConfig(Request $request, HomepagePayPerViewCatalogService $payPerViewCatalog): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
-        $data = $this->validateHomepagePayload($request);
+        $data = $this->validateHomepagePayload($request, $payPerViewCatalog);
 
         $before = DB::transaction(function () use ($data, $request): array {
             DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
@@ -114,10 +130,10 @@ class AdminMarketingController extends Controller
         return response()->json(['data' => $data]);
     }
 
-    public function saveHomepageDraft(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function saveHomepageDraft(Request $request, AdminAuditLogger $audit, HomepagePayPerViewCatalogService $payPerViewCatalog): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
-        $data = $this->validateHomepagePayload($request);
+        $data = $this->validateHomepagePayload($request, $payPerViewCatalog);
 
         $previewToken = DB::transaction(function () use ($data, $request): string {
             $row = DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
@@ -148,7 +164,7 @@ class AdminMarketingController extends Controller
         ]);
     }
 
-    public function previewHomepage(Request $request): JsonResponse
+    public function previewHomepage(Request $request, HomepagePayPerViewCatalogService $payPerViewCatalog): JsonResponse
     {
         $token = trim((string) $request->query('preview_token', ''));
         $row = DB::table('web_homepage_configs')->where('id', 1)->first(['draft_config', 'preview_token', 'config']);
@@ -159,7 +175,7 @@ class AdminMarketingController extends Controller
         abort_unless($isAuthorizedAdmin || $tokenValid, 403, 'Invalid homepage preview token.');
 
         $config = $isAuthorizedAdmin
-            ? $this->validateHomepagePayload($request)
+            ? $this->validateHomepagePayload($request, $payPerViewCatalog)
             : $this->normalizeHomepageConfig(is_string($row->draft_config) && $row->draft_config !== ''
                 ? json_decode($row->draft_config, true)
                 : json_decode((string) $row->config, true));
@@ -169,13 +185,13 @@ class AdminMarketingController extends Controller
         return response()->json(['data' => $config + ['latest_movies' => $latestMovies, 'preview' => true]]);
     }
 
-    public function scheduleHomepage(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function scheduleHomepage(Request $request, AdminAuditLogger $audit, HomepagePayPerViewCatalogService $payPerViewCatalog): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
         $scheduleData = $request->validate([
             'scheduled_at' => ['required', 'date', 'after:now'],
         ]);
-        $data = $this->validateHomepagePayload($request);
+        $data = $this->validateHomepagePayload($request, $payPerViewCatalog);
         $scheduledAt = \Carbon\Carbon::parse($scheduleData['scheduled_at'])->utc();
 
         DB::transaction(function () use ($data, $scheduledAt, $request): void {
@@ -204,7 +220,7 @@ class AdminMarketingController extends Controller
         ]);
     }
 
-    private function validateHomepagePayload(Request $request): array
+    private function validateHomepagePayload(Request $request, HomepagePayPerViewCatalogService $payPerViewCatalog): array
     {
         $data = $request->validate([
             'sections' => ['required', 'array', 'size:6'],
@@ -232,6 +248,17 @@ class AdminMarketingController extends Controller
                 throw ValidationException::withMessages(["sections.{$index}.content_ids" => ['This homepage row does not support manually selected catalog titles.']]);
             }
             if ($ids === []) continue;
+
+            if ($section['key'] === 'pay-per-view') {
+                $foundIds = array_column($payPerViewCatalog->findActiveItems($ids), 'id');
+                $requestedIds = array_map('strval', $ids);
+                sort($foundIds, SORT_STRING);
+                sort($requestedIds, SORT_STRING);
+                if ($foundIds !== $requestedIds) {
+                    throw ValidationException::withMessages(["sections.{$index}.content_ids" => ['Choose only active Pay-Per-View content.']]);
+                }
+                continue;
+            }
 
             $query = $contentType === 'live_tv'
                 ? DB::table('live_tv_channel')->whereIn('id', $ids)->where('status', 1)->whereNull('deleted_at')
@@ -358,7 +385,7 @@ class AdminMarketingController extends Controller
     }
 
     /** @return array<string, array<int, array<string, mixed>>> */
-    private function resolveHomepageSelections(array $config): array
+    private function resolveHomepageSelections(array $config, HomepagePayPerViewCatalogService $payPerViewCatalog): array
     {
         $resolved = [];
         foreach ($config['sections'] as $section) {
@@ -376,6 +403,12 @@ class AdminMarketingController extends Controller
             }
             if (! is_array($ids) || $ids === []) {
                 $resolved[$key] = [];
+                continue;
+            }
+
+            if ($key === 'pay-per-view') {
+                $items = collect($payPerViewCatalog->findActiveItems($ids))->keyBy('id');
+                $resolved[$key] = collect($ids)->map(fn ($id) => $items->get((string) $id))->filter()->values()->all();
                 continue;
             }
 

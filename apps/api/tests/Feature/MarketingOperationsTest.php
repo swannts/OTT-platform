@@ -183,6 +183,57 @@ class MarketingOperationsTest extends TestCase
             ->assertJsonPath('data.sections.1.items.0.details.name_en', 'Makkah Live');
     }
 
+    public function test_pay_per_view_homepage_row_can_curate_mixed_active_content_in_order(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('marketing_manager');
+        $videoId = (string) Str::uuid7();
+        $movieId = (string) Str::uuid7();
+        $freeMovieId = (string) Str::uuid7();
+        DB::table('videos')->insert([
+            'id' => $videoId, 'name' => 'Feature Video', 'name_bn' => 'বিশেষ ভিডিও',
+            'access' => 'pay-per-view', 'status' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Feature Movie', 'name_bn' => 'বিশেষ চলচ্চিত্র', 'type' => 'movie',
+            'movie_access' => 'pay-per-view', 'status' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('entertainments')->insert([
+            'id' => $freeMovieId, 'name' => 'Free Movie', 'type' => 'movie',
+            'movie_access' => 'free', 'status' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/marketing/homepage/catalog?content_type=pay_per_view&search=Feature')
+            ->assertOk()->assertJsonCount(2, 'data.data')
+            ->assertJsonFragment(['id' => $videoId, 'type' => 'video'])
+            ->assertJsonFragment(['id' => $movieId, 'type' => 'movie']);
+
+        $sections = array_map(static fn (string $key): array => [
+            'key' => $key, 'enabled' => true, 'title' => 'Homepage '.$key, 'title_bn' => '',
+            'content_ids' => $key === 'pay-per-view' ? [$videoId, $movieId] : null,
+        ], ['latest-movies', 'live-now', 'top-10', 'popular-tvshows', 'popular-movies', 'pay-per-view']);
+        $invalidSections = $sections;
+        $invalidSections[5]['content_ids'] = [$freeMovieId];
+        $this->putJson('/api/admin/marketing/homepage', [
+            'sections' => $invalidSections,
+            'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+        ])->assertUnprocessable();
+        $this->putJson('/api/admin/marketing/homepage', [
+            'sections' => $sections,
+            'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+        ])->assertOk()->assertJsonPath('data.sections.5.content_ids.0', $videoId);
+
+        $this->getJson('/api/v3/homepage-config')->assertOk()
+            ->assertJsonPath('data.sections.5.items.0.id', $videoId)
+            ->assertJsonPath('data.sections.5.items.1.id', $movieId);
+
+        DB::table('videos')->where('id', $videoId)->update(['access' => 'free']);
+        $this->getJson('/api/v3/homepage-config')->assertOk()
+            ->assertJsonCount(1, 'data.sections.5.items')
+            ->assertJsonPath('data.sections.5.items.0.id', $movieId);
+    }
+
     public function test_homepage_preview_hydrates_the_unsaved_layout_payload(): void
     {
         $manager = User::factory()->create();

@@ -30,7 +30,7 @@ class HomepageSectionContentService
                 'top-10' => $this->movies('top-10', 'top_10', $section['content_ids'] ?? null),
                 'popular-tvshows' => $this->tvShows($section['content_ids'] ?? null),
                 'popular-movies' => $this->movies('popular-movies', 'popular-movies', $section['content_ids'] ?? null),
-                'pay-per-view' => $this->payPerView(),
+                'pay-per-view' => $this->payPerView($section['content_ids'] ?? null),
                 default => [],
             };
             $section['more_href'] = match ($key) {
@@ -111,9 +111,15 @@ class HomepageSectionContentService
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function payPerView(): array
+    private function payPerView(?array $configuredIds = null): array
     {
-        return $this->dashboardSections->getPayPerViewUnlockedContent(request(), 8);
+        if ($configuredIds === []) return [];
+
+        return $this->dashboardSections->getPayPerViewUnlockedContent(
+            request(),
+            $configuredIds === null ? 8 : null,
+            $configuredIds
+        );
     }
 
     /** @return array<int, string> */
