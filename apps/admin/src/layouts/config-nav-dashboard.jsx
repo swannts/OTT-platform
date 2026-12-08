@@ -92,6 +92,12 @@ export const navData = [
         permission: 'content.view',
       },
       {
+        title: 'Archived content',
+        path: '/dashboard/content/archive',
+        icon: ICONS.file,
+        permission: 'content.view',
+      },
+      {
         title: 'Static pages',
         path: '/dashboard/cms/pages',
         icon: ICONS.file,

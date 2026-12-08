@@ -28,6 +28,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/access/staff': 'admin.staff.view',
     '/dashboard/access/audit': 'audit.view',
     '/dashboard/content/licensing': 'content.view',
+    '/dashboard/content/archive': 'content.view',
     '/dashboard/content/suitability': 'content.suitability.manage',
     '/dashboard/videos': 'content.view',
     '/dashboard/media': 'media.view',

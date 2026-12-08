@@ -197,6 +197,10 @@ Route::prefix('admin')->group(function () {
         });
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
+        Route::get('content/archives/search', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'search'])->middleware('explicit.permission:content.view');
+        Route::get('content/archives', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'index'])->middleware('explicit.permission:content.view');
+        Route::post('content/archives/{archiveId}/restore', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'restore'])->whereUuid('archiveId')->middleware('explicit.permission:content.archive.restore');
+        Route::post('content/archives/{contentType}/{contentId}', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'archive'])->middleware('explicit.permission:content.archive');
         Route::get('content/duplicates', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'findDuplicates'])->middleware('explicit.permission:content.view');
         Route::get('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'criteria']);
         Route::post('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'storeCriterion'])->middleware('explicit.permission:content.suitability.manage');
