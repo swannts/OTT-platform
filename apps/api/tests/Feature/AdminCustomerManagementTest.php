@@ -64,4 +64,22 @@ class AdminCustomerManagementTest extends TestCase
         $this->assertNotNull(DB::table('playback_sessions')->where('session_id', $sessionId)->value('ended_at'));
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.customer.status_changed', 'resource_id' => (string) $customer->id]);
     }
+
+    public function test_customer_360_shows_current_marketing_consents_and_forward_only_history(): void
+    {
+        $customer = User::factory()->create();
+        $this->actingAs($customer, 'sanctum')->putJson('/api/me/marketing-consents', [
+            'channel' => 'email', 'consented' => true,
+        ])->assertOk();
+        $this->putJson('/api/me/marketing-consents', ['channel' => 'email', 'consented' => false])->assertOk();
+
+        $admin = User::factory()->create();
+        $admin->assignRole('platform_admin');
+        $this->actingAs($admin, 'sanctum')->getJson('/api/admin/customers/'.$customer->id)
+            ->assertOk()
+            ->assertJsonPath('data.marketing_consents.0.consented', false)
+            ->assertJsonCount(2, 'data.marketing_consent_events')
+            ->assertJsonPath('data.marketing_consent_events.0.consented', false)
+            ->assertJsonPath('data.marketing_consent_events.1.consented', true);
+    }
 }

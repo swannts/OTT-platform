@@ -290,6 +290,7 @@ class MarketingOperationsTest extends TestCase
         $this->assertDatabaseHas('marketing_consents', ['user_id' => $user->id, 'channel' => 'email', 'consented' => 1]);
         $this->post('/api/marketing/unsubscribe/'.$rawToken)->assertOk()->assertSee('unsubscribed');
         $this->assertDatabaseHas('marketing_consents', ['user_id' => $user->id, 'channel' => 'email', 'consented' => 0]);
+        $this->assertDatabaseHas('marketing_consent_events', ['user_id' => $user->id, 'channel' => 'email', 'consented' => 0, 'source' => 'unsubscribe_link']);
         $response = $this->getJson('/api/v3/marketing/campaigns/'.$campaign->slug)->assertOk();
         $response->assertJsonMissingPath('data.email')->assertJsonMissingPath('data.user_id')->assertJsonPath('data.name', 'Landing');
         $this->assertDatabaseHas('marketing_campaign_deliveries', ['id' => $delivery->id, 'unsubscribe_token_hash' => null]);

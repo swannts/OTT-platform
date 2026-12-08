@@ -146,6 +146,8 @@ export function CustomerManagementPage() {
               </Stack>
               <DataSection title="Profiles" rows={detail.profiles} columns={['name', 'is_child_profile']} />
               <DataSection title="Registered devices" rows={detail.devices} columns={['device_name', 'platform', 'active_profile', 'last_activity']} />
+              <DataSection title="Current marketing consent preferences" rows={detail.marketing_consents} columns={['channel', 'consented', 'source', 'consented_at', 'updated_at']} />
+              <><Typography variant="caption" color="text.secondary">Consent history is recorded from the rollout of event logging; earlier preference changes are not reconstructed.</Typography><DataSection title="Recent marketing consent changes" rows={detail.marketing_consent_events} columns={['channel', 'consented', 'source', 'actor_type', 'changed_at']} /></>
               <DataSection title="Subscriptions and entitlement periods" rows={detail.subscriptions} columns={['name', 'status', 'start_date', 'end_date', 'total_amount']} />
               <DataSection title="Payment entitlement periods" rows={detail.entitlement_periods} columns={['verified_payment_id', 'subscription_id', 'duration_seconds', 'period_start_at', 'period_end_at', 'refunded_at']} />
               <DataSection title="PPV rentals" rows={detail.rentals} columns={['content_name', 'payment_status', 'price', 'view_expiry_date']} />

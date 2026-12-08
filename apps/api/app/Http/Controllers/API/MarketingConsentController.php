@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\MarketingConsent;
+use App\Services\Marketing\MarketingConsentHistoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,11 +25,19 @@ class MarketingConsentController extends Controller
     {
         $data = $request->validate(['channel' => ['required', Rule::in(['email', 'push'])], 'consented' => ['required', 'boolean']]);
         $consent = DB::transaction(function () use ($request, $data): MarketingConsent {
-            $consent = MarketingConsent::query()->firstOrNew(['user_id' => $request->user()->id, 'channel' => $data['channel']]);
+            $userId = (int) $request->user()->id;
+            DB::table('users')->where('id', $userId)->lockForUpdate()->first();
+            $consent = MarketingConsent::query()->where('user_id', $userId)->where('channel', $data['channel'])->lockForUpdate()->first();
+            $before = $consent?->consented;
+            $consent ??= new MarketingConsent(['user_id' => $userId, 'channel' => $data['channel']]);
+            $requested = (bool) $data['consented'];
             $consent->forceFill([
-                'consented' => (bool) $data['consented'], 'consented_at' => $data['consented'] ? now() : null,
+                'consented' => $requested, 'consented_at' => $requested ? now() : null,
                 'source' => 'account',
             ])->save();
+            if ($before === null || (bool) $before !== $requested) {
+                app(MarketingConsentHistoryService::class)->record($userId, $data['channel'], $requested, 'account', 'customer', $userId);
+            }
             return $consent;
         });
         return response()->json(['data' => [
@@ -50,11 +59,20 @@ class MarketingConsentController extends Controller
     public function unsubscribe(string $token)
     {
         abort_unless(strlen($token) === 64 && ctype_xdigit($token), 404);
-        $delivery = \App\Models\MarketingCampaignDelivery::query()->where('channel', 'email')
-            ->where('unsubscribe_token_hash', hash('sha256', $token))->firstOrFail();
-        MarketingConsent::query()->where('user_id', $delivery->user_id)->where('channel', 'email')
-            ->update(['consented' => false, 'consented_at' => null, 'source' => 'unsubscribe_link', 'updated_at' => now()]);
-        $delivery->forceFill(['unsubscribe_token_hash' => null])->save();
+        DB::transaction(function () use ($token): void {
+            $delivery = \App\Models\MarketingCampaignDelivery::query()->where('channel', 'email')
+                ->where('unsubscribe_token_hash', hash('sha256', $token))->lockForUpdate()->firstOrFail();
+            $userId = (int) $delivery->user_id;
+            DB::table('users')->where('id', $userId)->lockForUpdate()->first();
+            $consent = MarketingConsent::query()->where('user_id', $userId)->where('channel', 'email')->lockForUpdate()->first();
+            if ($consent) {
+                $consent->forceFill(['consented' => false, 'consented_at' => null, 'source' => 'unsubscribe_link'])->save();
+            } else {
+                MarketingConsent::query()->create(['user_id' => $userId, 'channel' => 'email', 'consented' => false, 'consented_at' => null, 'source' => 'unsubscribe_link']);
+            }
+            app(MarketingConsentHistoryService::class)->record($userId, 'email', false, 'unsubscribe_link', 'unsubscribe_link', null);
+            $delivery->forceFill(['unsubscribe_token_hash' => null])->save();
+        });
         return response('<!doctype html><html><head><meta charset="utf-8"><title>Email preferences</title></head><body><main><h1>Email preferences updated</h1><p>You have been unsubscribed from marketing email.</p></main></body></html>', 200, ['Content-Type' => 'text/html; charset=UTF-8']);
     }
 

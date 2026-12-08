@@ -51,6 +51,12 @@ final class AdminCustomerController extends Controller
             ->selectRaw('MAX(id) as latest_id')->where('user_id', $customer)->groupBy('pay_per_view_id');
         $data = [
             'customer' => $user->only(['id', 'first_name', 'last_name', 'username', 'email', 'mobile', 'country_code', 'status', 'is_banned', 'is_subscribe', 'email_verified_at', 'created_at', 'updated_at']),
+            'marketing_consents' => DB::table('marketing_consents')->where('user_id', $customer)->orderBy('channel')
+                ->get(['channel', 'consented', 'consented_at', 'source', 'updated_at']),
+            'marketing_consent_events' => Schema::hasTable('marketing_consent_events')
+                ? DB::table('marketing_consent_events')->where('user_id', $customer)->orderByDesc('changed_at')->orderByDesc('id')->limit(20)
+                    ->get(['id', 'channel', 'consented', 'source', 'actor_type', 'changed_at'])
+                : collect(),
             'profiles' => DB::table('user_multi_profiles')->where('user_id', $customer)->whereNull('deleted_at')->orderBy('id')->get($profileColumns),
             'devices' => DB::table('devices')->where('user_id', $customer)->whereNull('deleted_at')->orderByDesc('last_activity')->limit(50)->get(['id', 'device_name', 'platform', 'active_profile', 'last_activity', 'created_at']),
             'subscriptions' => DB::table('subscriptions')->where('user_id', $customer)->whereNull('deleted_at')->orderByDesc('id')->limit(50)->get(['id', 'plan_id', 'name', 'identifier', 'status', 'is_trial', 'start_date', 'end_date', 'amount', 'total_amount', 'level']),
