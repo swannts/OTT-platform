@@ -116,4 +116,47 @@ class AdminAccessReviewTest extends TestCase
             'reviewer_staff_ids' => [$reviewer->id],
         ])->assertUnprocessable();
     }
+
+    public function test_campaign_manager_can_reassign_or_waive_pending_items_with_history(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('super-admin');
+        $firstReviewer = User::factory()->create();
+        $firstReviewer->assignRole('platform_admin');
+        $nextReviewer = User::factory()->create();
+        $nextReviewer->assignRole('technical_operations_admin');
+        $subject = User::factory()->create();
+        $subject->assignRole('content_manager');
+
+        $campaign = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/security/governance/access-review-campaigns', [
+            'name' => 'Access review reassignment test',
+            'due_at' => now()->addDays(7)->toIso8601String(),
+            'subject_staff_ids' => [$subject->id],
+            'reviewer_staff_ids' => [$firstReviewer->id],
+        ])->assertCreated()->json('data');
+        $details = $this->getJson("/api/admin/security/governance/access-review-campaigns/{$campaign['id']}/items")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonCount(1, 'events')->json();
+        $itemId = $details['data'][0]['id'];
+
+        $this->postJson("/api/admin/security/governance/access-review-campaigns/{$campaign['id']}/items/{$itemId}/reassign", [
+            'reviewer_staff_id' => $nextReviewer->id,
+            'reason' => 'Original reviewer transferred to another department.',
+        ])->assertOk();
+
+        $this->postJson("/api/admin/security/governance/access-review-campaigns/{$campaign['id']}/items/{$itemId}/waive", [
+            'reason' => 'Subject account is being deprovisioned under HR case HR-42.',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('admin_access_review_campaign_items', [
+            'id' => $itemId, 'reviewer_staff_id' => $nextReviewer->id, 'status' => 'waived',
+        ]);
+        $this->assertDatabaseHas('admin_access_review_campaigns', ['id' => $campaign['id'], 'status' => 'completed']);
+        $this->assertDatabaseHas('admin_access_review_campaign_events', [
+            'item_id' => $itemId, 'event_type' => 'reassigned', 'from_reviewer_id' => $firstReviewer->id,
+            'to_reviewer_id' => $nextReviewer->id, 'reason' => 'Original reviewer transferred to another department.',
+        ]);
+        $this->assertDatabaseHas('admin_access_review_campaign_events', [
+            'item_id' => $itemId, 'event_type' => 'waived', 'reason' => 'Subject account is being deprovisioned under HR case HR-42.',
+        ]);
+    }
 }

@@ -68,6 +68,11 @@ export function SecurityGovernancePage() {
   const [campaignSubjectIds, setCampaignSubjectIds] = useState([]);
   const [campaignReviewerIds, setCampaignReviewerIds] = useState([]);
   const [campaignBusy, setCampaignBusy] = useState(false);
+  const [managedCampaign, setManagedCampaign] = useState(null);
+  const [managedCampaignItems, setManagedCampaignItems] = useState([]);
+  const [managedCampaignEvents, setManagedCampaignEvents] = useState([]);
+  const [campaignItemDrafts, setCampaignItemDrafts] = useState({});
+  const [campaignItemBusyId, setCampaignItemBusyId] = useState('');
   const reviewSubjectsRequest = useRef(0);
   const [caseHistoryId, setCaseHistoryId] = useState('');
   const [caseEvents, setCaseEvents] = useState([]);
@@ -229,6 +234,43 @@ export function SecurityGovernancePage() {
       setError(e?.response?.data?.message || e?.message || 'Unable to create this access review campaign.');
     } finally {
       setCampaignBusy(false);
+    }
+  };
+
+  const manageCampaign = async (campaign) => {
+    setError('');
+    try {
+      const result = await securityGovernanceApi.accessReviewCampaignItems(campaign.id);
+      setManagedCampaign(campaign);
+      setManagedCampaignItems(result.data || []);
+      setManagedCampaignEvents(result.events || []);
+      setCampaignItemDrafts({});
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load campaign assignments.');
+    }
+  };
+
+  const updateCampaignItemDraft = (itemId, key, value) => {
+    setCampaignItemDrafts((current) => ({ ...current, [itemId]: { ...current[itemId], [key]: value } }));
+  };
+
+  const resolveCampaignItem = async (item, action) => {
+    const draft = campaignItemDrafts[item.id] || {};
+    if (draft.reason?.trim().length < 5 || (action === 'reassign' && !draft.reviewerId)) return;
+    setCampaignItemBusyId(item.id);
+    setError('');
+    try {
+      const payload = { reason: draft.reason.trim() };
+      if (action === 'reassign') payload.reviewer_staff_id = Number(draft.reviewerId);
+      if (action === 'reassign') await securityGovernanceApi.reassignAccessReviewCampaignItem(managedCampaign.id, item.id, payload);
+      else await securityGovernanceApi.waiveAccessReviewCampaignItem(managedCampaign.id, item.id, payload);
+      setNotice(action === 'reassign' ? 'Review assignment reassigned and recorded in campaign history.' : 'Review assignment waived with an audited reason.');
+      await manageCampaign(managedCampaign);
+      await loadCampaignWork();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to update campaign assignment.');
+    } finally {
+      setCampaignItemBusyId('');
     }
   };
 
@@ -516,7 +558,10 @@ export function SecurityGovernancePage() {
                 {reviewCampaigns.length ? <Stack spacing={1}>{reviewCampaigns.map((campaign) => (
                   <Box key={campaign.id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
                     <Box><Typography variant="subtitle2">{campaign.name}</Typography><Typography variant="caption" color="text.secondary">Due {new Date(campaign.due_at).toLocaleString()} · Created by {campaign.creator_email || 'staff'}</Typography></Box>
-                    <Chip size="small" label={`${campaign.completed_items}/${campaign.total_items} complete`} color={campaign.status === 'completed' ? 'success' : new Date(campaign.due_at) < new Date() ? 'error' : 'default'} />
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <Chip size="small" label={`${Number(campaign.completed_items) + Number(campaign.waived_items)}/${campaign.total_items} resolved${Number(campaign.waived_items) ? ` · ${campaign.waived_items} waived` : ''}`} color={campaign.status === 'completed' ? 'success' : new Date(campaign.due_at) < new Date() ? 'error' : 'default'} />
+                      {canManageSecurity && <Button size="small" onClick={() => manageCampaign(campaign)}>Manage assignments</Button>}
+                    </Stack>
                   </Box>
                 ))}</Stack> : <Typography variant="body2" color="text.secondary">No review cycles have been created.</Typography>}
               </CardContent>
@@ -618,6 +663,38 @@ export function SecurityGovernancePage() {
             </Stack></DialogContent>
             <DialogActions><Button onClick={() => setCampaignDialogOpen(false)} disabled={campaignBusy}>Cancel</Button><Button type="submit" variant="contained" disabled={campaignBusy || !campaignName.trim() || !campaignDueAt || !campaignSubjectIds.length || !campaignReviewerIds.length}>{campaignBusy ? 'Creating…' : 'Create cycle'}</Button></DialogActions>
           </Box>
+        </Dialog>
+        <Dialog open={Boolean(managedCampaign)} onClose={() => !campaignItemBusyId && setManagedCampaign(null)} fullWidth maxWidth="lg">
+          <DialogTitle>Manage review assignments{managedCampaign ? ` · ${managedCampaign.name}` : ''}</DialogTitle>
+          <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+            <Alert severity="info">Reassignment and waiver require a reason and are recorded in the immutable campaign event history. Waived items are excluded from outstanding work.</Alert>
+            {managedCampaignItems.map((item) => {
+              const draft = campaignItemDrafts[item.id] || {};
+              const subjectName = `${item.subject_first_name || ''} ${item.subject_last_name || ''}`.trim() || item.subject_email;
+              const reviewerName = `${item.reviewer_first_name || ''} ${item.reviewer_last_name || ''}`.trim() || item.reviewer_email;
+              return <Card variant="outlined" key={item.id}><CardContent><Stack spacing={1.5}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
+                  <Box><Typography variant="subtitle2">{subjectName}</Typography><Typography variant="caption" color="text.secondary">{item.subject_email} · Current reviewer: {reviewerName} · {item.status}</Typography></Box>
+                  {item.status === 'pending' && <Chip size="small" label="Pending" />}
+                </Stack>
+                {item.status === 'pending' && <>
+                  <TextField select size="small" label="Reassign to reviewer" value={draft.reviewerId || ''} onChange={(event) => updateCampaignItemDraft(item.id, 'reviewerId', event.target.value)}>
+                    {reviewerOptions.filter((reviewer) => String(reviewer.staff_id) !== String(item.subject_staff_id)).map((reviewer) => <MenuItem key={reviewer.staff_id} value={String(reviewer.staff_id)}>{reviewer.name} · {reviewer.email}</MenuItem>)}
+                  </TextField>
+                  <TextField size="small" label="Reason for reassignment or waiver" value={draft.reason || ''} onChange={(event) => updateCampaignItemDraft(item.id, 'reason', event.target.value)} inputProps={{ maxLength: 500 }} />
+                  <Stack direction="row" spacing={1} justifyContent="flex-end">
+                    <Button color="warning" onClick={() => resolveCampaignItem(item, 'waive')} disabled={Boolean(campaignItemBusyId) || (draft.reason || '').trim().length < 5}>Waive item</Button>
+                    <Button variant="contained" onClick={() => resolveCampaignItem(item, 'reassign')} disabled={Boolean(campaignItemBusyId) || !draft.reviewerId || String(draft.reviewerId) === String(item.reviewer_staff_id) || (draft.reason || '').trim().length < 5}>Reassign</Button>
+                  </Stack>
+                </>}
+              </Stack></CardContent></Card>;
+            })}
+            <Typography variant="subtitle1">Assignment history</Typography>
+            {managedCampaignEvents.length ? managedCampaignEvents.map((event) => <Typography variant="body2" color="text.secondary" key={event.id}>
+              {new Date(event.created_at).toLocaleString()} · {event.event_type} · {event.from_reviewer_email || '—'} → {event.to_reviewer_email || '—'} · by {event.actor_email}: {event.reason}
+            </Typography>) : <Typography variant="body2" color="text.secondary">No history available.</Typography>}
+          </Stack></DialogContent>
+          <DialogActions><Button onClick={() => setManagedCampaign(null)} disabled={Boolean(campaignItemBusyId)}>Close</Button></DialogActions>
         </Dialog>
       </Stack>
     </DashboardContent>

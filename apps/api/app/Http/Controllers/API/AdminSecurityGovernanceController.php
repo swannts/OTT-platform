@@ -527,6 +527,35 @@ class AdminSecurityGovernanceController extends Controller
         return response()->json(['data' => $campaigns->create($request->user(), $data, $audit)], 201);
     }
 
+    public function accessReviewCampaignItems(Request $request, string $campaignId, AccessReviewCampaignService $campaigns): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
+        abort_unless(DB::table('admin_access_review_campaigns')->where('id', $campaignId)->exists(), 404);
+
+        return response()->json(['data' => $campaigns->campaignItems($campaignId), 'events' => $campaigns->campaignEvents($campaignId)]);
+    }
+
+    public function reassignAccessReviewCampaignItem(Request $request, string $campaignId, string $itemId, AccessReviewCampaignService $campaigns, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
+        $data = $request->validate([
+            'reviewer_staff_id' => ['required', 'integer', 'exists:users,id'],
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+        $campaigns->reassignItem($request->user(), $campaignId, $itemId, (int) $data['reviewer_staff_id'], $data['reason'], $audit);
+
+        return response()->json(['message' => 'Campaign assignment reassigned.']);
+    }
+
+    public function waiveAccessReviewCampaignItem(Request $request, string $campaignId, string $itemId, AccessReviewCampaignService $campaigns, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
+        $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:500']]);
+        $campaigns->waiveItem($request->user(), $campaignId, $itemId, $data['reason'], $audit);
+
+        return response()->json(['message' => 'Campaign assignment waived with an audited reason.']);
+    }
+
     public function accessReviewSubjects(Request $request): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.view')
