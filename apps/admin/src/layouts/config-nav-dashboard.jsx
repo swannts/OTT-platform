@@ -242,6 +242,12 @@ export const navData = [
         icon: ICONS.analytics,
         permissions: ['analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view', 'analytics.revenue.view', 'analytics.playback.view'],
       },
+      {
+        title: 'Executive BI',
+        path: '/dashboard/analytics/executive',
+        icon: ICONS.analytics,
+        permission: 'analytics.revenue.view',
+      },
     ],
   },
   {

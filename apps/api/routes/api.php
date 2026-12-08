@@ -380,6 +380,15 @@ Route::prefix('admin')->group(function () {
         Route::post('security/governance/access-reviews', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'recordAccessReview'])->middleware('explicit.permission:security.governance.approve');
         Route::post('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeSecurityCase'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/cases/{caseId}/resolve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'resolveSecurityCase'])->middleware('explicit.permission:security.governance.approve');
+        Route::get('advertising/ops/overview', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'overview'])->middleware('explicit.permission:advertising.campaigns.view');
+        Route::post('advertising/ops/agencies', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAgency'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/advertisers', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAdvertiser'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/display-campaigns', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeDisplayCampaign'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/display-campaigns/{campaign}/approve', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'approveDisplayCampaign'])->middleware('explicit.permission:advertising.campaigns.approve');
+        Route::post('advertising/ops/invoices', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeInvoice'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('marketing/experiments', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeExperiment'])->middleware('explicit.permission:marketing.campaigns.manage');
+        Route::get('executive/overview', [\App\Http\Controllers\API\AdminExecutiveController::class, 'overview'])->middleware('explicit.permission:analytics.revenue.view');
+        Route::post('executive/targets', [\App\Http\Controllers\API\AdminExecutiveController::class, 'saveTarget'])->middleware('explicit.permission:finance.budgets.manage');
         Route::get('subscriptions/trial-policies', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'trialPolicies'])->middleware('explicit.permission:subscriptions.view');
         Route::post('subscriptions/trial-policies', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'storeTrialPolicy'])->middleware('explicit.permission:subscriptions.trials.manage');
         Route::put('subscriptions/trial-policies/{policy}', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'updateTrialPolicy'])->whereNumber('policy')->middleware('explicit.permission:subscriptions.trials.manage');
