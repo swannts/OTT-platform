@@ -219,4 +219,35 @@ class AdminApprovalInboxTest extends TestCase
         $this->getJson('/api/admin/approvals/inbox?domain=content&assignment=unassigned')
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.assignment', null);
     }
+
+    public function test_overdue_approval_escalates_once_to_configured_authorized_role(): void
+    {
+        $submitter = User::factory()->create();
+        $submitter->assignRole(['content_editor', 'platform_admin']);
+        $escalationReviewer = User::factory()->create();
+        $escalationReviewer->assignRole('platform_admin');
+        DB::table('admin_approval_policies')->insert([
+            'id' => (string) \Illuminate\Support\Str::uuid7(), 'domain' => 'content',
+            'default_sla_hours' => 24, 'escalation_role' => 'platform_admin', 'is_active' => true,
+            'updated_by' => $escalationReviewer->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $submissionId = DB::table('admin_content_review_submissions')->insertGetId([
+            'content_type' => 'entertainment', 'content_id' => 'overdue-approval-test', 'revision' => 1,
+            'status' => 'in_review', 'submitted_by' => $submitter->id,
+            'snapshot' => json_encode(['name' => 'Overdue title'], JSON_THROW_ON_ERROR),
+            'snapshot_hash' => str_repeat('f', 64), 'submitted_at' => now()->subHours(25),
+            'created_at' => now()->subHours(25), 'updated_at' => now()->subHours(25),
+        ]);
+
+        $escalations = app(\App\Services\Admin\AdminApprovalInboxService::class);
+        $this->assertSame(1, $escalations->processOverdueEscalations());
+        $this->assertSame(0, $escalations->processOverdueEscalations());
+        $this->assertDatabaseHas('admin_approval_escalations', [
+            'domain' => 'content', 'subject_id' => (string) $submissionId,
+            'escalation_role' => 'platform_admin', 'status' => 'notified', 'recipient_count' => 1,
+        ]);
+        $this->assertSame(1, $escalationReviewer->notifications()->whereJsonContains('data->notification_type', 'admin_approval_sla_escalation')->count());
+        $this->assertSame(0, $submitter->notifications()->whereJsonContains('data->notification_type', 'admin_approval_sla_escalation')->count());
+    }
 }

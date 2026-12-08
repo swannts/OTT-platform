@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class AdminEnterpriseOpsController extends Controller
 {
@@ -213,7 +214,7 @@ class AdminEnterpriseOpsController extends Controller
         $data = $request->validate([
             'domain' => ['required', 'string', 'max:64'],
             'default_sla_hours' => ['required', 'integer', 'min:1', 'max:720'],
-            'escalation_role' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'escalation_role' => ['sometimes', 'nullable', 'string', 'max:64', Rule::exists('roles', 'name')->where('is_admin_role', true)->where('is_active', true)],
             'is_active' => ['required', 'boolean'],
         ]);
 

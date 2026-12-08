@@ -230,7 +230,7 @@ export function PlatformConfigPage() {
                   <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
                     <Field.Text name="domain" size="small" label="Domain *" fullWidth={false} />
                     <Field.Text name="default_sla_hours" size="small" label="SLA Hours" type="number" fullWidth={false} />
-                    <Field.Text name="escalation_role" size="small" label="Escalation Role" fullWidth={false} />
+                    <Field.Text name="escalation_role" size="small" label="Escalation Role" helperText="Active admin role name. Only members with this approval domain permission are notified." fullWidth={false} />
                     <Button type="submit" variant="contained">Save Policy</Button>
                   </Stack>
                 </Form>

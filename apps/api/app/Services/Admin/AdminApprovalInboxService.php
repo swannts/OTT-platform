@@ -4,6 +4,7 @@ namespace App\Services\Admin;
 
 use App\Models\User;
 use App\Notifications\AdminApprovalAssignmentNotification;
+use App\Notifications\AdminApprovalSlaEscalationNotification;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,97 @@ final class AdminApprovalInboxService
         'privacy' => ['permission' => 'privacy.requests.approve', 'table' => 'admin_privacy_requests', 'owner' => 'review_owner_id', 'status' => 'in_review', 'date' => 'review_started_at', 'route' => '/dashboard/governance/privacy-requests', 'type' => 'Privacy request'],
         'subscription_adjustments' => ['permission' => 'subscriptions.adjustments.approve', 'table' => 'subscription_adjustments', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/subscriptions/adjustments', 'type' => 'Subscription adjustment'],
     ];
+
+    /** Notify configured escalation roles once when pending approval items exceed their configured SLA. */
+    public function processOverdueEscalations(int $limit = 100): int
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('admin_approval_escalations')) return 0;
+
+        $now = now('UTC');
+        $policies = DB::table('admin_approval_policies')->where('is_active', true)
+            ->whereNotNull('escalation_role')->where('escalation_role', '<>', '')
+            ->orderBy('domain')->get();
+        $processed = 0;
+
+        foreach ($policies as $policy) {
+            $source = self::SOURCES[$policy->domain] ?? null;
+            if ($source === null) continue;
+            $dateColumn = $source['date'];
+            $stateColumn = $source['state'] ?? 'status';
+            $dueBefore = $now->copy()->subHours((int) $policy->default_sla_hours);
+            $records = DB::table($source['table'])
+                ->where($stateColumn, $source['status'])
+                ->where($dateColumn, '<=', $dueBefore)
+                ->whereNotExists(function ($prior) use ($policy, $source, $dateColumn): void {
+                    $prior->selectRaw('1')->from('admin_approval_escalations as sent')
+                        ->where('sent.domain', $policy->domain)
+                        ->whereColumn('sent.subject_id', $source['table'].'.id')
+                        ->whereColumn('sent.submitted_at', $source['table'].'.'.$dateColumn)
+                        ->where('sent.escalation_role', $policy->escalation_role)
+                        ->where('sent.status', 'notified');
+                })
+                ->orderBy($dateColumn)->orderBy('id')->limit(max(1, min(1000, $limit)))
+                ->get(['id', $dateColumn.' as submitted_at']);
+
+            foreach ($records as $record) {
+                $dueAt = \Illuminate\Support\Carbon::parse((string) $record->submitted_at, 'UTC')
+                    ->addHours((int) $policy->default_sla_hours);
+                if ($dueAt->isFuture()) continue;
+
+                $sent = DB::transaction(function () use ($source, $policy, $record, $dateColumn, $stateColumn): bool {
+                    $item = DB::table($source['table'])->where('id', $record->id)->lockForUpdate()->first();
+                    if ($item === null || $item->{$stateColumn} !== $source['status'] || $item->{$dateColumn} !== $record->submitted_at) return false;
+
+                    $currentPolicy = DB::table('admin_approval_policies')->where('domain', $policy->domain)->lockForUpdate()->first();
+                    if (! $currentPolicy || ! $currentPolicy->is_active || trim((string) $currentPolicy->escalation_role) === '') return false;
+                    $effectiveDueAt = \Illuminate\Support\Carbon::parse((string) $item->{$dateColumn}, 'UTC')
+                        ->addHours((int) $currentPolicy->default_sla_hours);
+                    if ($effectiveDueAt->isFuture()) return false;
+
+                    $recipients = User::query()->where('status', 1)->where('is_banned', 0)
+                        ->when(($item->{$source['owner']} ?? null) !== null, fn ($query) => $query->where('id', '<>', $item->{$source['owner']}))
+                        ->whereHas('roles', fn ($roles) => $roles->where('roles.name', $currentPolicy->escalation_role)
+                            ->where('roles.is_admin_role', true)->where('roles.is_active', true))
+                        ->get();
+                    $authorized = $recipients->filter(fn (User $recipient): bool => ExplicitPermission::allows($recipient, $source['permission']));
+
+                    $prior = DB::table('admin_approval_escalations')->where('domain', $policy->domain)
+                        ->where('subject_id', (string) $record->id)->where('submitted_at', $record->submitted_at)
+                        ->where('due_at', $effectiveDueAt)->where('escalation_role', $currentPolicy->escalation_role)
+                        ->lockForUpdate()->first();
+                    if ($prior !== null) {
+                        if ($prior->status !== 'no_eligible_recipients' || $authorized->isEmpty()) return false;
+                        DB::table('admin_approval_escalations')->where('id', $prior->id)->update([
+                            'status' => 'notified', 'recipient_count' => $authorized->count(),
+                        ]);
+                        foreach ($authorized as $recipient) {
+                            $recipient->notify(new AdminApprovalSlaEscalationNotification($source['type'], $source['route'], $policy->domain));
+                        }
+                        return true;
+                    }
+
+                    $inserted = DB::table('admin_approval_escalations')->insertOrIgnore([
+                        'id' => (string) Str::uuid7(), 'domain' => $policy->domain,
+                        'subject_id' => (string) $record->id, 'submitted_at' => $record->submitted_at,
+                        'due_at' => $effectiveDueAt, 'escalation_role' => $currentPolicy->escalation_role,
+                        'status' => $authorized->isEmpty() ? 'no_eligible_recipients' : 'notified',
+                        'recipient_count' => $authorized->count(), 'created_at' => now('UTC'),
+                    ]);
+                    if ($inserted !== 1) return false;
+
+                    foreach ($authorized as $recipient) {
+                        $recipient->notify(new AdminApprovalSlaEscalationNotification($source['type'], $source['route'], $policy->domain));
+                    }
+
+                    return $authorized->isNotEmpty();
+                }, 3);
+
+                if ($sent) $processed++;
+            }
+        }
+
+        return $processed;
+    }
 
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
     public function pending(User $user, ?string $domain, int $page, int $perPage, string $assignment = 'all'): array
