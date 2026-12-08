@@ -7,6 +7,7 @@ use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -16,7 +17,12 @@ class AdminExecutiveController extends Controller
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'analytics.revenue.view') || ExplicitPermission::allows($request->user(), 'admin.dashboard.view'), 403);
 
-        $period = $request->string('period')->toString() ?: now('UTC')->format('Y-m');
+        $filters = $request->validate([
+            'period' => ['sometimes', 'string', 'regex:/^\\d{4}-(0[1-9]|1[0-2])$/'],
+        ]);
+        $period = $filters['period'] ?? now('UTC')->format('Y-m');
+        $periodStart = Carbon::createFromFormat('!Y-m', $period, 'UTC');
+        $periodEnd = $periodStart->copy()->addMonth();
         $collectedMinor = (int) DB::table('verified_payments')
             ->where('currency', 'BDT')
             ->whereNotNull('fulfilled_at')
@@ -42,11 +48,19 @@ class AdminExecutiveController extends Controller
             ->whereRaw("DATE_FORMAT(incurred_on, '%Y-%m') = ?", [$period])
             ->sum('amount_minor');
 
-        $newPaidSubscribers = (int) DB::table('subscriptions')
-            ->where('is_trial', 0)
-            ->whereRaw("DATE_FORMAT(created_at, '%Y-%m') = ?", [$period])
-            ->distinct('user_id')
-            ->count('user_id');
+        $newPaidSubscribers = (int) DB::table('subscriptions_transactions as current_tx')
+            ->where('current_tx.payment_status', 'paid')
+            ->where('current_tx.created_at', '>=', $periodStart)
+            ->where('current_tx.created_at', '<', $periodEnd)
+            ->whereNotExists(function ($query) use ($periodStart): void {
+                $query->selectRaw('1')
+                    ->from('subscriptions_transactions as prior_tx')
+                    ->whereColumn('prior_tx.user_id', 'current_tx.user_id')
+                    ->where('prior_tx.payment_status', 'paid')
+                    ->where('prior_tx.created_at', '<', $periodStart);
+            })
+            ->distinct()
+            ->count('current_tx.user_id');
 
         $cacMinor = ($marketingSpendMinor > 0 && $newPaidSubscribers > 0)
             ? (int) intdiv($marketingSpendMinor, $newPaidSubscribers)
@@ -122,7 +136,8 @@ class AdminExecutiveController extends Controller
             ['key' => 'collected_gross_minor', 'classification' => 'actual_collected', 'source' => 'verified_payments (fulfilled_at not null)'],
             ['key' => 'settled_net_minor', 'classification' => 'settled_revenue', 'source' => 'finance_settlement_batches (total_net_minor)'],
             ['key' => 'recognized_revenue', 'classification' => 'accounting_recognized', 'source' => 'Requires period deferral schedule over subscription_entitlement_periods'],
-            ['key' => 'cac_estimate_minor', 'classification' => 'estimate', 'source' => 'Paid marketing expense claims divided by new paid subscribers'],
+            ['key' => 'new_paid_subscribers', 'classification' => 'actual_paid_customers', 'source' => 'Distinct customers with a first paid subscription transaction in the selected month; excludes free grants and renewals'],
+            ['key' => 'cac_estimate_minor', 'classification' => 'estimate', 'source' => 'Paid marketing expense claims divided by first-time paid subscription customers'],
         ];
     }
 }
