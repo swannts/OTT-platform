@@ -6,10 +6,12 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
+import Checkbox from '@mui/material/Checkbox';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -67,7 +69,7 @@ export function ContentAcquisitionPage() {
   const [decisionReason, setDecisionReason] = useState('');
   const [negotiationTarget, setNegotiationTarget] = useState(null);
   const [negotiationEntries, setNegotiationEntries] = useState([]);
-  const [negotiationForm, setNegotiationForm] = useState({ contact_method: 'email', summary: '', follow_up: '' });
+  const [negotiationForm, setNegotiationForm] = useState({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false });
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('');
@@ -77,6 +79,7 @@ export function ContentAcquisitionPage() {
   const canView = hasPermission(user, 'licensing.acquisition.view');
   const canManage = hasPermission(user, 'licensing.acquisition.manage');
   const canApprove = hasPermission(user, 'licensing.acquisition.approve');
+  const canCreateTask = hasPermission(user, 'admin.tasks.create');
 
   const load = useCallback(async () => {
     if (!canView) return null;
@@ -186,8 +189,8 @@ export function ContentAcquisitionPage() {
     try {
       const result = await rbacApi.contentAcquisitionNegotiations(opportunity.id);
       setNegotiationEntries(result.data || []);
+      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
       setNegotiationTarget(opportunity);
-      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '' });
     } catch (loadError) {
       setError(firstError(loadError, 'Negotiation history could not be loaded.'));
     }
@@ -201,7 +204,7 @@ export function ContentAcquisitionPage() {
       await rbacApi.recordContentAcquisitionNegotiation(negotiationTarget.id, negotiationForm);
       const result = await rbacApi.contentAcquisitionNegotiations(negotiationTarget.id);
       setNegotiationEntries(result.data || []);
-      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '' });
+      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
       setMessage('Negotiation update recorded in the opportunity history.');
     } catch (actionError) {
       setError(firstError(actionError, 'The negotiation update could not be recorded.'));
@@ -319,6 +322,7 @@ export function ContentAcquisitionPage() {
                 </Stack>
                 <Typography sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>{entry.summary}</Typography>
                 {entry.follow_up && <Typography variant="body2" color="text.secondary" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>Follow-up: {entry.follow_up}</Typography>}
+                {entry.follow_up_task_id && <Button size="small" component="a" href={`/dashboard/tasks?task=${encodeURIComponent(entry.follow_up_task_id)}`} sx={{ mt: 1, px: 0, justifyContent: 'flex-start' }}>Open follow-up task</Button>}
               </Card>
             )) : <Typography color="text.secondary">No negotiation updates recorded yet.</Typography>}
             {canManage && <Box component="form" onSubmit={recordNegotiation}>
@@ -328,7 +332,8 @@ export function ContentAcquisitionPage() {
                   <MenuItem value="email">Email</MenuItem><MenuItem value="phone">Phone</MenuItem><MenuItem value="meeting">Meeting</MenuItem><MenuItem value="other">Other</MenuItem>
                 </TextField>
                 <TextField required multiline minRows={3} label="Contact summary" helperText="Do not enter proposed prices or other terms that require formal approval." value={negotiationForm.summary} onChange={(event) => setNegotiationForm({ ...negotiationForm, summary: event.target.value })} inputProps={{ minLength: 8, maxLength: 5000 }} />
-                <TextField multiline minRows={2} label="Follow-up" value={negotiationForm.follow_up} onChange={(event) => setNegotiationForm({ ...negotiationForm, follow_up: event.target.value })} inputProps={{ maxLength: 5000 }} />
+                <TextField required={negotiationForm.create_follow_up_task} multiline minRows={2} label="Follow-up" value={negotiationForm.follow_up} onChange={(event) => setNegotiationForm({ ...negotiationForm, follow_up: event.target.value })} inputProps={{ maxLength: 5000 }} />
+                {canCreateTask && <FormControlLabel control={<Checkbox checked={negotiationForm.create_follow_up_task} onChange={(event) => setNegotiationForm({ ...negotiationForm, create_follow_up_task: event.target.checked })} />} label="Create a task assigned to me" />}
                 <Button type="submit" variant="contained" disabled={busy}>Add to history</Button>
               </Stack>
             </Box>}

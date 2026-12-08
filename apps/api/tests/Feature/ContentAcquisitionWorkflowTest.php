@@ -87,6 +87,7 @@ class ContentAcquisitionWorkflowTest extends TestCase
         ])->assertCreated()->json('data.id');
 
         $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations", [
+            'idempotency_key' => '018f6f50-2df8-7c92-8a51-3b39c8dd42b2',
             'contact_method' => 'email', 'summary' => 'Initial rights contact was made with the licensor.',
         ])->assertStatus(409);
 
@@ -98,13 +99,37 @@ class ContentAcquisitionWorkflowTest extends TestCase
         ])->assertOk();
 
         $this->actingAs($this->manager, 'sanctum')->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations", [
+            'idempotency_key' => '018f6f50-2df8-7c92-8a51-3b39c8dd42b1',
             'contact_method' => 'meeting',
             'summary' => 'Discussed delivery materials and requested a rights summary.',
             'follow_up' => 'Ask the licensor to send the requested materials.',
+            'create_follow_up_task' => true,
         ])->assertCreated()->assertJsonPath('data.contact_method', 'meeting');
 
-        $this->getJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations")
+        $history = $this->getJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations")
             ->assertOk()->assertJsonPath('data.0.summary', 'Discussed delivery materials and requested a rights summary.');
+        $taskId = $history->json('data.0.follow_up_task_id');
+        $this->assertIsString($taskId);
+        $this->assertDatabaseHas('admin_tasks', ['id' => $taskId]);
+        $this->actingAs($reviewer, 'sanctum')->getJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations")
+            ->assertOk()->assertJsonPath('data.0.follow_up_task_id', null);
+        $this->actingAs($this->manager, 'sanctum');
+        $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations", [
+            'idempotency_key' => '018f6f50-2df8-7c92-8a51-3b39c8dd42b1',
+            'contact_method' => 'meeting',
+            'summary' => 'Discussed delivery materials and requested a rights summary.',
+            'follow_up' => 'Ask the licensor to send the requested materials.',
+            'create_follow_up_task' => true,
+        ])->assertOk()->assertJsonPath('data.id', $history->json('data.0.id'));
+        $this->postJson("/api/admin/content-acquisitions/opportunities/{$opportunityId}/negotiations", [
+            'idempotency_key' => '018f6f50-2df8-7c92-8a51-3b39c8dd42b1',
+            'contact_method' => 'meeting',
+            'summary' => 'A different summary submitted with the same key.',
+            'follow_up' => 'Ask the licensor to send the requested materials.',
+            'create_follow_up_task' => true,
+        ])->assertStatus(409);
+        $this->assertDatabaseCount('content_acquisition_negotiation_logs', 1);
+        $this->assertDatabaseCount('admin_tasks', 1);
         $this->assertDatabaseHas('admin_audit_logs', [
             'action' => 'content_acquisition.negotiation.recorded', 'resource_id' => $opportunityId,
         ]);

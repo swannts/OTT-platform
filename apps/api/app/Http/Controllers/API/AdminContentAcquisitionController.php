@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Services\Admin\AdminTaskService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
@@ -200,47 +201,95 @@ final class AdminContentAcquisitionController extends Controller
         $this->authorize($request, 'licensing.acquisition.view');
         $this->assertNegotiationAllowed($opportunity);
 
+        $actorId = $request->user()->getKey();
+        $canViewAllTasks = ExplicitPermission::allows($request->user(), 'admin.tasks.assign');
         $entries = DB::table('content_acquisition_negotiation_logs as logs')
             ->leftJoin('users', 'users.id', '=', 'logs.recorded_by')
+            ->leftJoin('admin_tasks as tasks', 'tasks.id', '=', 'logs.follow_up_task_id')
             ->where('logs.opportunity_id', $opportunity)
             ->orderByDesc('logs.created_at')->orderByDesc('logs.id')
             ->limit(100)
-            ->get(['logs.id', 'logs.contact_method', 'logs.summary', 'logs.follow_up', 'logs.created_at', DB::raw("NULLIF(TRIM(CONCAT(COALESCE(users.first_name, ''), ' ', COALESCE(users.last_name, ''))), '') as recorder_name")]);
+            ->get(['logs.id', 'logs.contact_method', 'logs.summary', 'logs.follow_up', 'logs.follow_up_task_id', 'logs.created_at', 'tasks.created_by as task_creator_id', 'tasks.assigned_to as task_assignee_id', DB::raw("NULLIF(TRIM(CONCAT(COALESCE(users.first_name, ''), ' ', COALESCE(users.last_name, ''))), '') as recorder_name")])
+            ->map(function (object $entry) use ($actorId, $canViewAllTasks): array {
+                $canViewTask = $canViewAllTasks || (int) $entry->task_creator_id === (int) $actorId || (int) $entry->task_assignee_id === (int) $actorId;
+                $payload = (array) $entry;
+                unset($payload['task_creator_id'], $payload['task_assignee_id']);
+                if (! $canViewTask) $payload['follow_up_task_id'] = null;
 
-        return response()->json(['data' => $entries]);
+                return $payload;
+            })->values();
+
+        return response()->json(['data' => $entries, 'idempotency_key' => (string) Str::uuid7()]);
     }
 
-    public function recordNegotiation(Request $request, string $opportunity, AdminAuditLogger $audit): JsonResponse
+    public function recordNegotiation(Request $request, string $opportunity, AdminTaskService $tasks, AdminAuditLogger $audit): JsonResponse
     {
         $this->authorize($request, 'licensing.acquisition.manage');
         $data = $request->validate([
+            'idempotency_key' => ['required', 'uuid'],
             'contact_method' => ['required', Rule::in(['email', 'phone', 'meeting', 'other'])],
             'summary' => ['required', 'string', 'min:8', 'max:5000'],
             'follow_up' => ['nullable', 'string', 'max:5000'],
+            'create_follow_up_task' => ['sometimes', 'boolean'],
         ]);
+        if (($data['create_follow_up_task'] ?? false) && empty($data['follow_up'])) {
+            throw ValidationException::withMessages(['follow_up' => ['Add follow-up details before creating a task.']]);
+        }
         $id = (string) Str::uuid7();
+        $idempotencyKey = strtolower($data['idempotency_key']);
+        $requestHash = hash('sha256', json_encode([
+            'contact_method' => $data['contact_method'],
+            'summary' => trim($data['summary']),
+            'follow_up' => trim((string) ($data['follow_up'] ?? '')),
+            'create_follow_up_task' => (bool) ($data['create_follow_up_task'] ?? false),
+        ], JSON_THROW_ON_ERROR));
 
-        $entry = DB::transaction(function () use ($request, $opportunity, $data, $id, $audit): object {
-            $this->assertNegotiationAllowed($opportunity, true);
+        [$entry, $created] = DB::transaction(function () use ($request, $opportunity, $data, $id, $idempotencyKey, $requestHash, $tasks, $audit): array {
+            $opportunityRow = $this->assertNegotiationAllowed($opportunity, true);
+            $existing = DB::table('content_acquisition_negotiation_logs')
+                ->where('opportunity_id', $opportunity)->where('idempotency_key', $idempotencyKey)
+                ->first(['id', 'opportunity_id', 'idempotency_key', 'request_hash', 'contact_method', 'summary', 'follow_up', 'follow_up_task_id', 'created_at', 'updated_at']);
+            if ($existing) {
+                abort_unless(is_string($existing->request_hash) && hash_equals($existing->request_hash, $requestHash), 409, 'This idempotency key was already used for a different negotiation update.');
+                unset($existing->idempotency_key, $existing->request_hash);
+                return [$existing, false];
+            }
+
+            $taskId = null;
+            if ($data['create_follow_up_task'] ?? false) {
+                $task = $tasks->create($request->user(), [
+                    'title' => 'Acquisition follow-up: '.mb_substr($opportunityRow->content_title, 0, 130),
+                    'description' => "Acquisition opportunity {$opportunity}\n\n".trim($data['follow_up']),
+                    'priority' => 'normal',
+                    'assigned_to' => $request->user()->getKey(),
+                ], $audit);
+                $taskId = $task['id'];
+            }
+            $timestamp = now('UTC');
             DB::table('content_acquisition_negotiation_logs')->insert([
                 'id' => $id,
                 'opportunity_id' => $opportunity,
+                'idempotency_key' => $idempotencyKey,
+                'request_hash' => $requestHash,
                 'contact_method' => $data['contact_method'],
                 'summary' => trim($data['summary']),
                 'follow_up' => isset($data['follow_up']) ? trim($data['follow_up']) : null,
+                'follow_up_task_id' => $taskId,
                 'recorded_by' => $request->user()->getKey(),
-                'created_at' => now(),
-                'updated_at' => now(),
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
             ]);
             $audit->record($request->user(), 'content_acquisition.negotiation.recorded', 'content_acquisition_opportunity', $opportunity, null, [
                 'negotiation_log_id' => $id,
                 'contact_method' => $data['contact_method'],
             ]);
 
-            return DB::table('content_acquisition_negotiation_logs')->where('id', $id)->first();
+            return [DB::table('content_acquisition_negotiation_logs')->where('id', $id)->first([
+                'id', 'opportunity_id', 'contact_method', 'summary', 'follow_up', 'follow_up_task_id', 'created_at', 'updated_at',
+            ]), true];
         }, 3);
 
-        return response()->json(['data' => $entry], 201);
+        return response()->json(['data' => $entry], $created ? 201 : 200);
     }
 
     private function assertNegotiationAllowed(string $opportunity, bool $lock = false): object
