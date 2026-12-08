@@ -35,7 +35,7 @@ final class CatalogImportRunner
         $run = DB::transaction(function () use ($runId, $queueAttempt, $claimToken): ?object {
             $run = DB::table('catalog_import_runs')->where('id', $runId)->lockForUpdate()->first();
             if (! $run) return null;
-            $newRun = $run->status === 'queued' && (int) $run->attempts === 0;
+            $newRun = in_array($run->status, ['queued', 'dispatch_unknown'], true) && (int) $run->attempts === 0;
             $retry = in_array($run->status, ['retrying', 'processing'], true) && (int) $run->attempts < $queueAttempt;
             if (! $newRun && ! $retry) return null;
 

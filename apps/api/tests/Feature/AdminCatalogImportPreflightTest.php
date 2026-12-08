@@ -7,7 +7,10 @@ use App\Jobs\RunCatalogImportJob;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class AdminCatalogImportPreflightTest extends TestCase
@@ -41,6 +44,7 @@ class AdminCatalogImportPreflightTest extends TestCase
     public function test_valid_catalog_import_creates_a_private_run_record_and_queues_the_tracked_job(): void
     {
         Queue::fake();
+        Storage::fake('local');
         $editor = User::factory()->create();
         $editor->assignRole('content_editor');
         $response = $this->actingAs($editor, 'sanctum')->post('/api/admin/catalog/import', [
@@ -61,6 +65,35 @@ class AdminCatalogImportPreflightTest extends TestCase
         $other = User::factory()->create();
         $other->assignRole('content_manager');
         $this->actingAs($other, 'sanctum')->getJson('/api/admin/catalog/import-runs')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_failed_import_owner_can_request_one_audited_retry(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        Storage::disk('local')->put('imports/failed-genres.csv', "Name,Description,Status,Image URL\nHistory,Stories,Active,https://example.test/history.jpg\n");
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $runId = (string) Str::uuid7();
+        DB::table('catalog_import_runs')->insert([
+            'id' => $runId, 'requested_by' => $editor->id, 'entity_type' => 'genres', 'source_filename' => 'failed-genres.csv',
+            'file_path' => 'imports/failed-genres.csv', 'status' => 'failed', 'attempts' => 3, 'manual_retry_count' => 0,
+            'error_code' => 'retry_limit_reached', 'queued_at' => now(), 'finished_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($editor, 'sanctum')->postJson("/api/admin/catalog/import-runs/{$runId}/retry", [
+            'reason' => 'Transient database issue resolved by the operator.',
+        ])->assertAccepted()->assertJsonPath('data.status', 'queued')->assertJsonPath('data.manual_retry_count', 1);
+        $this->assertDatabaseHas('catalog_import_runs', ['id' => $runId, 'status' => 'queued', 'attempts' => 0, 'manual_retry_count' => 1]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'catalog.bulk_import.retry_requested', 'resource_id' => $runId]);
+        Queue::assertPushed(RunCatalogImportJob::class, fn (RunCatalogImportJob $job): bool => $job->runId === $runId);
+
+        $this->postJson("/api/admin/catalog/import-runs/{$runId}/retry", ['reason' => 'Another retry attempt'])->assertStatus(409);
+        $other = User::factory()->create();
+        $other->assignRole('content_editor');
+        $this->actingAs($other, 'sanctum')->postJson("/api/admin/catalog/import-runs/{$runId}/retry", [
+            'reason' => 'Attempt another users import',
+        ])->assertNotFound();
     }
 
     public function test_catalog_import_requires_create_permission_even_when_user_can_update(): void

@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -790,7 +791,15 @@ class AdminCatalogController extends Controller
             'updated_at' => now(),
         ]);
 
-        RunCatalogImportJob::dispatch($runId);
+        try {
+            RunCatalogImportJob::dispatch($runId);
+        } catch (\Throwable $exception) {
+            DB::table('catalog_import_runs')->where('id', $runId)->where('status', 'queued')->update([
+                'status' => 'dispatch_unknown', 'error_code' => 'queue_delivery_uncertain', 'updated_at' => now(),
+            ]);
+            Log::error('Catalog import queue delivery is uncertain.', ['run_id' => $runId, 'exception' => $exception::class]);
+        }
+        $dispatchStatus = DB::table('catalog_import_runs')->where('id', $runId)->value('status') ?? 'queued';
 
         $audit->record(
             $request->user(),
@@ -798,7 +807,7 @@ class AdminCatalogController extends Controller
             'catalog_import',
             $runId,
             null,
-            ['entity_type' => $data['entity_type'], 'source_filename' => mb_substr($request->file('file')->getClientOriginalName(), 0, 255)],
+            ['entity_type' => $data['entity_type'], 'source_filename' => mb_substr($request->file('file')->getClientOriginalName(), 0, 255), 'status' => $dispatchStatus],
         );
 
         return response()->json([
@@ -807,7 +816,7 @@ class AdminCatalogController extends Controller
                 'id' => $runId,
                 'file_name' => mb_substr($request->file('file')->getClientOriginalName(), 0, 255),
                 'file_path' => $path,
-                'status' => DB::table('catalog_import_runs')->where('id', $runId)->value('status') ?? 'queued',
+                'status' => $dispatchStatus,
                 'validation' => [
                     'status' => 'sample_passed',
                     'scope' => 'full_file',

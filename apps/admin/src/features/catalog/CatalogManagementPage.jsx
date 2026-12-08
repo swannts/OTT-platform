@@ -233,6 +233,9 @@ export function CatalogManagementPage() {
   const [importRuns, setImportRuns] = useState([]);
   const [importPage, setImportPage] = useState(0);
   const [importMeta, setImportMeta] = useState({ total: 0 });
+  const [retryImportRun, setRetryImportRun] = useState(null);
+  const [retryImportReason, setRetryImportReason] = useState('');
+  const [retryingImport, setRetryingImport] = useState(false);
 
   useEffect(() => {
     if (!canView) return;
@@ -752,6 +755,25 @@ export function CatalogManagementPage() {
     }
   };
 
+  const submitImportRetry = async () => {
+    if (!retryImportRun || retryImportReason.trim().length < 10) return;
+    setRetryingImport(true);
+    setError('');
+    try {
+      const result = await catalogApi.retryImport(retryImportRun.id, retryImportReason.trim());
+      setNotice(result.status === 'dispatch_unknown'
+        ? 'Queue delivery is still uncertain. Check the run history before retrying again.'
+        : 'Import retry was queued.');
+      setRetryImportRun(null);
+      setRetryImportReason('');
+      setImportRuns(await loadImportRuns(importPage));
+    } catch (cause) {
+      setError(firstError(cause, 'Could not retry the catalog import.'));
+    } finally {
+      setRetryingImport(false);
+    }
+  };
+
   if (!canView) {
     return (
       <DashboardContent>
@@ -1211,18 +1233,20 @@ export function CatalogManagementPage() {
                     <Table size="small">
                       <TableHead><TableRow>
                         <TableCell>File</TableCell><TableCell>Entity</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell>
-                        <TableCell>Queued</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Issue</TableCell>
+                        <TableCell>Manual retries</TableCell><TableCell>Queued</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Issue</TableCell><TableCell>Action</TableCell>
                       </TableRow></TableHead>
                       <TableBody>{importRuns.map((run) => (
                         <TableRow key={run.id}>
                           <TableCell>{run.file_name}</TableCell>
                           <TableCell>{humanize(run.entity_type)}</TableCell>
-                          <TableCell><Chip size="small" label={humanize(run.status)} color={run.status === 'finished' ? 'success' : run.status === 'failed' ? 'error' : run.status === 'retrying' ? 'warning' : 'default'} /></TableCell>
+                          <TableCell><Chip size="small" label={humanize(run.status)} color={run.status === 'finished' ? 'success' : run.status === 'failed' ? 'error' : ['retrying', 'dispatch_unknown'].includes(run.status) ? 'warning' : 'default'} /></TableCell>
                           <TableCell>{run.attempts} / 3</TableCell>
+                          <TableCell>{run.manual_retry_count || 0}</TableCell>
                           <TableCell>{run.queued_at ? new Date(run.queued_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.finished_at ? new Date(run.finished_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.error_code || '—'}</TableCell>
+                          <TableCell>{canCreate && ['failed', 'dispatch_unknown'].includes(run.status) && <Button size="small" disabled={retryingImport} onClick={() => { setRetryImportRun(run); setRetryImportReason(''); }}>{run.status === 'failed' ? 'Retry import' : 'Retry dispatch'}</Button>}</TableCell>
                         </TableRow>
                       ))}</TableBody>
                     </Table>
@@ -1477,6 +1501,37 @@ export function CatalogManagementPage() {
             <Button type="submit" variant="contained" disabled={castSaving}>{castSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
         </Box>
+      </Dialog>
+
+      {/* Audited catalog import retry dialog */}
+      <Dialog open={Boolean(retryImportRun)} onClose={() => !retryingImport && setRetryImportRun(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{retryImportRun?.status === 'failed' ? 'Retry failed import' : 'Reconcile queue delivery'}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Alert severity="warning">
+              {retryImportRun?.status === 'failed'
+                ? 'This retries the entire source file. The importer may already have written some catalog rows; review the catalog first. The retry and reason will be audited.'
+                : 'The original queue request may have been accepted. Retrying uses the same run record and its claim lock, preventing two queue deliveries from owning the same run.'}
+            </Alert>
+            <TextField
+              required
+              fullWidth
+              multiline
+              minRows={2}
+              label="Reason for retry"
+              value={retryImportReason}
+              onChange={(event) => setRetryImportReason(event.target.value)}
+              inputProps={{ maxLength: 500 }}
+              helperText={`${retryImportReason.trim().length}/500 · enter at least 10 characters`}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setRetryImportRun(null)} disabled={retryingImport}>Cancel</Button>
+          <Button variant="contained" onClick={submitImportRetry} disabled={retryingImport || retryImportReason.trim().length < 10}>
+            {retryingImport ? 'Submitting…' : 'Confirm retry'}
+          </Button>
+        </DialogActions>
       </Dialog>
 
       {/* Delete Confirmation Dialog */}
