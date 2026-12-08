@@ -3,8 +3,11 @@
 namespace App\Services\Admin;
 
 use App\Models\User;
+use App\Notifications\AdminApprovalAssignmentNotification;
+use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 final class AdminApprovalInboxService
 {
@@ -25,7 +28,7 @@ final class AdminApprovalInboxService
     ];
 
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
-    public function pending(User $user, ?string $domain, int $page, int $perPage): array
+    public function pending(User $user, ?string $domain, int $page, int $perPage, string $assignment = 'all'): array
     {
         if ($domain !== null) {
             abort_unless(isset(self::SOURCES[$domain]), 422);
@@ -41,7 +44,8 @@ final class AdminApprovalInboxService
             if (! ExplicitPermission::allows($user, $source['permission'])) continue;
 
             $stateColumn = $source['state'] ?? 'status';
-            $query = DB::table($source['table'])->where($source['table'].'.'.$stateColumn, $source['status']);
+            $query = DB::table($source['table'])->select($source['table'].'.*')
+                ->where($source['table'].'.'.$stateColumn, $source['status']);
             if ($key === 'media_quality') {
                 $query->where('media_assets.status', 'ready')->whereNull('media_assets.deleted_at');
             }
@@ -56,8 +60,19 @@ final class AdminApprovalInboxService
             }
             if ($key === 'budgets') {
                 $query->join('finance_budget_scopes as scopes', 'scopes.id', '=', 'finance_budget_versions.scope_id')
-                    ->select('finance_budget_versions.*', 'scopes.period as budget_period', 'scopes.category as budget_category', 'scopes.currency as budget_currency');
+                    ->addSelect('scopes.period as budget_period', 'scopes.category as budget_category', 'scopes.currency as budget_currency');
             }
+            $query->leftJoin('admin_approval_assignments as assignment', function ($join) use ($key, $source): void {
+                $join->on('assignment.subject_id', '=', $source['table'].'.id')->where('assignment.domain', '=', $key);
+            })->leftJoin('users as assigned_reviewer', 'assigned_reviewer.id', '=', 'assignment.assigned_to')
+                ->addSelect([
+                    'assignment.assigned_to as assignment_user_id', 'assignment.assigned_by as assignment_actor_id',
+                    'assignment.updated_at as assignment_updated_at',
+                    'assigned_reviewer.first_name as assignment_first_name', 'assigned_reviewer.last_name as assignment_last_name',
+                    'assigned_reviewer.email as assignment_email',
+                ]);
+            if ($assignment === 'mine') $query->where('assignment.assigned_to', $user->getKey());
+            elseif ($assignment === 'unassigned') $query->whereNull('assignment.assigned_to');
             $counts[$key] = (clone $query)->count();
             $rows = $query->orderByDesc($source['table'].'.'.$source['date'])->orderByDesc($source['table'].'.id')->limit($limit)->get();
             foreach ($rows as $row) $items->push($this->normalize($key, $source, $row));
@@ -80,6 +95,85 @@ final class AdminApprovalInboxService
                 'page_limit' => 20,
             ],
         ];
+    }
+
+    /** @return array<int,array{id:int,name:string}> */
+    public function reviewers(User $actor, string $domain, ?string $search): array
+    {
+        abort_unless(isset(self::SOURCES[$domain]), 422);
+        $permission = self::SOURCES[$domain]['permission'];
+        abort_unless(ExplicitPermission::allows($actor, $permission), 403);
+
+        $query = User::query()->where('status', 1)->where('is_banned', 0)
+            ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true));
+        if ($search !== null && trim($search) !== '') {
+            $term = '%'.addcslashes(trim($search), '%_\\').'%';
+            $query->where(fn ($users) => $users->where('first_name', 'like', $term)->orWhere('last_name', 'like', $term)->orWhere('email', 'like', $term));
+        }
+
+        return $query->orderBy('first_name')->orderBy('id')->limit(250)->get(['id', 'first_name', 'last_name', 'email'])
+            ->filter(fn (User $candidate): bool => ExplicitPermission::allows($candidate, $permission))
+            ->take(50)
+            ->map(fn (User $candidate): array => [
+                'id' => (int) $candidate->getKey(),
+                'name' => trim($candidate->first_name.' '.$candidate->last_name) ?: $candidate->email,
+            ])->values()->all();
+    }
+
+    public function assign(User $actor, string $domain, string $subjectId, ?int $assigneeId, AdminAuditLogger $audit): array
+    {
+        abort_unless(isset(self::SOURCES[$domain]), 422);
+        $source = self::SOURCES[$domain];
+        abort_unless(ExplicitPermission::allows($actor, $source['permission']), 403);
+        abort_if($subjectId === '' || strlen($subjectId) > 64, 422);
+
+        return DB::transaction(function () use ($actor, $domain, $subjectId, $assigneeId, $source, $audit): array {
+            $stateColumn = $source['state'] ?? 'status';
+            $record = DB::table($source['table'])->where('id', $subjectId)->lockForUpdate()->first();
+            abort_unless($record !== null && $record->{$stateColumn} === $source['status'], 409, 'This item is no longer awaiting a decision.');
+            if ($domain === 'media_quality') {
+                abort_unless($record->status === 'ready' && $record->deleted_at === null, 409, 'This asset is no longer awaiting quality review.');
+            }
+
+            $current = DB::table('admin_approval_assignments')
+                ->where('domain', $domain)->where('subject_id', $subjectId)->lockForUpdate()->first();
+            $before = $current ? ['assigned_to' => (int) $current->assigned_to] : null;
+            $assignee = null;
+            if ($assigneeId !== null) {
+                $assignee = User::query()->whereKey($assigneeId)->where('status', 1)->where('is_banned', 0)->lockForUpdate()->first();
+                abort_unless($assignee && $assignee->roles()->where('roles.is_admin_role', true)->where('roles.is_active', true)->exists(), 422, 'Choose active administrative staff.');
+                abort_unless(ExplicitPermission::allows($assignee, $source['permission']), 422, 'The selected staff member cannot review this domain.');
+                $ownerId = $record->{$source['owner']} ?? null;
+                abort_if($ownerId !== null && (int) $ownerId === $assigneeId, 422, 'The submitter cannot review their own item.');
+            }
+
+            $after = $assigneeId === null ? null : ['assigned_to' => $assigneeId];
+            if ($before === $after) {
+                return ['domain' => $domain, 'subject_id' => $subjectId, 'assigned_to' => $assigneeId];
+            }
+
+            $now = now('UTC');
+            if ($assigneeId === null) {
+                if ($current) DB::table('admin_approval_assignments')->where('id', $current->id)->delete();
+            } elseif ($current) {
+                DB::table('admin_approval_assignments')->where('id', $current->id)->update([
+                    'assigned_to' => $assigneeId, 'assigned_by' => $actor->getKey(), 'updated_at' => $now,
+                ]);
+            } else {
+                DB::table('admin_approval_assignments')->insert([
+                    'id' => (string) Str::uuid7(), 'domain' => $domain, 'subject_id' => $subjectId,
+                    'assigned_to' => $assigneeId, 'assigned_by' => $actor->getKey(), 'created_at' => $now, 'updated_at' => $now,
+                ]);
+            }
+
+            $audit->record($actor, 'admin.approval.assignment_changed', 'admin_approval_assignment', $domain.':'.$subjectId, $before, $after);
+            if ($assignee !== null && (int) $assignee->getKey() !== (int) $actor->getKey()
+                && (int) ($current->assigned_to ?? 0) !== $assigneeId) {
+                $assignee->notify(new AdminApprovalAssignmentNotification($source['type'], $source['route']));
+            }
+
+            return ['domain' => $domain, 'subject_id' => $subjectId, 'assigned_to' => $assigneeId];
+        }, 3);
     }
 
     /** @param array<string,mixed> $source
@@ -146,6 +240,7 @@ final class AdminApprovalInboxService
         $stateColumn = $source['state'] ?? 'status';
         return [
             'id' => $domain.':'.$row->id,
+            'subject_id' => (string) $row->id,
             'domain' => $domain,
             'type' => $source['type'],
             'title' => $title,
@@ -153,6 +248,11 @@ final class AdminApprovalInboxService
             'status' => (string) $row->{$stateColumn},
             'submitted_at' => (string) ($row->{$source['date']} ?? ''),
             'href' => $source['route'],
+            'assignment' => ($row->assignment_user_id ?? null) === null ? null : [
+                'user_id' => (int) $row->assignment_user_id,
+                'name' => trim(($row->assignment_first_name ?? '').' '.($row->assignment_last_name ?? '')) ?: ($row->assignment_email ?? 'Administrative reviewer'),
+                'assigned_at' => $row->assignment_updated_at,
+            ],
         ];
     }
 }

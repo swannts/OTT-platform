@@ -4,6 +4,8 @@ const base = '/api/admin';
 
 export const rbacApi = {
   approvalInbox: (params) => axios.get(`${base}/approvals/inbox`, { params }).then((response) => response.data),
+  approvalReviewers: (params) => axios.get(`${base}/approvals/reviewers`, { params }).then((response) => response.data),
+  assignApproval: (domain, subjectId, data) => axios.put(`${base}/approvals/${domain}/${encodeURIComponent(subjectId)}/assignment`, data).then((response) => response.data),
   listRoles: (params) => axios.get(`${base}/roles`, { params }).then((response) => response.data),
   getRole: (id) => axios.get(`${base}/roles/${id}`).then((response) => response.data),
   createRole: (data) => axios.post(`${base}/roles`, data).then((response) => response.data),

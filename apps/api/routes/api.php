@@ -95,6 +95,8 @@ Route::prefix('admin')->group(function () {
     Route::post('invitations/accept', [\App\Http\Controllers\API\AdminInvitationController::class, 'accept'])->middleware('throttle:5,1');
     Route::middleware(['auth:sanctum', 'explicit.permission:admin.access'])->group(function () {
         Route::get('approvals/inbox', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'index']);
+        Route::get('approvals/reviewers', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'reviewers']);
+        Route::put('approvals/{domain}/{subject}/assignment', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'assign'])->where('subject', '[A-Za-z0-9-]+');
         Route::get('cms/faqs', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'faqs'])->middleware('explicit.permission:cms.faqs.view');
         Route::get('cms/faqs/revisions', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'revisions'])->middleware('explicit.permission:cms.faqs.view');
         Route::post('cms/faqs/revisions', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'createRevision'])->middleware('explicit.permission:cms.faqs.manage');

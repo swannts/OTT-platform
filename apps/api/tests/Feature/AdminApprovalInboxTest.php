@@ -157,4 +157,57 @@ class AdminApprovalInboxTest extends TestCase
             ->assertJsonPath('data.0.href', '/dashboard/governance/privacy-requests')
             ->assertJsonMissing(['email' => 'private-customer@example.test']);
     }
+
+    public function test_approval_assignment_is_permission_scoped_audited_and_does_not_decide_the_request(): void
+    {
+        $submitter = User::factory()->create();
+        $submitter->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $secondReviewer = User::factory()->create();
+        $secondReviewer->assignRole('content_reviewer');
+        $unqualifiedStaff = User::factory()->create();
+        $unqualifiedStaff->assignRole('customer_support');
+
+        $submissionId = DB::table('admin_content_review_submissions')->insertGetId([
+            'content_type' => 'entertainment', 'content_id' => 'assignment-test-content', 'revision' => 1,
+            'status' => 'in_review', 'submitted_by' => $submitter->id,
+            'snapshot' => json_encode(['name' => 'Assignment review'], JSON_THROW_ON_ERROR),
+            'snapshot_hash' => str_repeat('a', 64), 'submitted_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/approvals/reviewers?domain=content')
+            ->assertOk()->assertJsonFragment(['id' => $secondReviewer->id]);
+        $this->actingAs($unqualifiedStaff, 'sanctum')->getJson('/api/admin/approvals/reviewers?domain=content')->assertForbidden();
+        $this->actingAs($submitter, 'sanctum')->putJson('/api/admin/approvals/content/'.$submissionId.'/assignment', [
+            'assigned_to' => $secondReviewer->id,
+        ])->assertForbidden();
+
+        $this->actingAs($reviewer, 'sanctum')->putJson('/api/admin/approvals/content/'.$submissionId.'/assignment', [
+            'assigned_to' => $secondReviewer->id,
+        ])->assertOk();
+        $this->assertDatabaseHas('admin_approval_assignments', [
+            'domain' => 'content', 'subject_id' => (string) $submissionId,
+            'assigned_to' => $secondReviewer->id, 'assigned_by' => $reviewer->id,
+        ]);
+        $this->assertDatabaseHas('admin_content_review_submissions', ['id' => $submissionId, 'status' => 'in_review']);
+        $this->assertDatabaseHas('admin_audit_logs', [
+            'action' => 'admin.approval.assignment_changed', 'resource_id' => 'content:'.$submissionId,
+        ]);
+        $assignmentNotice = $secondReviewer->notifications()->whereJsonContains('data->notification_type', 'admin_approval')->firstOrFail();
+        $this->assertSame('/dashboard/content/review', $assignmentNotice->data['action_url']);
+        $this->assertStringNotContainsString('assignment-test-content', $assignmentNotice->data['message']);
+
+        $this->actingAs($secondReviewer, 'sanctum')->getJson('/api/admin/approvals/inbox?domain=content&assignment=mine')
+            ->assertOk()->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.subject_id', (string) $submissionId)
+            ->assertJsonPath('data.0.assignment.user_id', $secondReviewer->id);
+
+        $this->actingAs($reviewer, 'sanctum')->putJson('/api/admin/approvals/content/'.$submissionId.'/assignment', [
+            'assigned_to' => null,
+        ])->assertOk();
+        $this->assertDatabaseMissing('admin_approval_assignments', ['domain' => 'content', 'subject_id' => (string) $submissionId]);
+        $this->getJson('/api/admin/approvals/inbox?domain=content&assignment=unassigned')
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.assignment', null);
+    }
 }
