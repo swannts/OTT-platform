@@ -12,6 +12,7 @@ final class AdminApprovalInboxService
         'content' => ['permission' => 'content.approve', 'table' => 'admin_content_review_submissions', 'owner' => 'submitted_by', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/content/review', 'type' => 'Content review'],
         'acquisition' => ['permission' => 'licensing.acquisition.approve', 'table' => 'content_acquisition_opportunities', 'owner' => 'submitted_by', 'state' => 'stage', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/content/acquisition', 'type' => 'Content acquisition'],
         'media' => ['permission' => 'media.quality.review', 'table' => 'media_replacement_requests', 'owner' => 'requested_by', 'status' => 'pending', 'date' => 'created_at', 'route' => '/dashboard/media?section=replacements', 'type' => 'Media replacement'],
+        'media_quality' => ['permission' => 'media.quality.review', 'table' => 'media_assets', 'owner' => 'uploaded_by', 'state' => 'quality_status', 'status' => 'awaiting_manual_review', 'date' => 'ready_at', 'route' => '/dashboard/media?section=quality', 'type' => 'Media quality review', 'allow_null_owner' => true],
         'campaigns' => ['permission' => 'marketing.campaigns.approve', 'table' => 'marketing_campaigns', 'owner' => 'created_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/marketing', 'type' => 'Campaign'],
         'refunds' => ['permission' => 'finance.refunds.approve', 'table' => 'refund_requests', 'owner' => 'requested_by', 'status' => 'pending', 'date' => 'created_at', 'route' => '/dashboard/finance', 'type' => 'Refund'],
         'expenses' => ['permission' => 'finance.expenses.approve', 'table' => 'finance_expense_claims', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/expenses', 'type' => 'Expense claim'],
@@ -40,8 +41,18 @@ final class AdminApprovalInboxService
 
             $stateColumn = $source['state'] ?? 'status';
             $query = DB::table($source['table'])->where($source['table'].'.'.$stateColumn, $source['status']);
-            $query->whereNotNull($source['table'].'.'.$source['owner'])
-                ->where($source['table'].'.'.$source['owner'], '<>', $user->getKey());
+            if ($key === 'media_quality') {
+                $query->where('media_assets.status', 'ready')->whereNull('media_assets.deleted_at');
+            }
+            if ($source['allow_null_owner'] ?? false) {
+                $query->where(function ($owners) use ($source, $user): void {
+                    $owners->whereNull($source['table'].'.'.$source['owner'])
+                        ->orWhere($source['table'].'.'.$source['owner'], '<>', $user->getKey());
+                });
+            } else {
+                $query->whereNotNull($source['table'].'.'.$source['owner'])
+                    ->where($source['table'].'.'.$source['owner'], '<>', $user->getKey());
+            }
             if ($key === 'budgets') {
                 $query->join('finance_budget_scopes as scopes', 'scopes.id', '=', 'finance_budget_versions.scope_id')
                     ->select('finance_budget_versions.*', 'scopes.period as budget_period', 'scopes.category as budget_category', 'scopes.currency as budget_currency');
@@ -70,7 +81,7 @@ final class AdminApprovalInboxService
         ];
     }
 
-    /** @param array<string,string> $source
+    /** @param array<string,mixed> $source
      *  @return array<string,mixed>
      */
     private function normalize(string $domain, array $source, object $row): array
@@ -90,6 +101,10 @@ final class AdminApprovalInboxService
                 break;
             case 'media':
                 $summary = sprintf('%s · %s', ucfirst((string) $row->content_type), (string) $row->content_id);
+                break;
+            case 'media_quality':
+                $title = trim((string) ($row->display_name ?? '')) ?: (trim((string) ($row->original_name ?? '')) ?: $title);
+                $summary = ucfirst((string) ($row->category ?? 'video')).' · ready for manual quality review';
                 break;
             case 'campaigns':
                 $title = $row->name ?: $title;

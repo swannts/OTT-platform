@@ -48,6 +48,56 @@ class AdminApprovalInboxTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $qualityAssetId = DB::table('media_assets')->insertGetId([
+            'uploaded_by' => $editor->id,
+            'original_name' => 'episode-master.mp4',
+            'display_name' => 'Episode master',
+            'category' => 'video',
+            'disk' => 'private',
+            'source_path' => 'quality/episode-master.mp4',
+            'mime_type' => 'video/mp4',
+            'extension' => 'mp4',
+            'size_bytes' => 1024,
+            'sha256' => str_repeat('c', 64),
+            'status' => 'ready',
+            'quality_status' => 'awaiting_manual_review',
+            'ready_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $reviewerOwnedQualityAssetId = DB::table('media_assets')->insertGetId([
+            'uploaded_by' => $mediaManager->id,
+            'original_name' => 'own-master.mp4',
+            'display_name' => 'Own upload',
+            'category' => 'video',
+            'disk' => 'private',
+            'source_path' => 'quality/own-master.mp4',
+            'mime_type' => 'video/mp4',
+            'extension' => 'mp4',
+            'size_bytes' => 1024,
+            'sha256' => str_repeat('d', 64),
+            'status' => 'ready',
+            'quality_status' => 'awaiting_manual_review',
+            'ready_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('media_assets')->insert([
+            'uploaded_by' => $editor->id,
+            'original_name' => 'deleted-master.mp4',
+            'disk' => 'private',
+            'source_path' => 'quality/deleted-master.mp4',
+            'mime_type' => 'video/mp4',
+            'extension' => 'mp4',
+            'size_bytes' => 1024,
+            'sha256' => str_repeat('e', 64),
+            'status' => 'ready',
+            'quality_status' => 'awaiting_manual_review',
+            'ready_at' => now(),
+            'deleted_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         DB::table('admin_content_review_submissions')->insert([
             'content_type' => 'entertainment',
             'content_id' => 'reviewer-own-record',
@@ -73,10 +123,18 @@ class AdminApprovalInboxTest extends TestCase
             ->assertJsonPath('data.0.id', 'media:'.$replacementId)
             ->assertJsonPath('data.0.href', '/dashboard/media?section=replacements');
         $this->getJson('/api/admin/media/replacement-requests')->assertOk();
+        $this->getJson('/api/admin/approvals/inbox?domain=media_quality')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', 'media_quality:'.$qualityAssetId)
+            ->assertJsonPath('data.0.title', 'Episode master')
+            ->assertJsonPath('data.0.href', '/dashboard/media?section=quality')
+            ->assertJsonPath('meta.counts_by_domain.media_quality', 1)
+            ->assertJsonMissing(['id' => 'media_quality:'.$reviewerOwnedQualityAssetId]);
 
         $this->actingAs($editor, 'sanctum')->getJson('/api/admin/approvals/inbox')
             ->assertOk()->assertJsonPath('data', [])->assertJsonPath('meta.total', 0);
         $this->actingAs($editor, 'sanctum')->getJson('/api/admin/approvals/inbox?domain=content')->assertForbidden();
+        $this->getJson('/api/admin/approvals/inbox?domain=media_quality')->assertForbidden();
     }
 
     public function test_inbox_includes_privacy_decisions_without_exposing_customer_identity(): void
