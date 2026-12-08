@@ -202,7 +202,7 @@ export function SubscriptionManagementPage() {
     ],
     [canManageCoupons, canManageTrials, canViewSubscribers],
   );
-  const { value: activeSection, onChange: handleSectionChange } = useUrlTabs(visibleSections, 'plans');
+  const { value: activeSection, onChange: handleSectionChange } = useUrlTabs('/dashboard/subscriptions', visibleSections, 'plans');
 
   const loadSubscriptions = useCallback(async () => {
     const [plansResponse, performanceResponse, pricingOptionsResponse] = await Promise.all([

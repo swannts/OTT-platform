@@ -268,7 +268,7 @@ export function CatalogManagementPage() {
   const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
 
   const CATALOG_TABS = ['movies-shows', 'seasons-episodes', 'genres', 'cast-crew', 'bulk-import'];
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(CATALOG_TABS, 'movies-shows');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/catalog', CATALOG_TABS, 'movies-shows');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [plans, setPlans] = useState([]);

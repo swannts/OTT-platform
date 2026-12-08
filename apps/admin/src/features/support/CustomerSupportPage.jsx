@@ -111,7 +111,7 @@ export function CustomerSupportPage() {
     () => [...(canTickets ? ['tickets'] : []), ...(canAccounts ? ['customer-360'] : [])],
     [canAccounts, canTickets],
   );
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(visibleSupportTabs, visibleSupportTabs[0]);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/support', visibleSupportTabs, visibleSupportTabs[0]);
   const [overview, setOverview] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [ticketMeta, setTicketMeta] = useState({ total: 0, current_page: 1, last_page: 1 });

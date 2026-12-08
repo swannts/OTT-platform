@@ -47,7 +47,7 @@ const PolicySchema = zod.object({
 });
 
 export function PlatformConfigPage() {
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(PLATFORM_CONFIG_TABS, 'feature-flags');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/settings/platform', PLATFORM_CONFIG_TABS, 'feature-flags');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

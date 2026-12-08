@@ -46,7 +46,7 @@ export function MediaManagementPage() {
   const permissions = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
   const visibleTabs = useMemo(() => TABS.filter(({ id, permission }) => permissions.has(permission) && (id !== 'quality' || permissions.has('media.quality.review'))), [permissions]);
   const visibleTabIds = useMemo(() => visibleTabs.map(({ id }) => id), [visibleTabs]);
-  const { value: activeTab, onChange: handleTabChange } = useUrlTabs(visibleTabIds, visibleTabIds[0], { legacyParams: ['section'] });
+  const { value: activeTab, onChange: handleTabChange } = useUrlTabs('/dashboard/media', visibleTabIds, visibleTabIds[0]);
   const canRetry = permissions.has('media.transcode.retry');
   const canArchive = permissions.has('media.delete');
   const canManageProcessing = permissions.has('media.processing.manage');

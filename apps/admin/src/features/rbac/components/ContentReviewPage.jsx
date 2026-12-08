@@ -112,7 +112,7 @@ export function ContentReviewPage() {
     () => [...(canReview ? ['in_review'] : []), ...(canViewApproved ? ['approved'] : [])],
     [canReview, canViewApproved],
   );
-  const { value: activeStatus, setValue: setStatus } = useUrlTabs(visibleStatuses, canReview ? 'in_review' : 'approved');
+  const { value: activeStatus, setValue: setStatus } = useUrlTabs('/dashboard/content/review', visibleStatuses, canReview ? 'in_review' : 'approved');
 
   const load = useCallback(async () => {
     if (!(activeStatus === 'approved' ? canViewApproved : canReview)) {

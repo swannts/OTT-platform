@@ -255,7 +255,7 @@ export function MarketingOperationsPage() {
     () => ['calendar', 'builder', 'segments', ...(canManageBannersForTabs ? ['banners', 'layout'] : [])],
     [canManageBannersForTabs],
   );
-  const { value: tab, setValue: setTab, onChange: handleTabChange } = useUrlTabs(visibleMarketingTabs, 'calendar');
+  const { value: tab, setValue: setTab, onChange: handleTabChange } = useUrlTabs('/dashboard/marketing', visibleMarketingTabs, 'calendar');
   const [dashboard, setDashboard] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [segments, setSegments] = useState(null);

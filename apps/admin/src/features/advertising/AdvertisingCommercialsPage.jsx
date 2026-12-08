@@ -33,7 +33,7 @@ const NameSchema = zod.object({
 });
 
 export function AdvertisingCommercialsPage() {
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(ADVERTISING_TABS, 'agencies');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/advertising/commercials', ADVERTISING_TABS, 'agencies');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 

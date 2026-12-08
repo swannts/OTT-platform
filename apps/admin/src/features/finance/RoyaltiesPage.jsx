@@ -58,7 +58,7 @@ const RuleSchema = zod.object({
 });
 
 export function RoyaltiesPage() {
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(ROYALTY_TABS, 'rules');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/finance/royalties', ROYALTY_TABS, 'rules');
   const [rules, setRules] = useState([]);
   const [statements, setStatements] = useState([]);
   const [disputes, setDisputes] = useState([]);

@@ -2,15 +2,19 @@
 
 import { useMemo, useCallback } from 'react';
 
-import { useRouter, usePathname, useSearchParams } from 'src/routes/hooks';
+import { useRouter, usePathname } from 'src/routes/hooks';
 
 // ----------------------------------------------------------------------
 
-export function useUrlTabs(allowedTabs, defaultTab, options = {}) {
-  const { param = 'tab', legacyParams = [] } = options;
+function normalizePath(path) {
+  if (!path || path === '/') return '/';
+  return path.replace(/\/+$/, '');
+}
+
+export function useUrlTabs(basePath, allowedTabs, defaultTab) {
   const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const pathname = normalizePath(usePathname());
+  const normalizedBase = normalizePath(basePath);
 
   const fallback = useMemo(() => {
     if (defaultTab && (!allowedTabs.length || allowedTabs.includes(defaultTab))) {
@@ -19,42 +23,33 @@ export function useUrlTabs(allowedTabs, defaultTab, options = {}) {
     return allowedTabs[0] ?? defaultTab ?? '';
   }, [allowedTabs, defaultTab]);
 
-  const requested = useMemo(() => {
-    const primary = searchParams.get(param);
-    if (primary) return primary;
-    for (let i = 0; i < legacyParams.length; i += 1) {
-      const legacy = searchParams.get(legacyParams[i]);
-      if (legacy) return legacy;
+  const value = useMemo(() => {
+    if (pathname.startsWith(`${normalizedBase}/`)) {
+      const segment = pathname.slice(normalizedBase.length + 1).split('/')[0];
+      if (segment && allowedTabs.includes(segment)) {
+        return segment;
+      }
     }
-    return null;
-  }, [legacyParams, param, searchParams]);
-
-  const value = requested && allowedTabs.includes(requested) ? requested : fallback;
+    return fallback;
+  }, [allowedTabs, fallback, normalizedBase, pathname]);
 
   const setValue = useCallback(
     (nextTab, { replace = false } = {}) => {
       const resolved = allowedTabs.includes(nextTab) ? nextTab : fallback;
-      const params = new URLSearchParams(searchParams.toString());
+      const target =
+        !resolved || resolved === fallback
+          ? `${normalizedBase}/`
+          : `${normalizedBase}/${resolved}/`;
 
-      for (let i = 0; i < legacyParams.length; i += 1) {
-        params.delete(legacyParams[i]);
-      }
+      if (normalizePath(target) === pathname) return;
 
-      if (!resolved || resolved === fallback) {
-        params.delete(param);
-      } else {
-        params.set(param, resolved);
-      }
-
-      const query = params.toString();
-      const target = query ? `${pathname}?${query}` : pathname;
       if (replace) {
         router.replace(target, { scroll: false });
       } else {
         router.push(target, { scroll: false });
       }
     },
-    [allowedTabs, fallback, legacyParams, param, pathname, router, searchParams],
+    [allowedTabs, fallback, normalizedBase, pathname, router],
   );
 
   const onChange = useCallback(

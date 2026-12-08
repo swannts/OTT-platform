@@ -36,7 +36,7 @@ const CaseSchema = zod.object({
 });
 
 export function SecurityGovernancePage() {
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(SECURITY_GOVERNANCE_TABS, 'cases');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/governance/security', SECURITY_GOVERNANCE_TABS, 'cases');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

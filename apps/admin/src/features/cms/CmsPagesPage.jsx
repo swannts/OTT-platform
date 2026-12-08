@@ -55,7 +55,7 @@ export function CmsPagesPage() {
   const canView = hasPermission(user, 'cms.pages.view');
   const canManage = hasPermission(user, 'cms.pages.manage');
   const canApprove = hasPermission(user, 'cms.pages.approve');
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(CMS_PAGE_TABS, 'published');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/cms/pages', CMS_PAGE_TABS, 'published');
   const [pages, setPages] = useState([]);
   const [revisions, setRevisions] = useState([]);
   const [pageMeta, setPageMeta] = useState({ page: 1, last_page: 1, total: 0 });

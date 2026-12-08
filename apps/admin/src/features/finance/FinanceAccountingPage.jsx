@@ -56,7 +56,7 @@ const DocSchema = zod.object({
 });
 
 export function FinanceAccountingPage() {
-  const { value: tab, onChange: handleTabChange } = useUrlTabs(FINANCE_TABS, 'trial-balance');
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/finance/accounting', FINANCE_TABS, 'trial-balance');
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [overview, setOverview] = useState(null);
   const [taxRules, setTaxRules] = useState([]);
