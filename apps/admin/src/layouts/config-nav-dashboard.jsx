@@ -220,6 +220,17 @@ export const navData = [
     ],
   },
   {
+    subheader: 'Approvals and automation',
+    items: [
+      {
+        title: 'Business rules',
+        path: '/dashboard/operations/automation',
+        icon: ICONS.job,
+        permissions: ['operations.automation.view', 'operations.automation.manage'],
+      },
+    ],
+  },
+  {
     subheader: 'Access and security',
     items: [
       {

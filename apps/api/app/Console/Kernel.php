@@ -48,6 +48,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('marketing:publish-homepage')->name('marketing:publish-homepage')->everyMinute()->withoutOverlapping()->description('Publish scheduled homepage configurations');
         $schedule->command('content:publish-scheduled')->name('content:publish-scheduled')->everyFiveMinutes()->withoutOverlapping()->description('Publish approved scheduled catalog content');
         $schedule->command('analytics:generate-scheduled-reports')->name('analytics:generate-scheduled-reports')->everyMinute()->withoutOverlapping()->description('Generate due privacy-preserving analytics reports');
+        $schedule->command('admin:automation-run')->name('admin-automation-run')->everyMinute()->withoutOverlapping()->description('Run allowlisted administrative automation rules');
         $schedule->command('operations:prune-events')->name('operations:prune-events')->dailyAt('03:15')->withoutOverlapping();
         $schedule->command('content:expire-rights')->name('content:expire-rights')->dailyAt('00:15')->withoutOverlapping()->description('Expire past-due content rights contracts');
         $schedule->command('finance:reconcile-payments')->name('finance:reconcile-payments')->hourly()->withoutOverlapping()->description('Check stale pending verified payments');

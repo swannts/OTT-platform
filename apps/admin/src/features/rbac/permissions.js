@@ -35,6 +35,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/finance': 'finance.payments.view',
     '/dashboard/marketing': 'marketing.campaigns.manage',
     '/dashboard/support': 'support.tickets.manage',
+    '/dashboard/operations/automation': 'operations.automation.view',
     '/dashboard/settings/general': 'settings.general.manage',
     '/dashboard/cms/pages': 'cms.pages.view',
   };
@@ -69,6 +70,9 @@ export function requiredPermissionsForPath(pathname) {
   }
   if (normalizedPath === '/dashboard/support') {
     return ['support.accounts.view', 'support.tickets.manage'];
+  }
+  if (normalizedPath === '/dashboard/operations/automation') {
+    return ['operations.automation.view', 'operations.automation.manage'];
   }
   if (normalizedPath === '/dashboard/analytics') {
     return ['analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view', 'analytics.revenue.view', 'analytics.playback.view'];

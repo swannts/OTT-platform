@@ -93,6 +93,11 @@ Route::prefix('admin')->group(function () {
     Route::post('invitations/accept', [\App\Http\Controllers\API\AdminInvitationController::class, 'accept'])->middleware('throttle:5,1');
     Route::middleware(['auth:sanctum', 'explicit.permission:admin.access'])->group(function () {
         Route::get('approvals/inbox', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'index']);
+        Route::get('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'index'])->middleware('explicit.permission:operations.automation.view');
+        Route::post('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'store'])->middleware('explicit.permission:operations.automation.manage');
+        Route::get('automation/rules/{rule}/versions', [\App\Http\Controllers\API\AdminAutomationController::class, 'versions'])->whereUuid('rule')->middleware('explicit.permission:operations.automation.view');
+        Route::patch('automation/rules/{rule}/status', [\App\Http\Controllers\API\AdminAutomationController::class, 'setStatus'])->whereUuid('rule')->middleware('explicit.permission:operations.automation.manage');
+        Route::get('automation/executions', [\App\Http\Controllers\API\AdminAutomationController::class, 'executions'])->middleware('explicit.permission:operations.automation.view');
         Route::get('tasks/assignees', [\App\Http\Controllers\API\AdminTaskController::class, 'assignees'])->middleware('explicit.permission:admin.tasks.assign');
         Route::get('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'index']);
         Route::post('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'store'])->middleware('explicit.permission:admin.tasks.create');
