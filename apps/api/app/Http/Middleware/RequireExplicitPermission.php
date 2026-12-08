@@ -23,8 +23,14 @@ class RequireExplicitPermission
 
         if ($permission === 'admin.access'
             && ! $request->is('api/admin/security/mfa/*')
-            && (string) Setting::get('admin_mfa_enforced', '0') === '1'
-            && Schema::hasTable('admin_session_mfa_verifications')) {
+            && (string) Setting::get('admin_mfa_enforced', '0') === '1') {
+            if (! Schema::hasTable('admin_session_mfa_verifications') || ! Schema::hasTable('admin_mfa_enrollments')) {
+                return response()->json([
+                    'message' => 'Staff MFA enforcement is enabled but MFA verification storage is unavailable.',
+                    'mfa_required' => true,
+                ], 503);
+            }
+
             $token = $user->currentAccessToken();
             $tokenId = $token && isset($token->id) ? (int) $token->id : null;
             $sessionId = $request->hasSession() ? $request->session()->getId() : null;
@@ -43,8 +49,10 @@ class RequireExplicitPermission
                 ->exists();
 
             if (! $mfaVerified) {
-                $enrolled = Schema::hasTable('admin_mfa_enrollments')
-                    && DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->whereNotNull('enrolled_at')->exists();
+                $enrolled = DB::table('admin_mfa_enrollments')
+                    ->where('user_id', $user->getKey())
+                    ->whereNotNull('enrolled_at')
+                    ->exists();
 
                 return response()->json([
                     'message' => $enrolled

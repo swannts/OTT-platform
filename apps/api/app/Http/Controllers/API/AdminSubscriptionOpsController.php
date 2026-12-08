@@ -160,8 +160,7 @@ class AdminSubscriptionOpsController extends Controller
                 \App\Models\User::query()->whereKey($row->user_id)->update(['is_subscribe' => 1]);
             }
 
-            \Illuminate\Support\Facades\Cache::forget("user:{$row->user_id}:subscription");
-            \Illuminate\Support\Facades\Cache::forget("user:{$row->user_id}:entitlements");
+            DB::afterCommit(static fn () => \App\Services\Cache\SubscriptionEntitlementCache::invalidateFor((int) $row->user_id));
 
             DB::table('subscription_adjustments')->where('id', $adjustment)->update([
                 'status' => 'applied',

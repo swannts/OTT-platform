@@ -305,19 +305,24 @@ class FinanceAccountingService
     public function postManualJournal(User $actor, string $period, string $entryDate, string $currency, string $description, array $lines): void
     {
         $this->ensureDefaultChart();
-        $this->assertPeriodWritable($period);
 
         $totalDebit = 0;
         $totalCredit = 0;
         foreach ($lines as $line) {
-            $totalDebit += (int) ($line['debit_minor'] ?? 0);
-            $totalCredit += (int) ($line['credit_minor'] ?? 0);
+            $debit = (int) ($line['debit_minor'] ?? 0);
+            $credit = (int) ($line['credit_minor'] ?? 0);
+            if (($debit > 0) === ($credit > 0)) {
+                throw new RuntimeException('Each journal line must have either a positive debit or a positive credit, not both or zero.');
+            }
+            $totalDebit += $debit;
+            $totalCredit += $credit;
         }
         if ($totalDebit <= 0 || $totalDebit !== $totalCredit) {
             throw new RuntimeException('Journal entry must be balanced with positive total debits equal to credits.');
         }
 
         DB::transaction(function () use ($actor, $period, $entryDate, $currency, $description, $lines): void {
+            $this->assertPeriodWritable($period);
             $journalId = (string) Str::uuid7();
             $now = now('UTC');
             $rows = [];

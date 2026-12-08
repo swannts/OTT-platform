@@ -25,25 +25,31 @@ final class TotpService
 
     public static function verifyCode(string $base32Secret, string $code, int $window = 1): bool
     {
+        return self::verifyCodeAndGetStep($base32Secret, $code, $window) !== null;
+    }
+
+    public static function verifyCodeAndGetStep(string $base32Secret, string $code, int $window = 1): ?int
+    {
         $normalized = preg_replace('/\D+/', '', $code) ?? '';
         if (strlen($normalized) !== 6) {
-            return false;
+            return null;
         }
 
         $key = self::base32Decode($base32Secret);
         if ($key === '') {
-            return false;
+            return null;
         }
 
         $counter = (int) floor(time() / 30);
         for ($offset = -$window; $offset <= $window; $offset++) {
-            $expected = self::hotp($key, $counter + $offset);
+            $step = $counter + $offset;
+            $expected = self::hotp($key, $step);
             if (hash_equals($expected, $normalized)) {
-                return true;
+                return $step;
             }
         }
 
-        return false;
+        return null;
     }
 
     private static function hotp(string $key, int $counter): string

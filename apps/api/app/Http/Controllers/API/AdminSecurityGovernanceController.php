@@ -90,56 +90,95 @@ class AdminSecurityGovernanceController extends Controller
     public function enrollMfa(Request $request, AdminAuditLogger $audit): JsonResponse
     {
         $user = $request->user();
-        $secret = TotpService::generateSecret();
-        $recoveryCodes = [];
-        $hashedCodes = [];
-        for ($i = 0; $i < 6; $i++) {
-            $code = strtoupper(Str::random(4).'-'.Str::random(4));
-            $recoveryCodes[] = $code;
-            $hashedCodes[] = hash('sha256', $code);
-        }
+        $data = $request->validate([
+            'current_code' => ['sometimes', 'nullable', 'string', 'min:6', 'max:32'],
+        ]);
 
-        $now = now('UTC');
-        DB::table('admin_mfa_enrollments')->updateOrInsert(
-            ['user_id' => $user->getKey()],
-            [
-                'id' => (string) Str::uuid7(),
-                'totp_secret_encrypted' => Crypt::encryptString($secret),
-                'recovery_codes_json' => json_encode($hashedCodes),
-                'enrolled_at' => null,
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]
-        );
-        $audit->record($user, 'security.mfa.enrollment_initiated', User::class, $user->getKey(), null, []);
+        $payload = DB::transaction(function () use ($user, $data, $audit): array {
+            $existing = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->lockForUpdate()->first();
+            if ($existing && $existing->enrolled_at !== null) {
+                $currentCode = trim((string) ($data['current_code'] ?? ''));
+                abort_if($currentCode === '', 409, 'MFA is already enrolled. Provide current_code to rotate your MFA secret.');
 
-        return response()->json([
-            'data' => [
+                $existingSecret = Crypt::decryptString((string) $existing->totp_secret_encrypted);
+                $step = TotpService::verifyCodeAndGetStep($existingSecret, $currentCode);
+                $validExisting = $step !== null && ($existing->last_used_totp_step === null || $step > (int) $existing->last_used_totp_step);
+                if (! $validExisting && ! empty($existing->recovery_codes_json)) {
+                    $hashes = json_decode((string) $existing->recovery_codes_json, true);
+                    $candidateHash = hash('sha256', strtoupper($currentCode));
+                    $validExisting = is_array($hashes) && in_array($candidateHash, $hashes, true);
+                }
+                abort_unless($validExisting, 422, 'Current MFA verification code is invalid.');
+
+                DB::table('admin_session_mfa_verifications')->where('user_id', $user->getKey())->delete();
+            }
+
+            $secret = TotpService::generateSecret();
+            $recoveryCodes = [];
+            $hashedCodes = [];
+            for ($i = 0; $i < 6; $i++) {
+                $code = strtoupper(Str::random(4).'-'.Str::random(4));
+                $recoveryCodes[] = $code;
+                $hashedCodes[] = hash('sha256', $code);
+            }
+
+            $now = now('UTC');
+            if ($existing) {
+                DB::table('admin_mfa_enrollments')->where('id', $existing->id)->update([
+                    'totp_secret_encrypted' => Crypt::encryptString($secret),
+                    'last_used_totp_step' => null,
+                    'recovery_codes_json' => json_encode($hashedCodes),
+                    'enrolled_at' => null,
+                    'updated_at' => $now,
+                ]);
+            } else {
+                DB::table('admin_mfa_enrollments')->insert([
+                    'id' => (string) Str::uuid7(),
+                    'user_id' => $user->getKey(),
+                    'totp_secret_encrypted' => Crypt::encryptString($secret),
+                    'last_used_totp_step' => null,
+                    'recovery_codes_json' => json_encode($hashedCodes),
+                    'enrolled_at' => null,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+            $audit->record($user, 'security.mfa.enrollment_initiated', User::class, $user->getKey(), null, ['rotation' => (bool) ($existing && $existing->enrolled_at !== null)]);
+
+            return [
                 'secret' => $secret,
                 'otpauth_uri' => 'otpauth://totp/OTTAdmin:'.rawurlencode((string) $user->email).'?secret='.$secret.'&issuer=OTTAdmin',
                 'recovery_codes' => $recoveryCodes,
-            ],
-        ]);
+            ];
+        }, 3);
+
+        return response()->json(['data' => $payload]);
     }
 
     public function confirmMfa(Request $request, AdminAuditLogger $audit): JsonResponse
     {
         $data = $request->validate(['code' => ['required', 'string', 'min:6', 'max:16']]);
         $user = $request->user();
-        $enrollment = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->first();
-        abort_unless((bool) $enrollment, 404, 'MFA enrollment has not been initiated.');
 
-        $secret = Crypt::decryptString((string) $enrollment->totp_secret_encrypted);
-        abort_unless(TotpService::verifyCode($secret, $data['code']), 422, 'Invalid TOTP verification code.');
+        DB::transaction(function () use ($user, $data, $request, $audit): void {
+            $enrollment = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->lockForUpdate()->first();
+            abort_unless((bool) $enrollment, 404, 'MFA enrollment has not been initiated.');
 
-        $now = now('UTC');
-        DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
-            'enrolled_at' => $now,
-            'last_verified_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $this->recordSessionMfaVerification($request, $user, 'totp');
-        $audit->record($user, 'security.mfa.enrolled', User::class, $user->getKey(), null, []);
+            $secret = Crypt::decryptString((string) $enrollment->totp_secret_encrypted);
+            $step = TotpService::verifyCodeAndGetStep($secret, $data['code']);
+            abort_if($step === null, 422, 'Invalid TOTP verification code.');
+            abort_if($enrollment->last_used_totp_step !== null && $step <= (int) $enrollment->last_used_totp_step, 422, 'This TOTP code has already been used.');
+
+            $now = now('UTC');
+            DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
+                'enrolled_at' => $now,
+                'last_used_totp_step' => $step,
+                'last_verified_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $this->recordSessionMfaVerification($request, $user, 'totp');
+            $audit->record($user, 'security.mfa.enrolled', User::class, $user->getKey(), null, []);
+        }, 3);
 
         return response()->json(['message' => 'Staff MFA enrolled and session verified.']);
     }
@@ -151,40 +190,59 @@ class AdminSecurityGovernanceController extends Controller
         ]);
 
         $user = $request->user();
-        $enrollment = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->whereNotNull('enrolled_at')->first();
-        abort_unless((bool) $enrollment, 403, 'MFA is not enrolled for this staff account.');
+        $method = DB::transaction(function () use ($user, $data, $request, $audit): string {
+            $enrollment = DB::table('admin_mfa_enrollments')->where('user_id', $user->getKey())->whereNotNull('enrolled_at')->lockForUpdate()->first();
+            abort_unless((bool) $enrollment, 403, 'MFA is not enrolled for this staff account.');
 
-        $secret = Crypt::decryptString((string) $enrollment->totp_secret_encrypted);
-        $method = 'totp';
-        $verified = TotpService::verifyCode($secret, $data['code']);
+            $secret = Crypt::decryptString((string) $enrollment->totp_secret_encrypted);
+            $step = TotpService::verifyCodeAndGetStep($secret, $data['code']);
+            $method = 'totp';
+            $verified = $step !== null && ($enrollment->last_used_totp_step === null || $step > (int) $enrollment->last_used_totp_step);
 
-        if (! $verified && ! empty($enrollment->recovery_codes_json)) {
-            $hashes = json_decode((string) $enrollment->recovery_codes_json, true);
-            $candidateHash = hash('sha256', strtoupper(trim($data['code'])));
-            if (is_array($hashes)) {
-                $idx = array_search($candidateHash, $hashes, true);
-                if ($idx !== false) {
-                    unset($hashes[$idx]);
-                    DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
-                        'recovery_codes_json' => json_encode(array_values($hashes)),
-                        'updated_at' => now('UTC'),
-                    ]);
-                    $verified = true;
-                    $method = 'recovery_code';
+            $updates = [];
+            if ($verified) {
+                $updates['last_used_totp_step'] = $step;
+            } elseif (! empty($enrollment->recovery_codes_json)) {
+                $hashes = json_decode((string) $enrollment->recovery_codes_json, true);
+                $candidateHash = hash('sha256', strtoupper(trim($data['code'])));
+                if (is_array($hashes)) {
+                    $idx = array_search($candidateHash, $hashes, true);
+                    if ($idx !== false) {
+                        unset($hashes[$idx]);
+                        $updates['recovery_codes_json'] = json_encode(array_values($hashes));
+                        $verified = true;
+                        $method = 'recovery_code';
+                    }
                 }
             }
-        }
 
-        abort_unless($verified, 422, 'Invalid MFA verification code.');
+            abort_unless($verified, 422, 'Invalid or already-used MFA verification code.');
 
-        DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update([
-            'last_verified_at' => now('UTC'),
-            'updated_at' => now('UTC'),
-        ]);
-        $this->recordSessionMfaVerification($request, $user, $method);
-        $audit->record($user, 'security.mfa_session.verified', User::class, $user->getKey(), null, ['method' => $method]);
+            $updates['last_verified_at'] = now('UTC');
+            $updates['updated_at'] = now('UTC');
+            DB::table('admin_mfa_enrollments')->where('id', $enrollment->id)->update($updates);
+            $this->recordSessionMfaVerification($request, $user, $method);
+            $audit->record($user, 'security.mfa_session.verified', User::class, $user->getKey(), null, ['method' => $method]);
+
+            return $method;
+        }, 3);
 
         return response()->json(['message' => 'Staff MFA session verified.', 'method' => $method]);
+    }
+
+    public function resetStaffMfa(Request $request, int $staffId, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.approve'), 403);
+        abort_if($staffId === (int) $request->user()->getKey(), 403, 'An independent administrator is required to reset your MFA.');
+        $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:500']]);
+
+        DB::transaction(function () use ($staffId, $data, $request, $audit): void {
+            DB::table('admin_mfa_enrollments')->where('user_id', $staffId)->delete();
+            DB::table('admin_session_mfa_verifications')->where('user_id', $staffId)->delete();
+            $audit->record($request->user(), 'security.mfa.reset', User::class, $staffId, null, ['reason' => trim($data['reason'])]);
+        }, 3);
+
+        return response()->json(['message' => 'Staff MFA enrollment and active MFA sessions reset.']);
     }
 
     private function recordSessionMfaVerification(Request $request, User $user, string $method): void
@@ -253,8 +311,12 @@ class AdminSecurityGovernanceController extends Controller
             'reason' => ['required', 'string', 'min:5', 'max:500'],
         ]);
 
+        $permission = trim($data['permission']);
+        $restrictedTemp = ['finance.refunds.approve', 'security.governance.approve', 'admin.permissions.assign', 'admin.roles.manage'];
+        abort_if(in_array($permission, $restrictedTemp, true), 422, 'High-privilege approval and RBAC permissions cannot be granted via temporary permissions.');
+
         $registry = \App\Support\Rbac\RbacRegistry::permissions();
-        abort_unless(isset($registry[trim($data['permission'])]), 422, 'Unknown permission identifier.');
+        abort_unless(isset($registry[$permission]), 422, 'Unknown permission identifier.');
 
         $eligibleStaff = User::query()
             ->whereKey((int) $data['grantee_id'])
@@ -263,6 +325,19 @@ class AdminSecurityGovernanceController extends Controller
             ->whereHas('roles', fn ($q) => $q->where('roles.is_admin_role', true)->where('roles.is_active', true))
             ->exists();
         abort_unless($eligibleStaff, 422, 'Temporary permissions can only be granted to active staff accounts.');
+
+        if (! empty($data['department_scope'])) {
+            $scope = trim((string) $data['department_scope']);
+            $inDepartment = DB::table('admin_department_staff as ds')
+                ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+                ->where('ds.user_id', (int) $data['grantee_id'])
+                ->where('d.is_active', true)
+                ->where(function ($q) use ($scope): void {
+                    $q->where('d.slug', $scope)->orWhere('d.id', $scope);
+                })
+                ->exists();
+            abort_unless($inDepartment, 422, 'Grantee must belong to the specified active department scope.');
+        }
 
         $id = (string) Str::uuid7();
         $now = now('UTC');
