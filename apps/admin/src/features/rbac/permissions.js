@@ -55,6 +55,9 @@ export function requiredPermissionsForPath(pathname) {
   if (normalizedPath === '/dashboard/tasks') {
     return ['admin.tasks.view', 'admin.tasks.create', 'admin.tasks.assign'];
   }
+  if (normalizedPath === '/dashboard/access/departments') {
+    return ['admin.departments.view', 'admin.departments.manage'];
+  }
   if (normalizedPath === '/dashboard/content/acquisition') {
     return ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'];
   }

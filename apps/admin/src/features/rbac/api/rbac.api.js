@@ -13,6 +13,11 @@ export const rbacApi = {
   listPermissions: (params) =>
     axios.get(`${base}/permissions`, { params }).then((response) => response.data),
   listStaff: (params) => axios.get(`${base}/staff`, { params }).then((response) => response.data),
+  listDepartments: (params) => axios.get(`${base}/departments`, { params }).then((response) => response.data),
+  getDepartment: (id) => axios.get(`${base}/departments/${encodeURIComponent(id)}`).then((response) => response.data),
+  departmentStaffOptions: (params) => axios.get(`${base}/departments/staff-options`, { params }).then((response) => response.data),
+  createDepartment: (data) => axios.post(`${base}/departments`, data).then((response) => response.data),
+  updateDepartment: (id, data) => axios.put(`${base}/departments/${encodeURIComponent(id)}`, data).then((response) => response.data),
   inviteStaff: (data) =>
     axios.post(`${base}/staff/invitations`, data).then((response) => response.data),
   updateStaffRoles: (id, data) =>

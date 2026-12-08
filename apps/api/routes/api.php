@@ -149,6 +149,11 @@ Route::prefix('admin')->group(function () {
         Route::get('permissions', [\App\Http\Controllers\API\AdminPermissionController::class, 'index'])->middleware('explicit.permission:admin.permissions.view');
 
         Route::get('staff', [\App\Http\Controllers\API\AdminStaffController::class, 'index'])->middleware('explicit.permission:admin.staff.view');
+        Route::get('departments', [\App\Http\Controllers\API\AdminDepartmentController::class, 'index']);
+        Route::get('departments/staff-options', [\App\Http\Controllers\API\AdminDepartmentController::class, 'staffOptions'])->middleware('explicit.permission:admin.departments.manage');
+        Route::post('departments', [\App\Http\Controllers\API\AdminDepartmentController::class, 'store'])->middleware('explicit.permission:admin.departments.manage');
+        Route::get('departments/{department}', [\App\Http\Controllers\API\AdminDepartmentController::class, 'show'])->whereUuid('department');
+        Route::put('departments/{department}', [\App\Http\Controllers\API\AdminDepartmentController::class, 'update'])->whereUuid('department')->middleware('explicit.permission:admin.departments.manage');
         Route::post('staff/invitations', [\App\Http\Controllers\API\AdminInvitationController::class, 'store'])->middleware('explicit.permission:admin.staff.invite');
         Route::put('staff/{user}/roles', [\App\Http\Controllers\API\AdminStaffController::class, 'updateRoles'])->middleware('explicit.permission:admin.staff.roles.update');
         Route::patch('staff/{user}/status', [\App\Http\Controllers\API\AdminStaffController::class, 'updateStatus'])->middleware('explicit.permission:admin.staff.status.update');

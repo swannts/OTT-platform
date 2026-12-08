@@ -224,6 +224,12 @@ export const navData = [
         permission: 'admin.staff.view',
       },
       {
+        title: 'Departments',
+        path: '/dashboard/access/departments',
+        icon: ICONS.folder,
+        permissions: ['admin.departments.view', 'admin.departments.manage'],
+      },
+      {
         title: 'Permissions',
         path: '/dashboard/access/permissions',
         icon: ICONS.parameter,
