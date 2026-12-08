@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import Alert from '@mui/material/Alert';
+import Accordion from '@mui/material/Accordion';
+import AccordionDetails from '@mui/material/AccordionDetails';
+import AccordionSummary from '@mui/material/AccordionSummary';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -12,6 +15,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import * as tus from 'tus-js-client';
 
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
@@ -46,6 +50,8 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   const [fileDialogOpen, setFileDialogOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [batchHistory, setBatchHistory] = useState([]);
+  const [batchPage, setBatchPage] = useState(1);
+  const [batchMeta, setBatchMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
   const tasks = useRef(new Map());
   const queue = useRef([]);
   const active = useRef(0);
@@ -54,10 +60,11 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   useEffect(() => { concurrencyRef.current = concurrency; }, [concurrency]);
   const refreshBatchHistory = useCallback(async () => {
     try {
-      const response = await mediaApi.uploadBatches({ per_page: 8 });
+      const response = await mediaApi.uploadBatches({ per_page: 8, page: batchPage });
       setBatchHistory(response.data?.data || []);
+      setBatchMeta({ current_page: response.data?.current_page || 1, last_page: response.data?.last_page || 1, total: response.data?.total || 0 });
     } catch { /* Batch history is supplementary to the active upload queue. */ }
-  }, []);
+  }, [batchPage]);
   useEffect(() => { refreshBatchHistory(); }, [refreshBatchHistory]);
   const refreshRows = useCallback(() => setItems(Array.from(tasks.current.values()).map((task) => ({ ...task, file: undefined }))), []);
 
@@ -75,8 +82,8 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   }, []);
 
   const uploadTask = useCallback(async (task) => {
-    const key = `noor_media_upload:${task.category}:${task.displayName}:${task.replacesAssetId || 'new'}:${task.file.name}:${task.file.size}:${task.file.lastModified}`;
-    let sessionId = window.localStorage.getItem(key);
+    const key = `noor_media_upload:${task.batchItemId || 'legacy'}:${task.file.name}:${task.file.size}:${task.file.lastModified}`;
+    let sessionId = task.uploadSessionId || window.localStorage.getItem(key);
     const begin = (id) => mediaApi.beginUpload({
       file_name: task.file.name, size_bytes: task.file.size, display_name: task.displayName,
       category: task.category, batch_item_id: task.batchItemId,
@@ -87,6 +94,9 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       try {
         session = await begin(sessionId);
       } catch {
+        if (task.batchItemId && task.uploadSessionId) {
+          throw new Error('The saved upload session can no longer be resumed. Keep this batch for reference and register the file in a new batch.');
+        }
         await mediaApi.cancelUpload(sessionId).catch(() => {});
         window.localStorage.removeItem(key);
         sessionId = null;
@@ -262,6 +272,32 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   useEffect(() => { startQueueRef.current = startQueue; }, [startQueue]);
   useEffect(() => { startQueue(); }, [concurrency, startQueue]);
 
+  const reattachBatchItem = (batch, item, file) => {
+    if (!file) return;
+    if (file.name !== item.original_name || file.size !== Number(item.size_bytes)) {
+      setNotice(`Choose the original file “${item.original_name}” (${formatBytes(Number(item.size_bytes))}) to resume this upload.`);
+      return;
+    }
+    if (Array.from(tasks.current.values()).some((task) => task.batchItemId === item.id && !['failed', 'cancelled', 'complete', 'duplicate'].includes(task.status))) {
+      setNotice(`“${item.original_name}” is already active in this upload manager.`);
+      return;
+    }
+    const id = window.crypto.randomUUID();
+    const task = {
+      id, file, displayName: item.display_name, category: item.category,
+      replacesAssetId: item.replaces_asset_id || null, batchId: batch.id, batchItemId: item.id,
+      uploadSessionId: item.upload_session_id || null, status: 'queued', progress: 0,
+      uploadedBytes: 0, totalBytes: file.size, cancelled: false, paused: false,
+    };
+    tasks.current.set(id, task);
+    queue.current.push(id);
+    setNotice(item.upload_session_id
+      ? `Reattached “${item.original_name}” to batch ${batch.id.slice(0, 8)}. The existing upload session will resume.`
+      : `Reattached “${item.original_name}” to batch ${batch.id.slice(0, 8)}. A new session will be linked to this manifest item.`);
+    refreshRows();
+    startQueue();
+  };
+
   const addFiles = async (fileList) => {
     if (replacementAsset && !['ready', 'failed'].includes(replacementAsset.status)) {
       setNotice('Wait for the latest source version to finish processing before uploading another replacement.');
@@ -370,17 +406,33 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
               <Button size="small" onClick={refreshBatchHistory}>Refresh</Button>
             </Stack>
             <Stack spacing={0.75}>
-              {batchHistory.slice(0, 5).map((batch) => <Box key={batch.id} sx={{ px: 1.25, py: 0.75, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography variant="body2">{batch.items?.length || batch.item_count} file{(batch.items?.length || batch.item_count) === 1 ? '' : 's'} · {batch.id.slice(0, 8)}</Typography>
-                  <Typography variant="caption" sx={{ textTransform: 'capitalize' }}>{batch.status}</Typography>
-                </Stack>
-                <Stack sx={{ mt: 0.5 }}>
-                  {batch.items?.slice(0, 5).map((item) => <Typography key={item.id} variant="caption" color="text.secondary">{item.original_name} · {item.status}</Typography>)}
-                  {(batch.items?.length || 0) > 5 && <Typography variant="caption" color="text.secondary">and {batch.items.length - 5} more files</Typography>}
-                </Stack>
-              </Box>)}
+              {batchHistory.map((batch) => <Accordion key={batch.id} disableGutters variant="outlined" sx={{ '&:before': { display: 'none' } }}>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                  <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center" sx={{ width: '100%', pr: 1 }}>
+                    <Typography variant="body2">{batch.items?.length || batch.item_count} file{(batch.items?.length || batch.item_count) === 1 ? '' : 's'} · {batch.id.slice(0, 8)}</Typography>
+                    <Typography variant="caption" sx={{ textTransform: 'capitalize' }}>{batch.status}</Typography>
+                  </Stack>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Stack spacing={0.5}>
+                  {batch.items?.map((item) => <Stack key={item.id} direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                    <Typography variant="caption" color="text.secondary" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.original_name} · {item.status}</Typography>
+                    {['queued', 'uploading', 'failed'].includes(item.status) && <Button component="label" size="small" sx={{ flexShrink: 0 }}>
+                      Attach file
+                      <input hidden type="file" onChange={(event) => { const [file] = Array.from(event.target.files || []); event.target.value = ''; reattachBatchItem(batch, item, file); }} />
+                    </Button>}
+                  </Stack>)}
+                  </Stack>
+                </AccordionDetails>
+              </Accordion>)}
             </Stack>
+            {batchMeta.last_page > 1 && <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1 }}>
+              <Typography variant="caption" color="text.secondary">{batchMeta.total} batches · page {batchMeta.current_page} of {batchMeta.last_page}</Typography>
+              <Stack direction="row" spacing={1}>
+                <Button size="small" disabled={batchMeta.current_page <= 1} onClick={() => setBatchPage((page) => Math.max(1, page - 1))}>Newer</Button>
+                <Button size="small" disabled={batchMeta.current_page >= batchMeta.last_page} onClick={() => setBatchPage((page) => page + 1)}>Older</Button>
+              </Stack>
+            </Stack>}
           </Box>}
           <Box>
             <Typography variant="h6">Upload manager</Typography>

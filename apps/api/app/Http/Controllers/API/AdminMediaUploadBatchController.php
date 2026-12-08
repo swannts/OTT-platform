@@ -19,7 +19,7 @@ class AdminMediaUploadBatchController extends Controller
         abort_unless(ExplicitPermission::allows($request->user(), 'media.view'), 403);
         $filters = $request->validate(['per_page' => ['sometimes', 'integer', 'min:1', 'max:50'], 'page' => ['sometimes', 'integer', 'min:1']]);
         $batches = MediaUploadBatch::query()->where('user_id', $request->user()->id)
-            ->with('items:id,batch_id,original_name,display_name,category,size_bytes,status,failure_code,media_asset_id')
+            ->with('items:id,batch_id,original_name,display_name,category,size_bytes,status,failure_code,media_asset_id,upload_session_id,replaces_asset_id')
             ->latest()->paginate((int) ($filters['per_page'] ?? 20));
 
         return response()->json(['data' => $batches]);

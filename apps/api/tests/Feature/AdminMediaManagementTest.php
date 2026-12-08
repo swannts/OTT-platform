@@ -70,6 +70,8 @@ class AdminMediaManagementTest extends TestCase
         $this->assertDatabaseHas('media_upload_batch_items', [
             'id' => $itemId, 'user_id' => $owner->id, 'upload_session_id' => $sessionId, 'status' => 'uploading',
         ]);
+        $this->getJson('/api/admin/media/upload-batches')
+            ->assertOk()->assertJsonPath('data.data.0.items.0.upload_session_id', $sessionId);
 
         $this->postJson("/api/admin/media/upload-batches/{$batch['id']}/items/{$itemId}/fail")
             ->assertOk()->assertJsonPath('data.status', 'failed');
@@ -82,6 +84,7 @@ class AdminMediaManagementTest extends TestCase
         $other = User::factory()->create();
         $other->assignRole('media_manager');
         $this->actingAs($other, 'sanctum')->getJson("/api/admin/media/upload-batches/{$batch['id']}")->assertNotFound();
+        $this->getJson('/api/admin/media/upload-batches')->assertOk()->assertJsonPath('data.data', []);
     }
 
     public function test_upload_completion_rejects_missing_parts_and_releases_session_for_recovery(): void
