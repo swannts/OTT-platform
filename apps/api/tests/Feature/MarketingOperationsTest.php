@@ -154,6 +154,39 @@ class MarketingOperationsTest extends TestCase
             ->assertJsonPath('data.selected_items.popular-movies.1.id', $first);
     }
 
+    public function test_homepage_preview_hydrates_the_unsaved_layout_payload(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('marketing_manager');
+        $movieId = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId,
+            'name' => 'Preview movie',
+            'type' => 'movie',
+            'status' => true,
+            'release_date' => today()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $sections = array_map(static fn (string $key): array => [
+            'key' => $key,
+            'enabled' => true,
+            'title' => 'Preview '.$key,
+            'title_bn' => '',
+            'content_ids' => $key === 'popular-movies' ? [$movieId] : null,
+        ], ['latest-movies', 'live-now', 'top-10', 'popular-tvshows', 'popular-movies', 'pay-per-view']);
+        $payload = [
+            'sections' => $sections,
+            'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+        ];
+
+        $this->actingAs($manager, 'sanctum')->postJson('/api/admin/marketing/homepage/preview', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.preview', true)
+            ->assertJsonPath('data.sections.4.title', 'Preview popular-movies')
+            ->assertJsonPath('data.sections.4.items.0.id', $movieId);
+    }
+
     public function test_homepage_revision_rollback_uses_public_uuidv7_ids(): void
     {
         $manager = User::factory()->create();

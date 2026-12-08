@@ -154,8 +154,11 @@ class AdminMarketingController extends Controller
         $tokenValid = $token !== '' && is_string($row->preview_token) && hash_equals($row->preview_token, $token);
         abort_unless($isAuthorizedAdmin || $tokenValid, 403, 'Invalid homepage preview token.');
 
-        $raw = is_string($row->draft_config) && $row->draft_config !== '' ? $row->draft_config : $row->config;
-        $config = $this->normalizeHomepageConfig(is_string($raw) ? json_decode($raw, true) : null);
+        $config = $isAuthorizedAdmin
+            ? $this->validateHomepagePayload($request)
+            : $this->normalizeHomepageConfig(is_string($row->draft_config) && $row->draft_config !== ''
+                ? json_decode($row->draft_config, true)
+                : json_decode((string) $row->config, true));
         $latestMovies = $this->resolveHomepageMovies($config);
         $config['sections'] = app(HomepageSectionContentService::class)->hydrate($config['sections'], $latestMovies);
 

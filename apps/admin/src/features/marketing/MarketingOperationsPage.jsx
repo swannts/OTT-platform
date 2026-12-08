@@ -701,15 +701,6 @@ export function MarketingOperationsPage() {
             </Grid>
             </> : <Alert severity="info">This row will use its automatic catalog selection. Choose “Curated selection” to control the titles and their order.</Alert>}
             <Typography variant="h6" sx={{ mt: 2 }}>Visitor preview</Typography><Card variant="outlined"><CardContent><Typography variant="subtitle2">Visible row order</Typography><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{homepage.sections.filter((section) => section.enabled).map((section) => <Chip key={section.key} color="primary" variant="outlined" label={section.title || section.key} />)}</Stack><Typography variant="subtitle2" sx={{ mt: 2 }}>{homepage.premium_card.title} · {homepage.premium_card.cta} → {homepage.premium_card.url}</Typography><Typography variant="body2" color="text.secondary">{homepage.premium_card.description}</Typography><Typography variant="caption" color="text.secondary">Preview reflects the current editor values; save or publish to update the visitor site.</Typography></CardContent></Card>
-            {homepageDraftPreview && (
-              <Alert severity="info" onClose={() => setHomepageDraftPreview(null)}>
-                <Typography variant="subtitle2">Draft preview ready</Typography>
-                <Typography variant="body2">
-                  {(homepageDraftPreview.sections || homepage.sections).filter((s) => s.enabled).length} visible section(s)
-                  {homepageDraftPreview.preview_url ? ` · Preview URL: ${homepageDraftPreview.preview_url}` : ''}
-                </Typography>
-              </Alert>
-            )}
             <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
               <Button type="button" variant="outlined" disabled={busy} onClick={saveHomepageDraft}>Save draft</Button>
               <Button type="button" variant="outlined" disabled={busy} onClick={previewHomepageDraft}>Preview draft</Button>
@@ -742,6 +733,38 @@ export function MarketingOperationsPage() {
             <Button type="submit" variant="contained" disabled={busy || !homepageScheduleAt}>Schedule</Button>
           </DialogActions>
         </Box>
+      </Dialog>
+
+      <Dialog open={Boolean(homepageDraftPreview)} onClose={() => setHomepageDraftPreview(null)} fullWidth maxWidth="lg">
+        <DialogTitle>Homepage content preview</DialogTitle>
+        <DialogContent dividers>
+          {homepageDraftPreview && <Stack spacing={2} sx={{ py: 1 }}>
+            <Alert severity="info">Preview uses the currently published catalog and channel data with this unsaved homepage layout. It does not publish changes.</Alert>
+            {homepageDraftPreview.sections.filter((section) => section.enabled).map((section) => (
+              <Box key={section.key}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                  <Typography variant="h6">{section.title || section.key}</Typography>
+                  <Chip size="small" label={`${section.items?.length || 0} titles`} />
+                </Stack>
+                {section.items?.length ? <Grid container spacing={1.5}>{section.items.slice(0, 8).map((item) => {
+                  const image = item.poster_image || item.thumbnail_image || item.poster_url || item.thumbnail_url || item.poster_tv_image;
+                  return <Grid item xs={6} sm={3} md={3} key={item.id}>
+                    <Card variant="outlined" sx={{ height: '100%' }}>
+                      {image && <Box component="img" src={image} alt="" sx={{ display: 'block', width: '100%', aspectRatio: '16 / 9', objectFit: 'cover', bgcolor: 'grey.900' }} />}
+                      <CardContent sx={{ p: 1 }}><Typography variant="caption" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{item.name || item.title || item.details?.name || 'Untitled content'}</Typography></CardContent>
+                    </Card>
+                  </Grid>;
+                })}</Grid> : <Typography variant="body2" color="text.secondary">No titles are available in this row.</Typography>}
+              </Box>
+            ))}
+            {homepageDraftPreview.premium_card?.enabled && <Card variant="outlined"><CardContent>
+              <Typography variant="subtitle1">{homepageDraftPreview.premium_card.title}</Typography>
+              <Typography variant="body2" color="text.secondary">{homepageDraftPreview.premium_card.description}</Typography>
+              <Typography variant="caption">{homepageDraftPreview.premium_card.cta} → {homepageDraftPreview.premium_card.url}</Typography>
+            </CardContent></Card>}
+          </Stack>}
+        </DialogContent>
+        <DialogActions><Button onClick={() => setHomepageDraftPreview(null)}>Close</Button></DialogActions>
       </Dialog>
 
       <Dialog open={Boolean(scheduleTarget)} onClose={() => !busy && setScheduleTarget(null)} fullWidth maxWidth="xs">
