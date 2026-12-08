@@ -441,6 +441,9 @@ Route::prefix('admin')->group(function () {
 
         Route::prefix('support')->group(function (): void {
             Route::get('overview', [\App\Http\Controllers\API\AdminSupportController::class, 'overview'])->middleware('explicit.permission:support.tickets.manage');
+            Route::get('response-templates', [\App\Http\Controllers\API\AdminSupportResponseTemplateController::class, 'index'])->middleware('explicit.permission:support.templates.view');
+            Route::post('response-templates', [\App\Http\Controllers\API\AdminSupportResponseTemplateController::class, 'store'])->middleware('explicit.permission:support.templates.manage');
+            Route::put('response-templates/{template}', [\App\Http\Controllers\API\AdminSupportResponseTemplateController::class, 'update'])->middleware('explicit.permission:support.templates.manage');
             Route::get('sla-policies', [\App\Http\Controllers\API\AdminSupportController::class, 'slaPolicies'])->middleware('explicit.permission:support.sla.manage');
             Route::put('sla-policies/{category}/{priority}', [\App\Http\Controllers\API\AdminSupportController::class, 'saveSlaPolicy'])->middleware('explicit.permission:support.sla.manage');
             Route::get('customers', [\App\Http\Controllers\API\AdminSupportController::class, 'customers'])->middleware('explicit.permission:support.accounts.view');

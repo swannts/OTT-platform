@@ -7,6 +7,10 @@ import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import InputAdornment from '@mui/material/InputAdornment';
@@ -38,6 +42,7 @@ const paginationMeta = (response) => response?.meta || {
   current_page: response?.current_page || 1,
   last_page: response?.last_page || 1,
 };
+const emptyTemplate = { title: '', title_bn: '', category: '', body_en: '', body_bn: '', is_active: true, reason: '' };
 
 function Metric({ label, value }) {
   return <Card><CardContent><Typography variant="body2" color="text.secondary">{label}</Typography><Typography variant="h4">{value ?? '—'}</Typography></CardContent></Card>;
@@ -47,6 +52,8 @@ export function CustomerSupportPage() {
   const { user } = useAuthContext();
   const canTickets = hasPermission(user, 'support.tickets.manage');
   const canManageSla = hasPermission(user, 'support.sla.manage');
+  const canViewTemplates = hasPermission(user, 'support.templates.view');
+  const canManageTemplates = hasPermission(user, 'support.templates.manage');
   const canAccounts = hasPermission(user, 'support.accounts.view');
   const canPayments = hasPermission(user, 'support.payments.view');
   const canDevices = hasPermission(user, 'support.devices.view');
@@ -64,6 +71,12 @@ export function CustomerSupportPage() {
   const [ticketFilters, setTicketFilters] = useState({ search: '', status: '', priority: '', category: '', assigned_to: '', escalated: '', sla: '' });
   const [assignees, setAssignees] = useState([]);
   const [slaPolicies, setSlaPolicies] = useState([]);
+  const [responseTemplates, setResponseTemplates] = useState([]);
+  const [templateDialog, setTemplateDialog] = useState(false);
+  const [editingTemplateId, setEditingTemplateId] = useState(null);
+  const [templateForm, setTemplateForm] = useState(emptyTemplate);
+  const [responseTemplateId, setResponseTemplateId] = useState('');
+  const [responseLanguage, setResponseLanguage] = useState('en');
   const [slaForm, setSlaForm] = useState({ category: 'general', priority: 'normal', first_response_minutes: '', resolution_minutes: '', is_active: true, reason: '' });
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [customers, setCustomers] = useState([]);
@@ -75,6 +88,7 @@ export function CustomerSupportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const selectedResponseTemplate = responseTemplates.find((item) => item.id === responseTemplateId && item.is_active);
 
   const loadSupport = useCallback(async () => {
     const result = { customers: [] };
@@ -83,13 +97,14 @@ export function CustomerSupportPage() {
       tasks.push(supportApi.overview().then((value) => { result.overview = value; }));
       tasks.push(supportApi.assignees().then((value) => { result.assignees = value; }));
       if (canManageSla) tasks.push(supportApi.slaPolicies().then((value) => { result.slaPolicies = value; }));
+      if (canViewTemplates) tasks.push(supportApi.responseTemplates().then((value) => { result.responseTemplates = value; }));
     }
     if (canAccounts && search.trim().length >= 2) {
       tasks.push(supportApi.customers(search.trim()).then((value) => { result.customers = value.data || []; }));
     }
     await Promise.all(tasks);
     return result;
-  }, [canAccounts, canManageSla, canTickets, search]);
+  }, [canAccounts, canManageSla, canManageTemplates, canTickets, canViewTemplates, search]);
 
   const fetchTickets = useCallback(() => {
     const filters = Object.fromEntries(Object.entries(ticketFilters).filter(([, value]) => value !== ''));
@@ -100,6 +115,7 @@ export function CustomerSupportPage() {
     setOverview(result.overview || null);
     setAssignees(result.assignees || []);
     setSlaPolicies(result.slaPolicies || []);
+    setResponseTemplates(result.responseTemplates || []);
     setCustomers(result.customers || []);
   }, []);
 
@@ -194,7 +210,7 @@ export function CustomerSupportPage() {
   };
 
   const openTicket = async (id) => {
-    try { setSelectedTicket(await supportApi.ticket(id)); setError(''); }
+    try { setResponseTemplateId(''); setSelectedTicket(await supportApi.ticket(id)); setError(''); }
     catch (cause) { setError(errorText(cause)); }
   };
 
@@ -220,6 +236,34 @@ export function CustomerSupportPage() {
       setSlaPolicies(await supportApi.slaPolicies());
     }, 'SLA policy saved. Existing ticket deadlines remain unchanged.');
     if (saved) setSlaForm((current) => ({ ...current, reason: '' }));
+  };
+
+  const openTemplateDialog = (template = null) => {
+    setEditingTemplateId(template?.id || null);
+    setTemplateForm(template ? {
+      title: template.title, title_bn: template.title_bn, category: template.category || '',
+      body_en: template.body_en, body_bn: template.body_bn, is_active: Boolean(template.is_active), reason: '',
+    } : emptyTemplate);
+    setTemplateDialog(true);
+  };
+
+  const saveResponseTemplate = async (event) => {
+    event.preventDefault();
+    const saved = await run(() => supportApi.saveResponseTemplate(editingTemplateId, {
+      ...templateForm, category: templateForm.category || null, reason: templateForm.reason.trim(),
+    }), editingTemplateId ? 'Saved response updated.' : 'Saved response created.');
+    if (saved) setTemplateDialog(false);
+  };
+
+  const copyResponseTemplate = async () => {
+    const template = responseTemplates.find((item) => item.id === responseTemplateId && item.is_active);
+    if (!template || (template.category && template.category !== selectedTicket?.category)) return;
+    try {
+      await navigator.clipboard.writeText(responseLanguage === 'bn' ? template.body_bn : template.body_en);
+      setNotice('Response copied. Send it through the approved support channel, then log the response after it has been sent.');
+    } catch {
+      setError('Clipboard access is unavailable in this browser. Select and copy the response text manually.');
+    }
   };
 
   const editSlaPolicy = (policy) => setSlaForm({
@@ -278,6 +322,16 @@ export function CustomerSupportPage() {
       </Tabs>
 
       {canTickets && tab === 0 && <Stack spacing={2}>
+        {canManageTemplates && <Card sx={{ border: 1, borderColor: 'divider', boxShadow: 'none' }}><CardContent>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} sx={{ mb: 2 }}>
+            <Box><Typography variant="h6">Saved bilingual responses</Typography><Typography variant="body2" color="text.secondary">Copy a response into your approved support channel. This workspace does not send messages.</Typography></Box>
+            <Button variant="contained" onClick={() => openTemplateDialog()}>Add response</Button>
+          </Stack>
+          <TableContainer><Table size="small"><TableHead><TableRow>{['Title', 'Category', 'Status', ''].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
+            {responseTemplates.map((template) => <TableRow key={template.id}><TableCell>{template.title}<Typography variant="caption" display="block" color="text.secondary">{template.title_bn}</Typography></TableCell><TableCell>{template.category || 'All categories'}</TableCell><TableCell><Chip size="small" label={template.is_active ? 'Active' : 'Inactive'} color={template.is_active ? 'success' : 'default'} /></TableCell><TableCell><Button size="small" onClick={() => openTemplateDialog(template)}>Edit</Button></TableCell></TableRow>)}
+            {!responseTemplates.length && <TableRow><TableCell colSpan={4}>No saved responses yet.</TableCell></TableRow>}
+          </TableBody></Table></TableContainer>
+        </CardContent></Card>}
         {canManageSla && <Card sx={{ border: 1, borderColor: 'divider', boxShadow: 'none' }}><CardContent>
           <Typography variant="h6">Support SLA policies</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Targets use elapsed calendar time (24/7, not business hours). A policy applies to new tickets and when category or priority changes; existing ticket deadlines stay as snapshots.</Typography>
@@ -373,6 +427,12 @@ export function CustomerSupportPage() {
           <Typography variant="subtitle2">Internal notes</Typography>
           {(selectedTicket.notes || []).map((note) => <Alert key={note.id} severity="info" sx={{ my: 1 }}><Typography variant="caption">Staff #{note.author_id} · {dateText(note.created_at)}</Typography><br />{note.note}</Alert>)}
           {selectedTicket.sla?.response === 'unverified_history' && <Alert severity="warning" sx={{ mb: 1 }}>A legacy response timestamp exists, but the system cannot verify whether it was an external customer response. Record a new response after sending it to establish a verified first response.</Alert>}
+          {canViewTemplates && selectedTicket.status !== 'closed' && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ my: 2 }}>
+            <TextField select size="small" label="Saved response" value={responseTemplateId} onChange={(event) => setResponseTemplateId(event.target.value)} sx={{ minWidth: 240 }}><MenuItem value="">Choose a response</MenuItem>{responseTemplates.filter((template) => template.is_active && (!template.category || template.category === selectedTicket.category)).map((template) => <MenuItem key={template.id} value={template.id}>{responseLanguage === 'bn' ? template.title_bn : template.title}</MenuItem>)}</TextField>
+            <TextField select size="small" label="Language" value={responseLanguage} onChange={(event) => setResponseLanguage(event.target.value)} sx={{ minWidth: 150 }}><MenuItem value="en">English</MenuItem><MenuItem value="bn">বাংলা</MenuItem></TextField>
+            <Button variant="outlined" disabled={!responseTemplateId} onClick={copyResponseTemplate}>Copy response</Button>
+          </Stack>}
+          {canViewTemplates && selectedResponseTemplate && <Alert severity="info" sx={{ mb: 2, whiteSpace: 'pre-wrap' }}>{responseLanguage === 'bn' ? selectedResponseTemplate.body_bn : selectedResponseTemplate.body_en}</Alert>}
           {selectedTicket.sla?.response !== 'met' && selectedTicket.sla?.response !== 'breached' && selectedTicket.first_response_source !== 'external_logged' && <Stack component="form" onSubmit={logFirstResponse} direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ my: 2 }}>
             <TextField name="channel" label="Response channel" select defaultValue="email" size="small" sx={{ minWidth: 180 }}><MenuItem value="email">Email</MenuItem><MenuItem value="phone">Phone</MenuItem><MenuItem value="live_chat">Live chat</MenuItem><MenuItem value="other">Other</MenuItem></TextField>
             <TextField name="summary" label="Summary of response already sent" required inputProps={{ minLength: 3, maxLength: 2000 }} size="small" fullWidth />
@@ -385,6 +445,22 @@ export function CustomerSupportPage() {
           </Stack>
         </CardContent></Card>}
       </Stack>}
+
+      <Dialog open={templateDialog} onClose={() => !busy && setTemplateDialog(false)} fullWidth maxWidth="md">
+        <DialogTitle>{editingTemplateId ? 'Edit saved response' : 'Add saved response'}</DialogTitle>
+        <DialogContent><Stack component="form" id="support-template-form" onSubmit={saveResponseTemplate} spacing={2} sx={{ pt: 1 }}>
+          <Grid container spacing={1.5}>
+            <Grid item xs={12} sm={6}><TextField label="Title · English" required fullWidth value={templateForm.title} onChange={(event) => setTemplateForm((current) => ({ ...current, title: event.target.value }))} inputProps={{ maxLength: 120 }} /></Grid>
+            <Grid item xs={12} sm={6}><TextField label="Title · Bangla" required fullWidth value={templateForm.title_bn} onChange={(event) => setTemplateForm((current) => ({ ...current, title_bn: event.target.value }))} inputProps={{ maxLength: 120 }} /></Grid>
+            <Grid item xs={12} sm={6}><TextField select label="Category" fullWidth value={templateForm.category} onChange={(event) => setTemplateForm((current) => ({ ...current, category: event.target.value }))}><MenuItem value="">All categories</MenuItem>{['account', 'billing', 'playback', 'device', 'subscription', 'general'].map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}</TextField></Grid>
+            <Grid item xs={12} sm={6}><FormControlLabel control={<Switch checked={templateForm.is_active} onChange={(event) => setTemplateForm((current) => ({ ...current, is_active: event.target.checked }))} />} label="Available to agents" /></Grid>
+            <Grid item xs={12}><TextField label="Response · English" required fullWidth multiline minRows={3} value={templateForm.body_en} onChange={(event) => setTemplateForm((current) => ({ ...current, body_en: event.target.value }))} inputProps={{ maxLength: 5000 }} /></Grid>
+            <Grid item xs={12}><TextField label="Response · Bangla" required fullWidth multiline minRows={3} value={templateForm.body_bn} onChange={(event) => setTemplateForm((current) => ({ ...current, body_bn: event.target.value }))} inputProps={{ maxLength: 5000 }} /></Grid>
+            <Grid item xs={12}><TextField label="Change reason" required fullWidth value={templateForm.reason} onChange={(event) => setTemplateForm((current) => ({ ...current, reason: event.target.value }))} inputProps={{ minLength: 8, maxLength: 500 }} /></Grid>
+          </Grid>
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setTemplateDialog(false)} disabled={busy}>Cancel</Button><Button type="submit" form="support-template-form" variant="contained" disabled={busy}>Save response</Button></DialogActions>
+      </Dialog>
 
       {canAccounts && tab === (canTickets ? 1 : 0) && <Stack spacing={2}>
         <Stack direction="row" spacing={1} component="form" onSubmit={(e) => { e.preventDefault(); refresh(); }}>

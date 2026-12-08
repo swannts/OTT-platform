@@ -4,6 +4,10 @@ const API = '/api/admin/support';
 
 export const supportApi = {
   overview: () => axios.get(`${API}/overview`).then((r) => r.data.data),
+  responseTemplates: () => axios.get(`${API}/response-templates`).then((r) => r.data.data),
+  saveResponseTemplate: (id, data) => (id
+    ? axios.put(`${API}/response-templates/${id}`, data)
+    : axios.post(`${API}/response-templates`, data)).then((r) => r.data.data),
   slaPolicies: () => axios.get(`${API}/sla-policies`).then((r) => r.data.data),
   saveSlaPolicy: (category, priority, data) => axios.put(`${API}/sla-policies/${category}/${priority}`, data).then((r) => r.data.data),
   customers: (search) => axios.get(`${API}/customers`, { params: { search, per_page: 25 } }).then((r) => r.data),
