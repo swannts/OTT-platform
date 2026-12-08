@@ -23,6 +23,7 @@ class AdminExecutiveDashboardTest extends TestCase
     {
         $operator = User::factory()->create();
         $operator->givePermissionTo('admin.dashboard.view');
+        $operator->givePermissionTo('subscriptions.view');
         $paidAccount = User::factory()->create(['user_type' => 'user', 'is_subscribe' => 0]);
         $trialAccount = User::factory()->create(['user_type' => 'user']);
         $staleFlagAccount = User::factory()->create(['user_type' => 'user', 'is_subscribe' => 1]);
@@ -44,6 +45,12 @@ class AdminExecutiveDashboardTest extends TestCase
             ->assertJsonPath('subscribers', 1)
             ->assertJsonPath('trialSubscribers', 1)
             ->assertJsonPath('series', 2);
+
+        $this->getJson('/api/admin/subscriptions/overview')
+            ->assertOk()
+            ->assertJsonPath('data.active_subscriptions', 3)
+            ->assertJsonPath('data.subscribed_accounts', 1)
+            ->assertJsonPath('data.trial_subscribers', 1);
     }
 
     private function subscription(User $user, bool $isTrial, $endDate): void

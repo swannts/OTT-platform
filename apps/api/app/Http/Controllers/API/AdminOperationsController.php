@@ -63,10 +63,24 @@ class AdminOperationsController extends Controller
     public function subscriptions(Request $request): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'subscriptions.view'), 403);
+        $currentSubscriptions = DB::table('subscriptions')
+            ->join('users', 'users.id', '=', 'subscriptions.user_id')
+            ->where('subscriptions.status', 'active')
+            ->whereNull('subscriptions.deleted_at')
+            ->whereNull('users.deleted_at')
+            ->where('users.status', 1)
+            ->where('users.is_banned', false)
+            ->where(function ($query): void {
+                $query->whereNull('subscriptions.end_date')->orWhere('subscriptions.end_date', '>', now('UTC'));
+            });
+
         return response()->json(['data' => [
             'plans' => Schema::hasTable('plan') ? DB::table('plan')->count() : 0,
-            'active_subscriptions' => $this->countWhere('subscriptions', 'status', 'active'),
-            'subscribed_accounts' => $this->countWhere('users', 'is_subscribe', 1),
+            'active_subscriptions' => (clone $currentSubscriptions)->count(),
+            'subscribed_accounts' => (clone $currentSubscriptions)->where(function ($query): void {
+                $query->where('subscriptions.is_trial', false)->orWhereNull('subscriptions.is_trial');
+            })->distinct()->count('subscriptions.user_id'),
+            'trial_subscribers' => (clone $currentSubscriptions)->where('subscriptions.is_trial', true)->distinct()->count('subscriptions.user_id'),
         ]]);
     }
 
