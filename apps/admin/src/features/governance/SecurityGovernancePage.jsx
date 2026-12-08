@@ -12,6 +12,10 @@ import {
   Card,
   CardContent,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   MenuItem,
   Stack,
   Tab,
@@ -40,6 +44,8 @@ const CaseSchema = zod.object({
 
 export function SecurityGovernancePage() {
   const { user } = useAuthContext();
+  const canManageSecurity = hasPermission(user, 'security.governance.manage');
+  const canApproveSecurity = hasPermission(user, 'security.governance.approve');
   const canReviewAccess = hasPermission(user, 'security.governance.approve');
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/governance/security', SECURITY_GOVERNANCE_TABS, 'cases');
   const [data, setData] = useState(null);
@@ -49,6 +55,13 @@ export function SecurityGovernancePage() {
   const [reviewDecision, setReviewDecision] = useState('certified');
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [caseHistoryId, setCaseHistoryId] = useState('');
+  const [caseEvents, setCaseEvents] = useState([]);
+  const [caseNoteDraft, setCaseNoteDraft] = useState('');
+  const [caseNoteBusy, setCaseNoteBusy] = useState(false);
+  const [caseTransition, setCaseTransition] = useState(null);
+  const [caseTransitionNote, setCaseTransitionNote] = useState('');
+  const [caseTransitionBusy, setCaseTransitionBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -114,7 +127,60 @@ export function SecurityGovernancePage() {
     }
   };
 
+  const showCaseHistory = async (caseId) => {
+    if (caseHistoryId === caseId) {
+      setCaseHistoryId('');
+      setCaseEvents([]);
+      return;
+    }
+    setError('');
+    try {
+      setCaseEvents(await securityGovernanceApi.caseEvents(caseId));
+      setCaseHistoryId(caseId);
+      setCaseNoteDraft('');
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load the investigation history.');
+    }
+  };
+
+  const submitCaseNote = async (event) => {
+    event.preventDefault();
+    if (!caseHistoryId || caseNoteDraft.trim().length < 5) return;
+    setCaseNoteBusy(true);
+    setError('');
+    try {
+      await securityGovernanceApi.addCaseNote(caseHistoryId, caseNoteDraft.trim());
+      setCaseNoteDraft('');
+      setCaseEvents(await securityGovernanceApi.caseEvents(caseHistoryId));
+      setNotice('Investigation note added to the case history.');
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to add the investigation note.');
+    } finally {
+      setCaseNoteBusy(false);
+    }
+  };
+
+  const submitCaseTransition = async (event) => {
+    event.preventDefault();
+    if (!caseTransition || caseTransitionNote.trim().length < 5) return;
+    setCaseTransitionBusy(true);
+    setError('');
+    try {
+      await securityGovernanceApi.resolveCase(caseTransition.id, { status: caseTransition.status, resolution_note: caseTransitionNote.trim() });
+      setCaseTransition(null);
+      setCaseTransitionNote('');
+      setNotice(`Case moved to ${caseTransition.status}.`);
+      await load();
+      if (caseHistoryId === caseTransition.id) setCaseEvents(await securityGovernanceApi.caseEvents(caseTransition.id));
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to update the security case.');
+    } finally {
+      setCaseTransitionBusy(false);
+    }
+  };
+
   const selectedReviewSubject = reviewSubjects.find((subject) => String(subject.staff_id) === selectedReviewStaffId);
+  const caseHistoryCase = (data?.security_cases || []).find((item) => item.id === caseHistoryId);
 
   return (
     <DashboardContent maxWidth="xl">
@@ -158,7 +224,7 @@ export function SecurityGovernancePage() {
 
         {tab === 'cases' && (
           <Stack spacing={2}>
-            <Card>
+            {canManageSecurity && <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>Open Security / Fraud Case</Typography>
                 <Form methods={caseMethods} onSubmit={openCase}>
@@ -180,7 +246,7 @@ export function SecurityGovernancePage() {
                   </Stack>
                 </Form>
               </CardContent>
-            </Card>
+            </Card>}
             <Card>
               <CardContent>
                 <TableContainer>
@@ -194,7 +260,12 @@ export function SecurityGovernancePage() {
                           <TableCell>{c.summary}</TableCell>
                           <TableCell><Chip size="small" label={c.status} /></TableCell>
                           <TableCell>
-                            {c.status === 'open' && <Button size="small" onClick={async () => { await securityGovernanceApi.resolveCase(c.id, { status: 'resolved', resolution_note: 'Reviewed and resolved.' }); await load(); }}>Resolve</Button>}
+                            {canApproveSecurity && c.status === 'open' && <Button size="small" onClick={() => { setCaseTransition({ id: c.id, status: 'investigating' }); setCaseTransitionNote(''); }}>Investigate</Button>}
+                            {canApproveSecurity && ['open', 'investigating'].includes(c.status) && <>
+                              <Button size="small" onClick={() => { setCaseTransition({ id: c.id, status: 'resolved' }); setCaseTransitionNote(''); }}>Resolve</Button>
+                              <Button size="small" color="error" onClick={() => { setCaseTransition({ id: c.id, status: 'dismissed' }); setCaseTransitionNote(''); }}>Dismiss</Button>
+                            </>}
+                            <Button size="small" onClick={() => showCaseHistory(c.id)}>{caseHistoryId === c.id ? 'Hide history' : 'History'}</Button>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -202,6 +273,18 @@ export function SecurityGovernancePage() {
                     </TableBody>
                   </Table>
                 </TableContainer>
+                {caseHistoryId && <Stack spacing={1.5} sx={{ mt: 2, p: 2, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                  <Typography variant="subtitle1">Investigation history</Typography>
+                  {caseEvents.map((event) => <Box key={event.id} sx={{ pl: 1.5, borderLeft: 2, borderColor: 'divider' }}>
+                    <Typography variant="caption" color="text.secondary">{event.created_at} · {event.actor_email || 'Former staff'} · {event.event_type}{event.from_status ? ` · ${event.from_status} → ${event.to_status}` : ''}</Typography>
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{event.note}</Typography>
+                  </Box>)}
+                  {caseEvents.length === 0 && <Typography variant="body2" color="text.secondary">No investigation events are recorded.</Typography>}
+                  {canManageSecurity && ['open', 'investigating'].includes(caseHistoryCase?.status) && <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1} onSubmit={submitCaseNote}>
+                    <TextField fullWidth multiline minRows={2} label="Add internal investigation note" value={caseNoteDraft} onChange={(event) => setCaseNoteDraft(event.target.value)} inputProps={{ minLength: 5, maxLength: 2000 }} />
+                    <Button type="submit" variant="outlined" disabled={caseNoteBusy || caseNoteDraft.trim().length < 5}>{caseNoteBusy ? 'Saving…' : 'Add note'}</Button>
+                  </Stack>}
+                </Stack>}
               </CardContent>
             </Card>
           </Stack>
@@ -336,6 +419,19 @@ export function SecurityGovernancePage() {
             </Card>
           </Stack>
         )}
+        <Dialog open={Boolean(caseTransition)} onClose={() => !caseTransitionBusy && setCaseTransition(null)} fullWidth maxWidth="sm">
+          <DialogTitle>{caseTransition?.status === 'investigating' ? 'Start investigation' : caseTransition?.status === 'resolved' ? 'Resolve security case' : 'Dismiss security case'}</DialogTitle>
+          <Box component="form" onSubmit={submitCaseTransition}>
+            <DialogContent>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Enter the reason and investigation outcome. This is saved in the append-only case history.</Typography>
+              <TextField autoFocus fullWidth multiline minRows={3} label="Reason / outcome *" value={caseTransitionNote} onChange={(event) => setCaseTransitionNote(event.target.value)} inputProps={{ minLength: 5, maxLength: 1000 }} />
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setCaseTransition(null)} disabled={caseTransitionBusy}>Cancel</Button>
+              <Button type="submit" variant="contained" disabled={caseTransitionBusy || caseTransitionNote.trim().length < 5}>{caseTransitionBusy ? 'Saving…' : 'Confirm'}</Button>
+            </DialogActions>
+          </Box>
+        </Dialog>
       </Stack>
     </DashboardContent>
   );

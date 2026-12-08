@@ -392,6 +392,8 @@ Route::prefix('admin')->group(function () {
         Route::get('security/governance/access-review-subjects', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewSubjects'])->middleware('explicit.permission:security.governance.approve');
         Route::post('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeSecurityCase'])->middleware('explicit.permission:security.governance.manage');
         Route::post('security/governance/cases/{caseId}/resolve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'resolveSecurityCase'])->middleware('explicit.permission:security.governance.approve');
+        Route::get('security/governance/cases/{caseId}/events', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'securityCaseEvents'])->middleware('explicit.permission:security.governance.view');
+        Route::post('security/governance/cases/{caseId}/events', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'addSecurityCaseNote'])->middleware('explicit.permission:security.governance.manage');
         Route::get('advertising/ops/overview', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'overview'])->middleware('explicit.permission:advertising.campaigns.view');
         Route::post('advertising/ops/agencies', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAgency'])->middleware('explicit.permission:advertising.campaigns.manage');
         Route::post('advertising/ops/advertisers', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAdvertiser'])->middleware('explicit.permission:advertising.campaigns.manage');

@@ -582,22 +582,59 @@ class AdminSecurityGovernanceController extends Controller
         ]);
 
         $id = (string) Str::uuid7();
-        $now = now('UTC');
-        DB::table('admin_security_cases')->insert([
-            'id' => $id,
-            'case_type' => $data['case_type'],
-            'severity' => $data['severity'],
-            'status' => 'open',
-            'subject_user_id' => $data['subject_user_id'] ?? null,
-            'assigned_to' => $data['assigned_to'] ?? null,
-            'summary' => trim($data['summary']),
-            'opened_by' => $request->user()->getKey(),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $audit->record($request->user(), 'security.case.opened', 'admin_security_case', $id, null, $data);
+        DB::transaction(function () use ($request, $audit, $data, $id): void {
+            $now = now('UTC');
+            DB::table('admin_security_cases')->insert([
+                'id' => $id,
+                'case_type' => $data['case_type'],
+                'severity' => $data['severity'],
+                'status' => 'open',
+                'subject_user_id' => $data['subject_user_id'] ?? null,
+                'assigned_to' => $data['assigned_to'] ?? null,
+                'summary' => trim($data['summary']),
+                'opened_by' => $request->user()->getKey(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $this->recordSecurityCaseEvent($id, 'opened', null, 'open', trim($data['summary']), $request->user()->getKey(), $now);
+            $audit->record($request->user(), 'security.case.opened', 'admin_security_case', $id, null, $data);
+        }, 3);
 
         return response()->json(['data' => DB::table('admin_security_cases')->where('id', $id)->first()], 201);
+    }
+
+    public function securityCaseEvents(Request $request, string $caseId): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.view'), 403);
+        abort_unless(DB::table('admin_security_cases')->where('id', $caseId)->exists(), 404);
+
+        return response()->json(['data' => DB::table('admin_security_case_events as events')
+            ->leftJoin('users as actor', 'actor.id', '=', 'events.actor_id')
+            ->where('events.case_id', $caseId)
+            ->orderBy('events.created_at')->orderBy('events.id')
+            ->limit(200)
+            ->get(['events.id', 'events.event_type', 'events.from_status', 'events.to_status', 'events.note', 'events.created_at', 'actor.email as actor_email'])]);
+    }
+
+    public function addSecurityCaseNote(Request $request, string $caseId, AdminAuditLogger $audit): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
+        $data = $request->validate(['note' => ['required', 'string', 'min:5', 'max:2000']]);
+
+        $event = DB::transaction(function () use ($request, $caseId, $data, $audit): object {
+            $case = DB::table('admin_security_cases')->where('id', $caseId)->lockForUpdate()->first();
+            abort_unless($case, 404);
+            abort_unless(in_array($case->status, ['open', 'investigating'], true), 409, 'Closed cases cannot receive investigation notes.');
+
+            $now = now('UTC');
+            $eventId = $this->recordSecurityCaseEvent($caseId, 'investigation_note', $case->status, $case->status,
+                trim($data['note']), $request->user()->getKey(), $now);
+            $audit->record($request->user(), 'security.case.note_added', 'admin_security_case', $caseId, null, ['event_id' => $eventId]);
+
+            return DB::table('admin_security_case_events')->where('id', $eventId)->first();
+        }, 3);
+
+        return response()->json(['data' => $event], 201);
     }
 
     public function resolveSecurityCase(Request $request, string $caseId, AdminAuditLogger $audit): JsonResponse
@@ -608,16 +645,46 @@ class AdminSecurityGovernanceController extends Controller
             'resolution_note' => ['required', 'string', 'min:5', 'max:1000'],
         ]);
 
-        $now = now('UTC');
-        DB::table('admin_security_cases')->where('id', $caseId)->update([
-            'status' => $data['status'],
-            'resolution_note' => trim($data['resolution_note']),
-            'resolved_by' => in_array($data['status'], ['resolved', 'dismissed'], true) ? $request->user()->getKey() : null,
-            'resolved_at' => in_array($data['status'], ['resolved', 'dismissed'], true) ? $now : null,
-            'updated_at' => $now,
-        ]);
-        $audit->record($request->user(), 'security.case.updated', 'admin_security_case', $caseId, null, $data);
+        DB::transaction(function () use ($request, $caseId, $data, $audit): void {
+            $case = DB::table('admin_security_cases')->where('id', $caseId)->lockForUpdate()->first();
+            abort_unless($case, 404);
+            $allowedTransitions = [
+                'open' => ['investigating', 'resolved', 'dismissed'],
+                'investigating' => ['resolved', 'dismissed'],
+            ];
+            abort_unless(in_array($data['status'], $allowedTransitions[$case->status] ?? [], true), 409, 'This security case transition is not allowed.');
+
+            $now = now('UTC');
+            $closed = in_array($data['status'], ['resolved', 'dismissed'], true);
+            DB::table('admin_security_cases')->where('id', $caseId)->update([
+                'status' => $data['status'],
+                'resolution_note' => $closed ? trim($data['resolution_note']) : $case->resolution_note,
+                'resolved_by' => $closed ? $request->user()->getKey() : null,
+                'resolved_at' => $closed ? $now : null,
+                'updated_at' => $now,
+            ]);
+            $this->recordSecurityCaseEvent($caseId, 'status_changed', $case->status, $data['status'],
+                trim($data['resolution_note']), $request->user()->getKey(), $now);
+            $audit->record($request->user(), 'security.case.updated', 'admin_security_case', $caseId, ['status' => $case->status], $data);
+        }, 3);
 
         return response()->json(['data' => DB::table('admin_security_cases')->where('id', $caseId)->first()]);
+    }
+
+    private function recordSecurityCaseEvent(string $caseId, string $type, ?string $from, string $to, string $note, int|string $actorId, mixed $createdAt): string
+    {
+        $id = (string) Str::uuid7();
+        DB::table('admin_security_case_events')->insert([
+            'id' => $id,
+            'case_id' => $caseId,
+            'event_type' => $type,
+            'from_status' => $from,
+            'to_status' => $to,
+            'note' => $note,
+            'actor_id' => $actorId,
+            'created_at' => $createdAt,
+        ]);
+
+        return $id;
     }
 }

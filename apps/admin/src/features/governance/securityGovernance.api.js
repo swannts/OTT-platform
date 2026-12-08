@@ -16,4 +16,6 @@ export const securityGovernanceApi = {
   accessReviewSubjects: (params) => axios.get(`${API}/access-review-subjects`, { params }).then((r) => r.data),
   storeCase: (data) => axios.post(`${API}/cases`, data).then((r) => r.data.data),
   resolveCase: (id, data) => axios.post(`${API}/cases/${id}/resolve`, data).then((r) => r.data.data),
+  caseEvents: (id) => axios.get(`${API}/cases/${id}/events`).then((r) => r.data.data),
+  addCaseNote: (id, note) => axios.post(`${API}/cases/${id}/events`, { note }).then((r) => r.data.data),
 };
