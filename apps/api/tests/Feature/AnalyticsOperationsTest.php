@@ -91,10 +91,43 @@ class AnalyticsOperationsTest extends TestCase
         Carbon::setTestNow('2026-11-24 10:02:00');
         Artisan::call('analytics:generate-scheduled-reports');
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'status' => 'ready']);
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'attempts' => 1, 'claim_token' => null, 'claimed_at' => null]);
         $this->getJson('/api/admin/analytics/reports/'.$report['id'])->assertOk()->assertJsonPath('data.status', 'ready');
+        $this->getJson('/api/admin/analytics/reports')->assertOk()->assertJsonPath('data.0.attempts', 1)->assertJsonPath('data.0.claimed_at', null);
 
         $other = User::factory()->create(); $other->assignRole('analytics_manager');
         $this->actingAs($other, 'sanctum')->getJson('/api/admin/analytics/reports/'.$report['id'])->assertNotFound();
+        Carbon::setTestNow();
+    }
+
+    public function test_scheduled_report_runner_recovers_expired_leases_and_stops_after_bounded_attempts(): void
+    {
+        Carbon::setTestNow('2026-11-24 10:00:00');
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+        $staleId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subHour(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now()->subMinutes(31), 'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $activeId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subHour(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now()->subMinutes(5), 'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $exhaustedId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subHour(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now()->subMinutes(31), 'attempts' => 3, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        Artisan::call('analytics:generate-scheduled-reports');
+
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $staleId, 'status' => 'ready', 'attempts' => 2, 'claim_token' => null]);
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $activeId, 'status' => 'processing', 'attempts' => 1]);
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $exhaustedId, 'status' => 'failed', 'error_code' => 'recovery_attempts_exhausted', 'attempts' => 3]);
+        Artisan::call('analytics:generate-scheduled-reports');
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $staleId, 'status' => 'ready', 'attempts' => 2]);
         Carbon::setTestNow();
     }
 

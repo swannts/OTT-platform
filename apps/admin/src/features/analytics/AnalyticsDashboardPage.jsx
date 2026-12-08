@@ -187,6 +187,7 @@ export function AnalyticsDashboardPage() {
   const [data, setData] = useState(null);
   const [realtime, setRealtime] = useState(null);
   const [reports, setReports] = useState([]);
+  const [reportsBusy, setReportsBusy] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -275,13 +276,26 @@ export function AnalyticsDashboardPage() {
     } catch (cause) { setError(errorText(cause)); }
   };
 
+  const refreshReports = async () => {
+    if (!canExport) return;
+    setReportsBusy(true);
+    try {
+      const reportPage = await analyticsApi.reports();
+      setReports(reportPage.data || []);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setReportsBusy(false);
+    }
+  };
+
   const schedule = async (event) => {
     event.preventDefault(); const form = Object.fromEntries(new FormData(event.currentTarget).entries());
     setBusy(true); setError(''); setNotice('');
     try {
       await analyticsApi.scheduleReport({ group: form.group, ...appliedRange, scheduled_at: new Date(form.scheduled_at).toISOString() });
       setNotice('Aggregate report scheduled. It will appear here after the report runner processes it.');
-      const reportPage = await analyticsApi.reports(); setReports(reportPage.data || []);
+      await refreshReports();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   };
@@ -470,7 +484,8 @@ export function AnalyticsDashboardPage() {
         <Button type="submit" variant="contained" disabled={busy}>Schedule report</Button>
       </Stack>
     </CardContent></Card>
-    <DataTable title="Scheduled and generated reports" columns={[{ key: 'metric_group', label: 'Report' }, { key: 'date_from', label: 'From' }, { key: 'date_to', label: 'To' }, { key: 'scheduled_at', label: 'Scheduled' }, { key: 'status', label: 'Status' }, { key: 'generated_at', label: 'Generated' }, { key: 'error_code', label: 'Issue' }]} rows={reports.map((report) => ({ ...report, scheduled_at: dateText(report.scheduled_at), generated_at: dateText(report.generated_at) }))} keyField="id" />
+    <Stack direction="row" justifyContent="flex-end" sx={{ mt: 2 }}><Button onClick={refreshReports} disabled={reportsBusy}>{reportsBusy ? 'Refreshing…' : 'Refresh report status'}</Button></Stack>
+    <DataTable title="Scheduled and generated reports" columns={[{ key: 'metric_group', label: 'Report' }, { key: 'date_from', label: 'From' }, { key: 'date_to', label: 'To' }, { key: 'scheduled_at', label: 'Scheduled' }, { key: 'status', label: 'Status' }, { key: 'attempt_display', label: 'Attempts' }, { key: 'claimed_at', label: 'Processing since' }, { key: 'generated_at', label: 'Generated' }, { key: 'error_code', label: 'Issue' }]} rows={reports.map((report) => ({ ...report, attempt_display: `${report.attempts ?? 0} / 3`, claimed_at: dateText(report.claimed_at), scheduled_at: dateText(report.scheduled_at), generated_at: dateText(report.generated_at) }))} keyField="id" />
     <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
       {reports.filter((report) => ['ready', 'completed'].includes(report.status)).map((report) => (
         <Stack key={report.id} direction="row" spacing={0.5}>

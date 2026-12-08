@@ -61,7 +61,7 @@ class AdminAnalyticsController extends Controller
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'analytics.export'), 403);
         $page = DB::table('analytics_report_runs')->where('requested_by', $request->user()->id)->orderByDesc('id')->paginate(25,
-            ['id', 'metric_group', 'date_from', 'date_to', 'scheduled_at', 'status', 'error_code', 'generated_at', 'created_at']);
+            ['id', 'metric_group', 'date_from', 'date_to', 'scheduled_at', 'status', 'attempts', 'claimed_at', 'error_code', 'generated_at', 'created_at']);
         return response()->json($page);
     }
 
