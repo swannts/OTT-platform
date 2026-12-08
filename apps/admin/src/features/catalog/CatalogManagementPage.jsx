@@ -858,11 +858,11 @@ export function CatalogManagementPage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {entRows.map((item) => {
+                      {entRows.map((item, index) => {
                         const isDraft = item.status === 'draft' || item.status === false || item.status === 0;
                         const locked = ['in_review', 'approved'].includes(item.review_status);
                         return (
-                          <TableRow key={item.public_id || `${item.type || 'item'}-${item.id}`} hover>
+                          <TableRow key={item.public_id || `${item.type || 'item'}-${item.id}-${index}`} hover>
                             <TableCell>
                               <Stack direction="row" spacing={1.25} alignItems="center">
                                 <Avatar variant="rounded" src={item.poster_url || item.thumbnail_url || undefined} sx={{ width: 40, height: 52 }} />
