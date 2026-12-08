@@ -38,6 +38,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/finance/budgets': 'finance.budgets.view',
     '/dashboard/finance/accounting': 'finance.accounting.view',
     '/dashboard/finance/royalties': 'finance.royalties.view',
+    '/dashboard/governance/security': 'security.governance.view',
     '/dashboard/marketing': 'marketing.campaigns.manage',
     '/dashboard/support': 'support.tickets.manage',
     '/dashboard/operations/automation': 'operations.automation.view',

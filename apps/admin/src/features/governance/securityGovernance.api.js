@@ -1,0 +1,15 @@
+import axios from 'src/utils/axios';
+
+const API = '/api/admin/security/governance';
+
+export const securityGovernanceApi = {
+  overview: () => axios.get(`${API}/overview`).then((r) => r.data.data),
+  updateMfaPolicy: (mfa_enforced) => axios.put(`${API}/mfa-policy`, { mfa_enforced }).then((r) => r.data.data),
+  revokeSession: (tokenId) => axios.delete(`${API}/sessions/${tokenId}`).then((r) => r.data),
+  requestTempPermission: (data) => axios.post(`${API}/temporary-permissions`, data).then((r) => r.data.data),
+  approveTempPermission: (id) => axios.post(`${API}/temporary-permissions/${id}/approve`).then((r) => r.data.data),
+  storeDelegation: (data) => axios.post(`${API}/delegations`, data).then((r) => r.data.data),
+  recordAccessReview: (data) => axios.post(`${API}/access-reviews`, data).then((r) => r.data.data),
+  storeCase: (data) => axios.post(`${API}/cases`, data).then((r) => r.data.data),
+  resolveCase: (id, data) => axios.post(`${API}/cases/${id}/resolve`, data).then((r) => r.data.data),
+};

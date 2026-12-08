@@ -311,6 +311,12 @@ export const navData = [
         icon: ICONS.lock,
         permissions: ['privacy.requests.view', 'privacy.requests.manage', 'privacy.requests.approve'],
       },
+      {
+        title: 'Security & Governance',
+        path: '/dashboard/governance/security',
+        icon: ICONS.lock,
+        permission: 'security.governance.view',
+      },
     ],
   },
   {
