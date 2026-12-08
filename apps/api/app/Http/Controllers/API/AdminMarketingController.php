@@ -20,6 +20,12 @@ use Modules\Coupon\Models\Coupon;
 class AdminMarketingController extends Controller
 {
     private const HOMEPAGE_SECTIONS = ['latest-movies', 'live-now', 'top-10', 'popular-tvshows', 'popular-movies', 'pay-per-view'];
+    private const CURATED_SECTION_TYPES = [
+        'latest-movies' => 'movie',
+        'top-10' => 'movie',
+        'popular-tvshows' => 'tvshow',
+        'popular-movies' => 'movie',
+    ];
     private const HOMEPAGE_SECTION_TITLES = [
         'latest-movies' => ['Trending Now', 'এখন ট্রেন্ডিং'],
         'live-now' => ['Live Now', 'সরাসরি সম্প্রচার'],
@@ -32,14 +38,30 @@ class AdminMarketingController extends Controller
     public function homepageConfig(): JsonResponse
     {
         $config = $this->readHomepageConfig();
-        return response()->json(['data' => $config + ['latest_movies' => $this->resolveHomepageMovies($config)]]);
+        $stored = DB::table('web_homepage_configs')->where('id', 1)->first(['draft_config']);
+        $draft = is_string($stored?->draft_config) && $stored->draft_config !== ''
+            ? $this->normalizeHomepageConfig(json_decode($stored->draft_config, true))
+            : null;
+
+        return response()->json(['data' => $config + [
+            'latest_movies' => $this->resolveHomepageMovies($config),
+            'selected_items' => $this->resolveHomepageSelections($config),
+            'draft_config' => $draft,
+            'draft_latest_movies' => $draft ? $this->resolveHomepageMovies($draft) : [],
+            'draft_selected_items' => $draft ? $this->resolveHomepageSelections($draft) : [],
+        ]]);
     }
 
     public function homepageCatalog(Request $request): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
-        $filters = $request->validate(['search' => ['sometimes', 'nullable', 'string', 'max:120'], 'page' => ['sometimes', 'integer', 'min:1']]);
-        $query = DB::table('entertainments')->where('type', 'movie')->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
+        $filters = $request->validate([
+            'search' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'content_type' => ['sometimes', Rule::in(['movie', 'tvshow'])],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $contentType = $filters['content_type'] ?? 'movie';
+        $query = DB::table('entertainments')->where('type', $contentType)->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
         if (!empty($filters['search'])) {
             $term = '%'.addcslashes($filters['search'], '%_\\').'%';
             $query->where(fn ($builder) => $builder->where('name', 'like', $term)->orWhere('name_bn', 'like', $term)->orWhere('slug', 'like', $term));
@@ -73,7 +95,13 @@ class AdminMarketingController extends Controller
             ]);
             DB::table('web_homepage_configs')->updateOrInsert(
                 ['id' => 1],
-                ['config' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'updated_by' => $request->user()->id, 'updated_at' => now()],
+                [
+                    'config' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                    'draft_config' => null,
+                    'preview_token' => null,
+                    'updated_by' => $request->user()->id,
+                    'updated_at' => now(),
+                ],
             );
             return $before;
         }, 3);
@@ -178,7 +206,7 @@ class AdminMarketingController extends Controller
             'sections.*.title' => ['nullable', 'string', 'max:80'],
             'sections.*.title_bn' => ['nullable', 'string', 'max:80'],
             'sections.*.content_ids' => ['nullable', 'array', 'max:30'],
-            'sections.*.content_ids.*' => ['string', 'distinct', Rule::exists('entertainments', 'id')->where(fn ($query) => $query->where('type', 'movie')->where('status', 1)->whereNull('deleted_at'))],
+            'sections.*.content_ids.*' => ['string', 'uuid', 'distinct'],
             'premium_card.enabled' => ['required', 'boolean'],
             'premium_card.title' => ['required', 'string', 'max:80'],
             'premium_card.description' => ['required', 'string', 'max:240'],
@@ -187,6 +215,23 @@ class AdminMarketingController extends Controller
             'premium_card.url' => ['required', 'string', 'regex:/^(\/(?!\/)|https?:\/\/)/i', 'max:2048'],
         ]);
         abort_unless(count(array_unique(array_column($data['sections'], 'key'))) === count(self::HOMEPAGE_SECTIONS), 422, 'Homepage sections must contain every supported section exactly once.');
+
+        foreach ($data['sections'] as $index => $section) {
+            $ids = $section['content_ids'] ?? null;
+            if (! is_array($ids)) continue;
+
+            $contentType = self::CURATED_SECTION_TYPES[$section['key']] ?? null;
+            if ($ids !== [] && $contentType === null) {
+                throw ValidationException::withMessages(["sections.{$index}.content_ids" => ['This homepage row does not support manually selected catalog titles.']]);
+            }
+            if ($ids === []) continue;
+
+            $query = DB::table('entertainments')->whereIn('id', $ids)->where('type', $contentType)
+                ->where('status', 1)->whereNull('deleted_at')->whereDate('release_date', '<=', today());
+            if ($query->count() !== count($ids)) {
+                throw ValidationException::withMessages(["sections.{$index}.content_ids" => ['Choose only released, active catalog titles of the correct type.']]);
+            }
+        }
 
         return $data;
     }
@@ -226,6 +271,8 @@ class AdminMarketingController extends Controller
             ]);
             DB::table('web_homepage_configs')->updateOrInsert(['id' => 1], [
                 'config' => json_encode($config, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'draft_config' => null,
+                'preview_token' => null,
                 'updated_by' => $request->user()->id, 'updated_at' => now(),
             ]);
             app(AdminAuditLogger::class)->record($request->user(), 'marketing.homepage.rolled_back', 'homepage', 1,
@@ -270,7 +317,7 @@ class AdminMarketingController extends Controller
         $orderedKeys = $orderedKeys->concat(collect(self::HOMEPAGE_SECTIONS)->diff($orderedKeys))->values();
         $defaults['sections'] = $orderedKeys->map(function (string $key) use ($byKey): array {
             $section = $byKey->get($key, []);
-            return ['key' => $key, 'enabled' => (bool) ($section['enabled'] ?? true), 'title' => (string) ($section['title'] ?? ''), 'title_bn' => (string) ($section['title_bn'] ?? ''), 'content_ids' => $key === 'latest-movies' && is_array($section['content_ids'] ?? null) ? array_values($section['content_ids']) : null];
+            return ['key' => $key, 'enabled' => (bool) ($section['enabled'] ?? true), 'title' => (string) ($section['title'] ?? ''), 'title_bn' => (string) ($section['title_bn'] ?? ''), 'content_ids' => isset(self::CURATED_SECTION_TYPES[$key]) && is_array($section['content_ids'] ?? null) ? array_values($section['content_ids']) : null];
         })->all();
         $defaults['premium_card'] = array_replace($defaults['premium_card'], array_intersect_key($config['premium_card'], $defaults['premium_card']));
         return $defaults;
@@ -299,6 +346,41 @@ class AdminMarketingController extends Controller
                 'access' => $movie->movie_access,
             ];
         })->filter()->values()->all();
+    }
+
+    /** @return array<string, array<int, array<string, mixed>>> */
+    private function resolveHomepageSelections(array $config): array
+    {
+        $resolved = [];
+        foreach ($config['sections'] as $section) {
+            $key = $section['key'];
+            if (! isset(self::CURATED_SECTION_TYPES[$key])) continue;
+
+            $ids = $section['content_ids'] ?? null;
+            if (! is_array($ids)) {
+                $legacy = DB::table('mobile_settings')->where('slug', $key)->whereNull('deleted_at')->first(['value', 'type']);
+                $ids = $legacy && empty($legacy->type) ? json_decode((string) $legacy->value, true) : [];
+            }
+            if (! is_array($ids) || $ids === []) {
+                $resolved[$key] = [];
+                continue;
+            }
+
+            $items = DB::table('entertainments')->select(['id', 'name', 'name_bn', 'poster_url', 'thumbnail_url', 'poster_tv_url'])
+                ->whereIn('id', $ids)->where('type', self::CURATED_SECTION_TYPES[$key])->where('status', 1)
+                ->whereNull('deleted_at')->whereDate('release_date', '<=', today())->get()->keyBy(fn ($item) => (string) $item->id);
+            $resolved[$key] = collect($ids)->map(function ($id) use ($items): ?array {
+                $item = $items->get((string) $id);
+                return $item ? [
+                    'id' => (string) $item->id,
+                    'name' => $item->name,
+                    'name_bn' => $item->name_bn,
+                    'poster_image' => $item->poster_url ?: $item->thumbnail_url ?: $item->poster_tv_url,
+                ] : null;
+            })->filter()->values()->all();
+        }
+
+        return $resolved;
     }
 
     public function overview(Request $request): JsonResponse

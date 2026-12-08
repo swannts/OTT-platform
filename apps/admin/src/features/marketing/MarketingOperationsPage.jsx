@@ -50,6 +50,12 @@ const DEFAULT_HOMEPAGE = {
   premium_card: { enabled: true, title: 'Go Premium', description: 'Unlock exclusive content, ad-free experience and more.', image_url: '', cta: 'Upgrade Now', url: '/pricing' },
   latest_movies: [],
 };
+const CURATED_HOMEPAGE_SECTIONS = {
+  'latest-movies': { label: 'Trending Now', contentType: 'movie' },
+  'top-10': { label: 'Top 10 Today', contentType: 'movie' },
+  'popular-tvshows': { label: 'Popular TV Shows & Series', contentType: 'tvshow' },
+  'popular-movies': { label: 'Popular Movies', contentType: 'movie' },
+};
 
 const bannerCropPresets = {
   poster: { label: 'Poster artwork · 2:3', ratio: 2 / 3, width: 1000 },
@@ -169,7 +175,9 @@ export function MarketingOperationsPage() {
   const [homepageScheduleOpen, setHomepageScheduleOpen] = useState(false);
   const [homepageScheduleAt, setHomepageScheduleAt] = useState('');
   const [homepageDraftPreview, setHomepageDraftPreview] = useState(null);
-  const [trendingSelection, setTrendingSelection] = useState([]);
+  const [homepageSelections, setHomepageSelections] = useState({});
+  const [homepageSelectionModes, setHomepageSelectionModes] = useState({});
+  const [contentEditingSection, setContentEditingSection] = useState('latest-movies');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogItems, setCatalogItems] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -203,6 +211,15 @@ export function MarketingOperationsPage() {
       && (bannerPlacement === 'all' || banner.banner_for === bannerPlacement)
       && (bannerStatus === 'all' || isBannerEnabled(banner) === (bannerStatus === 'active'));
   });
+  const currentContentSelection = homepageSelections[contentEditingSection] || [];
+  const currentContentSection = CURATED_HOMEPAGE_SECTIONS[contentEditingSection];
+  const updateCurrentContentSelection = (update) => setHomepageSelections((current) => {
+    const selectedItems = current[contentEditingSection] || [];
+    return {
+      ...current,
+      [contentEditingSection]: typeof update === 'function' ? update(selectedItems) : update,
+    };
+  });
 
   const loadMarketing = useCallback(async () => {
     const requests = [marketingApi.dashboard(), marketingApi.campaigns(), marketingApi.segments()];
@@ -218,8 +235,18 @@ export function MarketingOperationsPage() {
     setBanners(Array.isArray(nextBanners) ? nextBanners : nextBanners?.data || []);
     setBannerContentTypes(Array.isArray(nextBannerContentTypes) ? nextBannerContentTypes : []);
     if (nextHomepage) {
-      setHomepage(nextHomepage);
-      setTrendingSelection(nextHomepage.latest_movies || []);
+      const editableHomepage = nextHomepage.draft_config || nextHomepage;
+      setHomepage(editableHomepage);
+      const selectionSource = nextHomepage.draft_config ? nextHomepage.draft_selected_items : nextHomepage.selected_items;
+      const selectedItems = {};
+      Object.keys(CURATED_HOMEPAGE_SECTIONS).forEach((key) => {
+        selectedItems[key] = selectionSource?.[key]
+          || (key === 'latest-movies' ? (nextHomepage.draft_config ? nextHomepage.draft_latest_movies : nextHomepage.latest_movies) || [] : []);
+      });
+      setHomepageSelections(selectedItems);
+      setHomepageSelectionModes(Object.fromEntries(editableHomepage.sections
+        .filter((section) => CURATED_HOMEPAGE_SECTIONS[section.key])
+        .map((section) => [section.key, Array.isArray(section.content_ids) ? 'curated' : 'automatic'])));
     }
   }, []);
 
@@ -255,12 +282,12 @@ export function MarketingOperationsPage() {
     if (!canManageBanners || tab !== 4) return undefined;
     let active = true;
     const timer = window.setTimeout(() => {
-      marketingApi.homepageCatalog(catalogSearch)
+      marketingApi.homepageCatalog(catalogSearch, currentContentSection?.contentType || 'movie')
         .then((result) => { if (active) setCatalogItems(result?.data || []); })
         .catch((cause) => { if (active) setError(message(cause)); });
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [canManageBanners, catalogSearch, tab]);
+  }, [canManageBanners, catalogSearch, contentEditingSection, currentContentSection?.contentType, tab]);
 
   useEffect(() => {
     if (!canManageBanners || tab !== 4) return undefined;
@@ -271,9 +298,9 @@ export function MarketingOperationsPage() {
     return () => { active = false; };
   }, [canManageBanners, tab]);
 
-  const perform = async (action, success) => {
+  const perform = async (action, success, refreshAfter = true) => {
     setBusy(true); setError(''); setNotice('');
-    try { await action(); setNotice(success); await refresh(); return true; }
+    try { await action(); setNotice(success); if (refreshAfter) await refresh(); return true; }
     catch (cause) { setError(message(cause)); return false; }
     finally { setBusy(false); }
   };
@@ -454,9 +481,9 @@ export function MarketingOperationsPage() {
 
   const buildHomepagePayload = () => ({
     ...homepage,
-    sections: homepage.sections.map((section) => (section.key === 'latest-movies'
-      ? { ...section, content_ids: trendingSelection.map((item) => item.id) }
-      : section)),
+    sections: homepage.sections.map((section) => (CURATED_HOMEPAGE_SECTIONS[section.key]
+      ? { ...section, content_ids: homepageSelectionModes[section.key] === 'curated' ? (homepageSelections[section.key] || []).map((item) => item.id) : null }
+      : { ...section, content_ids: null })),
   });
 
   const saveHomepage = (event) => {
@@ -475,7 +502,7 @@ export function MarketingOperationsPage() {
       await marketingApi.saveHomepageDraft(payload);
       const revisions = await marketingApi.homepageRevisions();
       setHomepageRevisions(revisions?.data || []);
-    }, 'Homepage draft saved without publishing.');
+    }, 'Homepage draft saved without publishing.', false);
   };
 
   const previewHomepageDraft = () => {
@@ -651,13 +678,29 @@ export function MarketingOperationsPage() {
               <Grid item xs={12} md={3}><TextField fullWidth label="Destination" value={homepage.premium_card.url} onChange={(event) => setHomepage((current) => ({ ...current, premium_card: { ...current.premium_card, url: event.target.value } }))} /></Grid>
               <Grid item xs={12} md={2}><FormControlLabel control={<Switch checked={homepage.premium_card.enabled} onChange={(event) => setHomepage((current) => ({ ...current, premium_card: { ...current.premium_card, enabled: event.target.checked } }))} />} label="Visible" /></Grid>
             </Grid>
-            <Typography variant="h6" sx={{ mt: 2 }}>Trending Now content</Typography>
-            <Typography variant="body2" color="text.secondary">Search released movies, add them to the row, and adjust their display order. An empty selection hides this row.</Typography>
-            <TextField fullWidth label="Search movies" value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} />
+            <Typography variant="h6" sx={{ mt: 2 }}>Curated row content</Typography>
+            <Typography variant="body2" color="text.secondary">Choose automatic catalog titles or curate a released movie or series row. A curated empty selection hides the row's titles.</Typography>
+            <FormControl fullWidth>
+              <InputLabel>Homepage row</InputLabel>
+              <Select label="Homepage row" value={contentEditingSection} onChange={(event) => { setContentEditingSection(event.target.value); setCatalogSearch(''); }}>
+                {Object.entries(CURATED_HOMEPAGE_SECTIONS).map(([key, section]) => <MenuItem key={key} value={key}>{section.label}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth>
+              <InputLabel>Content selection</InputLabel>
+              <Select label="Content selection" value={homepageSelectionModes[contentEditingSection] || 'automatic'} onChange={(event) => setHomepageSelectionModes((current) => ({ ...current, [contentEditingSection]: event.target.value }))}>
+                <MenuItem value="automatic">Automatic catalog selection</MenuItem>
+                <MenuItem value="curated">Curated selection</MenuItem>
+              </Select>
+            </FormControl>
+            {homepageSelectionModes[contentEditingSection] === 'curated' ? <>
+            <TextField fullWidth label={`Search ${currentContentSection?.contentType === 'tvshow' ? 'series' : 'movies'}`} value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} />
             <Grid container spacing={2}>
-              <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Search results</Typography><Stack spacing={1}>{catalogItems.filter((item) => !trendingSelection.some((selectedItem) => String(selectedItem.id) === String(item.id))).map((item) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, py: '10px !important' }}><Typography variant="body2">{item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Button type="button" size="small" disabled={trendingSelection.length >= 30} onClick={() => setTrendingSelection((current) => [...current, item])}>Add</Button></CardContent></Card>)}{catalogItems.length === 0 && <Typography variant="body2" color="text.secondary">No matching published movies.</Typography>}</Stack></Grid>
-              <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Selected Trending Now titles ({trendingSelection.length}/30)</Typography><Stack spacing={1}>{trendingSelection.map((item, index) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: '8px !important' }}><Typography variant="body2" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{index + 1}. {item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Stack direction="row" flexShrink={0}><Button type="button" size="small" disabled={index === 0} onClick={() => setTrendingSelection((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>↑</Button><Button type="button" size="small" disabled={index === trendingSelection.length - 1} onClick={() => setTrendingSelection((current) => { const next = [...current]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })}>↓</Button><Button type="button" size="small" color="error" onClick={() => setTrendingSelection((current) => current.filter((selectedItem) => String(selectedItem.id) !== String(item.id)))}>Remove</Button></Stack></CardContent></Card>)}{trendingSelection.length === 0 && <Typography variant="body2" color="text.secondary">No movies selected yet.</Typography>}</Stack></Grid>
-            </Grid><Typography variant="h6" sx={{ mt: 2 }}>Visitor preview</Typography><Card variant="outlined"><CardContent><Typography variant="subtitle2">Visible row order</Typography><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{homepage.sections.filter((section) => section.enabled).map((section) => <Chip key={section.key} color="primary" variant="outlined" label={section.title || section.key} />)}</Stack><Typography variant="subtitle2" sx={{ mt: 2 }}>{homepage.premium_card.title} · {homepage.premium_card.cta} → {homepage.premium_card.url}</Typography><Typography variant="body2" color="text.secondary">{homepage.premium_card.description}</Typography><Typography variant="caption" color="text.secondary">Preview reflects the current editor values; save or publish to update the visitor site.</Typography></CardContent></Card>
+              <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Search results</Typography><Stack spacing={1}>{catalogItems.filter((item) => !currentContentSelection.some((selectedItem) => String(selectedItem.id) === String(item.id))).map((item) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, py: '10px !important' }}><Typography variant="body2">{item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Button type="button" size="small" disabled={currentContentSelection.length >= 30} onClick={() => updateCurrentContentSelection((current) => [...current, item])}>Add</Button></CardContent></Card>)}{catalogItems.length === 0 && <Typography variant="body2" color="text.secondary">No matching published {currentContentSection?.contentType === 'tvshow' ? 'series' : 'movies'}.</Typography>}</Stack></Grid>
+              <Grid item xs={12} md={6}><Typography variant="subtitle2" sx={{ mb: 1 }}>Selected {currentContentSection?.label} titles ({currentContentSelection.length}/30)</Typography><Stack spacing={1}>{currentContentSelection.map((item, index) => <Card variant="outlined" key={item.id}><CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: '8px !important' }}><Typography variant="body2" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{index + 1}. {item.name}{item.name_bn ? ` · ${item.name_bn}` : ''}</Typography><Stack direction="row" flexShrink={0}><Button type="button" size="small" disabled={index === 0} onClick={() => updateCurrentContentSelection((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>↑</Button><Button type="button" size="small" disabled={index === currentContentSelection.length - 1} onClick={() => updateCurrentContentSelection((current) => { const next = [...current]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })}>↓</Button><Button type="button" size="small" color="error" onClick={() => updateCurrentContentSelection((current) => current.filter((selectedItem) => String(selectedItem.id) !== String(item.id)))}>Remove</Button></Stack></CardContent></Card>)}{currentContentSelection.length === 0 && <Typography variant="body2" color="text.secondary">No titles selected for this row.</Typography>}</Stack></Grid>
+            </Grid>
+            </> : <Alert severity="info">This row will use its automatic catalog selection. Choose “Curated selection” to control the titles and their order.</Alert>}
+            <Typography variant="h6" sx={{ mt: 2 }}>Visitor preview</Typography><Card variant="outlined"><CardContent><Typography variant="subtitle2">Visible row order</Typography><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{homepage.sections.filter((section) => section.enabled).map((section) => <Chip key={section.key} color="primary" variant="outlined" label={section.title || section.key} />)}</Stack><Typography variant="subtitle2" sx={{ mt: 2 }}>{homepage.premium_card.title} · {homepage.premium_card.cta} → {homepage.premium_card.url}</Typography><Typography variant="body2" color="text.secondary">{homepage.premium_card.description}</Typography><Typography variant="caption" color="text.secondary">Preview reflects the current editor values; save or publish to update the visitor site.</Typography></CardContent></Card>
             {homepageDraftPreview && (
               <Alert severity="info" onClose={() => setHomepageDraftPreview(null)}>
                 <Typography variant="subtitle2">Draft preview ready</Typography>

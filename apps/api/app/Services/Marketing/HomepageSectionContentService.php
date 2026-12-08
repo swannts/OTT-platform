@@ -27,9 +27,9 @@ class HomepageSectionContentService
             $section['items'] = ! ($section['enabled'] ?? true) ? [] : match ($key) {
                 'latest-movies' => $latestMovies,
                 'live-now' => $this->liveChannels(),
-                'top-10' => $this->movies('top-10', 'top_10'),
-                'popular-tvshows' => $this->tvShows(),
-                'popular-movies' => $this->movies('popular-movies', 'popular-movies'),
+                'top-10' => $this->movies('top-10', 'top_10', $section['content_ids'] ?? null),
+                'popular-tvshows' => $this->tvShows($section['content_ids'] ?? null),
+                'popular-movies' => $this->movies('popular-movies', 'popular-movies', $section['content_ids'] ?? null),
                 'pay-per-view' => $this->payPerView(),
                 default => [],
             };
@@ -45,9 +45,9 @@ class HomepageSectionContentService
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function movies(string $settingSlug, string $contentType): array
+    private function movies(string $settingSlug, string $contentType, ?array $configuredIds = null): array
     {
-        $ids = $this->selectedIds($settingSlug);
+        $ids = $configuredIds ?? $this->selectedIds($settingSlug);
         if ($ids === []) {
             return [];
         }
@@ -55,14 +55,20 @@ class HomepageSectionContentService
         $items = $contentType === 'top_10'
             ? Entertainment::get_top_movie_v3($ids)
             : Entertainment::get_popular_movieV3($ids);
+        $itemsById = $items->keyBy(fn ($item) => (string) $item->id);
+        $orderedItems = collect($ids)->map(fn ($id) => $itemsById->get((string) $id))->filter()->values();
 
-        return MoviesResourceV3::collection($items)->toArray(request());
+        return MoviesResourceV3::collection($orderedItems)->toArray(request());
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function tvShows(): array
+    private function tvShows(?array $configuredIds = null): array
     {
-        $ids = $this->selectedIds('popular-tvshows');
+        if ($configuredIds === []) {
+            return [];
+        }
+
+        $ids = $configuredIds ?? $this->selectedIds('popular-tvshows');
         $shows = $ids !== []
             ? Entertainment::get_popular_tvshowV3($ids)
             : Entertainment::query()
@@ -75,6 +81,10 @@ class HomepageSectionContentService
                 ->orderByDesc('release_date')
                 ->limit(20)
                 ->get();
+        if (is_array($configuredIds)) {
+            $showsById = $shows->keyBy(fn ($show) => (string) $show->id);
+            $shows = collect($configuredIds)->map(fn ($id) => $showsById->get((string) $id))->filter()->values();
+        }
 
         return TvshowResourceV3::collection($shows)->toArray(request());
     }

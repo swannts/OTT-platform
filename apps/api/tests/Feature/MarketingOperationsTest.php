@@ -102,6 +102,58 @@ class MarketingOperationsTest extends TestCase
             ->assertJsonPath('data.sections.1.title_bn', 'নতুন পছন্দ');
     }
 
+    public function test_curated_homepage_rows_render_the_selected_catalog_items_in_admin_order(): void
+    {
+        $first = (string) Str::uuid7();
+        $second = (string) Str::uuid7();
+        foreach ([[$first, 'First movie'], [$second, 'Second movie']] as [$id, $name]) {
+            DB::table('entertainments')->insert([
+                'id' => $id,
+                'name' => $name,
+                'type' => 'movie',
+                'status' => true,
+                'release_date' => today()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        $seriesId = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $seriesId,
+            'name' => 'Published series',
+            'type' => 'tvshow',
+            'status' => true,
+            'release_date' => today()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('web_homepage_configs')->updateOrInsert(['id' => 1], [
+            'config' => json_encode([
+                'sections' => [['key' => 'popular-movies', 'enabled' => true, 'title' => 'Selected movies', 'title_bn' => '', 'content_ids' => [$second, $first]]],
+                'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'updated_at' => now(),
+        ]);
+
+        $this->getJson('/api/v3/homepage-config')
+            ->assertOk()
+            ->assertJsonPath('data.sections.0.key', 'popular-movies')
+            ->assertJsonPath('data.sections.0.content_ids.0', $second)
+            ->assertJsonPath('data.sections.0.items.0.id', $second)
+            ->assertJsonPath('data.sections.0.items.1.id', $first);
+
+        $manager = User::factory()->create();
+        $manager->assignRole('marketing_manager');
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/marketing/homepage/catalog?content_type=tvshow')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.id', $seriesId)
+            ->assertJsonPath('data.data.0.name', 'Published series');
+        $this->getJson('/api/admin/marketing/homepage')
+            ->assertOk()
+            ->assertJsonPath('data.selected_items.popular-movies.0.id', $second)
+            ->assertJsonPath('data.selected_items.popular-movies.1.id', $first);
+    }
+
     public function test_homepage_revision_rollback_uses_public_uuidv7_ids(): void
     {
         $manager = User::factory()->create();
