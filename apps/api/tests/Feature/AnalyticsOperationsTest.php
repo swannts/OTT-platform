@@ -44,6 +44,20 @@ class AnalyticsOperationsTest extends TestCase
         $plan = Plan::query()->create(['name' => 'Monthly analytics', 'identifier' => 'monthly-analytics', 'price' => 20, 'duration' => 'month', 'duration_value' => 1, 'status' => 1]);
         $subscription = Subscription::query()->create(['user_id' => $viewers[0]->id, 'plan_id' => $plan->id, 'name' => $plan->name, 'identifier' => $plan->identifier, 'status' => 'active', 'start_date' => now()->subDays(2), 'end_date' => now()->addDays(28), 'amount' => 20, 'total_amount' => 20, 'level' => 1]);
         DB::table('subscriptions_transactions')->insert(['subscriptions_id' => $subscription->id, 'user_id' => $viewers[0]->id, 'amount' => 20, 'currency_code' => 'USD', 'payment_type' => 'stripe', 'payment_status' => 'paid', 'transaction_id' => 'analytics-success', 'created_at' => now(), 'updated_at' => now()]);
+        $verifiedPaymentId = DB::table('verified_payments')->insertGetId([
+            'gateway' => 'sslcommerz', 'provider_reference' => 'analytics-verified-cash', 'user_id' => $viewers[0]->id,
+            'purchase_type' => 'subscription', 'purchase_id' => $plan->id, 'amount_minor' => 12345, 'currency' => 'BDT',
+            'fulfillment_type' => 'subscription', 'fulfillment_id' => $subscription->id, 'fulfilled_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $refundRequester = User::factory()->create();
+        $refundRequester->assignRole('customer_support');
+        $financeReviewer = User::factory()->create();
+        $financeReviewer->assignRole('finance_manager');
+        DB::table('refund_requests')->insert([
+            'verified_payment_id' => $verifiedPaymentId, 'amount_minor' => 2345, 'currency' => 'BDT', 'reason' => 'Verified test refund.',
+            'status' => 'succeeded', 'idempotency_key' => \Illuminate\Support\Str::uuid7(), 'requested_by' => $refundRequester->id,
+            'reviewed_by' => $financeReviewer->id, 'reviewed_at' => now(), 'executed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
         Subscription::query()->create(['user_id' => $viewers[0]->id, 'plan_id' => $plan->id, 'name' => 'Trial', 'identifier' => 'trial-analytics', 'status' => 'expired', 'is_trial' => true, 'start_date' => now()->subDays(14), 'end_date' => now()->subDays(7), 'amount' => 0, 'total_amount' => 0, 'level' => 1]);
         Subscription::query()->create(['user_id' => $viewers[2]->id, 'plan_id' => $plan->id, 'name' => 'Expired', 'identifier' => 'expired-analytics', 'status' => 'expired', 'start_date' => now()->subDays(21), 'end_date' => now()->subDays(3), 'amount' => 20, 'total_amount' => 20, 'level' => 1]);
 
@@ -62,6 +76,10 @@ class AnalyticsOperationsTest extends TestCase
             ->assertJsonPath('data.playback.quality_distribution.0.quality', '1080p')
             ->assertJsonPath('data.playback.platform_distribution.0.devices', 1)
             ->assertJsonPath('data.revenue.paid_payment_count', 1)
+            ->assertJsonPath('data.revenue.verified_payment_count', 1)
+            ->assertJsonPath('data.revenue.verified_cash_series.0.collected_minor', 12345)
+            ->assertJsonPath('data.revenue.verified_cash_series.0.refunded_minor', 2345)
+            ->assertJsonPath('data.revenue.verified_cash_series.0.net_after_refunds_minor', 10000)
             ->assertJsonPath('data.subscriptions.mrr_by_currency.0.mrr', 20)
             ->assertJsonPath('data.subscriptions.mrr_by_currency.0.arr', 240);
 

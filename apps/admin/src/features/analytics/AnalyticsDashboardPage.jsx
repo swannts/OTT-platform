@@ -473,9 +473,14 @@ export function AnalyticsDashboardPage() {
       <AnalyticsTrendChart title="Audience retention curve" description="Share of started playback sessions that reached each watched milestone. A completion is recorded at 90%." rows={content.retention_curve} categoryKey="milestone" percent series={[{ key: 'retention_percent', label: 'Sessions retained (%)' }]} />
       <DataTable title="Popular content" columns={[{ key: 'title', label: 'Title' }, { key: 'type', label: 'Type' }, { key: 'views', label: 'Views' }]} rows={content.popular_content} keyField="content_id" /></>}
 
-    {activeGroup === 'revenue' && revenue && <><SectionHeading title="Revenue" /><Grid container spacing={2}>
-      <Grid item xs={6} md={3}><Metric title="Paid transactions" value={revenue.paid_payment_count} /></Grid>
-    </Grid><RevenuePaymentsChart rows={revenue.payment_series} /><DataTable title="Paid revenue by day and currency" columns={[{ key: 'day', label: 'Day' }, { key: 'currency', label: 'Currency' }, { key: 'payments', label: 'Payments' }, { key: 'gross_amount', label: 'Gross amount' }]} rows={revenue.payment_series} keyField="id" /></>}
+    {activeGroup === 'revenue' && revenue && <><SectionHeading title="Revenue and cash collections" /><Grid container spacing={2}>
+      <Grid item xs={6} md={3}><Metric title="Fulfilled verified payments" value={revenue.verified_payment_count ?? 0} /></Grid>
+      <Grid item xs={6} md={3}><Metric title="Legacy paid transaction rows" value={revenue.paid_payment_count} /></Grid>
+    </Grid>
+      <Alert severity="info">Verified cash is shown in integer minor units, grouped by original currency, gateway and purchase type. Collections use fulfillment date; only confirmed refunds reduce the period cash flow. This is not a settlement or accounting revenue report.</Alert>
+      <DataTable title="Verified collections and confirmed refunds by day (minor units)" columns={[{ key: 'day', label: 'Day' }, { key: 'currency', label: 'Currency' }, { key: 'gateway', label: 'Gateway' }, { key: 'purchase_type', label: 'Purchase' }, { key: 'collected_payment_count', label: 'Payments' }, { key: 'collected_minor', label: 'Collected minor units' }, { key: 'confirmed_refund_count', label: 'Refunds' }, { key: 'refunded_minor', label: 'Refunded minor units' }, { key: 'net_after_refunds_minor', label: 'Net cash flow minor units' }]} rows={revenue.verified_cash_series || []} keyField="id" />
+      <RevenuePaymentsChart rows={revenue.payment_series} /><DataTable title="Legacy paid transaction rows by day and currency" columns={[{ key: 'day', label: 'Day' }, { key: 'currency', label: 'Currency' }, { key: 'payments', label: 'Rows' }, { key: 'gross_amount', label: 'Recorded amount' }]} rows={revenue.payment_series} keyField="id" />
+    </>}
 
     {activeGroup === 'playback' && playback && <><SectionHeading title="Playback quality" /><Grid container spacing={2}>
       <Grid item xs={6} md={3}><Metric title="Startup failures" value={playback.startup_failures} /></Grid><Grid item xs={6} md={3}><Metric title="Rebuffer events" value={playback.rebuffer_events} /></Grid><Grid item xs={6} md={3}><Metric title="Average startup (ms)" value={playback.average_startup_ms === null ? 'Not collected' : Math.round(playback.average_startup_ms)} /></Grid>

@@ -158,7 +158,7 @@
 
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
-| Analytics Dashboard, Scheduled Reports, CSV Download | `api`, `admin` | `testing-deferred` | `AdminAnalyticsController::downloadReportRun`, `AnalyticsDashboardPage.jsx` |
+| Analytics Dashboard, Scheduled Reports, CSV Download and Verified Cash Flow | `api`, `admin` | `testing-deferred` | `AdminAnalyticsService::verifiedCashSeries` separates legacy paid transaction rows from fulfilled `verified_payments`, subtracts only `refund_requests.status=succeeded` records by refund execution date, and groups daily integer minor-unit flows by source currency, gateway and purchase type. Additive fulfilled-at/user and refund-status/execution indexes support bounded period scans. The admin dashboard labels cash flow as distinct from settlement/accounting and the regression fixture covers partial-refund arithmetic. Migration, PHPUnit and owner runtime verification remain deferred. |
 | Marketing Campaigns, Accessible Dialogs | `api`, `admin` | `testing-deferred` | `AdminMarketingController`, `MarketingOperationsPage.jsx` |
 | Homepage Draft, Preview & Scheduled Publication | `api`, `admin` | `testing-deferred` | `AdminMarketingController::saveHomepageDraft`/`previewHomepage`/`scheduleHomepage`, `PublishScheduledHomepage` (`marketing:publish-homepage`), `MarketingOperationsPage.jsx` |
 

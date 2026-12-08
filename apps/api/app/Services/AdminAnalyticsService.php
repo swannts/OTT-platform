@@ -285,9 +285,75 @@ final class AdminAnalyticsService
                 ->selectRaw("DATE(created_at) as day, 'UNKNOWN' as currency, COUNT(*) as payments, SUM(amount) as gross_amount")->groupBy('day')->get());
         }
         $series = $transactions->groupBy(fn ($row) => $row->day.'|'.$row->currency)->map(fn ($rows, $key): array => [
-            'day' => explode('|', $key)[0], 'currency' => explode('|', $key)[1], 'payments' => (int) $rows->sum('payments'), 'gross_amount' => round((float) $rows->sum('gross_amount'), 2),
+            'id' => str_replace('|', ':', $key), 'day' => explode('|', $key)[0], 'currency' => explode('|', $key)[1], 'payments' => (int) $rows->sum('payments'), 'gross_amount' => round((float) $rows->sum('gross_amount'), 2),
         ])->sortBy('day')->values()->all();
-        return ['payment_series' => $series, 'paid_payment_count' => (int) $transactions->sum('payments')];
+
+        // Legacy transaction tables are useful operational records but do not
+        // carry provider-verification evidence for every historical row. Keep
+        // them separate from cash measures sourced from fulfilled receipts.
+        $verifiedCashSeries = $this->verifiedCashSeries($from, $to);
+
+        return [
+            'payment_series' => $series,
+            'paid_payment_count' => (int) $transactions->sum('payments'),
+            'verified_payment_count' => array_sum(array_column($verifiedCashSeries, 'collected_payment_count')),
+            'verified_cash_series' => $verifiedCashSeries,
+        ];
+    }
+
+    /** @return array<int,array<string,int|string>> */
+    private function verifiedCashSeries(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        if (! Schema::hasTable('verified_payments')) return [];
+
+        $flows = collect();
+        $payments = DB::table('verified_payments')->whereIn('user_id', $this->customerIdsQuery())
+            ->whereNotNull('fulfilled_at')->whereBetween('fulfilled_at', [$from, $to->endOfDay()])
+            ->selectRaw("DATE(fulfilled_at) as day, UPPER(currency) as currency, LOWER(gateway) as gateway, purchase_type, COUNT(*) as payment_count, SUM(amount_minor) as amount_minor")
+            ->groupBy('day', 'currency', 'gateway', 'purchase_type')->get();
+        foreach ($payments as $row) {
+            $flows->push([
+                'day' => (string) $row->day, 'currency' => (string) $row->currency, 'gateway' => (string) $row->gateway,
+                'purchase_type' => (string) $row->purchase_type, 'flow' => 'collection',
+                'count' => (int) $row->payment_count, 'amount_minor' => (int) $row->amount_minor,
+            ]);
+        }
+
+        if (Schema::hasTable('refund_requests')) {
+            $refunds = DB::table('refund_requests as refunds')
+                ->join('verified_payments as payments', 'payments.id', '=', 'refunds.verified_payment_id')
+                ->whereIn('payments.user_id', $this->customerIdsQuery())
+                ->where('refunds.status', 'succeeded')->whereNotNull('refunds.executed_at')
+                ->whereBetween('refunds.executed_at', [$from, $to->endOfDay()])
+                ->selectRaw("DATE(refunds.executed_at) as day, UPPER(payments.currency) as currency, LOWER(payments.gateway) as gateway, payments.purchase_type, COUNT(*) as refund_count, SUM(refunds.amount_minor) as amount_minor")
+                ->groupBy('day', 'currency', 'gateway', 'payments.purchase_type')->get();
+            foreach ($refunds as $row) {
+                $flows->push([
+                    'day' => (string) $row->day, 'currency' => (string) $row->currency, 'gateway' => (string) $row->gateway,
+                    'purchase_type' => (string) $row->purchase_type, 'flow' => 'refund',
+                    'count' => (int) $row->refund_count, 'amount_minor' => (int) $row->amount_minor,
+                ]);
+            }
+        }
+
+        return $flows->groupBy(fn (array $row): string => implode('|', [$row['day'], $row['currency'], $row['gateway'], $row['purchase_type']]))
+            ->map(function ($rows, string $key): array {
+                [$day, $currency, $gateway, $purchaseType] = explode('|', $key, 4);
+                $collections = $rows->where('flow', 'collection');
+                $refunds = $rows->where('flow', 'refund');
+                $collectedMinor = (int) $collections->sum('amount_minor');
+                $refundedMinor = (int) $refunds->sum('amount_minor');
+
+                return [
+                    'id' => implode(':', [$day, $currency, $gateway, $purchaseType]),
+                    'day' => $day, 'currency' => $currency, 'gateway' => $gateway, 'purchase_type' => $purchaseType,
+                    'collected_payment_count' => (int) $collections->sum('count'),
+                    'collected_minor' => $collectedMinor,
+                    'confirmed_refund_count' => (int) $refunds->sum('count'),
+                    'refunded_minor' => $refundedMinor,
+                    'net_after_refunds_minor' => $collectedMinor - $refundedMinor,
+                ];
+            })->sortBy(fn (array $row): string => implode('|', [$row['day'], $row['currency'], $row['gateway'], $row['purchase_type']]))->values()->all();
     }
 
     private function playback(CarbonImmutable $from, CarbonImmutable $to, array $filters = []): array
@@ -353,6 +419,9 @@ final class AdminAnalyticsService
             'completion_rate_percent' => 'Continue-watch records where watched_time / total_watched_time is at least 80 percent.',
             'audience_retention_percent' => 'Completion proxy using the same 80 percent continue-watch threshold; this is not second-by-second cohort retention.',
             'mrr_by_currency' => 'Active subscription amount normalized to one month using plan duration and the most recent paid transaction currency; unknown currencies stay separate.',
+            'paid_payment_count' => 'Count of historical paid rows in legacy subscription and PPV transaction tables; this is not a provider settlement count.',
+            'verified_payment_count' => 'Count of fulfilled verified payment receipts in the selected collection period; grouped cash metrics retain original currency and integer minor units.',
+            'verified_cash_series' => 'Provider-verified fulfilled collections by fulfillment date, less confirmed refunds by refund execution date, grouped by currency, gateway, and purchase type. Net is a period cash-flow measure, not accounting revenue or settlement.',
             'arr' => 'Monthly recurring revenue multiplied by 12, grouped by currency.',
             'trial_to_paid_percent' => 'Trial subscriptions started in the date range with a later non-trial subscription for the same account.',
             'geography' => 'Active accounts grouped by stored country code; groups below five accounts are omitted.',
