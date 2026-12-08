@@ -389,6 +389,14 @@ Route::prefix('admin')->group(function () {
         Route::post('marketing/experiments', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeExperiment'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('executive/overview', [\App\Http\Controllers\API\AdminExecutiveController::class, 'overview'])->middleware('explicit.permission:analytics.revenue.view');
         Route::post('executive/targets', [\App\Http\Controllers\API\AdminExecutiveController::class, 'saveTarget'])->middleware('explicit.permission:finance.budgets.manage');
+        Route::get('enterprise/ops/overview', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'overview'])->middleware('explicit.permission:settings.general.manage');
+        Route::post('enterprise/ops/transcode-profiles', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveTranscodeProfile'])->middleware('explicit.permission:media.processing.manage');
+        Route::post('enterprise/ops/alert-thresholds', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveAlertThreshold'])->middleware('explicit.permission:operations.health.view');
+        Route::post('enterprise/ops/feature-flags', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveFeatureFlag'])->middleware('explicit.permission:settings.general.manage');
+        Route::put('enterprise/ops/platform-settings', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'savePlatformSettings'])->middleware('explicit.permission:settings.general.manage');
+        Route::post('enterprise/ops/translations', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveTranslation'])->middleware('explicit.permission:settings.general.manage');
+        Route::post('enterprise/ops/approval-policies', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveApprovalPolicy'])->middleware('explicit.permission:admin.roles.manage');
+        Route::post('enterprise/ops/recurring-tasks', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'storeRecurringTask'])->middleware('explicit.permission:admin.tasks.create');
         Route::get('subscriptions/trial-policies', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'trialPolicies'])->middleware('explicit.permission:subscriptions.view');
         Route::post('subscriptions/trial-policies', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'storeTrialPolicy'])->middleware('explicit.permission:subscriptions.trials.manage');
         Route::put('subscriptions/trial-policies/{policy}', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'updateTrialPolicy'])->whereNumber('policy')->middleware('explicit.permission:subscriptions.trials.manage');

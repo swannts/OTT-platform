@@ -334,6 +334,12 @@ export const navData = [
         icon: ICONS.parameter,
         permission: 'settings.general.manage',
       },
+      {
+        title: 'Platform & Ops Config',
+        path: '/dashboard/settings/platform',
+        icon: ICONS.parameter,
+        permission: 'settings.general.manage',
+      },
     ],
   },
 ];
