@@ -208,6 +208,79 @@ final class AdminApprovalInboxService
         }, 3);
     }
 
+    /** @return array{domain:string,subject_id:string,events:array<int,array<string,mixed>>} */
+    public function assignmentHistory(User $actor, string $domain, string $subjectId): array
+    {
+        abort_unless(isset(self::SOURCES[$domain]), 422);
+        $source = self::SOURCES[$domain];
+        $delegated = \Illuminate\Support\Facades\Schema::hasTable('admin_approval_delegations')
+            && DB::table('admin_approval_delegations as d')
+                ->join('users as delegator', 'delegator.id', '=', 'd.delegator_id')
+                ->where('d.delegate_id', $actor->getKey())
+                ->where('d.domain', $domain)
+                ->where('d.status', 'active')
+                ->whereNull('d.revoked_at')
+                ->where('d.starts_at', '<=', now('UTC'))
+                ->where('d.expires_at', '>', now('UTC'))
+                ->where('delegator.status', 1)
+                ->where('delegator.is_banned', 0)
+                ->exists();
+        abort_unless(ExplicitPermission::allows($actor, $source['permission']) || $delegated, 403);
+        abort_if($subjectId === '' || strlen($subjectId) > 64, 422);
+
+        $stateColumn = $source['state'] ?? 'status';
+        $item = DB::table($source['table'])->where('id', $subjectId)->first([$stateColumn, $source['owner']]);
+        abort_unless($item !== null && $item->{$stateColumn} === $source['status'], 404);
+        if ($domain === 'media_quality') {
+            $media = DB::table('media_assets')->where('id', $subjectId)->whereNull('deleted_at')->where('status', 'ready')->exists();
+            abort_unless($media, 404);
+        }
+        $ownerId = $item->{$source['owner']} ?? null;
+        if ($source['allow_null_owner'] ?? false) {
+            abort_if($ownerId !== null && (int) $ownerId === (int) $actor->getKey(), 404);
+        } else {
+            abort_unless($ownerId !== null && (int) $ownerId !== (int) $actor->getKey(), 404);
+        }
+
+        $logs = DB::table('admin_audit_logs as logs')
+            ->leftJoin('users as actors', 'actors.id', '=', 'logs.actor_id')
+            ->where('logs.action', 'admin.approval.assignment_changed')
+            ->where('logs.resource_type', 'admin_approval_assignment')
+            ->where('logs.resource_id', $domain.':'.$subjectId)
+            ->orderByDesc('logs.id')
+            ->limit(100)
+            ->get(['logs.id', 'logs.before_values', 'logs.after_values', 'logs.created_at', 'actors.first_name', 'actors.last_name', 'actors.email'])
+            ->reverse()->values();
+
+        $reviewerIds = $logs->flatMap(function (object $log): array {
+            $before = is_array($log->before_values) ? $log->before_values : json_decode((string) $log->before_values, true);
+            $after = is_array($log->after_values) ? $log->after_values : json_decode((string) $log->after_values, true);
+            return array_values(array_filter([(int) ($before['assigned_to'] ?? 0), (int) ($after['assigned_to'] ?? 0)]));
+        })->unique()->values();
+        $reviewerNames = $reviewerIds->isEmpty() ? collect() : User::query()->whereIn('id', $reviewerIds)
+            ->get(['id', 'first_name', 'last_name', 'email'])
+            ->mapWithKeys(fn (User $reviewer): array => [(int) $reviewer->getKey() => trim($reviewer->first_name.' '.$reviewer->last_name) ?: $reviewer->email]);
+
+        $events = $logs->map(function (object $log) use ($reviewerNames): array {
+            $before = is_array($log->before_values) ? $log->before_values : json_decode((string) $log->before_values, true);
+            $after = is_array($log->after_values) ? $log->after_values : json_decode((string) $log->after_values, true);
+            $fromId = isset($before['assigned_to']) ? (int) $before['assigned_to'] : null;
+            $toId = isset($after['assigned_to']) ? (int) $after['assigned_to'] : null;
+            $action = $toId === null ? 'unassigned' : ($fromId === null ? 'assigned' : 'reassigned');
+
+            return [
+                'id' => (int) $log->id,
+                'action' => $action,
+                'from_reviewer' => $fromId === null ? null : $reviewerNames->get($fromId, 'Former staff member'),
+                'to_reviewer' => $toId === null ? null : $reviewerNames->get($toId, 'Former staff member'),
+                'actor' => trim(($log->first_name ?? '').' '.($log->last_name ?? '')) ?: ($log->email ?? 'System'),
+                'created_at' => $log->created_at,
+            ];
+        })->all();
+
+        return ['domain' => $domain, 'subject_id' => $subjectId, 'events' => $events];
+    }
+
     /** @param array<string,mixed> $source
      *  @return array<string,mixed>
      */

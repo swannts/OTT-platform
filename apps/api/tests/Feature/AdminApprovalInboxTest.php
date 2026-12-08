@@ -198,6 +198,13 @@ class AdminApprovalInboxTest extends TestCase
         $this->assertSame('/dashboard/content/review', $assignmentNotice->data['action_url']);
         $this->assertStringNotContainsString('assignment-test-content', $assignmentNotice->data['message']);
 
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/approvals/content/'.$submissionId.'/assignment-history')
+            ->assertOk()->assertJsonPath('data.domain', 'content')
+            ->assertJsonPath('data.events.0.action', 'assigned')
+            ->assertJsonPath('data.events.0.to_reviewer', trim($secondReviewer->first_name.' '.$secondReviewer->last_name))
+            ->assertJsonPath('data.events.0.actor', trim($reviewer->first_name.' '.$reviewer->last_name));
+        $this->actingAs($submitter, 'sanctum')->getJson('/api/admin/approvals/content/'.$submissionId.'/assignment-history')->assertForbidden();
+
         $this->actingAs($secondReviewer, 'sanctum')->getJson('/api/admin/approvals/inbox?domain=content&assignment=mine')
             ->assertOk()->assertJsonPath('meta.total', 1)
             ->assertJsonPath('data.0.subject_id', (string) $submissionId)
@@ -207,6 +214,8 @@ class AdminApprovalInboxTest extends TestCase
             'assigned_to' => null,
         ])->assertOk();
         $this->assertDatabaseMissing('admin_approval_assignments', ['domain' => 'content', 'subject_id' => (string) $submissionId]);
+        $this->getJson('/api/admin/approvals/content/'.$submissionId.'/assignment-history')
+            ->assertOk()->assertJsonCount(2, 'data.events')->assertJsonPath('data.events.1.action', 'unassigned');
         $this->getJson('/api/admin/approvals/inbox?domain=content&assignment=unassigned')
             ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.assignment', null);
     }

@@ -40,6 +40,12 @@ class AdminCmsPagesTest extends TestCase
         $this->getJson('/api/v3/pages/privacy-policy-checkpoint')->assertNotFound();
         $this->actingAs($editor, 'sanctum')->postJson("/api/admin/cms/pages/revisions/{$revisionId}/submit")
             ->assertOk()->assertJsonPath('data.status', 'pending_approval');
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/approvals/inbox?domain=pages')
+            ->assertOk()->assertJsonPath('data.0.domain', 'pages')
+            ->assertJsonPath('data.0.title', 'Privacy policy')
+            ->assertJsonPath('meta.counts_by_domain.pages', 1);
+        $this->getJson('/api/admin/approvals/reviewers?domain=pages')->assertOk()
+            ->assertJsonFragment(['id' => $reviewer->id]);
         $this->actingAs($editor, 'sanctum')->postJson("/api/admin/cms/pages/revisions/{$revisionId}/approve")->assertForbidden();
 
         $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/cms/pages/revisions/{$revisionId}/approve", [

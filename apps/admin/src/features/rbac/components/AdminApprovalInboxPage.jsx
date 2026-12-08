@@ -36,16 +36,16 @@ import { RbacPageHeader } from './RbacPageHeader';
 const APPROVAL_PERMISSIONS = [
   'content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve',
   'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve',
-  'partners.directory.approve', 'cms.faqs.approve', 'cms.blogs.approve', 'advertising.campaigns.approve', 'privacy.requests.approve', 'subscriptions.adjustments.approve',
+  'partners.directory.approve', 'cms.pages.approve', 'cms.faqs.approve', 'cms.blogs.approve', 'advertising.campaigns.approve', 'privacy.requests.approve', 'subscriptions.adjustments.approve',
 ];
 const DOMAIN_NAMES = {
   content: 'Content review', acquisition: 'Acquisition', media: 'Media replacement', media_quality: 'Media quality',
-  campaigns: 'Campaigns', refunds: 'Refunds', expenses: 'Expense claims', budgets: 'Budgets', partners: 'Partner onboarding', faqs: 'FAQ publication', blogs: 'Blog publication', advertising: 'Advertising campaigns', privacy: 'Privacy requests', subscription_adjustments: 'Subscription adjustments',
+  campaigns: 'Campaigns', refunds: 'Refunds', expenses: 'Expense claims', budgets: 'Budgets', partners: 'Partner onboarding', pages: 'Static page publication', faqs: 'FAQ publication', blogs: 'Blog publication', advertising: 'Advertising campaigns', privacy: 'Privacy requests', subscription_adjustments: 'Subscription adjustments',
 };
 const DOMAIN_PERMISSIONS = {
   content: 'content.approve', acquisition: 'licensing.acquisition.approve', media: 'media.quality.review', media_quality: 'media.quality.review',
   campaigns: 'marketing.campaigns.approve', refunds: 'finance.refunds.approve',
-  expenses: 'finance.expenses.approve', budgets: 'finance.budgets.approve', partners: 'partners.directory.approve',
+  expenses: 'finance.expenses.approve', budgets: 'finance.budgets.approve', partners: 'partners.directory.approve', pages: 'cms.pages.approve',
   faqs: 'cms.faqs.approve', blogs: 'cms.blogs.approve', advertising: 'advertising.campaigns.approve', privacy: 'privacy.requests.approve', subscription_adjustments: 'subscriptions.adjustments.approve',
 };
 
@@ -67,6 +67,10 @@ export function AdminApprovalInboxPage() {
   const [assignmentLoading, setAssignmentLoading] = useState(false);
   const [assignmentSaving, setAssignmentSaving] = useState(false);
   const [assignmentError, setAssignmentError] = useState('');
+  const [historyItem, setHistoryItem] = useState(null);
+  const [historyEvents, setHistoryEvents] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   const filterMethods = useForm({ defaultValues: { domain: 'all', assignment: 'all' } });
   const assignmentMethods = useForm({
@@ -105,6 +109,21 @@ export function AdminApprovalInboxPage() {
       setAssignmentError(cause.response?.data?.message || 'Eligible reviewers could not be loaded.');
     } finally {
       setAssignmentLoading(false);
+    }
+  };
+
+  const openAssignmentHistory = async (item) => {
+    setHistoryItem(item);
+    setHistoryEvents([]);
+    setHistoryError('');
+    setHistoryLoading(true);
+    try {
+      const response = await rbacApi.approvalAssignmentHistory(item.domain, item.subject_id);
+      setHistoryEvents(response.data?.events || []);
+    } catch (cause) {
+      setHistoryError(cause.response?.data?.message || 'Assignment history could not be loaded.');
+    } finally {
+      setHistoryLoading(false);
     }
   };
 
@@ -193,7 +212,7 @@ export function AdminApprovalInboxPage() {
                   <TableCell>{item.submitted_at ? new Date(`${item.submitted_at.replace(' ', 'T')}Z`).toLocaleString() : '—'}</TableCell>
                   <TableCell>{item.assignment?.name || <Typography variant="caption" color="text.secondary">Unassigned</Typography>}</TableCell>
                   <TableCell><Chip size="small" label={item.status.replaceAll('_', ' ')} /></TableCell>
-                  <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}><Button size="small" onClick={() => openAssignment(item)}>{item.assignment ? 'Reassign' : 'Assign'}</Button><Button size="small" component={Link} href={item.href}>Open workflow</Button></Stack></TableCell>
+                  <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}><Button size="small" disabled={historyLoading} onClick={() => openAssignmentHistory(item)}>History</Button><Button size="small" onClick={() => openAssignment(item)}>{item.assignment ? 'Reassign' : 'Assign'}</Button><Button size="small" component={Link} href={item.href}>Open workflow</Button></Stack></TableCell>
                 </TableRow>
               ))}
               {!loading && data.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>{error ? 'Queue unavailable.' : 'No pending approvals in the selected scope.'}</Typography></TableCell></TableRow>}
@@ -230,6 +249,24 @@ export function AdminApprovalInboxPage() {
             <Button type="submit" variant="contained" disabled={assignmentLoading || assignmentSaving || !assignmentItem}>{assignmentSaving ? 'Saving…' : 'Save assignment'}</Button>
           </DialogActions>
         </Form>
+      </Dialog>
+      <Dialog open={Boolean(historyItem)} onClose={() => setHistoryItem(null)} fullWidth maxWidth="sm">
+        <DialogTitle>Reviewer assignment history</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ pt: 1 }}>
+            <Typography variant="body2" color="text.secondary">{historyItem?.title} · {DOMAIN_NAMES[historyItem?.domain] || historyItem?.domain}</Typography>
+            {historyError && <Alert severity="error">{historyError}</Alert>}
+            {historyLoading && <Typography color="text.secondary">Loading assignment history…</Typography>}
+            {!historyLoading && !historyError && historyEvents.length === 0 && <Typography color="text.secondary">No reviewer assignment changes have been recorded.</Typography>}
+            {historyEvents.map((event) => (
+              <Box key={event.id} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5, py: 0.5 }}>
+                <Typography variant="subtitle2">{event.action === 'assigned' ? `Assigned to ${event.to_reviewer}` : event.action === 'reassigned' ? `Moved from ${event.from_reviewer} to ${event.to_reviewer}` : `Removed ${event.from_reviewer} from the assignment`}</Typography>
+                <Typography variant="caption" color="text.secondary">By {event.actor} · {event.created_at ? new Date(`${event.created_at.replace(' ', 'T')}Z`).toLocaleString() : 'Time unavailable'}</Typography>
+              </Box>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setHistoryItem(null)}>Close</Button></DialogActions>
       </Dialog>
     </DashboardContent>
   );
