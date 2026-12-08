@@ -102,6 +102,36 @@ class MarketingOperationsTest extends TestCase
             ->assertJsonPath('data.sections.1.title_bn', 'নতুন পছন্দ');
     }
 
+    public function test_homepage_revision_rollback_uses_public_uuidv7_ids(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('marketing_manager');
+        $revisionId = (string) Str::uuid7();
+        $config = [
+            'sections' => [['key' => 'latest-movies', 'enabled' => true, 'title' => 'Restored layout', 'title_bn' => 'ফেরত আনা বিন্যাস']],
+            'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+        ];
+        DB::table('web_homepage_config_revisions')->insert([
+            'public_id' => $revisionId,
+            'config' => json_encode($config, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'created_by' => $manager->id,
+            'change_type' => 'published',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/marketing/homepage/revisions')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $revisionId)
+            ->assertJsonMissingPath('data.0.public_id');
+
+        $this->postJson('/api/admin/marketing/homepage/revisions/'.$revisionId.'/rollback')
+            ->assertOk()
+            ->assertJsonPath('data.sections.0.title', 'Restored layout');
+
+        $this->postJson('/api/admin/marketing/homepage/revisions/1/rollback')->assertNotFound();
+    }
+
     public function test_campaign_requires_an_independent_approval_before_scheduling_and_publishing(): void
     {
         Carbon::setTestNow(now());

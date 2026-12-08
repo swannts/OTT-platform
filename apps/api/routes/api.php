@@ -393,7 +393,7 @@ Route::prefix('admin')->group(function () {
         Route::post('marketing/homepage/preview', [\App\Http\Controllers\API\AdminMarketingController::class, 'previewHomepage'])->middleware('explicit.permission:marketing.banners.manage');
         Route::post('marketing/homepage/schedule', [\App\Http\Controllers\API\AdminMarketingController::class, 'scheduleHomepage'])->middleware('explicit.permission:marketing.banners.manage');
         Route::get('marketing/homepage/revisions', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageRevisions'])->middleware('explicit.permission:marketing.banners.manage');
-        Route::post('marketing/homepage/revisions/{revision}/rollback', [\App\Http\Controllers\API\AdminMarketingController::class, 'rollbackHomepageRevision'])->whereNumber('revision')->middleware('explicit.permission:marketing.banners.manage');
+        Route::post('marketing/homepage/revisions/{revision}/rollback', [\App\Http\Controllers\API\AdminMarketingController::class, 'rollbackHomepageRevision'])->whereUuid('revision')->middleware('explicit.permission:marketing.banners.manage');
         Route::post('marketing/banners', [\App\Http\Controllers\API\AdminMarketingController::class, 'saveBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::put('marketing/banners/{banner}', [\App\Http\Controllers\API\AdminMarketingController::class, 'saveBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::delete('marketing/banners/{banner}', [\App\Http\Controllers\API\AdminMarketingController::class, 'deleteBanner'])->middleware('explicit.permission:marketing.banners.manage');

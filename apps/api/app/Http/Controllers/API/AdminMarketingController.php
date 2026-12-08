@@ -64,6 +64,7 @@ class AdminMarketingController extends Controller
             DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
             $before = $this->readHomepageConfig();
             DB::table('web_homepage_config_revisions')->insert([
+                'public_id' => (string) Str::uuid7(),
                 'config' => json_encode($before, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
                 'created_by' => $request->user()->id,
                 'change_type' => 'published',
@@ -195,14 +196,23 @@ class AdminMarketingController extends Controller
         $this->authorizeMarketing($request, 'marketing.banners.manage');
         $revisions = DB::table('web_homepage_config_revisions as revisions')
             ->leftJoin('users', 'users.id', '=', 'revisions.created_by')
-            ->orderByDesc('revisions.id')->paginate(20, ['revisions.id', 'revisions.change_type', 'revisions.created_at', 'users.first_name', 'users.last_name']);
+            ->orderByDesc('revisions.id')->paginate(20, ['revisions.public_id', 'revisions.change_type', 'revisions.created_at', 'users.first_name', 'users.last_name']);
+        $revisions->getCollection()->transform(function (object $revision): array {
+            return [
+                'id' => $revision->public_id,
+                'change_type' => $revision->change_type,
+                'created_at' => $revision->created_at,
+                'first_name' => $revision->first_name,
+                'last_name' => $revision->last_name,
+            ];
+        });
         return response()->json($revisions);
     }
 
-    public function rollbackHomepageRevision(Request $request, int $revision): JsonResponse
+    public function rollbackHomepageRevision(Request $request, string $revision): JsonResponse
     {
         $this->authorizeMarketing($request, 'marketing.banners.manage');
-        $target = DB::table('web_homepage_config_revisions')->where('id', $revision)->first();
+        $target = DB::table('web_homepage_config_revisions')->where('public_id', $revision)->first();
         abort_if(!$target, 404);
         $config = json_decode((string) $target->config, true);
         abort_unless(is_array($config) && is_array($config['sections'] ?? null) && is_array($config['premium_card'] ?? null), 409, 'This saved layout revision is invalid.');
@@ -210,6 +220,7 @@ class AdminMarketingController extends Controller
             DB::table('web_homepage_configs')->where('id', 1)->lockForUpdate()->first();
             $current = $this->readHomepageConfig();
             DB::table('web_homepage_config_revisions')->insert([
+                'public_id' => (string) Str::uuid7(),
                 'config' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
                 'created_by' => $request->user()->id, 'change_type' => 'before_rollback', 'created_at' => now(), 'updated_at' => now(),
             ]);
