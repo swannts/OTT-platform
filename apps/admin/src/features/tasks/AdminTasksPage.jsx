@@ -30,7 +30,7 @@ import { hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { tasksApi } from './tasks.api';
 
-const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', assigned_to: null };
+const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null };
 const errorMessage = (error) => error.response?.data?.message || 'The task operation could not be completed.';
 const dateLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : 'No deadline';
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
@@ -113,6 +113,7 @@ export function AdminTasksPage() {
       await tasksApi.create({
         ...form,
         due_at: form.due_at ? new Date(form.due_at).toISOString() : null,
+        reminder_at: form.reminder_at ? new Date(form.reminder_at).toISOString() : null,
         ...(canAssign && selectedAssignee ? { assigned_to: selectedAssignee.id } : {}),
       });
       setEditorOpen(false); setNotice('Task created and recorded in its activity history.'); await load();
@@ -177,7 +178,7 @@ export function AdminTasksPage() {
           <TableBody>
             {loading && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
             {!loading && rows.map((task) => <TableRow hover key={task.id}>
-              <TableCell><Typography variant="subtitle2">{task.title}</Typography><Typography variant="caption" color="text.secondary">{task.description || `Created ${dateLabel(task.created_at)}`}</Typography></TableCell>
+              <TableCell><Typography variant="subtitle2">{task.title}</Typography><Typography variant="caption" color="text.secondary">{task.description || `Created ${dateLabel(task.created_at)}`}</Typography>{task.reminder_at && <Typography display="block" variant="caption" color="text.secondary">Reminder {task.reminder_sent_at ? `sent ${dateLabel(task.reminder_sent_at)}` : `at ${dateLabel(task.reminder_at)}`}</Typography>}</TableCell>
               <TableCell>{task.assignee || 'Unassigned'}</TableCell>
               <TableCell><Chip size="small" label={humanize(task.priority)} color={task.priority === 'urgent' ? 'error' : task.priority === 'high' ? 'warning' : 'default'} /></TableCell>
               <TableCell>{dateLabel(task.due_at)}</TableCell>
@@ -201,6 +202,7 @@ export function AdminTasksPage() {
             <TextField select fullWidth label="Priority" value={form.priority} onChange={(event) => setForm((value) => ({ ...value, priority: event.target.value }))}><MenuItem value="low">Low</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="urgent">Urgent</MenuItem></TextField>
             <TextField fullWidth type="datetime-local" label="Due date" value={form.due_at} onChange={(event) => setForm((value) => ({ ...value, due_at: event.target.value }))} InputLabelProps={{ shrink: true }} />
           </Stack>
+          <TextField fullWidth type="datetime-local" label="Reminder time (optional)" value={form.reminder_at} onChange={(event) => setForm((value) => ({ ...value, reminder_at: event.target.value }))} InputLabelProps={{ shrink: true }} helperText="Send one in-app reminder to the assigned staff member. Uses your device time zone." />
           {canAssign && <Autocomplete options={assignees} value={selectedAssignee} inputValue={assigneeSearch} onInputChange={(_, value, reason) => { setAssigneeSearch(value); if (reason === 'input') setSelectedAssignee(null); }} onChange={(_, value) => setSelectedAssignee(value)} getOptionLabel={(option) => option.name || ''} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={(params) => <TextField {...params} label="Assign to" helperText="Search active staff. Leave blank to assign to yourself." />} />}
         </Stack></DialogContent>
         <DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || !form.title.trim()}>Create task</Button></DialogActions>
@@ -212,7 +214,7 @@ export function AdminTasksPage() {
         <DialogTitle>{detail.title}</DialogTitle>
         <DialogContent><Stack spacing={2}>
           <Typography color="text.secondary">{detail.description || 'No description provided.'}</Typography>
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.status)} /><Chip label={humanize(detail.priority)} /><Chip label={detail.assignee || 'Unassigned'} />{detail.due_at && <Chip label={`Due ${dateLabel(detail.due_at)}`} />}</Stack>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.status)} /><Chip label={humanize(detail.priority)} /><Chip label={detail.assignee || 'Unassigned'} />{detail.due_at && <Chip label={`Due ${dateLabel(detail.due_at)}`} />}{detail.reminder_at && <Chip label={detail.reminder_sent_at ? `Reminder sent ${dateLabel(detail.reminder_sent_at)}` : `Reminder ${dateLabel(detail.reminder_at)}`} />}</Stack>
           <Typography variant="subtitle2">Comments</Typography>
           {(detail.comments || []).map((entry) => <Box key={entry.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}><Typography variant="body2">{entry.body}</Typography><Typography variant="caption" color="text.secondary">{entry.author} · {dateLabel(entry.created_at)}</Typography></Box>)}
           <Box component="form" onSubmit={addComment}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField fullWidth size="small" label="Add an internal comment" value={comment} onChange={(event) => setComment(event.target.value)} inputProps={{ maxLength: 4000 }} /><Button type="submit" disabled={saving || !comment.trim()} variant="outlined">Comment</Button></Stack></Box>

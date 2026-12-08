@@ -23,7 +23,7 @@ final class AdminTaskService
             ->select([
                 'tasks.id', 'tasks.title', 'tasks.description', 'tasks.status', 'tasks.priority',
                 'tasks.due_at', 'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to',
-                'tasks.created_at', 'tasks.updated_at', 'assignees.first_name as assignee_first_name',
+                'tasks.reminder_at', 'tasks.reminder_sent_at', 'tasks.created_at', 'tasks.updated_at', 'assignees.first_name as assignee_first_name',
                 'assignees.last_name as assignee_last_name',
             ]);
 
@@ -112,6 +112,7 @@ final class AdminTaskService
         $assigneeId = isset($data['assigned_to']) ? (int) $data['assigned_to'] : (int) $actor->getKey();
         if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
         $this->assertActiveStaff($assigneeId);
+        $this->validateReminderAt($data['reminder_at'] ?? null);
 
         $id = (string) Str::uuid7();
         DB::transaction(function () use ($actor, $data, $assigneeId, $id, $audit): void {
@@ -123,13 +124,16 @@ final class AdminTaskService
                 'status' => 'open',
                 'priority' => $data['priority'] ?? 'normal',
                 'due_at' => $data['due_at'] ?? null,
+                'reminder_at' => $data['reminder_at'] ?? null,
+                'reminder_sent_at' => null,
                 'created_by' => $actor->getKey(),
                 'assigned_to' => $assigneeId,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-            $this->event($id, $actor, 'created', null, ['status' => 'open', 'assigned_to' => $assigneeId]);
-            $audit->record($actor, 'admin.task.created', 'admin_task', $id, null, ['status' => 'open', 'assigned_to' => $assigneeId]);
+            $createdValues = ['status' => 'open', 'assigned_to' => $assigneeId, 'reminder_at' => $data['reminder_at'] ?? null];
+            $this->event($id, $actor, 'created', null, $createdValues);
+            $audit->record($actor, 'admin.task.created', 'admin_task', $id, null, $createdValues);
             if ($assigneeId !== (int) $actor->getKey()) {
                 $this->notifyParticipant($assigneeId, $actor, $id, 'A task was assigned to you', 'An administrator assigned a task to you.');
             }
@@ -148,10 +152,16 @@ final class AdminTaskService
             $isAssignee = (int) $task->assigned_to === (int) $actor->getKey();
             $changes = [];
 
-            foreach (['title', 'description', 'priority', 'due_at'] as $field) {
+            foreach (['title', 'description', 'priority', 'due_at', 'reminder_at'] as $field) {
                 if (! array_key_exists($field, $data)) continue;
                 abort_unless($isAssigner || $isCreator, 403);
                 $changes[$field] = $field === 'title' ? trim((string) $data[$field]) : ($field === 'description' && is_string($data[$field]) ? trim($data[$field]) : $data[$field]);
+            }
+            if (array_key_exists('reminder_at', $changes) && $changes['reminder_at'] !== $task->reminder_at) {
+                if ($changes['reminder_at'] !== null && $changes['reminder_at'] !== '') {
+                    $this->validateReminderAt($changes['reminder_at']);
+                    $changes['reminder_sent_at'] = null;
+                }
             }
             if (array_key_exists('assigned_to', $data)) {
                 abort_unless($isAssigner, 403);
@@ -164,11 +174,14 @@ final class AdminTaskService
                 abort_if(in_array($task->status, ['completed', 'cancelled'], true) && $data['status'] !== 'open' && ! $isAssigner, 403, 'Only a task administrator can change a closed task.');
                 $changes['status'] = $data['status'];
                 $changes['completed_at'] = $data['status'] === 'completed' ? now('UTC') : null;
+                if (in_array($data['status'], ['completed', 'cancelled'], true)) {
+                    $changes['reminder_at'] = null;
+                }
             }
 
             if ($changes === []) return;
-            $before = ['status' => $task->status, 'priority' => $task->priority, 'due_at' => $task->due_at, 'assigned_to' => $task->assigned_to];
-            $after = array_intersect_key($changes, array_flip(['status', 'priority', 'due_at', 'assigned_to']));
+            $before = ['status' => $task->status, 'priority' => $task->priority, 'due_at' => $task->due_at, 'reminder_at' => $task->reminder_at, 'assigned_to' => $task->assigned_to];
+            $after = array_intersect_key($changes, array_flip(['status', 'priority', 'due_at', 'reminder_at', 'assigned_to']));
             $changedFields = array_keys($changes);
             $changes['updated_at'] = now('UTC');
             DB::table('admin_tasks')->where('id', $taskId)->update($changes);
@@ -211,7 +224,7 @@ final class AdminTaskService
         $query = DB::table('admin_tasks as tasks')->leftJoin('users as assignees', 'assignees.id', '=', 'tasks.assigned_to')
             ->select([
                 'tasks.id', 'tasks.title', 'tasks.description', 'tasks.status', 'tasks.priority', 'tasks.due_at',
-                'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to', 'tasks.created_at', 'tasks.updated_at',
+                'tasks.completed_at', 'tasks.created_by', 'tasks.assigned_to', 'tasks.reminder_at', 'tasks.reminder_sent_at', 'tasks.created_at', 'tasks.updated_at',
                 'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name',
             ]);
         if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
@@ -243,6 +256,13 @@ final class AdminTaskService
             || ExplicitPermission::allows($actor, 'admin.tasks.assign');
     }
 
+    private function validateReminderAt(mixed $value): void
+    {
+        if ($value === null || $value === '') return;
+        abort_unless(is_string($value) || $value instanceof \DateTimeInterface, 422, 'Reminder time must be a valid date.');
+        abort_if(\Carbon\CarbonImmutable::parse($value)->lessThanOrEqualTo(now('UTC')), 422, 'Reminder time must be in the future.');
+    }
+
     private function taskPayload(object $task): array
     {
         return [
@@ -252,6 +272,8 @@ final class AdminTaskService
             'status' => $task->status,
             'priority' => $task->priority,
             'due_at' => $task->due_at,
+            'reminder_at' => $task->reminder_at,
+            'reminder_sent_at' => $task->reminder_sent_at,
             'completed_at' => $task->completed_at,
             'created_by' => (int) $task->created_by,
             'assigned_to' => $task->assigned_to === null ? null : (int) $task->assigned_to,

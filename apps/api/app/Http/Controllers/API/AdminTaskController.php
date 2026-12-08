@@ -43,6 +43,7 @@ final class AdminTaskController extends Controller
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'priority' => ['sometimes', 'in:low,normal,high,urgent'],
             'due_at' => ['sometimes', 'nullable', 'date'],
+            'reminder_at' => ['sometimes', 'nullable', 'date'],
             'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
         ]);
 
@@ -56,6 +57,7 @@ final class AdminTaskController extends Controller
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'priority' => ['sometimes', 'in:low,normal,high,urgent'],
             'due_at' => ['sometimes', 'nullable', 'date'],
+            'reminder_at' => ['sometimes', 'nullable', 'date'],
             'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
             'status' => ['sometimes', 'in:open,in_progress,completed,cancelled'],
         ]);

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Database\Seeders\RbacFoundationSeeder;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -94,6 +95,52 @@ class AdminTaskWorkflowTest extends TestCase
                 ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $overdueId);
             $this->getJson('/api/admin/tasks?scope=created&deadline=upcoming')
                 ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $upcomingId);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_task_reminder_is_delivered_once_and_recorded(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+            $taskId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+                'title' => 'Review delivery report',
+                'reminder_at' => '2026-12-08T12:01:00Z',
+            ])->assertCreated()->assertJsonPath('data.reminder_sent_at', null)->json('data.id');
+
+            Carbon::setTestNow('2026-12-08 12:01:00 UTC');
+            Artisan::call('admin:tasks-send-reminders');
+
+            $this->assertDatabaseHas('admin_tasks', ['id' => $taskId, 'reminder_sent_at' => '2026-12-08 12:01:00']);
+            $this->assertSame(1, $manager->notifications()->whereJsonContains('data->subject', 'Task reminder')->count());
+            Artisan::call('admin:tasks-send-reminders');
+            $this->assertSame(1, $manager->notifications()->whereJsonContains('data->subject', 'Task reminder')->count());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_closing_task_cancels_unsent_reminder(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+            $taskId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+                'title' => 'Close before reminder',
+                'reminder_at' => '2026-12-08T12:01:00Z',
+            ])->assertCreated()->json('data.id');
+            $this->patchJson('/api/admin/tasks/'.$taskId, ['status' => 'completed'])
+                ->assertOk()->assertJsonPath('data.reminder_at', null);
+
+            Carbon::setTestNow('2026-12-08 12:02:00 UTC');
+            Artisan::call('admin:tasks-send-reminders');
+
+            $this->assertDatabaseHas('admin_tasks', ['id' => $taskId, 'reminder_at' => null, 'reminder_sent_at' => null]);
+            $this->assertSame(0, $manager->notifications()->whereJsonContains('data->subject', 'Task reminder')->count());
         } finally {
             Carbon::setTestNow();
         }
