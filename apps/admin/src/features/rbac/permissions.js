@@ -33,6 +33,8 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/videos': 'content.view',
     '/dashboard/media': 'media.view',
     '/dashboard/subscriptions': 'subscriptions.view',
+    '/dashboard/subscriptions/adjustments': 'subscriptions.view',
+    '/dashboard/advertising/commercials': 'advertising.campaigns.view',
     '/dashboard/finance': 'finance.payments.view',
     '/dashboard/finance/expenses': 'finance.expenses.view',
     '/dashboard/finance/budgets': 'finance.budgets.view',

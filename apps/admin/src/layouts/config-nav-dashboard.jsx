@@ -179,6 +179,12 @@ export const navData = [
         icon: ICONS.invoice,
         permission: 'subscriptions.view',
       },
+      {
+        title: 'Subscription adjustments',
+        path: '/dashboard/subscriptions/adjustments',
+        icon: ICONS.invoice,
+        permission: 'subscriptions.view',
+      },
     ],
   },
   {
@@ -230,6 +236,12 @@ export const navData = [
         path: '/dashboard/notification-templates',
         icon: ICONS.mail,
         permission: 'marketing.notifications.manage',
+      },
+      {
+        title: 'Advertising & Experiments',
+        path: '/dashboard/advertising/commercials',
+        icon: ICONS.blog,
+        permission: 'advertising.campaigns.view',
       },
     ],
   },
