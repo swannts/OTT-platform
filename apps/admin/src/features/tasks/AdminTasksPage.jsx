@@ -78,6 +78,12 @@ export function AdminTasksPage() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
+    const taskId = new URLSearchParams(window.location.search).get('task');
+    if (!taskId || !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) return;
+    tasksApi.get(taskId).then((result) => setDetail(result.data)).catch((cause) => setError(errorMessage(cause)));
+  }, []);
+
+  useEffect(() => {
     if (!editorOpen || !canAssign) return undefined;
     let active = true;
     const timer = setTimeout(async () => {

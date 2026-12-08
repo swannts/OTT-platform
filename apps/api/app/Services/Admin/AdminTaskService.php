@@ -3,6 +3,7 @@
 namespace App\Services\Admin;
 
 use App\Models\User;
+use App\Notifications\AdminTaskActivityNotification;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Support\Facades\DB;
@@ -122,6 +123,9 @@ final class AdminTaskService
             ]);
             $this->event($id, $actor, 'created', null, ['status' => 'open', 'assigned_to' => $assigneeId]);
             $audit->record($actor, 'admin.task.created', 'admin_task', $id, null, ['status' => 'open', 'assigned_to' => $assigneeId]);
+            if ($assigneeId !== (int) $actor->getKey()) {
+                $this->notifyParticipant($assigneeId, $actor, $id, 'A task was assigned to you', 'An administrator assigned a task to you.');
+            }
         }, 3);
 
         return $this->show($actor, $id);
@@ -163,6 +167,14 @@ final class AdminTaskService
             DB::table('admin_tasks')->where('id', $taskId)->update($changes);
             $this->event($taskId, $actor, 'updated', $before, $after ?: ['fields' => $changedFields]);
             $audit->record($actor, 'admin.task.updated', 'admin_task', $taskId, $before, $after ?: ['fields' => $changedFields]);
+
+            if (array_key_exists('assigned_to', $changes) && $changes['assigned_to'] !== null && (int) $changes['assigned_to'] !== (int) $actor->getKey()) {
+                $this->notifyParticipant((int) $changes['assigned_to'], $actor, $taskId, 'A task was assigned to you', 'An administrator assigned a task to you.');
+            }
+            if (isset($changes['status'])) {
+                $updatedTask = (object) array_merge((array) $task, $changes);
+                $this->notifyOtherParticipants($updatedTask, $actor, $taskId, 'Task status changed', 'A task participant updated a task status.');
+            }
         }, 3);
 
         return $this->show($actor, $taskId);
@@ -180,6 +192,7 @@ final class AdminTaskService
             ]);
             $this->event($taskId, $actor, 'commented', null, ['comment_id' => $commentId]);
             $audit->record($actor, 'admin.task.commented', 'admin_task', $taskId, null, ['comment_id' => $commentId]);
+            $this->notifyOtherParticipants($task, $actor, $taskId, 'New task comment', 'A task participant added an internal comment.');
         }, 3);
 
         return $this->show($actor, $taskId);
@@ -257,5 +270,21 @@ final class AdminTaskService
             'after_values' => $after ? json_encode($after, JSON_THROW_ON_ERROR) : null,
             'created_at' => now('UTC'),
         ]);
+    }
+
+    private function notifyParticipant(int $recipientId, User $actor, string $taskId, string $subject, string $message): void
+    {
+        $recipient = User::query()->whereKey($recipientId)->where('status', 1)->where('is_banned', 0)->first();
+        if ($recipient === null || $recipient->is($actor)) return;
+        $recipient->notify(new AdminTaskActivityNotification($taskId, $subject, $message));
+    }
+
+    private function notifyOtherParticipants(object $task, User $actor, string $taskId, string $subject, string $message): void
+    {
+        $participantIds = array_unique(array_filter([(int) $task->created_by, $task->assigned_to === null ? null : (int) $task->assigned_to]));
+        foreach ($participantIds as $participantId) {
+            if ($participantId === (int) $actor->getKey()) continue;
+            $this->notifyParticipant($participantId, $actor, $taskId, $subject, $message);
+        }
     }
 }

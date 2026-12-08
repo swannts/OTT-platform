@@ -39,6 +39,9 @@ class AdminTaskWorkflowTest extends TestCase
             'assigned_to' => $assignee->id,
         ])->assertCreated()->assertJsonPath('data.status', 'open')->json('data.id');
         $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $taskId);
+        $assignmentNotification = $assignee->notifications()->firstOrFail();
+        $this->assertSame('admin_task', $assignmentNotification->data['notification_type']);
+        $this->assertSame('/dashboard/tasks?task='.$taskId, $assignmentNotification->data['action_url']);
 
         $this->actingAs($assignee, 'sanctum')->getJson('/api/admin/tasks')
             ->assertOk()->assertJsonFragment(['id' => $taskId, 'title' => 'Review subtitle package']);
@@ -53,5 +56,12 @@ class AdminTaskWorkflowTest extends TestCase
         $this->assertDatabaseHas('admin_task_events', ['task_id' => $taskId, 'event_type' => 'updated']);
         $this->assertDatabaseHas('admin_task_comments', ['task_id' => $taskId, 'author_id' => $assignee->id]);
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.task.created', 'resource_id' => $taskId]);
+        $this->assertTrue($manager->notifications()->get()->contains(
+            fn ($notification): bool => $notification->data['notification_type'] === 'admin_task'
+                && $notification->data['action_url'] === '/dashboard/tasks?task='.$taskId
+        ));
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/notifications')
+            ->assertOk()
+            ->assertJsonFragment(['action_url' => '/dashboard/tasks?task='.$taskId]);
     }
 }

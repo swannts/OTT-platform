@@ -99,11 +99,16 @@ class AdminNotificationsController extends Controller
         $type = data_get($nested, 'notification_type', data_get($data, 'notification_type', class_basename($notification->type)));
         $subject = data_get($data, 'subject', data_get($nested, 'subject'));
         $message = data_get($nested, 'message', data_get($data, 'message', data_get($data, 'description')));
+        $actionUrl = data_get($data, 'action_url');
+        $actionUrl = is_string($actionUrl) && preg_match('~^/dashboard/tasks(?:\?task=[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$~i', $actionUrl)
+            ? $actionUrl
+            : null;
 
         return [
             'id' => $notification->id,
             'title' => $this->plainText(is_string($subject) && $subject !== '' ? $subject : $this->humanize((string) $type)),
             'message' => $this->plainText(is_string($message) ? $message : ''),
+            'action_url' => $actionUrl,
             'category' => $this->humanize((string) $type),
             'created_at' => $notification->created_at?->toIso8601String(),
             'read_at' => $notification->read_at?->toIso8601String(),

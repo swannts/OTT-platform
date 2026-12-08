@@ -1,4 +1,5 @@
 import Stack from '@mui/material/Stack';
+import Link from 'next/link';
 import Avatar from '@mui/material/Avatar';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
@@ -27,7 +28,14 @@ export function NotificationItem({ notification, busy, onMarkRead, onArchive, on
       </Avatar>
 
       <Stack spacing={0.5} sx={{ minWidth: 0, flexGrow: 1 }}>
-        <Typography variant="subtitle2">{notification.title}</Typography>
+        <Typography
+          variant="subtitle2"
+          component={notification.action_url ? Link : 'span'}
+          href={notification.action_url || undefined}
+          sx={notification.action_url ? { color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } } : undefined}
+        >
+          {notification.title}
+        </Typography>
         {notification.message && (
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             {notification.message}
