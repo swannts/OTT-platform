@@ -33,6 +33,13 @@ final class AdminTaskService
 
         if (isset($filters['status'])) $query->where('tasks.status', $filters['status']);
         if (isset($filters['priority'])) $query->where('tasks.priority', $filters['priority']);
+        if (($filters['deadline'] ?? null) === 'overdue') {
+            $query->whereIn('tasks.status', ['open', 'in_progress'])
+                ->whereNotNull('tasks.due_at')->where('tasks.due_at', '<', now('UTC'));
+        } elseif (($filters['deadline'] ?? null) === 'upcoming') {
+            $query->whereIn('tasks.status', ['open', 'in_progress'])
+                ->whereNotNull('tasks.due_at')->where('tasks.due_at', '>=', now('UTC'));
+        }
         if (isset($filters['search'])) {
             $term = addcslashes($filters['search'], '%_\\').'%';
             $query->where('tasks.title', 'like', $term);

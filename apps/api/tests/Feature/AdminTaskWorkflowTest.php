@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class AdminTaskWorkflowTest extends TestCase
@@ -63,5 +64,38 @@ class AdminTaskWorkflowTest extends TestCase
         $this->actingAs($manager, 'sanctum')->getJson('/api/admin/notifications')
             ->assertOk()
             ->assertJsonFragment(['action_url' => '/dashboard/tasks?task='.$taskId]);
+    }
+
+    public function test_task_deadline_filter_separates_overdue_and_upcoming_active_tasks(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+
+            $overdueId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+                'title' => 'Overdue task',
+                'due_at' => '2026-12-08T11:59:00Z',
+            ])->assertCreated()->json('data.id');
+            $upcomingId = $this->postJson('/api/admin/tasks', [
+                'title' => 'Upcoming task',
+                'due_at' => '2026-12-08T12:01:00Z',
+            ])->assertCreated()->json('data.id');
+            $this->postJson('/api/admin/tasks', [
+                'title' => 'No deadline task',
+            ])->assertCreated();
+            $completedOverdueId = $this->postJson('/api/admin/tasks', [
+                'title' => 'Completed overdue task',
+                'due_at' => '2026-12-08T11:00:00Z',
+            ])->assertCreated()->json('data.id');
+            $this->patchJson('/api/admin/tasks/'.$completedOverdueId, ['status' => 'completed'])->assertOk();
+
+            $this->getJson('/api/admin/tasks?scope=created&deadline=overdue')
+                ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $overdueId);
+            $this->getJson('/api/admin/tasks?scope=created&deadline=upcoming')
+                ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $upcomingId);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }

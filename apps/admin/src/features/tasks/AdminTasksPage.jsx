@@ -43,6 +43,7 @@ export function AdminTasksPage() {
   const [scope, setScope] = useState('assigned');
   const [status, setStatus] = useState('');
   const [priority, setPriority] = useState('');
+  const [deadline, setDeadline] = useState('');
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -67,13 +68,13 @@ export function AdminTasksPage() {
     try {
       const result = await tasksApi.list({
         scope, page: page + 1, per_page: 25,
-        ...(status ? { status } : {}), ...(priority ? { priority } : {}), ...(appliedSearch ? { search: appliedSearch } : {}),
+        ...(status ? { status } : {}), ...(priority ? { priority } : {}), ...(deadline ? { deadline } : {}), ...(appliedSearch ? { search: appliedSearch } : {}),
       });
       setRows(result.data || []);
       setMeta(result.meta || { current_page: page + 1, last_page: 1, per_page: 25, total: 0 });
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setLoading(false); }
-  }, [appliedSearch, canView, page, priority, scope, status]);
+  }, [appliedSearch, canView, deadline, page, priority, scope, status]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -162,6 +163,9 @@ export function AdminTasksPage() {
           </Select>
           <Select size="small" value={priority} onChange={(event) => { setPriority(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task priority filter">
             <MenuItem value="">All priorities</MenuItem><MenuItem value="urgent">Urgent</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="low">Low</MenuItem>
+          </Select>
+          <Select size="small" value={deadline} onChange={(event) => { setDeadline(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task deadline filter">
+            <MenuItem value="">All deadlines</MenuItem><MenuItem value="overdue">Overdue</MenuItem><MenuItem value="upcoming">Upcoming</MenuItem>
           </Select>
           <TextField size="small" label="Search tasks" value={search} onChange={(event) => setSearch(event.target.value)} fullWidth />
           <Button type="submit" variant="outlined">Search</Button>
