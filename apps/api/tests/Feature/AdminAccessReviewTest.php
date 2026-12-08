@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -108,6 +109,10 @@ class AdminAccessReviewTest extends TestCase
             'reviewer_staff_id' => $reviewer->id, 'status' => 'completed', 'review_id' => $review['id'],
         ]);
         $this->assertDatabaseHas('admin_access_review_campaigns', ['id' => $campaign['id'], 'status' => 'completed']);
+        $this->assertDatabaseHas('admin_access_review_campaign_events', [
+            'campaign_id' => $campaign['id'], 'item_id' => DB::table('admin_access_review_campaign_items')->where('campaign_id', $campaign['id'])->value('id'),
+            'event_type' => 'completed', 'actor_id' => $reviewer->id, 'reason' => 'Review decision: certified',
+        ]);
 
         $this->actingAs($manager, 'sanctum')->postJson('/api/admin/security/governance/access-review-campaigns', [
             'name' => 'Invalid self-review cycle',

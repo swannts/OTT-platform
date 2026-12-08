@@ -223,6 +223,12 @@ final class AccessReviewCampaignService
         DB::table('admin_access_review_campaign_items')->where('id', $item->id)->update([
             'status' => 'completed', 'review_id' => $reviewId, 'completed_at' => $now, 'updated_at' => $now,
         ]);
+        $review = DB::table('admin_access_reviews')->where('id', $reviewId)->first(['decision']);
+        DB::table('admin_access_review_campaign_events')->insert([
+            'id' => (string) Str::uuid7(), 'campaign_id' => $campaignId, 'item_id' => $item->id,
+            'event_type' => 'completed', 'actor_id' => $reviewer->getKey(), 'from_reviewer_id' => (int) $item->reviewer_staff_id,
+            'to_reviewer_id' => null, 'reason' => 'Review decision: '.($review->decision ?? 'recorded'), 'created_at' => $now,
+        ]);
         $this->completeCampaignIfResolved($campaignId, $now);
     }
 
