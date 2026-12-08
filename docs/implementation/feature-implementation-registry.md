@@ -54,6 +54,7 @@
 | --- | --- | --- | --- |
 | Chunked Upload, Transcoding Worker, Versioning, Tracks | `api`, `admin`, `worker` | `testing-deferred` | `AdminMediaController`, `apps/worker/internal/handlers/media_transcode.go` |
 | Asset Library Filters (resolution, provider, category) | `api`, `admin` | `testing-deferred` | `AdminMediaController::index()` resolution filter + `MediaLibrary.jsx` |
+| Owner-scoped Media Library Saved Searches | `api`, `admin` | `testing-deferred` | `/api/admin/media/saved-searches` and the Media Library filter bar save/load/delete validated allowlisted filters for the signed-in staff owner. The additive UUIDv7 `admin_media_saved_searches` table enforces owner/name uniqueness and user isolation; filters are re-applied through the existing server-side asset index. Focused `AdminMediaSavedSearchTest` coverage is added; migration, API and admin runtime verification deferred. |
 | Centralized Artwork Management | `api`, `admin` | `testing-deferred` | `AdminMediaController::artworkIndex`, `uploadArtwork`, `MediaArtworkPanel` |
 | Detailed Rendition Inventory & Per-Tier Storage Accounting | `api`, `admin` | `testing-deferred` | `AdminMediaController::renditions`, `storage()` (`local_source_bytes`, `local_rendition_bytes`, `local_track_bytes`), `MediaAssetDetailsPage.jsx` |
 | Processing Queue Priority & Interrupted-Job Recovery | `api`, `admin`, `worker` | `testing-deferred` | `ott.media.processing.v2` (`x-max-priority: 255`) + legacy drain, `EventPublisher` unrouted detection, `RecoverInterruptedMediaJobs` |

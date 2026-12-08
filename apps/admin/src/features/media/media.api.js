@@ -4,6 +4,9 @@ const API = '/api/admin/media';
 
 export const mediaApi = {
   list: (params) => axios.get(`${API}/assets`, { params }).then((response) => response.data),
+  savedSearches: () => axios.get(`${API}/saved-searches`).then((response) => response.data),
+  createSavedSearch: (data) => axios.post(`${API}/saved-searches`, data).then((response) => response.data),
+  deleteSavedSearch: (searchId) => axios.delete(`${API}/saved-searches/${encodeURIComponent(searchId)}`).then((response) => response.data),
   overview: () => axios.get('/api/admin/media/overview').then((response) => response.data),
   storage: () => axios.get(`${API}/storage`).then((response) => response.data),
   archived: (params) => axios.get(`${API}/archived`, { params }).then((response) => response.data),
