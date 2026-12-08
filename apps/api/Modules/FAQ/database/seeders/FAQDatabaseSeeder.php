@@ -4,6 +4,8 @@ namespace Modules\FAQ\database\seeders;
 
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Schema;
 use Modules\FAQ\Models\FAQ;
 use Modules\MenuBuilder\Models\MenuBuilder;
 
@@ -18,6 +20,11 @@ class FAQDatabaseSeeder extends Seeder
     public function run()
     {
         $this->ensureLocalOrTestingEnvironment();
+
+        if (Schema::hasTable('admin_cms_faq_revisions') && \DB::table('admin_cms_faq_revisions')->exists()) {
+            $this->command?->warn('Existing FAQ revision history found; preserving current FAQ data.');
+            return;
+        }
 
 
 
@@ -361,6 +368,10 @@ You can choose your preferred method at checkout.',
                 'deleted_at' => NULL,
             ),
         ));
+
+        \DB::table('faqs')->whereNull('public_id')->orderBy('id')->get(['id'])->each(static function (object $faq): void {
+            \DB::table('faqs')->where('id', $faq->id)->update(['public_id' => (string) Str::uuid7()]);
+        });
 
 
     }

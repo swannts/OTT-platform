@@ -17,6 +17,7 @@ final class AdminApprovalInboxService
         'expenses' => ['permission' => 'finance.expenses.approve', 'table' => 'finance_expense_claims', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/expenses', 'type' => 'Expense claim'],
         'budgets' => ['permission' => 'finance.budgets.approve', 'table' => 'finance_budget_versions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/budgets', 'type' => 'Budget revision'],
         'partners' => ['permission' => 'partners.directory.approve', 'table' => 'commercial_partners', 'owner' => 'submitted_by', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/partners', 'type' => 'Partner onboarding'],
+        'faqs' => ['permission' => 'cms.faqs.approve', 'table' => 'admin_cms_faq_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/cms/faqs', 'type' => 'FAQ publication'],
     ];
 
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
@@ -105,6 +106,10 @@ final class AdminApprovalInboxService
             case 'partners':
                 $title = $row->display_name ?: $row->legal_name ?: $title;
                 $summary = ucfirst((string) $row->partner_type).' partner onboarding';
+                break;
+            case 'faqs':
+                $title = $row->question ?: $title;
+                $summary = ucfirst((string) $row->operation).' FAQ revision';
                 break;
         }
 

@@ -93,6 +93,13 @@ Route::prefix('admin')->group(function () {
     Route::post('invitations/accept', [\App\Http\Controllers\API\AdminInvitationController::class, 'accept'])->middleware('throttle:5,1');
     Route::middleware(['auth:sanctum', 'explicit.permission:admin.access'])->group(function () {
         Route::get('approvals/inbox', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'index']);
+        Route::get('cms/faqs', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'faqs'])->middleware('explicit.permission:cms.faqs.view');
+        Route::get('cms/faqs/revisions', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'revisions'])->middleware('explicit.permission:cms.faqs.view');
+        Route::post('cms/faqs/revisions', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'createRevision'])->middleware('explicit.permission:cms.faqs.manage');
+        Route::patch('cms/faqs/revisions/{revision}', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'updateRevision'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
+        Route::post('cms/faqs/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
+        Route::post('cms/faqs/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
+        Route::post('cms/faqs/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
         Route::get('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'index'])->middleware('explicit.permission:operations.automation.view');
         Route::post('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'store'])->middleware('explicit.permission:operations.automation.manage');
         Route::get('automation/rules/{rule}/versions', [\App\Http\Controllers\API\AdminAutomationController::class, 'versions'])->whereUuid('rule')->middleware('explicit.permission:operations.automation.view');
@@ -507,6 +514,7 @@ Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
     Route::post('pay-per-view/calculate-price', [WebPaymentApiController::class, 'calculatePayPerViewPrice']);
 
     // Pages & Policies (Terms, Privacy, About)
+    Route::get('faqs', [\App\Http\Controllers\API\PublicFaqController::class, 'index']);
     Route::get('pages/{slug}', [PageApiController::class, 'getPageDetails']);
 });
 Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(function () {

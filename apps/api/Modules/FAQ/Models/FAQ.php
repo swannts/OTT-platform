@@ -5,6 +5,7 @@ namespace Modules\FAQ\Models;
 use App\Models\BaseModel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 class FAQ extends BaseModel
 {
@@ -35,5 +36,12 @@ class FAQ extends BaseModel
     protected static function newFactory()
     {
         return \Modules\FAQ\database\factories\FAQFactory::new();
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $faq): void {
+            if (empty($faq->public_id)) $faq->public_id = (string) Str::uuid7();
+        });
     }
 }
