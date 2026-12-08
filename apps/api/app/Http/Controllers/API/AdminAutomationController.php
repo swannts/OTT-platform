@@ -25,11 +25,17 @@ final class AdminAutomationController extends Controller
     public function executions(Request $request, AdminAutomationService $automation): JsonResponse
     {
         $filters = $request->validate([
-            'status' => ['sometimes', Rule::in(['pending', 'completed', 'skipped', 'failed'])],
+            'status' => ['sometimes', Rule::in(['pending', 'running', 'completed', 'skipped', 'failed'])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
         ]);
 
         return response()->json($automation->executions($filters));
+    }
+
+    public function retryExecution(Request $request, string $execution, AdminAutomationService $automation): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:500']]);
+        return response()->json(['data' => $automation->retryExecution($request->user(), $execution, $data['reason'])], 202);
     }
 
     public function versions(string $rule, AdminAutomationService $automation): JsonResponse

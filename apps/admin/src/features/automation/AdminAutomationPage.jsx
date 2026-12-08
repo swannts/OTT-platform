@@ -41,6 +41,8 @@ export function AdminAutomationPage() {
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [retrySelected, setRetrySelected] = useState(null);
+  const [retryReason, setRetryReason] = useState('');
   const [history, setHistory] = useState(null);
   const [form, setForm] = useState({ name: '', breach_kind: 'first_response', action_type: 'notify_ticket_assignee', reason: '' });
 
@@ -79,6 +81,18 @@ export function AdminAutomationPage() {
     catch (cause) { setError(errorMessage(cause)); }
   };
 
+  const retryExecution = async (event) => {
+    event.preventDefault();
+    if (!retrySelected) return;
+    setError(''); setNotice('');
+    try {
+      await automationApi.retryExecution(retrySelected.id, { reason: retryReason.trim() });
+      setRetrySelected(null); setRetryReason('');
+      setNotice('One audited manual retry was queued. The normal worker will revalidate the ticket and rule before running it.');
+      await load();
+    } catch (cause) { setError(errorMessage(cause)); }
+  };
+
   return (
     <DashboardContent>
       <RbacPageHeader title="Business rules and automation" description="Configure controlled operational rules and review their idempotent execution history." />
@@ -97,9 +111,9 @@ export function AdminAutomationPage() {
               </TableBody></Table></TableContainer>}
           </Card>
           <Card sx={{ p: 2.5 }}>
-            <Typography variant="h6" sx={{ mb: 2 }}>Recent executions</Typography>
-            {runs.length === 0 ? <Alert severity="info">No rule executions have been recorded.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Rule</TableCell><TableCell>Ticket</TableCell><TableCell>Event</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Result</TableCell><TableCell>Created</TableCell></TableRow></TableHead><TableBody>
-              {runs.map((run) => <TableRow key={run.id}><TableCell>{run.rule_name}</TableCell><TableCell>{run.context?.ticket_id || '—'}</TableCell><TableCell>{label(run.context?.breach_kind)}</TableCell><TableCell><Chip size="small" label={run.status} color={run.status === 'completed' ? 'success' : run.status === 'failed' ? 'error' : 'default'} /></TableCell><TableCell>{run.attempt_count}</TableCell><TableCell>{run.failure_reason || '—'}</TableCell><TableCell>{dateLabel(run.created_at)}</TableCell></TableRow>)}
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}><Typography variant="h6">Recent executions</Typography><Button size="small" onClick={load} disabled={loading}>Refresh</Button></Stack>
+            {runs.length === 0 ? <Alert severity="info">No rule executions have been recorded.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Rule</TableCell><TableCell>Ticket</TableCell><TableCell>Event</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Result</TableCell><TableCell>Created</TableCell><TableCell>Recovery</TableCell></TableRow></TableHead><TableBody>
+              {runs.map((run) => <TableRow key={run.id}><TableCell>{run.rule_name}</TableCell><TableCell>{run.context?.ticket_id || '—'}</TableCell><TableCell>{label(run.context?.breach_kind)}</TableCell><TableCell><Chip size="small" label={run.status} color={run.status === 'completed' ? 'success' : run.status === 'failed' ? 'error' : 'default'} /></TableCell><TableCell>{run.attempt_count}{run.manual_retry_count ? ` · manual retry ${run.manual_retry_count}/1` : ''}</TableCell><TableCell><Stack spacing={0.25}><Typography variant="body2">{run.failure_reason || '—'}</Typography>{run.manual_retry_reason && <Typography variant="caption" color="text.secondary">Manual retry: {run.manual_retry_reason}</Typography>}</Stack></TableCell><TableCell>{dateLabel(run.created_at)}</TableCell><TableCell>{canManage && run.status === 'failed' && Number(run.attempt_count) >= 5 && Number(run.manual_retry_count || 0) === 0 ? <Button size="small" onClick={() => { setRetrySelected(run); setRetryReason(''); }}>Retry once</Button> : run.manual_retry_requested_at ? <Typography variant="caption">Requested {dateLabel(run.manual_retry_requested_at)}</Typography> : '—'}</TableCell></TableRow>)}
             </TableBody></Table></TableContainer>}
           </Card>
         </>}
@@ -112,6 +126,7 @@ export function AdminAutomationPage() {
         <TextField required multiline minRows={2} label="Reason for creating this rule" value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} inputProps={{ maxLength: 500 }} />
       </Stack></DialogContent><DialogActions><Button onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" variant="contained">Save draft</Button></DialogActions></form></Dialog>
       <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth="sm"><form onSubmit={changeStatus}><DialogTitle>{selected?.nextStatus === 'active' ? 'Activate rule' : 'Pause rule'}</DialogTitle><DialogContent><TextField required fullWidth multiline minRows={2} sx={{ mt: 1 }} label="Reason" value={selected?.reason || ''} onChange={(event) => setSelected({ ...selected, reason: event.target.value })} inputProps={{ maxLength: 500 }} /></DialogContent><DialogActions><Button onClick={() => setSelected(null)}>Cancel</Button><Button type="submit" variant="contained">Confirm</Button></DialogActions></form></Dialog>
+      <Dialog open={Boolean(retrySelected)} onClose={() => setRetrySelected(null)} fullWidth maxWidth="sm"><form onSubmit={retryExecution}><DialogTitle>Retry automation once</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Alert severity="warning">This execution exhausted five automatic attempts. One additional attempt will be allowed, bringing the maximum to six. The system will recheck that the rule is active and the support SLA breach still applies.</Alert><TextField autoFocus required fullWidth multiline minRows={2} label="Reason for retry" value={retryReason} onChange={(event) => setRetryReason(event.target.value)} inputProps={{ minLength: 5, maxLength: 500 }} /></Stack></DialogContent><DialogActions><Button onClick={() => setRetrySelected(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={retryReason.trim().length < 5}>Queue retry</Button></DialogActions></form></Dialog>
       <Dialog open={Boolean(history)} onClose={() => setHistory(null)} fullWidth maxWidth="md"><DialogTitle>{history?.name} · version history</DialogTitle><DialogContent><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Version</TableCell><TableCell>Status</TableCell><TableCell>Changed by</TableCell><TableCell>Reason</TableCell><TableCell>Date</TableCell></TableRow></TableHead><TableBody>{(history?.versions || []).map((version) => <TableRow key={version.id}><TableCell>v{version.version}</TableCell><TableCell>{version.status}</TableCell><TableCell>{version.changed_by}</TableCell><TableCell>{version.change_reason}</TableCell><TableCell>{dateLabel(version.created_at)}</TableCell></TableRow>)}</TableBody></Table></TableContainer></DialogContent><DialogActions><Button onClick={() => setHistory(null)}>Close</Button></DialogActions></Dialog>
     </DashboardContent>
   );

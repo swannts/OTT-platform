@@ -115,4 +115,57 @@ class AdminAutomationWorkflowTest extends TestCase
             Carbon::setTestNow();
         }
     }
+
+    public function test_exhausted_sla_execution_can_be_manually_retried_once_with_a_reason(): void
+    {
+        Carbon::setTestNow('2026-12-08 18:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+            $assignee = User::factory()->create();
+            $assignee->assignRole('customer_support');
+            $customer = User::factory()->create();
+            $ruleId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/automation/rules', [
+                'name' => 'Retry exhausted support alert', 'breach_kind' => 'first_response',
+                'reason' => 'Create a controlled recovery rule for exhausted notifications.',
+            ])->assertCreated()->json('data.id');
+            $this->patchJson('/api/admin/automation/rules/'.$ruleId.'/status', [
+                'status' => 'active', 'reason' => 'Enable controlled recovery for the alert rule.',
+            ])->assertOk();
+
+            $ticketId = (string) Str::uuid7();
+            $dueAt = now('UTC')->subMinute();
+            \Illuminate\Support\Facades\DB::table('support_tickets')->insert([
+                'public_id' => $ticketId, 'customer_id' => $customer->id, 'created_by' => $customer->id,
+                'assigned_to' => $assignee->id, 'subject' => 'Playback assistance', 'description' => 'Unable to start playback.',
+                'category' => 'playback', 'priority' => 'high', 'status' => 'open', 'sla_first_response_minutes' => 30,
+                'first_response_due_at' => $dueAt, 'created_at' => now('UTC')->subHour(), 'updated_at' => now('UTC'),
+            ]);
+            $executionId = (string) Str::uuid7();
+            \Illuminate\Support\Facades\DB::table('admin_automation_executions')->insert([
+                'id' => $executionId, 'rule_id' => $ruleId, 'rule_version' => 2,
+                'idempotency_key' => hash('sha256', implode('|', [$ticketId, 'first_response', $dueAt])),
+                'source_type' => 'support_ticket', 'source_id' => $ticketId, 'event_type' => 'first_response',
+                'status' => 'failed', 'context' => json_encode(['ticket_id' => $ticketId, 'breach_kind' => 'first_response'], JSON_THROW_ON_ERROR),
+                'attempt_count' => 5, 'manual_retry_count' => 0, 'failure_reason' => 'Automatic retry limit reached.',
+                'created_at' => now('UTC'), 'updated_at' => now('UTC'),
+            ]);
+
+            $this->postJson("/api/admin/automation/executions/{$executionId}/retry", ['reason' => 'Provider notification service recovered.'])
+                ->assertAccepted()->assertJsonPath('data.status', 'pending')->assertJsonPath('data.manual_retry_count', 1);
+            $this->postJson("/api/admin/automation/executions/{$executionId}/retry", ['reason' => 'Do not allow a second manual retry.'])
+                ->assertStatus(409);
+            $this->assertDatabaseHas('admin_audit_logs', [
+                'action' => 'admin.automation_execution.manual_retry_requested', 'resource_id' => $executionId,
+            ]);
+
+            $this->assertSame(1, app(AdminAutomationService::class)->processSupportSlaBreaches());
+            $this->assertDatabaseHas('admin_automation_executions', [
+                'id' => $executionId, 'status' => 'completed', 'attempt_count' => 6, 'manual_retry_count' => 1,
+            ]);
+            $this->assertSame(1, $assignee->notifications()->where('type', \App\Notifications\SupportSlaAutomationNotification::class)->count());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
 }

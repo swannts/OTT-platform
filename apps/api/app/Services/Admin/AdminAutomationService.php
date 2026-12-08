@@ -5,6 +5,7 @@ namespace App\Services\Admin;
 use App\Models\User;
 use App\Notifications\SupportSlaAutomationNotification;
 use App\Support\Rbac\AdminAuditLogger;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -29,7 +30,7 @@ final class AdminAutomationService
     {
         $query = DB::table('admin_automation_executions as runs')
             ->join('admin_automation_rules as rules', 'rules.id', '=', 'runs.rule_id')
-            ->select(['runs.id', 'runs.rule_id', 'rules.name as rule_name', 'runs.rule_version', 'runs.status', 'runs.context', 'runs.attempt_count', 'runs.failure_reason', 'runs.completed_at', 'runs.created_at']);
+            ->select(['runs.id', 'runs.rule_id', 'rules.name as rule_name', 'runs.rule_version', 'runs.status', 'runs.context', 'runs.attempt_count', 'runs.manual_retry_count', 'runs.manual_retry_requested_by', 'runs.manual_retry_requested_at', 'runs.manual_retry_reason', 'runs.failure_reason', 'runs.completed_at', 'runs.created_at']);
         if (! empty($filters['status'])) $query->where('runs.status', $filters['status']);
         $page = $query->orderByDesc('runs.created_at')->paginate($filters['per_page'] ?? 25);
 
@@ -54,6 +55,39 @@ final class AdminAutomationService
                 'change_reason' => $version->change_reason, 'created_at' => $version->created_at,
                 'changed_by' => trim(($version->first_name ?? '').' '.($version->last_name ?? '')) ?: $version->email,
             ])->all();
+    }
+
+    public function retryExecution(User $actor, string $executionId, string $reason): object
+    {
+        return DB::transaction(function () use ($actor, $executionId, $reason): object {
+            $reference = DB::table('admin_automation_executions')->where('id', $executionId)->first();
+            abort_unless($reference, 404);
+            $rule = DB::table('admin_automation_rules')->where('id', $reference->rule_id)->lockForUpdate()->first();
+            $run = DB::table('admin_automation_executions')->where('id', $executionId)->lockForUpdate()->first();
+            abort_unless($run && (string) $run->rule_id === (string) $reference->rule_id, 404);
+            abort_unless($run->status === 'failed' && (int) $run->attempt_count >= 5, 409, 'Only executions that exhausted automatic retries can be manually retried.');
+            abort_unless((int) $run->manual_retry_count === 0, 409, 'This execution has already used its one manual retry.');
+            abort_unless($run->source_type === 'support_ticket' && in_array($run->event_type, ['first_response', 'resolution'], true), 409, 'The execution source is not eligible for manual retry.');
+            abort_unless(DB::table('support_tickets')->where('public_id', $run->source_id)->exists(), 409, 'The source support ticket no longer exists.');
+
+            abort_unless($rule && $rule->status === 'active'
+                && $rule->trigger_type === 'support.sla_breached'
+                && in_array($rule->action_type, ['notify_ticket_assignee', 'create_assignee_task'], true)
+                && $rule->breach_kind === $run->event_type,
+                409, 'The source rule is not active and eligible for retry.');
+
+            $now = now('UTC');
+            DB::table('admin_automation_executions')->where('id', $executionId)->update([
+                'status' => 'pending', 'manual_retry_count' => 1,
+                'manual_retry_requested_by' => $actor->getKey(), 'manual_retry_requested_at' => $now,
+                'manual_retry_reason' => trim($reason), 'updated_at' => $now,
+            ]);
+            $this->audit->record($actor, 'admin.automation_execution.manual_retry_requested', 'admin_automation_execution', $executionId,
+                ['status' => $run->status, 'attempt_count' => (int) $run->attempt_count],
+                ['status' => 'pending', 'manual_retry_count' => 1, 'reason' => trim($reason)]);
+
+            return DB::table('admin_automation_executions')->where('id', $executionId)->first();
+        }, 3);
     }
 
     public function create(User $actor, array $data, AdminAuditLogger $audit): object
@@ -88,6 +122,10 @@ final class AdminAutomationService
                 'status' => $status, 'version' => $version, 'updated_by' => $actor->id,
                 'change_reason' => trim($reason), 'updated_at' => $now,
             ]);
+            if ($status === 'paused') {
+                DB::table('admin_automation_executions')->where('rule_id', $id)->where('status', 'pending')->where('manual_retry_count', '>', 0)
+                    ->update(['status' => 'skipped', 'failure_reason' => 'The source rule was paused before the manual retry ran.', 'completed_at' => $now, 'updated_at' => $now]);
+            }
             $values = ['name' => $rule->name, 'trigger_type' => $rule->trigger_type, 'action_type' => $rule->action_type,
                 'breach_kind' => $rule->breach_kind, 'status' => $status, 'change_reason' => trim($reason)];
             $this->snapshotVersion($id, $version, $values, $actor->id);
@@ -108,20 +146,32 @@ final class AdminAutomationService
             if (! in_array($rule->breach_kind, ['first_response', 'resolution'], true)) continue;
             $kind = $rule->breach_kind;
             $failedRuns = DB::table('admin_automation_executions')->where('rule_id', $rule->id)
+                ->where('event_type', $kind)
                 ->where(function ($query): void {
                     $query->where(function ($failed): void {
-                        $failed->where('status', 'failed')->where('attempt_count', '<', 5);
+                        $failed->where('status', 'failed')->where(function ($attempts): void {
+                            $attempts->where('attempt_count', '<', 5)
+                                ->orWhere(function ($manual): void { $manual->where('manual_retry_count', '>', 0)->where('attempt_count', '<', 6); });
+                        });
                     })->orWhere(function ($stale): void {
-                        $stale->where('status', 'running')->where('attempt_count', '<=', 5)->where('updated_at', '<', now('UTC')->subMinutes(5));
+                        $stale->where('status', 'running')->where(function ($attempts): void {
+                            $attempts->where('attempt_count', '<=', 5)
+                                ->orWhere(function ($manual): void { $manual->where('manual_retry_count', '>', 0)->where('attempt_count', '<', 6); });
+                        })->where('updated_at', '<', now('UTC')->subMinutes(5));
+                    })->orWhere(function ($manualPending): void {
+                        $manualPending->where('status', 'pending')->where('manual_retry_count', '>', 0)->where('attempt_count', '<', 6);
                     });
                 })->orderBy('created_at')->limit($limit)
-                ->get(['source_id']);
+                ->get(['source_id', 'idempotency_key', 'manual_retry_count']);
             foreach ($failedRuns as $failedRun) {
                 $ticket = DB::table('support_tickets')->where('public_id', $failedRun->source_id)->first(['id', 'public_id', 'assigned_to', 'subject', 'first_response_due_at', 'resolution_due_at']);
                 if ($ticket) {
-                    $dueAt = $kind === 'first_response' ? $ticket->first_response_due_at : $ticket->resolution_due_at;
-                    $this->executeAction($rule, $ticket, $kind, hash('sha256', implode('|', [$ticket->public_id, $kind, $dueAt])));
+                    $this->executeAction($rule, $ticket, $kind, $failedRun->idempotency_key);
                     $processed++;
+                } elseif ((int) $failedRun->manual_retry_count > 0) {
+                    DB::table('admin_automation_executions')->where('rule_id', $rule->id)->where('source_id', $failedRun->source_id)
+                        ->where('event_type', $kind)->where('status', 'pending')->where('manual_retry_count', '>', 0)
+                        ->update(['status' => 'skipped', 'failure_reason' => 'The source support ticket no longer exists.', 'completed_at' => now('UTC'), 'updated_at' => now('UTC')]);
                 }
             }
             $tickets = DB::table('support_tickets')->whereNotNull('assigned_to')
@@ -179,9 +229,10 @@ final class AdminAutomationService
                     ]);
                     if ((int) $run->attempt_count >= 5) return [$run->id, false];
                 }
-                if ((int) $run->attempt_count >= 5) return [$run->id, false];
+                $attemptLimit = (int) $run->manual_retry_count > 0 ? 6 : 5;
+                if ((int) $run->attempt_count >= $attemptLimit) return [$run->id, false];
                 $updated = DB::table('admin_automation_executions')->where('id', $run->id)->whereIn('status', ['pending', 'failed'])
-                    ->where('attempt_count', '<', 5)->update([
+                    ->where('attempt_count', '<', $attemptLimit)->update([
                         'status' => 'running', 'rule_version' => $currentRule->version,
                         'attempt_count' => DB::raw('attempt_count + 1'), 'failure_reason' => null, 'updated_at' => now('UTC'),
                     ]);
@@ -201,8 +252,15 @@ final class AdminAutomationService
                     return;
                 }
                 $currentTicket = DB::table('support_tickets')->where('public_id', $ticket->public_id)->lockForUpdate()->first();
-                if (! $currentTicket || $currentTicket->assigned_to === null
-                    || ($kind === 'resolution' && (in_array($currentTicket->status, ['resolved', 'closed'], true) || $currentTicket->resolved_at !== null))) {
+                $dueAt = $kind === 'first_response' ? $currentTicket?->first_response_due_at : $currentTicket?->resolution_due_at;
+                $breachStillApplies = $currentTicket && $dueAt && Carbon::parse($dueAt, 'UTC')->lt(now('UTC'))
+                    && ($kind === 'first_response'
+                        ? (! in_array($currentTicket->status, ['resolved', 'closed'], true)
+                            && ($currentTicket->first_response_at === null
+                                || ($currentTicket->first_response_source === 'external_logged'
+                                    && Carbon::parse($currentTicket->first_response_at, 'UTC')->gt(Carbon::parse($dueAt, 'UTC')))))
+                        : (! in_array($currentTicket->status, ['resolved', 'closed'], true) && $currentTicket->resolved_at === null));
+                if (! $currentTicket || $currentTicket->assigned_to === null || ! $breachStillApplies) {
                     DB::table('admin_automation_executions')->where('id', $executionId)->update(['status' => 'skipped', 'completed_at' => now('UTC'), 'updated_at' => now('UTC')]);
                     return;
                 }
