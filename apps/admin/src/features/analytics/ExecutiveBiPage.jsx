@@ -78,6 +78,7 @@ export function ExecutiveBiPage() {
 
   const rev = data?.revenue_distinction || {};
   const unit = data?.unit_economics || {};
+  const customers = data?.customer_metrics || {};
 
   return (
     <DashboardContent maxWidth="xl">
@@ -102,6 +103,20 @@ export function ExecutiveBiPage() {
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">CAC Estimate</Typography><Typography variant="h5">{unit.cac_estimate_minor !== null && unit.cac_estimate_minor !== undefined ? formatBdt(unit.cac_estimate_minor) : 'Unavailable'}</Typography></CardContent></Card>
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">New Paid Subscribers</Typography><Typography variant="h5">{unit.new_paid_subscribers ?? 0}</Typography></CardContent></Card>
         </Stack>
+
+        <Box>
+          <Typography variant="h6" sx={{ mb: 1 }}>Customer and subscriber health</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
+            Account totals use customer records; active and expired access is evaluated as of {customers.as_of ? new Date(customers.as_of).toLocaleString() : 'the current time'}.
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Registered customers</Typography><Typography variant="h5">{customers.registered_customers ?? 'Unavailable'}</Typography></CardContent></Card>
+            <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">New customers ({period})</Typography><Typography variant="h5">{customers.new_customers_in_period ?? 'Unavailable'}</Typography></CardContent></Card>
+            <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Active paid subscribers</Typography><Typography variant="h5">{customers.active_paid_subscribers ?? 'Unavailable'}</Typography></CardContent></Card>
+            <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Trial subscribers</Typography><Typography variant="h5">{customers.trial_subscribers ?? 'Unavailable'}</Typography></CardContent></Card>
+            <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Expired paid access</Typography><Typography variant="h5">{customers.expired_paid_subscribers ?? 'Unavailable'}</Typography></CardContent></Card>
+          </Stack>
+        </Box>
 
         <Card>
           <CardContent>

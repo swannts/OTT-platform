@@ -86,6 +86,26 @@ class AdminExecutiveDashboardTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_executive_overview_exposes_authoritative_customer_lifecycle_counts(): void
+    {
+        $operator = User::factory()->create(['user_type' => 'admin']);
+        $operator->givePermissionTo('analytics.revenue.view');
+        $paidCustomer = User::factory()->create(['user_type' => 'user']);
+        $trialCustomer = User::factory()->create(['user_type' => 'user']);
+        $expiredCustomer = User::factory()->create(['user_type' => 'user']);
+        $this->subscription($paidCustomer, false, now()->addDays(5));
+        $this->subscription($trialCustomer, true, now()->addDays(5));
+        $this->subscription($expiredCustomer, false, now()->subDay());
+
+        $this->actingAs($operator, 'sanctum')->getJson('/api/admin/executive/overview')
+            ->assertOk()
+            ->assertJsonPath('data.customer_metrics.registered_customers', 3)
+            ->assertJsonPath('data.customer_metrics.new_customers_in_period', 3)
+            ->assertJsonPath('data.customer_metrics.active_paid_subscribers', 1)
+            ->assertJsonPath('data.customer_metrics.trial_subscribers', 1)
+            ->assertJsonPath('data.customer_metrics.expired_paid_subscribers', 1);
+    }
+
     private function subscription(User $user, bool $isTrial, $endDate): int
     {
         return DB::table('subscriptions')->insertGetId([

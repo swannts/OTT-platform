@@ -23,6 +23,7 @@ class AdminExecutiveController extends Controller
         $period = $filters['period'] ?? now('UTC')->format('Y-m');
         $periodStart = Carbon::createFromFormat('!Y-m', $period, 'UTC');
         $periodEnd = $periodStart->copy()->addMonth();
+        $asOf = now('UTC');
         $collectedMinor = (int) DB::table('verified_payments')
             ->where('currency', 'BDT')
             ->whereNotNull('fulfilled_at')
@@ -62,6 +63,49 @@ class AdminExecutiveController extends Controller
             ->distinct()
             ->count('current_tx.user_id');
 
+        $customers = DB::table('users')->where('user_type', 'user')->whereNull('deleted_at');
+        $effectiveSubscriptions = DB::table('subscriptions as s')
+            ->join('users as u', 'u.id', '=', 's.user_id')
+            ->whereIn('s.status', ['active', 'scheduled'])
+            ->whereNull('s.deleted_at')
+            ->whereNull('u.deleted_at')
+            ->where('u.user_type', 'user')
+            ->where('u.status', 1)
+            ->where('u.is_banned', false)
+            ->where(function ($query) use ($asOf): void {
+                $query->whereNull('s.start_date')->orWhere('s.start_date', '<=', $asOf);
+            })
+            ->where(function ($query) use ($asOf): void {
+                $query->whereNull('s.end_date')->orWhere('s.end_date', '>', $asOf);
+            });
+        $activePaidSubscribers = (clone $effectiveSubscriptions)
+            ->where(fn ($query) => $query->where('s.is_trial', false)->orWhereNull('s.is_trial'))
+            ->distinct()->count('s.user_id');
+        $trialSubscribers = (clone $effectiveSubscriptions)->where('s.is_trial', true)->distinct()->count('s.user_id');
+        $expiredPaidSubscribers = (int) DB::table('subscriptions as expired')
+            ->join('users as u', 'u.id', '=', 'expired.user_id')
+            ->whereNull('expired.deleted_at')
+            ->whereNull('u.deleted_at')
+            ->where('u.user_type', 'user')
+            ->where('u.status', 1)
+            ->where('u.is_banned', false)
+            ->where(fn ($query) => $query->where('expired.is_trial', false)->orWhereNull('expired.is_trial'))
+            ->where(function ($query) use ($asOf): void {
+                $query->where('expired.status', 'expired')
+                    ->orWhere(fn ($ended) => $ended->whereNotNull('expired.end_date')->where('expired.end_date', '<=', $asOf));
+            })
+            ->whereNotExists(function ($query) use ($asOf): void {
+                $query->selectRaw('1')
+                    ->from('subscriptions as current')
+                    ->whereColumn('current.user_id', 'expired.user_id')
+                    ->whereIn('current.status', ['active', 'scheduled'])
+                    ->whereNull('current.deleted_at')
+                    ->where(fn ($eligible) => $eligible->whereNull('current.start_date')->orWhere('current.start_date', '<=', $asOf))
+                    ->where(fn ($eligible) => $eligible->whereNull('current.end_date')->orWhere('current.end_date', '>', $asOf))
+                    ->where(fn ($paid) => $paid->where('current.is_trial', false)->orWhereNull('current.is_trial'));
+            })
+            ->distinct()->count('expired.user_id');
+
         $cacMinor = ($marketingSpendMinor > 0 && $newPaidSubscribers > 0)
             ? (int) intdiv($marketingSpendMinor, $newPaidSubscribers)
             : null;
@@ -76,6 +120,14 @@ class AdminExecutiveController extends Controller
         return response()->json([
             'data' => [
                 'period' => $period,
+                'customer_metrics' => [
+                    'registered_customers' => (int) $customers->count(),
+                    'new_customers_in_period' => (int) (clone $customers)->where('created_at', '>=', $periodStart)->where('created_at', '<', $periodEnd)->count(),
+                    'active_paid_subscribers' => $activePaidSubscribers,
+                    'trial_subscribers' => $trialSubscribers,
+                    'expired_paid_subscribers' => $expiredPaidSubscribers,
+                    'as_of' => $asOf->toIso8601String(),
+                ],
                 'revenue_distinction' => [
                     'collected_gross_minor' => $collectedMinor,
                     'confirmed_refunds_minor' => $refundedMinor,
