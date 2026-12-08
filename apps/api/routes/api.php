@@ -153,6 +153,7 @@ Route::prefix('admin')->group(function () {
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
         Route::get('content/release-calendar', [\App\Http\Controllers\API\AdminContentReleaseCalendarController::class, 'index'])->middleware('explicit.permission:content.view');
+        Route::get('content/published-search', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'searchPublishedContent'])->middleware('explicit.permission:content.submit');
         Route::post('content/{content}/submit', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'submit'])->middleware('explicit.permission:content.submit');
         Route::post('content/{contentType}/{content}/revisions', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'submitPublishedRevision'])->middleware('explicit.permission:content.submit');
         Route::post('content/reviews/{submission}/approve', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'approve'])->middleware('explicit.permission:content.approve');

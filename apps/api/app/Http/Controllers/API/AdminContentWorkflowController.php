@@ -19,6 +19,44 @@ use Modules\Video\Models\Video;
 
 class AdminContentWorkflowController extends Controller
 {
+    public function searchPublishedContent(Request $request): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.submit'), 403);
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.update'), 403);
+        $filters = $request->validate([
+            'content_type' => ['required', 'in:entertainment,video,episode'],
+            'search' => ['required', 'string', 'min:2', 'max:120'],
+        ]);
+
+        $contentType = $filters['content_type'];
+        $model = $this->contentModel($contentType);
+        $search = trim($filters['search']);
+        $columns = ['id', 'name', 'name_bn', 'release_date', 'poster_url'];
+        if ($contentType !== 'episode') {
+            $columns[] = 'type';
+        }
+        $items = $model::query()
+            ->where('status', true)
+            ->when($contentType === 'video', fn ($query) => $query->where('type', 'video'))
+            ->where(function ($query) use ($search): void {
+                $query->where('name', 'like', '%'.$search.'%')
+                    ->orWhere('name_bn', 'like', '%'.$search.'%')
+                    ->orWhere('id', $search);
+            })
+            ->orderBy('name')
+            ->limit(20)
+            ->get($columns);
+
+        return response()->json(['data' => $items->map(fn (Model $item): array => [
+            'id' => (string) $item->getKey(),
+            'name' => $item->getAttribute('name'),
+            'name_bn' => $item->getAttribute('name_bn'),
+            'type' => $contentType === 'video' ? 'video' : ($contentType === 'episode' ? 'episode' : $item->getAttribute('type')),
+            'release_date' => $item->release_date?->toDateString(),
+            'poster_url' => $item->getAttribute('poster_url'),
+        ])->values()]);
+    }
+
     public function queue(Request $request): JsonResponse
     {
         $filters = $request->validate([

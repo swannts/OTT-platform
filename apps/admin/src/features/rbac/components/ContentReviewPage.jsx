@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -40,6 +41,11 @@ export function ContentReviewPage() {
   const [contentType, setContentType] = useState('entertainment');
   const [rows, setRows] = useState([]);
   const [contentId, setContentId] = useState('');
+  const [revisionType, setRevisionType] = useState('entertainment');
+  const [revisionSearch, setRevisionSearch] = useState('');
+  const [revisionOptions, setRevisionOptions] = useState([]);
+  const [revisionItem, setRevisionItem] = useState(null);
+  const [searchingPublishedContent, setSearchingPublishedContent] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -80,6 +86,29 @@ export function ContentReviewPage() {
       active = false;
     };
   }, [activeStatus, canPublish, canReview, contentType, load]);
+
+  useEffect(() => {
+    const query = revisionSearch.trim();
+    if (query.length < 2) {
+      setRevisionOptions([]);
+      setSearchingPublishedContent(false);
+      return undefined;
+    }
+
+    let active = true;
+    const timeout = setTimeout(() => {
+      setSearchingPublishedContent(true);
+      rbacApi.searchPublishedContent({ content_type: revisionType, search: query })
+        .then((response) => { if (active) setRevisionOptions(response.data || []); })
+        .catch((searchError) => { if (active) setError(searchError.response?.data?.message || 'Published titles could not be searched.'); })
+        .finally(() => { if (active) setSearchingPublishedContent(false); });
+    }, 250);
+
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
+  }, [revisionSearch, revisionType]);
 
   const run = async (operation, successMessage) => {
     setLoading(true);
@@ -125,17 +154,38 @@ export function ContentReviewPage() {
               if (form.get(`clear_${field}`) === 'on') changes[field] = null;
               else if (value) changes[field] = value;
             });
-            const id = String(form.get('content_id') || '').trim();
+            const id = revisionItem?.id;
             const reason = String(form.get('reason') || '').trim();
+            if (!id) {
+              setError('Select a published title before submitting this revision.');
+              return;
+            }
             await run(async () => {
-              await rbacApi.submitContentRevision(contentType, id, { changes, reason });
+              await rbacApi.submitContentRevision(revisionType, id, { changes, reason });
               formElement.reset();
+              setRevisionItem(null);
+              setRevisionSearch('');
             }, 'Published metadata revision submitted for independent review.');
           }}>
             <Stack spacing={1.5}>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Content type</InputLabel><Select label="Content type" value={contentType} onChange={(event) => setContentType(event.target.value)}><MenuItem value="entertainment">Movie or series</MenuItem><MenuItem value="video">Standalone video</MenuItem><MenuItem value="episode">Episode</MenuItem></Select></FormControl>
-                <TextField name="content_id" size="small" label="Published content ID" required fullWidth />
+                <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Content type</InputLabel><Select label="Content type" value={revisionType} onChange={(event) => { setRevisionType(event.target.value); setRevisionItem(null); setRevisionSearch(''); setRevisionOptions([]); }}><MenuItem value="entertainment">Movie or series</MenuItem><MenuItem value="video">Standalone video</MenuItem><MenuItem value="episode">Episode</MenuItem></Select></FormControl>
+                <Autocomplete
+                  fullWidth
+                  options={revisionOptions}
+                  value={revisionItem}
+                  inputValue={revisionSearch}
+                  loading={searchingPublishedContent}
+                  isOptionEqualToValue={(option, value) => option.id === value.id}
+                  getOptionLabel={(option) => [option.name, option.name_bn].filter(Boolean).join(' · ')}
+                  noOptionsText={revisionSearch.trim().length < 2 ? 'Type at least two characters' : 'No published titles found'}
+                  onInputChange={(_, value, reason) => {
+                    setRevisionSearch(value);
+                    if (reason === 'input') setRevisionItem(null);
+                  }}
+                  onChange={(_, value) => setRevisionItem(value)}
+                  renderInput={(params) => <TextField {...params} size="small" label="Find published title" required={!revisionItem} />}
+                />
               </Stack>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
                 <TextField name="name" size="small" label="Title (English)" fullWidth />

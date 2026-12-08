@@ -67,6 +67,8 @@ class AdminContentWorkflowTest extends TestCase
         $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$initialId}/approve", [])->assertOk();
         $this->actingAs($publisher, 'sanctum')->postJson("/api/admin/content/reviews/{$initialId}/publish")->assertOk();
         $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Reviewable film', 'status' => 1]);
+        $this->actingAs($editor, 'sanctum')->getJson('/api/admin/content/published-search?content_type=entertainment&search=Reviewable')
+            ->assertOk()->assertJsonPath('data.0.id', $contentId)->assertJsonPath('data.0.name', 'Reviewable film');
 
         $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")
             ->assertStatus(409);
