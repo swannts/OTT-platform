@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Blog;
 use App\Models\User;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -29,6 +30,8 @@ class AdminCmsBlogWorkflowTest extends TestCase
         $payload = [
             'title' => 'Stories of mercy', 'title_bn' => 'দয়ার গল্প', 'slug' => $slug,
             'summary' => 'An editorial summary.', 'summary_bn' => 'একটি সম্পাদকীয় সারাংশ।',
+            'seo_title' => 'Stories of mercy | NOOR Journal', 'seo_title_bn' => 'দয়ার গল্প | নূর জার্নাল',
+            'seo_description' => 'A reflection on mercy and family.', 'seo_description_bn' => 'দয়া ও পরিবার নিয়ে ভাবনা।',
             'content' => '<p>Mercy matters.</p><script>alert(1)</script>',
             'content_bn' => '<p>দয়া গুরুত্বপূর্ণ।</p>', 'category' => 'Reflection', 'category_bn' => 'প্রতিফলন',
             'tags' => ['mercy', 'family'], 'tags_bn' => ['দয়া', 'পরিবার'],
@@ -50,10 +53,15 @@ class AdminCmsBlogWorkflowTest extends TestCase
         $this->actingAs($reviewer, 'sanctum')->postJson('/api/admin/cms/blogs/revisions/'.$revisionId.'/approve', [
             'review_note' => 'Reviewed English and Bangla article copy.',
         ])->assertOk()->assertJsonPath('data.status', 'published');
-        $this->assertDatabaseHas('blogs', ['slug' => $slug, 'status' => 1, 'title_bn' => 'দয়ার গল্প']);
+        $this->assertDatabaseHas('blogs', [
+            'slug' => $slug, 'status' => 1, 'title_bn' => 'দয়ার গল্প',
+            'seo_title_bn' => 'দয়ার গল্প | নূর জার্নাল',
+        ]);
         $this->assertStringNotContainsString('script', (string) DB::table('blogs')->where('slug', $slug)->value('content'));
         $this->getJson('/api/v3/blogs/'.$slug, ['app-locale' => 'bn'])->assertOk()
             ->assertJsonPath('data.post.title', 'দয়ার গল্প')
+            ->assertJsonPath('data.post.seo_title', 'দয়ার গল্প | নূর জার্নাল')
+            ->assertJsonPath('data.post.seo_description', 'দয়া ও পরিবার নিয়ে ভাবনা।')
             ->assertJsonPath('data.post.content', '<p>দয়া গুরুত্বপূর্ণ।</p>');
 
         $firstEdit = $this->actingAs($editor, 'sanctum')->postJson('/api/admin/cms/blogs/revisions', [
@@ -69,5 +77,22 @@ class AdminCmsBlogWorkflowTest extends TestCase
         $this->actingAs($reviewer, 'sanctum')->postJson('/api/admin/cms/blogs/revisions/'.$firstEdit.'/approve')->assertOk();
         $this->postJson('/api/admin/cms/blogs/revisions/'.$staleEdit.'/approve')->assertStatus(409);
         $this->assertDatabaseHas('blogs', ['slug' => $slug, 'title' => 'Stories of compassion']);
+    }
+
+    public function test_bangla_blog_metadata_falls_back_to_localized_article_copy_without_seo_translation(): void
+    {
+        $slug = 'cms-localized-'.Str::lower(Str::random(10));
+        Blog::query()->create([
+            'title' => 'English title', 'title_bn' => 'বাংলা শিরোনাম', 'slug' => $slug,
+            'summary' => 'English summary', 'summary_bn' => 'বাংলা সারাংশ',
+            'content' => '<p>English content</p>', 'content_bn' => '<p>বাংলা বিষয়বস্তু</p>',
+            'author_name' => 'NOOR Editorial', 'reading_time' => 2, 'status' => 1, 'published_at' => now('UTC'),
+        ]);
+
+        $this->getJson('/api/v3/blogs/'.$slug, ['app-locale' => 'bn'])->assertOk()
+            ->assertJsonPath('data.post.title', 'বাংলা শিরোনাম')
+            ->assertJsonPath('data.post.summary', 'বাংলা সারাংশ')
+            ->assertJsonPath('data.post.seo_title', null)
+            ->assertJsonPath('data.post.seo_description', null);
     }
 }

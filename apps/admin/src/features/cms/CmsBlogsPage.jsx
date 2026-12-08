@@ -29,12 +29,14 @@ import { hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { cmsBlogsApi } from './cmsBlogs.api';
 
-const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'NOOR Editorial', author_avatar: '', reading_time: '5', is_featured: false, publish_status: true, reason: '' };
+const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', seo_title: '', seo_title_bn: '', seo_description: '', seo_description_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'NOOR Editorial', author_avatar: '', reading_time: '5', is_featured: false, publish_status: true, reason: '' };
 const errorText = (error) => error.response?.data?.message || 'The blog workflow could not be completed.';
 const tagsText = (tags) => Array.isArray(tags) ? tags.join(', ') : '';
 const toForm = (record) => ({
   title: record.title || '', title_bn: record.title_bn || '', slug: record.slug || '',
   summary: record.summary || '', summary_bn: record.summary_bn || '', content: record.content || '', content_bn: record.content_bn || '',
+  seo_title: record.seo_title || '', seo_title_bn: record.seo_title_bn || '',
+  seo_description: record.seo_description || '', seo_description_bn: record.seo_description_bn || '',
   image_url: record.image_url || '', category: record.category || 'General', category_bn: record.category_bn || '',
   tags: tagsText(record.tags), tags_bn: tagsText(record.tags_bn), author_name: record.author_name || 'NOOR Editorial',
   author_avatar: record.author_avatar || '', reading_time: String(record.reading_time || 5),
@@ -153,6 +155,11 @@ export function CmsBlogsPage() {
         {editForm('slug', 'URL slug', { required: true, inputProps: { maxLength: 255 } })}
         {editForm('summary', 'Summary · English', { multiline: true, minRows: 2 })}
         {editForm('summary_bn', 'Summary · Bangla', { multiline: true, minRows: 2 })}
+        <Typography variant="subtitle2">Search and social metadata · optional</Typography>
+        {editForm('seo_title', 'SEO title · English', { inputProps: { maxLength: 255 } })}
+        {editForm('seo_title_bn', 'SEO title · Bangla', { inputProps: { maxLength: 255 } })}
+        {editForm('seo_description', 'SEO description · English', { multiline: true, minRows: 2, inputProps: { maxLength: 500 } })}
+        {editForm('seo_description_bn', 'SEO description · Bangla', { multiline: true, minRows: 2, inputProps: { maxLength: 500 } })}
         {editForm('content', 'Article content · English (HTML supported)', { required: true, multiline: true, minRows: 8 })}
         {editForm('content_bn', 'Article content · Bangla (HTML supported)', { multiline: true, minRows: 8 })}
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>{editForm('image_url', 'Article image URL')}{editForm('category', 'Category · English')}{editForm('category_bn', 'Category · Bangla')}</Stack>

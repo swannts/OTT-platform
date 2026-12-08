@@ -3,6 +3,10 @@ export interface BlogPost {
   title: string;
   slug: string;
   summary?: string;
+  seo_title?: string | null;
+  seo_title_bn?: string | null;
+  seo_description?: string | null;
+  seo_description_bn?: string | null;
   content: string;
   image_url?: string;
   category: string;
@@ -44,4 +48,3 @@ export interface BlogDetailResponse {
   post: BlogPost;
   related: BlogPost[];
 }
-

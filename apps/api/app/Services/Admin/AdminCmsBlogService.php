@@ -31,6 +31,7 @@ final class AdminCmsBlogService
     {
         $blog = DB::table('blogs')->where('slug', $slug)->whereNull('deleted_at')->first([
             'title', 'title_bn', 'slug', 'summary', 'summary_bn', 'content', 'content_bn', 'image_url',
+            'seo_title', 'seo_title_bn', 'seo_description', 'seo_description_bn',
             'category', 'category_bn', 'tags', 'tags_bn', 'author_name', 'author_avatar', 'reading_time',
             'views_count', 'is_featured', 'status', 'published_at', 'updated_at',
         ]);
@@ -195,6 +196,8 @@ final class AdminCmsBlogService
             'title' => $data['title'], 'title_bn' => $data['title_bn'] ?? null, 'slug' => $data['slug'],
             'summary' => $data['summary'] ?? null, 'summary_bn' => $data['summary_bn'] ?? null,
             'content' => $data['content'], 'content_bn' => $data['content_bn'] ?? null,
+            'seo_title' => $data['seo_title'] ?? null, 'seo_title_bn' => $data['seo_title_bn'] ?? null,
+            'seo_description' => $data['seo_description'] ?? null, 'seo_description_bn' => $data['seo_description_bn'] ?? null,
             'image_url' => $data['image_url'] ?? null, 'category' => $data['category'] ?? 'General',
             'category_bn' => $data['category_bn'] ?? null,
             'tags' => isset($data['tags']) ? json_encode($data['tags'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) : null,
@@ -211,6 +214,8 @@ final class AdminCmsBlogService
             'title' => $revision->title, 'title_bn' => $revision->title_bn, 'slug' => $revision->slug,
             'summary' => $revision->summary, 'summary_bn' => $revision->summary_bn,
             'content' => $revision->content, 'content_bn' => $revision->content_bn,
+            'seo_title' => $revision->seo_title, 'seo_title_bn' => $revision->seo_title_bn,
+            'seo_description' => $revision->seo_description, 'seo_description_bn' => $revision->seo_description_bn,
             'image_url' => $revision->image_url, 'category' => $revision->category, 'category_bn' => $revision->category_bn,
             'tags' => $revision->tags, 'tags_bn' => $revision->tags_bn,
             'author_name' => $revision->author_name, 'author_avatar' => $revision->author_avatar,
@@ -223,7 +228,7 @@ final class AdminCmsBlogService
 
     private function blogHash(object $blog): string
     {
-        $fields = ['title', 'title_bn', 'slug', 'summary', 'summary_bn', 'content', 'content_bn', 'image_url', 'category', 'category_bn', 'tags', 'tags_bn', 'author_name', 'author_avatar', 'reading_time', 'is_featured', 'status', 'published_at'];
+        $fields = ['title', 'title_bn', 'slug', 'summary', 'summary_bn', 'content', 'content_bn', 'seo_title', 'seo_title_bn', 'seo_description', 'seo_description_bn', 'image_url', 'category', 'category_bn', 'tags', 'tags_bn', 'author_name', 'author_avatar', 'reading_time', 'is_featured', 'status', 'published_at'];
         $values = [];
         foreach ($fields as $field) $values[$field] = $blog->{$field} ?? null;
         return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
@@ -234,6 +239,8 @@ final class AdminCmsBlogService
         return [
             'title' => $blog->title, 'title_bn' => $blog->title_bn, 'slug' => $blog->slug,
             'category' => $blog->category, 'category_bn' => $blog->category_bn,
+            'seo_title' => $blog->seo_title, 'seo_title_bn' => $blog->seo_title_bn,
+            'seo_description' => $blog->seo_description, 'seo_description_bn' => $blog->seo_description_bn,
             'status' => (int) $blog->status, 'is_featured' => (bool) $blog->is_featured,
             'reading_time' => (int) $blog->reading_time, 'image_url' => $blog->image_url,
             'content_sha256' => hash('sha256', (string) $blog->content."\n".(string) $blog->content_bn),
@@ -246,6 +253,8 @@ final class AdminCmsBlogService
         return [
             'title' => $revision->title, 'title_bn' => $revision->title_bn, 'slug' => $revision->slug,
             'category' => $revision->category, 'category_bn' => $revision->category_bn,
+            'seo_title' => $revision->seo_title, 'seo_title_bn' => $revision->seo_title_bn,
+            'seo_description' => $revision->seo_description, 'seo_description_bn' => $revision->seo_description_bn,
             'status' => $values['status'], 'is_featured' => (bool) $revision->is_featured,
             'reading_time' => (int) $revision->reading_time, 'image_url' => $revision->image_url,
             'content_sha256' => hash('sha256', (string) $revision->content."\n".(string) $revision->content_bn),
@@ -259,6 +268,7 @@ final class AdminCmsBlogService
             ->where('revisions.id', $id)->first([
                 'revisions.id', 'blogs.slug as blog_slug', 'revisions.operation',
                 'revisions.title', 'revisions.title_bn', 'revisions.slug', 'revisions.summary', 'revisions.summary_bn',
+                'revisions.seo_title', 'revisions.seo_title_bn', 'revisions.seo_description', 'revisions.seo_description_bn',
                 'revisions.content', 'revisions.content_bn', 'revisions.image_url', 'revisions.category',
                 'revisions.category_bn', 'revisions.tags', 'revisions.tags_bn', 'revisions.author_name',
                 'revisions.author_avatar', 'revisions.reading_time', 'revisions.is_featured',

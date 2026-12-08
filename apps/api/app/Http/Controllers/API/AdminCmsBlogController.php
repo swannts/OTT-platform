@@ -89,6 +89,8 @@ final class AdminCmsBlogController extends Controller
             'slug' => ['required', 'string', 'max:255', 'alpha_dash', $slugRule],
             'summary' => ['nullable', 'string', 'max:10000'], 'summary_bn' => ['nullable', 'string', 'max:10000'],
             'content' => ['required', 'string', 'max:1000000'], 'content_bn' => ['nullable', 'string', 'max:1000000'],
+            'seo_title' => ['nullable', 'string', 'max:255'], 'seo_title_bn' => ['nullable', 'string', 'max:255'],
+            'seo_description' => ['nullable', 'string', 'max:500'], 'seo_description_bn' => ['nullable', 'string', 'max:500'],
             'image_url' => ['nullable', 'string', 'max:255'], 'category' => ['nullable', 'string', 'max:128'],
             'category_bn' => ['nullable', 'string', 'max:128'],
             'tags' => ['sometimes', 'array', 'max:30'], 'tags.*' => ['string', 'max:64', 'distinct'],
@@ -98,8 +100,11 @@ final class AdminCmsBlogController extends Controller
             'is_featured' => ['sometimes', 'boolean'], 'publish_status' => ['required', 'boolean'],
             'reason' => ['required', 'string', 'min:5', 'max:1000'],
         ]);
-        foreach (['title', 'title_bn', 'slug', 'category', 'category_bn', 'author_name', 'reason'] as $field) {
+        foreach (['title', 'title_bn', 'slug', 'category', 'category_bn', 'author_name', 'reason', 'seo_title', 'seo_title_bn'] as $field) {
             if (isset($data[$field])) $data[$field] = trim($data[$field]);
+        }
+        foreach (['seo_title', 'seo_title_bn', 'seo_description', 'seo_description_bn'] as $field) {
+            if (isset($data[$field])) $data[$field] = trim(strip_tags($data[$field]));
         }
         abort_if(mb_strlen($data['title']) < 2 || mb_strlen($data['reason']) < 5, 422, 'Title and reason must contain meaningful text.');
         if ($creating) {

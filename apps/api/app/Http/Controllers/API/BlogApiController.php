@@ -133,12 +133,16 @@ class BlogApiController extends Controller
         }
 
         $blog = clone $blog;
-        foreach (['title', 'summary', 'content', 'category', 'tags'] as $field) {
+        foreach (['title', 'summary', 'content', 'category', 'tags', 'seo_title', 'seo_description'] as $field) {
             $localizedField = "{$field}_bn";
             $localizedValue = $blog->getAttribute($localizedField);
 
             if ($localizedValue !== null && $localizedValue !== '' && $localizedValue !== []) {
                 $blog->setAttribute($field, $localizedValue);
+            } elseif (in_array($field, ['seo_title', 'seo_description'], true)) {
+                // Let the customer page fall back to the localized article
+                // title/summary instead of reusing English SEO copy in Bangla.
+                $blog->setAttribute($field, null);
             }
         }
 

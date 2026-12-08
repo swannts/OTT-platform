@@ -22,13 +22,15 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
   }
 
   const { post } = data;
+  const title = post.seo_title || post.title;
+  const description = post.seo_description || post.summary || 'Read this inspiring article on NOOR Islamic Cinema.';
   return {
-    title: `${post.title} | NOOR Journal`,
-    description: post.summary || 'Read this inspiring article on NOOR Islamic Cinema.',
+    title: `${title} | NOOR Journal`,
+    description,
     keywords: post.tags || ['Islamic cinema', 'NOOR Journal'],
     openGraph: {
-      title: `${post.title} | NOOR Journal`,
-      description: post.summary,
+      title: `${title} | NOOR Journal`,
+      description,
       url: `https://noorcinema.com/blog/${post.slug}`,
       siteName: 'NOOR Islamic Cinema',
       type: 'article',
@@ -47,8 +49,8 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
     },
     twitter: {
       card: 'summary_large_image',
-      title: `${post.title} | NOOR Journal`,
-      description: post.summary,
+      title: `${title} | NOOR Journal`,
+      description,
       images: post.image_url ? [post.image_url] : [],
     },
     alternates: {
@@ -72,7 +74,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     '@context': 'https://schema.org',
     '@type': 'BlogPosting',
     headline: post.title,
-    description: post.summary,
+    description: post.seo_description || post.summary,
     image: post.image_url,
     datePublished: post.published_at || post.created_at,
     author: {
@@ -94,7 +96,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
       />
       <BlogPostDetail post={post} related={related} />
     </>
