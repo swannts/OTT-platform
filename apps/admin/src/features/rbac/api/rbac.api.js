@@ -79,6 +79,7 @@ export const rbacApi = {
   searchArchiveableContent: (params) => axios.get(`${base}/content/archives/search`, { params }).then((response) => response.data),
   listContentArchives: (params) => axios.get(`${base}/content/archives`, { params }).then((response) => response.data),
   archiveContent: (contentType, contentId, data) => axios.post(`${base}/content/archives/${encodeURIComponent(contentType)}/${encodeURIComponent(contentId)}`, data).then((response) => response.data),
+  archiveContentMany: (contentType, data) => axios.post(`${base}/content/archives/${encodeURIComponent(contentType)}/bulk`, data).then((response) => response.data),
   restoreArchivedContent: (archiveId, data) => axios.post(`${base}/content/archives/${encodeURIComponent(archiveId)}/restore`, data).then((response) => response.data),
   mediaOverview: () => axios.get(`${base}/media/overview`).then((response) => response.data),
   subscriptionsOverview: () => axios.get(`${base}/subscriptions/overview`).then((response) => response.data),

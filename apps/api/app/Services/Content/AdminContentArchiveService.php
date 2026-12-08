@@ -52,43 +52,65 @@ final class AdminContentArchiveService
 
     public function archive(User $actor, string $type, string $contentId, string $reason, ?string $requestId = null): object
     {
+        return $this->archiveMany($actor, $type, [$contentId], $reason, $requestId)[0];
+    }
+
+    /** @param array<int, string> $contentIds
+     *  @return array<int, object>
+     */
+    public function archiveMany(User $actor, string $type, array $contentIds, string $reason, ?string $requestId = null): array
+    {
         $reason = trim($reason);
         abort_if(mb_strlen($reason) < 8, 422, 'A meaningful archive reason is required.');
+        $contentIds = array_values(array_unique(array_map('strval', $contentIds)));
+        abort_if($contentIds === [] || count($contentIds) > 25, 422, 'Select between one and 25 content records.');
+        sort($contentIds, SORT_STRING);
         $model = $this->modelFor($type);
 
-        return DB::transaction(function () use ($actor, $type, $contentId, $reason, $requestId, $model): object {
-            $content = $model::query()->whereKey($contentId)->lockForUpdate()->firstOrFail();
-            abort_unless($type !== 'video' || $content->getAttribute('type') === 'video', 404);
-            abort_unless((bool) $content->getAttribute('status'), 409, 'Only published content can be archived through this workflow.');
-            if ($type === 'entertainment' && in_array($content->getAttribute('type'), ['tvshow', 'tv_show'], true)) {
-                $hasPublishedEpisodes = Episode::query()->where('entertainment_id', $content->getKey())->where('status', true)->exists();
-                abort_if($hasPublishedEpisodes, 409, 'Archive or unpublish the series episodes before archiving their parent series.');
+        return DB::transaction(function () use ($actor, $type, $contentIds, $reason, $requestId, $model): array {
+            $contents = $model::query()->whereKey($contentIds)->orderBy('id')->lockForUpdate()->get()->keyBy(fn (Model $item): string => (string) $item->getKey());
+            abort_if($contents->count() !== count($contentIds), 404, 'One or more selected content records are unavailable.');
+
+            foreach ($contentIds as $contentId) {
+                $content = $contents->get($contentId);
+                abort_unless($type !== 'video' || $content->getAttribute('type') === 'video', 404);
+                abort_unless((bool) $content->getAttribute('status'), 409, 'Only published content can be archived through this workflow.');
+                if ($type === 'entertainment' && in_array($content->getAttribute('type'), ['tvshow', 'tv_show'], true)) {
+                    $hasPublishedEpisodes = Episode::query()->where('entertainment_id', $content->getKey())->where('status', true)->exists();
+                    abort_if($hasPublishedEpisodes, 409, 'Archive or unpublish the series episodes before archiving their parent series.');
+                }
+
+                $activeArchive = DB::table('admin_content_archive_events')
+                    ->where('content_type', $type)->where('content_id', (string) $content->getKey())
+                    ->whereNull('restored_at')->lockForUpdate()->exists();
+                abort_if($activeArchive, 409, 'Selected content already includes an archived record.');
             }
 
-            $activeArchive = DB::table('admin_content_archive_events')
-                ->where('content_type', $type)->where('content_id', (string) $content->getKey())
-                ->whereNull('restored_at')->lockForUpdate()->exists();
-            abort_if($activeArchive, 409, 'This content is already archived.');
-
-            $id = (string) Str::uuid7();
             $now = now('UTC');
-            $beforeStatus = (bool) $content->getAttribute('status');
-            $content->forceFill(['status' => false])->save();
-            DB::table('admin_content_archive_events')->insert([
-                'id' => $id, 'content_type' => $type, 'content_id' => (string) $content->getKey(),
-                'previous_status' => $beforeStatus, 'archive_reason' => $reason,
-                'archived_by' => $actor->getKey(), 'archived_at' => $now,
-                'created_at' => $now, 'updated_at' => $now,
-            ]);
-            $this->audit($actor, 'content.archived', $type, (string) $content->getKey(), $id, $requestId,
-                ['status' => $beforeStatus], ['status' => false, 'reason' => $reason]);
-            DB::afterCommit(function () use ($type, $content): void {
+            $records = [];
+            foreach ($contentIds as $contentId) {
+                $content = $contents->get($contentId);
+                $id = (string) Str::uuid7();
+                $beforeStatus = (bool) $content->getAttribute('status');
+                $content->forceFill(['status' => false])->save();
+                DB::table('admin_content_archive_events')->insert([
+                    'id' => $id, 'content_type' => $type, 'content_id' => (string) $content->getKey(),
+                    'previous_status' => $beforeStatus, 'archive_reason' => $reason,
+                    'archived_by' => $actor->getKey(), 'archived_at' => $now,
+                    'created_at' => $now, 'updated_at' => $now,
+                ]);
+                $this->audit($actor, 'content.archived', $type, (string) $content->getKey(), $id, $requestId,
+                    ['status' => $beforeStatus], ['status' => false, 'reason' => $reason, 'bulk' => count($contentIds) > 1]);
+                $records[] = DB::table('admin_content_archive_events')->where('id', $id)->first();
+            }
+
+            DB::afterCommit(function () use ($type, $contents): void {
                 $cache = app(ApiCacheInvalidationService::class);
-                $cache->invalidateContentDetails($type, (string) $content->getKey());
+                foreach ($contents as $content) $cache->invalidateContentDetails($type, (string) $content->getKey());
                 $cache->clearSearchV3();
             });
 
-            return DB::table('admin_content_archive_events')->where('id', $id)->first();
+            return $records;
         }, 3);
     }
 

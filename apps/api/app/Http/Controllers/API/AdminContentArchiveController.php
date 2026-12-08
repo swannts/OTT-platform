@@ -85,6 +85,27 @@ final class AdminContentArchiveController extends Controller
         return response()->json(['data' => ['id' => $record->id, 'content_type' => $record->content_type, 'content_id' => $record->content_id, 'archived_at' => $record->archived_at]], 201);
     }
 
+    public function archiveMany(Request $request, string $contentType, AdminContentArchiveService $archive): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.archive'), 403);
+        abort_unless(in_array($contentType, array_keys(self::MODELS), true), 404);
+        $data = $request->validate([
+            'content_ids' => ['required', 'array', 'min:1', 'max:25'],
+            'content_ids.*' => ['required', 'string', 'distinct'],
+            'reason' => ['required', 'string', 'min:8', 'max:1000'],
+        ]);
+        $reason = trim($data['reason']);
+        abort_if(mb_strlen($reason) < 8, 422, 'Provide an archive reason with at least eight non-space characters.');
+        $records = $archive->archiveMany($request->user(), $contentType, $data['content_ids'], $reason, $this->requestId($request));
+
+        return response()->json(['data' => array_map(fn (object $record): array => [
+            'id' => $record->id,
+            'content_type' => $record->content_type,
+            'content_id' => $record->content_id,
+            'archived_at' => $record->archived_at,
+        ], $records)], 201);
+    }
+
     public function restore(Request $request, string $archiveId, AdminContentArchiveService $archive): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'content.archive.restore'), 403);

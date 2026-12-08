@@ -5,6 +5,7 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
+import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -43,6 +44,7 @@ export function ContentArchivePage() {
   const [contentType, setContentType] = useState('entertainment');
   const [searchText, setSearchText] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [archives, setArchives] = useState([]);
   const [archiveTypeFilter, setArchiveTypeFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -82,6 +84,7 @@ export function ContentArchivePage() {
     try {
       const response = await rbacApi.searchArchiveableContent({ content_type: contentType, search: searchText.trim() });
       setSearchResults(response.data || []);
+      setSelectedIds([]);
     } catch (cause) {
       setError(messageOf(cause, 'Published content could not be searched.'));
     } finally {
@@ -108,7 +111,14 @@ export function ContentArchivePage() {
       if (action.kind === 'archive') {
         await rbacApi.archiveContent(action.record.content_type, action.record.id, { reason: reason.trim() });
         setSearchResults((current) => current.filter((item) => item.id !== action.record.id));
+        setSelectedIds((current) => current.filter((id) => id !== action.record.id));
         setNotice('Content archived. It is no longer published.');
+      } else if (action.kind === 'archive-many') {
+        await rbacApi.archiveContentMany(action.record.content_type, { content_ids: action.record.items.map((item) => item.id), reason: reason.trim() });
+        const selected = new Set(action.record.items.map((item) => item.id));
+        setSearchResults((current) => current.filter((item) => !selected.has(item.id)));
+        setSelectedIds([]);
+        setNotice(`${action.record.items.length} titles were archived together. They are no longer published.`);
       } else {
         await rbacApi.restoreArchivedContent(action.record.id, { reason: reason.trim() });
         setPage(0);
@@ -135,20 +145,23 @@ export function ContentArchivePage() {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Archiving changes publication status without deleting catalog, rights, payment, or media history.</Typography>
           {!canArchive && <Alert severity="info" sx={{ mb: 2 }}>You can review archived records, but your role cannot archive content.</Alert>}
           <Stack component="form" onSubmit={search} direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-            <TextField select label="Content type" value={contentType} onChange={(event) => { setContentType(event.target.value); setSearchResults([]); }} sx={{ minWidth: 210 }}>
+            <TextField select label="Content type" value={contentType} onChange={(event) => { setContentType(event.target.value); setSearchResults([]); setSelectedIds([]); }} sx={{ minWidth: 210 }}>
               {typeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
             </TextField>
             <TextField fullWidth label="Search published titles" value={searchText} onChange={(event) => setSearchText(event.target.value)} />
             <Button type="submit" variant="contained" disabled={loading}>Search</Button>
           </Stack>
-          {searchResults.length > 0 && <Table size="small" sx={{ mt: 2 }}>
-            <TableHead><TableRow><TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Release date</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
+          {searchResults.length > 0 && <>
+          {canArchive && <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}><Button variant="outlined" color="warning" disabled={!selectedIds.length || loading} onClick={() => beginAction('archive-many', { content_type: contentType, items: searchResults.filter((item) => selectedIds.includes(item.id)) })}>Archive selected ({selectedIds.length})</Button></Stack>}
+          <Table size="small" sx={{ mt: 2 }}>
+            <TableHead><TableRow>{canArchive && <TableCell padding="checkbox">Select</TableCell>}<TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Release date</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>{searchResults.map((item) => <TableRow key={`${contentType}:${item.id}`}>
+              {canArchive && <TableCell padding="checkbox"><Checkbox size="small" checked={selectedIds.includes(item.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} inputProps={{ 'aria-label': `Select ${item.name} for archival` }} /></TableCell>}
               <TableCell><Stack><Typography variant="body2">{item.name}</Typography>{item.name_bn && <Typography variant="caption" color="text.secondary">{item.name_bn}</Typography>}</Stack></TableCell>
               <TableCell>{labelOf(item.type)}</TableCell><TableCell>{item.release_date || '—'}</TableCell>
               <TableCell align="right"><Button size="small" color="warning" disabled={!canArchive} onClick={() => beginAction('archive', { ...item, content_type: contentType })}>Archive</Button></TableCell>
             </TableRow>)}</TableBody>
-          </Table>}
+          </Table></>}
           {searchResults.length === 0 && searchText.length >= 2 && !loading && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>No published titles matched this search.</Typography>}
         </CardContent>
       </Card>
@@ -176,14 +189,15 @@ export function ContentArchivePage() {
 
       <Dialog open={Boolean(action)} onClose={() => !busy && setAction(null)} fullWidth maxWidth="sm">
         <Stack component="form" onSubmit={performAction}>
-          <DialogTitle>{action?.kind === 'archive' ? 'Archive published content' : 'Restore content as draft'}</DialogTitle>
+          <DialogTitle>{action?.kind === 'archive' || action?.kind === 'archive-many' ? 'Archive published content' : 'Restore content as draft'}</DialogTitle>
           <DialogContent>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{action?.record?.name || action?.record?.title}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{action?.kind === 'archive-many' ? `${action.record.items.length} selected title${action.record.items.length === 1 ? '' : 's'} will be archived in one transaction.` : action?.record?.name || action?.record?.title}</Typography>
             {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
+            {action?.kind === 'archive-many' && <Alert severity="warning" sx={{ mb: 2 }}>The entire selection succeeds together or remains unchanged. A series with published episodes must be handled after its episodes.</Alert>}
             <TextField autoFocus required fullWidth multiline minRows={3} label="Administrative reason" value={reason} onChange={(event) => setReason(event.target.value)} inputProps={{ maxLength: 1000, minLength: 8 }} helperText="This reason is retained in the content audit history." />
             {action?.kind === 'restore' && <Alert severity="info" sx={{ mt: 2 }}>The item returns as a draft. Existing approval, licensing, and media readiness checks still apply before publication.</Alert>}
           </DialogContent>
-          <DialogActions><Button onClick={() => setAction(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={action?.kind === 'archive' ? 'warning' : 'primary'} disabled={busy}>{busy ? 'Saving…' : action?.kind === 'archive' ? 'Archive content' : 'Restore as draft'}</Button></DialogActions>
+          <DialogActions><Button onClick={() => setAction(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={action?.kind === 'archive' || action?.kind === 'archive-many' ? 'warning' : 'primary'} disabled={busy}>{busy ? 'Saving…' : action?.kind === 'archive' || action?.kind === 'archive-many' ? 'Archive content' : 'Restore as draft'}</Button></DialogActions>
         </Stack>
       </Dialog>
     </DashboardContent>

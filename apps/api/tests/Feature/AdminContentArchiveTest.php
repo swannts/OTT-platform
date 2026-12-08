@@ -70,4 +70,36 @@ class AdminContentArchiveTest extends TestCase
         ])->assertStatus(409);
         $this->assertDatabaseHas('entertainments', ['id' => $seriesId, 'status' => 1]);
     }
+
+    public function test_bulk_archive_is_atomic_and_writes_a_separate_history_record_for_each_title(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('content_manager');
+        $firstId = (string) Str::uuid7();
+        $secondId = (string) Str::uuid7();
+        $rollbackId = (string) Str::uuid7();
+        $blockedId = (string) Str::uuid7();
+        foreach ([[$firstId, 1], [$secondId, 1], [$rollbackId, 1], [$blockedId, 0]] as [$id, $status]) {
+            DB::table('entertainments')->insert([
+                'id' => $id, 'name' => 'Bulk archive '.$id, 'type' => 'movie', 'status' => $status,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($manager, 'sanctum')->postJson('/api/admin/content/archives/entertainment/bulk', [
+            'content_ids' => [$firstId, $secondId],
+            'reason' => 'Withdraw these titles pending rights review.',
+        ])->assertCreated()->assertJsonCount(2, 'data');
+
+        $this->assertDatabaseHas('entertainments', ['id' => $firstId, 'status' => 0]);
+        $this->assertDatabaseHas('entertainments', ['id' => $secondId, 'status' => 0]);
+        $this->assertSame(2, DB::table('admin_content_archive_events')->whereIn('content_id', [$firstId, $secondId])->count());
+
+        $this->postJson('/api/admin/content/archives/entertainment/bulk', [
+            'content_ids' => [$rollbackId, $blockedId],
+            'reason' => 'Withdraw this invalid selection safely.',
+        ])->assertStatus(409);
+        $this->assertDatabaseHas('entertainments', ['id' => $rollbackId, 'status' => 1]);
+        $this->assertDatabaseMissing('admin_content_archive_events', ['content_id' => $rollbackId]);
+    }
 }
