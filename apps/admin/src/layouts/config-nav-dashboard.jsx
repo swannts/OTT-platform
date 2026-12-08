@@ -208,6 +208,12 @@ export const navData = [
         icon: ICONS.invoice,
         permission: 'finance.accounting.view',
       },
+      {
+        title: 'Royalties & Revenue Share',
+        path: '/dashboard/finance/royalties',
+        icon: ICONS.invoice,
+        permission: 'finance.royalties.view',
+      },
     ],
   },
   {

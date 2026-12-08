@@ -394,6 +394,17 @@ Route::prefix('admin')->group(function () {
         Route::post('finance/accounting/documents', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'storeDocument'])->middleware('explicit.permission:finance.accounting.manage');
         Route::post('finance/accounting/documents/{doc}/review', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reviewDocument'])->middleware('explicit.permission:finance.accounting.approve');
         Route::post('finance/accounting/documents/{doc}/settle', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'settleDocument'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/royalties/rules', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'rules'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/rules', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'storeRule'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('finance/royalties/rules/{rule}/approve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveRule'])->middleware('explicit.permission:finance.royalties.approve');
+        Route::get('finance/royalties/statements', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'statements'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/statements', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'generateStatement'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('finance/royalties/statements/{statement}/decision', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveAndSettleStatement'])->middleware('explicit.permission:finance.royalties.approve');
+        Route::post('finance/royalties/statements/{statement}/adjustments', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'addAdjustment'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::get('finance/royalties/disputes', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'disputes'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/disputes', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'storeDispute'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('content/acquisition/opportunities/{opportunity}/commercials', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'saveAcquisitionCommercials'])->middleware('explicit.permission:licensing.acquisition.manage');
+        Route::post('content/acquisition/opportunities/{opportunity}/commercials/approve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveAcquisitionCommercials'])->middleware('explicit.permission:licensing.acquisition.approve');
         Route::get('finance/budgets', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'index'])->middleware('explicit.permission:finance.budgets.view');
         Route::post('finance/budgets', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'store'])->middleware('explicit.permission:finance.budgets.manage');
         Route::post('finance/budgets/{version}/review', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'review'])->middleware('explicit.permission:finance.budgets.approve');
