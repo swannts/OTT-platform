@@ -104,7 +104,7 @@ export function CustomerSupportPage() {
     }
     await Promise.all(tasks);
     return result;
-  }, [canAccounts, canManageSla, canManageTemplates, canTickets, canViewTemplates, search]);
+  }, [canAccounts, canManageSla, canTickets, canViewTemplates, search]);
 
   const fetchTickets = useCallback(() => {
     const filters = Object.fromEntries(Object.entries(ticketFilters).filter(([, value]) => value !== ''));
