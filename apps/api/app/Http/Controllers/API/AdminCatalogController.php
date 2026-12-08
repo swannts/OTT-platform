@@ -11,6 +11,7 @@ use App\Jobs\ImportSeasonsJob;
 use App\Jobs\ImportTvShowsJob;
 use App\Jobs\ImportVideosJob;
 use App\Models\AdminContentReviewSubmission;
+use App\Services\Content\CatalogImportPreflightService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -19,6 +20,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Modules\CastCrew\Models\CastCrew;
@@ -749,7 +751,7 @@ class AdminCatalogController extends Controller
     // Bulk Import
     // -------------------------------------------------------------------------
 
-    public function bulkImport(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function bulkImport(Request $request, AdminAuditLogger $audit, CatalogImportPreflightService $preflight): JsonResponse
     {
         abort_unless(
             ExplicitPermission::allows($request->user(), 'content.create')
@@ -766,6 +768,21 @@ class AdminCatalogController extends Controller
         // Jobs resolve storage_path('app/'.$filePath), which corresponds to the 'local' disk root.
         $path = $request->file('file')->store('imports', 'local');
         abort_if(! $path, 500, 'The import file could not be stored.');
+
+        $validation = $preflight->validate($data['entity_type'], $path);
+        if (! $validation['valid']) {
+            Storage::disk('local')->delete($path);
+
+            return response()->json([
+                'message' => $validation['message'],
+                'errors' => ['file' => $validation['errors'] ?: [$validation['message']]],
+                'data' => [
+                    'entity_type' => $data['entity_type'],
+                    'status' => 'validation_failed',
+                    'errors' => $validation['errors'],
+                ],
+            ], 422);
+        }
 
         $userId = $request->user()->getKey();
 
@@ -793,6 +810,11 @@ class AdminCatalogController extends Controller
                 'entity_type' => $data['entity_type'],
                 'file_path' => $path,
                 'status' => 'queued',
+                'validation' => [
+                    'status' => 'sample_passed',
+                    'message' => $validation['message'],
+                    'errors' => [],
+                ],
             ],
         ], 202);
     }
