@@ -180,6 +180,7 @@ class AdminSubscriptionController extends Controller
         $request->validate([
             'search' => ['sometimes', 'string', 'max:191'],
             'status' => ['sometimes', 'string', 'max:32'],
+            'lifecycle' => ['sometimes', 'string', Rule::in(['active', 'expiring_7_days', 'expired', 'trial'])],
             'plan_id' => ['sometimes', 'integer'],
             'from' => ['sometimes', 'date'],
             'to' => ['sometimes', 'date', 'after_or_equal:from'],
@@ -197,6 +198,32 @@ class AdminSubscriptionController extends Controller
 
         if ($request->filled('status')) {
             $query->where('status', $request->string('status')->toString());
+        }
+        if ($request->filled('lifecycle')) {
+            $now = now();
+            $lifecycle = $request->string('lifecycle')->toString();
+            if ($lifecycle === 'expired') {
+                $query->where(function ($builder) use ($now): void {
+                    $builder->where('status', 'expired')->orWhere(function ($expired) use ($now): void {
+                        $expired->whereNotNull('end_date')->where('end_date', '<=', $now);
+                    });
+                });
+            } elseif ($lifecycle === 'trial') {
+                if (Schema::hasColumn('subscriptions', 'is_trial')) {
+                    $query->where('is_trial', true)->whereIn('status', ['active', 'trialing'])
+                        ->whereNotNull('end_date')->where('end_date', '>', $now);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            } else {
+                $query->where('status', 'active')->whereNotNull('end_date');
+                if (Schema::hasColumn('subscriptions', 'is_trial')) $query->where('is_trial', false);
+                if ($lifecycle === 'expiring_7_days') {
+                    $query->whereBetween('end_date', [$now, $now->copy()->addDays(7)]);
+                } else {
+                    $query->where('end_date', '>', $now);
+                }
+            }
         }
         if ($request->filled('plan_id')) {
             $query->where('plan_id', $request->integer('plan_id'));

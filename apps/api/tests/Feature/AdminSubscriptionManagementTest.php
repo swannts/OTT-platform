@@ -80,6 +80,39 @@ class AdminSubscriptionManagementTest extends TestCase
         $this->getJson('/api/admin/subscriptions/subscribers')->assertForbidden();
     }
 
+    public function test_subscription_manager_can_filter_paid_expiring_expired_and_trial_lifecycle_records(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('subscription_manager');
+        $customer = User::factory()->create();
+
+        $expiring = Subscription::query()->create([
+            'user_id' => $customer->id, 'name' => 'Expiring paid access', 'identifier' => 'expiring-paid',
+            'status' => 'active', 'is_trial' => false, 'start_date' => now()->subMonth(),
+            'end_date' => now()->addDays(3), 'created_at' => now()->toDateTimeString(),
+        ]);
+        $expired = Subscription::query()->create([
+            'user_id' => $customer->id, 'name' => 'Expired access', 'identifier' => 'expired-paid',
+            'status' => 'expired', 'is_trial' => false, 'start_date' => now()->subMonths(2),
+            'end_date' => now()->subDay(), 'created_at' => now()->subDays(10)->toDateTimeString(),
+        ]);
+        $trial = Subscription::query()->create([
+            'user_id' => $customer->id, 'name' => 'Current trial', 'identifier' => 'current-trial',
+            'status' => 'active', 'is_trial' => true, 'start_date' => now()->subDay(),
+            'end_date' => now()->addDays(6), 'created_at' => now()->subDay()->toDateTimeString(),
+        ]);
+
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/subscriptions/subscribers?lifecycle=expiring_7_days')
+            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $expiring->id);
+        $this->getJson('/api/admin/subscriptions/subscribers?lifecycle=expired')
+            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $expired->id);
+        $this->getJson('/api/admin/subscriptions/subscribers?lifecycle=trial')
+            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $trial->id);
+        $this->getJson('/api/admin/subscriptions/subscribers?from='.now()->toDateString().'&to='.now()->toDateString())
+            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $expiring->id);
+        $this->getJson('/api/admin/subscriptions/subscribers?lifecycle=unknown')->assertUnprocessable();
+    }
+
     public function test_entitlement_simulation_uses_the_selected_plan_level(): void
     {
         $manager = User::factory()->create();

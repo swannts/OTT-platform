@@ -62,8 +62,8 @@ export function SubscriptionManagementPage() {
   const [subscribers, setSubscribers] = useState([]);
   const [subscriberMeta, setSubscriberMeta] = useState({ total: 0, per_page: 25 });
   const [subscriberPage, setSubscriberPage] = useState(0);
-  const [subscriberFilters, setSubscriberFilters] = useState({ search: '', status: '', plan_id: '', start_date: '', end_date: '' });
-  const [appliedSubscriberFilters, setAppliedSubscriberFilters] = useState({ search: '', status: '', plan_id: '', start_date: '', end_date: '' });
+  const [subscriberFilters, setSubscriberFilters] = useState({ search: '', status: '', lifecycle: '', plan_id: '', from: '', to: '' });
+  const [appliedSubscriberFilters, setAppliedSubscriberFilters] = useState({ search: '', status: '', lifecycle: '', plan_id: '', from: '', to: '' });
   const [selectedSubscriber, setSelectedSubscriber] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [trialPolicies, setTrialPolicies] = useState([]);
@@ -100,9 +100,10 @@ export function SubscriptionManagementPage() {
         per_page: 25,
         ...(appliedSubscriberFilters.search ? { search: appliedSubscriberFilters.search } : {}),
         ...(appliedSubscriberFilters.status ? { status: appliedSubscriberFilters.status } : {}),
+        ...(appliedSubscriberFilters.lifecycle ? { lifecycle: appliedSubscriberFilters.lifecycle } : {}),
         ...(appliedSubscriberFilters.plan_id ? { plan_id: appliedSubscriberFilters.plan_id } : {}),
-        ...(appliedSubscriberFilters.start_date ? { start_date: appliedSubscriberFilters.start_date } : {}),
-        ...(appliedSubscriberFilters.end_date ? { end_date: appliedSubscriberFilters.end_date } : {}),
+        ...(appliedSubscriberFilters.from ? { from: appliedSubscriberFilters.from } : {}),
+        ...(appliedSubscriberFilters.to ? { to: appliedSubscriberFilters.to } : {}),
       })
       : null;
     const couponsResponse = canManageCoupons
@@ -366,16 +367,25 @@ export function SubscriptionManagementPage() {
               </TextField>
             </Grid>
             <Grid item xs={6} md={2}>
+              <TextField select fullWidth size="small" label="Lifecycle" value={subscriberFilters.lifecycle} onChange={(event) => setSubscriberFilters((current) => ({ ...current, lifecycle: event.target.value }))}>
+                <MenuItem value="">All lifecycle states</MenuItem>
+                <MenuItem value="active">Active paid</MenuItem>
+                <MenuItem value="expiring_7_days">Expires within 7 days</MenuItem>
+                <MenuItem value="expired">Expired access</MenuItem>
+                <MenuItem value="trial">Current trials</MenuItem>
+              </TextField>
+            </Grid>
+            <Grid item xs={6} md={2}>
               <TextField select fullWidth size="small" label="Plan" value={subscriberFilters.plan_id} onChange={(event) => setSubscriberFilters((current) => ({ ...current, plan_id: event.target.value }))}>
                 <MenuItem value="">All plans</MenuItem>
                 {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={6} md={2}>
-              <TextField fullWidth size="small" type="date" label="From date" InputLabelProps={{ shrink: true }} value={subscriberFilters.start_date} onChange={(event) => setSubscriberFilters((current) => ({ ...current, start_date: event.target.value }))} />
+              <TextField fullWidth size="small" type="date" label="Created from" InputLabelProps={{ shrink: true }} value={subscriberFilters.from} onChange={(event) => setSubscriberFilters((current) => ({ ...current, from: event.target.value }))} />
             </Grid>
             <Grid item xs={6} md={2}>
-              <TextField fullWidth size="small" type="date" label="To date" InputLabelProps={{ shrink: true }} value={subscriberFilters.end_date} onChange={(event) => setSubscriberFilters((current) => ({ ...current, end_date: event.target.value }))} />
+              <TextField fullWidth size="small" type="date" label="Created through" InputLabelProps={{ shrink: true }} value={subscriberFilters.to} onChange={(event) => setSubscriberFilters((current) => ({ ...current, to: event.target.value }))} />
             </Grid>
             <Grid item xs={12} md={1}>
               <Button type="submit" variant="contained" fullWidth sx={{ height: 40 }}>Filter</Button>
