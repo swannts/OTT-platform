@@ -178,6 +178,69 @@ class AdminTaskWorkflowTest extends TestCase
         }
     }
 
+    public function test_overdue_delegated_task_escalates_once_to_its_creator(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+            $assignee = User::factory()->create();
+            $assignee->assignRole('content_editor');
+
+            $taskId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+                'title' => 'Review overdue delivery',
+                'assigned_to' => $assignee->id,
+                'due_at' => '2026-12-08T11:59:00Z',
+            ])->assertCreated()->json('data.id');
+
+            Artisan::call('admin:tasks-escalate-overdue');
+            Artisan::call('admin:tasks-escalate-overdue');
+
+            $this->assertDatabaseHas('admin_task_escalations', [
+                'task_id' => $taskId,
+                'recipient_id' => $manager->id,
+                'assigned_to' => $assignee->id,
+                'due_at' => '2026-12-08 11:59:00',
+            ]);
+            $this->assertSame(1, $manager->notifications()->whereJsonContains('data->subject', 'Overdue task escalated')->count());
+            $this->assertSame(0, $assignee->notifications()->whereJsonContains('data->subject', 'Overdue task escalated')->count());
+            $detail = $this->getJson('/api/admin/tasks/'.$taskId)->assertOk()
+                ->assertJsonPath('data.escalations.0.recipient', trim($manager->first_name.' '.$manager->last_name))
+                ->assertJsonPath('data.escalations.0.assignee', trim($assignee->first_name.' '.$assignee->last_name));
+            $this->assertCount(1, $detail->json('data.escalations'));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_overdue_escalation_ignores_self_assigned_and_closed_tasks(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $manager = User::factory()->create();
+            $manager->assignRole('platform_admin');
+            $assignee = User::factory()->create();
+            $assignee->assignRole('content_editor');
+            $selfAssignedId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+                'title' => 'Self assigned overdue task',
+                'due_at' => '2026-12-08T11:00:00Z',
+            ])->assertCreated()->json('data.id');
+            $closedId = $this->postJson('/api/admin/tasks', [
+                'title' => 'Closed delegated overdue task',
+                'assigned_to' => $assignee->id,
+                'due_at' => '2026-12-08T11:00:00Z',
+            ])->assertCreated()->json('data.id');
+            $this->patchJson('/api/admin/tasks/'.$closedId, ['status' => 'completed'])->assertOk();
+
+            Artisan::call('admin:tasks-escalate-overdue');
+
+            $this->assertDatabaseMissing('admin_task_escalations', ['task_id' => $selfAssignedId]);
+            $this->assertDatabaseMissing('admin_task_escalations', ['task_id' => $closedId]);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_closing_task_cancels_unsent_reminder(): void
     {
         Carbon::setTestNow('2026-12-08 12:00:00 UTC');

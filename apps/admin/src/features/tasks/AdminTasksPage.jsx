@@ -295,6 +295,14 @@ export function AdminTasksPage() {
           <Box component="form" onSubmit={addComment}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField fullWidth size="small" label="Add an internal comment" value={comment} onChange={(event) => setComment(event.target.value)} inputProps={{ maxLength: 4000 }} /><Button type="submit" disabled={saving || !comment.trim()} variant="outlined">Comment</Button></Stack></Box>
           <Typography variant="subtitle2">Activity history</Typography>
           {(detail.events || []).map((event) => <Typography variant="body2" color="text.secondary" key={event.id}>{event.actor} {humanize(event.event)} · {dateLabel(event.created_at)}</Typography>)}
+          {(detail.escalations || []).length > 0 && <>
+            <Typography variant="subtitle2">Overdue escalations</Typography>
+            {detail.escalations.map((entry) => (
+              <Typography variant="body2" color="text.secondary" key={entry.id}>
+                {entry.assignee}’s task was escalated to {entry.recipient} after its due date {dateLabel(entry.due_at)} · {dateLabel(entry.created_at)}
+              </Typography>
+            ))}
+          </>}
         </Stack></DialogContent>
         <DialogActions><Button onClick={() => setDetail(null)}>Close</Button></DialogActions>
       </>}

@@ -101,6 +101,22 @@ final class AdminTaskService
                 'actor' => $this->userName($event->first_name, $event->last_name, $event->email),
                 'created_at' => $event->created_at,
             ])->all();
+        $payload['escalations'] = DB::table('admin_task_escalations as escalations')
+            ->join('users', 'users.id', '=', 'escalations.recipient_id')
+            ->join('users as assignees', 'assignees.id', '=', 'escalations.assigned_to')
+            ->where('escalations.task_id', $taskId)->orderByDesc('escalations.created_at')
+            ->limit(100)->get([
+                'escalations.id', 'escalations.assigned_to', 'escalations.due_at', 'escalations.created_at',
+                'users.first_name', 'users.last_name', 'users.email',
+                'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name', 'assignees.email as assignee_email',
+            ])->map(fn (object $escalation): array => [
+                'id' => $escalation->id,
+                'assigned_to' => (int) $escalation->assigned_to,
+                'assignee' => $this->userName($escalation->assignee_first_name, $escalation->assignee_last_name, $escalation->assignee_email),
+                'recipient' => $this->userName($escalation->first_name, $escalation->last_name, $escalation->email),
+                'due_at' => $escalation->due_at,
+                'created_at' => $escalation->created_at,
+            ])->all();
 
         return $payload;
     }
