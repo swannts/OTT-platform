@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Notifications\OperationsIncidentInAppNotification;
 use App\Notifications\OperationsIncidentAlert;
 use App\Services\AdminOperationsService;
 use App\Support\Operations\OperationsEventLogger;
@@ -139,7 +141,9 @@ class AdminTechnicalOperationsController extends Controller
                 'acknowledged_at' => null, 'resolved_at' => null, 'created_at' => $now, 'updated_at' => $now,
             ]);
             $audit->record($request->user(), 'operations.incident.created', 'operations_incident', $id, null, ['severity' => $data['severity'], 'status' => 'open']);
-            return DB::table('operations_incidents')->find($id);
+            $incident = DB::table('operations_incidents')->find($id);
+            $this->notifyIncidentStaff($incident, 'opened', (int) $request->user()->id);
+            return $incident;
         });
         $this->notifyIncidentRoute($incident);
 
@@ -158,9 +162,9 @@ class AdminTechnicalOperationsController extends Controller
             abort_if($row === null, 404);
             $before = ['status' => $row->status, 'assigned_to' => $row->assigned_to];
             $update = array_intersect_key($data, array_flip(['status', 'assigned_to', 'summary']));
-            if (isset($data['assigned_to'])) {
-                $staff = \App\Models\User::query()->find($data['assigned_to']);
-                abort_unless($staff && ExplicitPermission::allows($staff, 'admin.access'), 422, 'Incidents can only be assigned to active administrative accounts.');
+            if (array_key_exists('assigned_to', $data) && $data['assigned_to'] !== null) {
+                $staff = User::query()->whereKey($data['assigned_to'])->where('status', 1)->where('is_banned', 0)->first();
+                abort_unless($staff && ExplicitPermission::allows($staff, 'operations.incidents.manage'), 422, 'Incidents can only be assigned to active staff who can manage incidents.');
             }
             if (($data['status'] ?? null) === 'acknowledged' && $row->status === 'resolved') {
                 abort(409, 'Reopen a resolved incident before acknowledging it again.');
@@ -177,9 +181,15 @@ class AdminTechnicalOperationsController extends Controller
             DB::table('operations_incidents')->where('id', $incident)->update($update);
             $after = ['status' => $update['status'] ?? $row->status, 'assigned_to' => $update['assigned_to'] ?? $row->assigned_to];
             $audit->record($request->user(), 'operations.incident.updated', 'operations_incident', $incident, $before, $after);
+            $updatedIncident = DB::table('operations_incidents')->find($incident);
+            $stateChanged = isset($data['status']) && $data['status'] !== $row->status;
+            $assigneeChanged = array_key_exists('assigned_to', $data) && (int) ($data['assigned_to'] ?? 0) !== (int) ($row->assigned_to ?? 0);
+            if ($stateChanged || $assigneeChanged) {
+                $this->notifyIncidentStaff($updatedIncident, $stateChanged ? (string) $updatedIncident->status : 'assignment changed', (int) $request->user()->id);
+            }
             return [
-                'incident' => DB::table('operations_incidents')->find($incident),
-                'state_changed' => isset($data['status']) && $data['status'] !== $row->status,
+                'incident' => $updatedIncident,
+                'state_changed' => $stateChanged,
             ];
         });
         if ($result['state_changed']) {
@@ -225,6 +235,23 @@ class AdminTechnicalOperationsController extends Controller
         } catch (\Throwable $exception) {
             Log::warning('Operations incident alert delivery failed.', ['exception' => $exception::class]);
             app(OperationsEventLogger::class)->record('operations.incident.alert_failed');
+        }
+    }
+
+    private function notifyIncidentStaff(object $incident, string $event, int $actorId): void
+    {
+        $recipients = User::query()->where('status', 1)->where('is_banned', 0)
+            ->where('users.id', '<>', $actorId)
+            ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true)
+                ->whereHas('permissions', fn ($permissions) => $permissions->where('permissions.name', 'operations.incidents.manage')))
+            ->get();
+
+        foreach ($recipients as $recipient) {
+            $recipient->notify(new OperationsIncidentInAppNotification(
+                $event,
+                (string) $incident->severity,
+                (string) $incident->status,
+            ));
         }
     }
 

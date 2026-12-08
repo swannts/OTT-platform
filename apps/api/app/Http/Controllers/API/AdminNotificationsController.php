@@ -102,7 +102,7 @@ class AdminNotificationsController extends Controller
         $actionUrl = data_get($data, 'action_url');
         $isTaskUrl = is_string($actionUrl)
             && preg_match('~^/dashboard/tasks(?:\?task=[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$~i', $actionUrl);
-        $actionUrl = $isTaskUrl || in_array($actionUrl, ['/dashboard/support', '/dashboard/media'], true) ? $actionUrl : null;
+        $actionUrl = $isTaskUrl || in_array($actionUrl, ['/dashboard/support', '/dashboard/media', '/dashboard/operations'], true) ? $actionUrl : null;
 
         return [
             'id' => $notification->id,

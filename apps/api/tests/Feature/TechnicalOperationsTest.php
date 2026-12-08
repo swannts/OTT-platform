@@ -59,20 +59,39 @@ class TechnicalOperationsTest extends TestCase
     {
         $operator = User::factory()->create();
         $operator->assignRole('technical_operations_admin');
+        $incidentManager = User::factory()->create();
+        $incidentManager->assignRole('technical_operations_admin');
         $incident = $this->actingAs($operator, 'sanctum')->postJson('/api/admin/operations/incidents', [
             'title' => 'Queue processing delay', 'summary' => 'The worker backlog is above the normal range.',
             'severity' => 'high', 'affected_services' => ['rabbitmq', 'go_worker'],
         ])->assertCreated()->assertJsonPath('data.status', 'open')
             ->assertJsonPath('data.affected_services.0', 'rabbitmq')->json('data');
+        $this->assertSame(1, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
+        $this->actingAs($incidentManager, 'sanctum')->getJson('/api/admin/notifications')
+            ->assertOk()->assertJsonFragment(['action_url' => '/dashboard/operations']);
+        $this->actingAs($operator, 'sanctum');
 
         $customer = User::factory()->create();
         $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['assigned_to' => $customer->id])->assertStatus(422);
+        $contentEditor = User::factory()->create();
+        $contentEditor->assignRole('content_editor');
+        $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['assigned_to' => $contentEditor->id])->assertStatus(422);
+        $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['assigned_to' => $incidentManager->id])->assertOk();
+        $this->assertSame(2, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
         $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['status' => 'acknowledged'])
             ->assertOk()->assertJsonPath('data.status', 'acknowledged');
+        $this->assertSame(3, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
+        $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['status' => 'acknowledged'])->assertOk();
+        $this->assertSame(3, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
         $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['status' => 'resolved'])
             ->assertOk()->assertJsonPath('data.status', 'resolved')->assertJsonPath('data.resolved_by', $operator->id);
+        $this->assertSame(4, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
         $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['status' => 'acknowledged'])->assertStatus(409);
-        $this->getJson('/api/admin/operations/incidents?status=resolved')->assertOk()->assertJsonCount(1, 'data');
+        $this->patchJson('/api/admin/operations/incidents/'.$incident['id'], ['status' => 'open'])
+            ->assertOk()->assertJsonPath('data.status', 'open');
+        $this->assertSame(5, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
+        $this->getJson('/api/admin/operations/incidents?status=resolved')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/admin/operations/incidents?status=open')->assertOk()->assertJsonCount(1, 'data');
         $this->getJson('/api/admin/operations/incidents?severity=high&service=go_worker')
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $incident['id'])
             ->assertJsonPath('data.0.affected_services.1', 'go_worker');
