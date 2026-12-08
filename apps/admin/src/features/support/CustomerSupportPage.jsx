@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Box from '@mui/material/Box';
@@ -60,7 +61,11 @@ export function CustomerSupportPage() {
   const canPlayback = hasPermission(user, 'support.playback.view');
   const canRevoke = hasPermission(user, 'support.sessions.revoke');
   const canAccess = hasAnyPermission(user, ['support.tickets.manage', 'support.accounts.view']);
-  const [tab, setTab] = useState(0);
+  const visibleSupportTabs = useMemo(
+    () => [...(canTickets ? ['tickets'] : []), ...(canAccounts ? ['customer-360'] : [])],
+    [canAccounts, canTickets],
+  );
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(visibleSupportTabs, visibleSupportTabs[0]);
   const [overview, setOverview] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [ticketMeta, setTicketMeta] = useState({ total: 0, current_page: 1, last_page: 1 });
@@ -317,11 +322,11 @@ export function CustomerSupportPage() {
         <Grid item xs={6} md={3}><Metric label="Open without SLA" value={overview?.unconfigured_sla_tickets} /></Grid>
         <Grid item xs={6} md={3}><Metric label="Unverified legacy responses" value={overview?.unverified_response_history} /></Grid>
       </Grid>}
-      <Tabs value={tab} variant="standard" onChange={(_, value) => setTab(value)} sx={{ mb: 2 }}>
-        {canTickets && <Tab label="Ticket inbox" />}{canAccounts && <Tab label="Customer 360°" />}
+      <Tabs value={tab} variant="standard" onChange={handleTabChange} sx={{ mb: 2 }}>
+        {canTickets && <Tab value="tickets" label="Ticket inbox" />}{canAccounts && <Tab value="customer-360" label="Customer 360°" />}
       </Tabs>
 
-      {canTickets && tab === 0 && <Stack spacing={2}>
+      {canTickets && tab === 'tickets' && <Stack spacing={2}>
         {canManageTemplates && <Card sx={{ border: 1, borderColor: 'divider', boxShadow: 'none' }}><CardContent>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} sx={{ mb: 2 }}>
             <Box><Typography variant="h6">Saved bilingual responses</Typography><Typography variant="body2" color="text.secondary">Copy a response into your approved support channel. This workspace does not send messages.</Typography></Box>
@@ -462,7 +467,7 @@ export function CustomerSupportPage() {
         <DialogActions><Button onClick={() => setTemplateDialog(false)} disabled={busy}>Cancel</Button><Button type="submit" form="support-template-form" variant="contained" disabled={busy}>Save response</Button></DialogActions>
       </Dialog>
 
-      {canAccounts && tab === (canTickets ? 1 : 0) && <Stack spacing={2}>
+      {canAccounts && tab === 'customer-360' && <Stack spacing={2}>
         <Stack direction="row" spacing={1} component="form" onSubmit={(e) => { e.preventDefault(); refresh(); }}>
           <TextField value={search} onChange={(e) => setSearch(e.target.value)} label="Search customer by email, name, username or ID" size="small" fullWidth />
           <Button type="submit" variant="contained">Search</Button>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -34,12 +35,14 @@ import { cmsPagesApi } from './cmsPages.api';
 const emptyDraft = { slug: '', name: '', name_bn: '', description: '', description_bn: '', reason: '' };
 const getError = (cause) => cause?.response?.data?.message || 'The CMS request could not be completed.';
 
+const CMS_PAGE_TABS = ['published', 'revisions'];
+
 export function CmsPagesPage() {
   const { user } = useAuthContext();
   const canView = hasPermission(user, 'cms.pages.view');
   const canManage = hasPermission(user, 'cms.pages.manage');
   const canApprove = hasPermission(user, 'cms.pages.approve');
-  const [tab, setTab] = useState(0);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(CMS_PAGE_TABS, 'published');
   const [pages, setPages] = useState([]);
   const [revisions, setRevisions] = useState([]);
   const [pageMeta, setPageMeta] = useState({ page: 1, last_page: 1, total: 0 });
@@ -179,11 +182,11 @@ export function CmsPagesPage() {
             <TextField fullWidth size="small" label="Search title or slug" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { setPageIndex(0); setRevisionIndex(0); setAppliedSearch(search.trim()); } }} />
             <Button variant="outlined" onClick={() => { setPageIndex(0); setRevisionIndex(0); setAppliedSearch(search.trim()); }}>Search</Button>
           </Stack>
-          <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 2 }}>
-            <Tab label={`Published pages (${pageMeta.total})`} />
-            <Tab label={`Revisions (${revisionMeta.total})`} />
+          <Tabs value={tab} onChange={handleTabChange} sx={{ mb: 2 }}>
+            <Tab value="published" label={`Published pages (${pageMeta.total})`} />
+            <Tab value="revisions" label={`Revisions (${revisionMeta.total})`} />
           </Tabs>
-          {loading ? <Stack spacing={1}>{[1, 2, 3, 4].map((value) => <Skeleton key={value} height={52} />)}</Stack> : tab === 0 ? (
+          {loading ? <Stack spacing={1}>{[1, 2, 3, 4].map((value) => <Skeleton key={value} height={52} />)}</Stack> : tab === 'published' ? (
             <TableContainer>
               <Table size="small">
                 <TableHead><TableRow><TableCell>Page</TableCell><TableCell>Slug</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>

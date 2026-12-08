@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -77,8 +78,6 @@ export function SubscriptionManagementPage() {
   const [simulation, setSimulation] = useState({ plan_id: '', required_plan_level: '1', profile_count: '1', device_count: '1', stream_count: '1', requested_video_quality: '720' });
   const [simulationResult, setSimulationResult] = useState(null);
   const [simulating, setSimulating] = useState(false);
-  const [activeSection, setActiveSection] = useState('plans');
-
   const canView = hasPermission(user, 'subscriptions.view');
   const canCreate = hasPermission(user, 'subscriptions.plans.create');
   const canUpdate = hasPermission(user, 'subscriptions.plans.update');
@@ -87,6 +86,19 @@ export function SubscriptionManagementPage() {
   const canManageCoupons = hasPermission(user, 'subscriptions.coupons.manage');
   const canManageTrials = hasPermission(user, 'subscriptions.trials.manage');
   const canViewSubscribers = hasPermission(user, 'subscriptions.subscribers.view');
+
+  const visibleSections = useMemo(
+    () => [
+      'plans',
+      ...(canViewSubscribers ? ['subscribers'] : []),
+      'performance',
+      ...(canManageCoupons ? ['coupons'] : []),
+      ...(canManageTrials ? ['trials'] : []),
+      'entitlements',
+    ],
+    [canManageCoupons, canManageTrials, canViewSubscribers],
+  );
+  const { value: activeSection, onChange: handleSectionChange } = useUrlTabs(visibleSections, 'plans');
 
   const loadSubscriptions = useCallback(async () => {
     const [plansResponse, performanceResponse, pricingOptionsResponse] = await Promise.all([
@@ -320,7 +332,7 @@ export function SubscriptionManagementPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}
         <Card sx={{ px: 1 }}>
-          <Tabs value={activeSection} onChange={(_, value) => setActiveSection(value)} variant="scrollable" allowScrollButtonsMobile aria-label="Subscription management sections">
+          <Tabs value={activeSection} onChange={handleSectionChange} variant="scrollable" allowScrollButtonsMobile aria-label="Subscription management sections">
             <Tab value="plans" label="Plans" />
             {canViewSubscribers && <Tab value="subscribers" label="Subscribers" />}
             <Tab value="performance" label="Performance" />

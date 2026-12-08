@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -44,14 +45,8 @@ export function MediaManagementPage() {
   const { user } = useAuthContext();
   const permissions = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
   const visibleTabs = useMemo(() => TABS.filter(({ id, permission }) => permissions.has(permission) && (id !== 'quality' || permissions.has('media.quality.review'))), [permissions]);
-  const [tab, setTab] = useState('overview');
-
-  useEffect(() => {
-    const requestedTab = new URLSearchParams(window.location.search).get('section');
-    if (visibleTabs.some((item) => item.id === requestedTab)) setTab(requestedTab);
-  }, [visibleTabs]);
-
-  const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : visibleTabs[0]?.id;
+  const visibleTabIds = useMemo(() => visibleTabs.map(({ id }) => id), [visibleTabs]);
+  const { value: activeTab, onChange: handleTabChange } = useUrlTabs(visibleTabIds, visibleTabIds[0], { legacyParams: ['section'] });
   const canRetry = permissions.has('media.transcode.retry');
   const canArchive = permissions.has('media.delete');
   const canManageProcessing = permissions.has('media.processing.manage');
@@ -88,7 +83,7 @@ export function MediaManagementPage() {
       </Box>
       <Tabs
         value={activeTab}
-        onChange={(_, value) => setTab(value)}
+        onChange={handleTabChange}
         variant="scrollable"
         allowScrollButtonsMobile
         sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}

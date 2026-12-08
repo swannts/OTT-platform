@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
@@ -37,7 +38,6 @@ import { RbacPageHeader } from './RbacPageHeader';
 
 export function ContentReviewPage() {
   const { user } = useAuthContext();
-  const [status, setStatus] = useState('in_review');
   const [contentType, setContentType] = useState('entertainment');
   const [rows, setRows] = useState([]);
   const [contentId, setContentId] = useState('');
@@ -67,7 +67,11 @@ export function ContentReviewPage() {
   const canReject = hasPermission(user, 'content.reject');
   const canPublish = hasPermission(user, 'content.publish');
   const canViewApproved = canPublish || canReject;
-  const activeStatus = canReview ? status : 'approved';
+  const visibleStatuses = useMemo(
+    () => [...(canReview ? ['in_review'] : []), ...(canViewApproved ? ['approved'] : [])],
+    [canReview, canViewApproved],
+  );
+  const { value: activeStatus, setValue: setStatus } = useUrlTabs(visibleStatuses, canReview ? 'in_review' : 'approved');
 
   const load = useCallback(async () => {
     if (!(activeStatus === 'approved' ? canViewApproved : canReview)) {

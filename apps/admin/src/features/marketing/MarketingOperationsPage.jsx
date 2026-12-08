@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import Alert from '@mui/material/Alert';
 import Accordion from '@mui/material/Accordion';
 import AccordionDetails from '@mui/material/AccordionDetails';
@@ -171,7 +172,12 @@ function Metric({ label, value }) {
 
 export function MarketingOperationsPage() {
   const { user } = useAuthContext();
-  const [tab, setTab] = useState(0);
+  const canManageBannersForTabs = hasPermission(user, 'marketing.banners.manage');
+  const visibleMarketingTabs = useMemo(
+    () => ['calendar', 'builder', 'segments', ...(canManageBannersForTabs ? ['banners', 'layout'] : [])],
+    [canManageBannersForTabs],
+  );
+  const { value: tab, setValue: setTab, onChange: handleTabChange } = useUrlTabs(visibleMarketingTabs, 'calendar');
   const [dashboard, setDashboard] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [segments, setSegments] = useState(null);
@@ -286,7 +292,7 @@ export function MarketingOperationsPage() {
   }, [applyMarketing, canManage, loadMarketing]);
 
   useEffect(() => {
-    if (!canManageBanners || tab !== 4) return undefined;
+    if (!canManageBanners || tab !== 'layout') return undefined;
     let active = true;
     const timer = window.setTimeout(() => {
       marketingApi.homepageCatalog(catalogSearch, currentContentSection?.contentType || 'movie')
@@ -297,7 +303,7 @@ export function MarketingOperationsPage() {
   }, [canManageBanners, catalogSearch, contentEditingSection, currentContentSection?.contentType, tab]);
 
   useEffect(() => {
-    if (!canManageBanners || tab !== 4) return undefined;
+    if (!canManageBanners || tab !== 'layout') return undefined;
     let active = true;
     marketingApi.homepageRevisions().then((result) => {
       if (active) setHomepageRevisions(result?.data || []);
@@ -586,7 +592,7 @@ export function MarketingOperationsPage() {
         <Card>
           <Tabs
             value={tab}
-            onChange={(_, value) => setTab(value)}
+            onChange={handleTabChange}
             variant="standard"
             sx={{
               '& .MuiTabs-scroller': { overflowX: 'auto !important' },
@@ -594,20 +600,20 @@ export function MarketingOperationsPage() {
               '& .MuiTab-root': { flexShrink: 0 },
             }}
           >
-            <Tab label="Campaign calendar" />
-            <Tab label="Campaign builder" />
-            <Tab label="Audience segments" />
-            {canManageBanners && <Tab label="Homepage banners" />}
-            {canManageBanners && <Tab label="Homepage layout" />}
+            <Tab value="calendar" label="Campaign calendar" />
+            <Tab value="builder" label="Campaign builder" />
+            <Tab value="segments" label="Audience segments" />
+            {canManageBanners && <Tab value="banners" label="Homepage banners" />}
+            {canManageBanners && <Tab value="layout" label="Homepage layout" />}
           </Tabs>
         </Card>
 
-        {tab === 0 && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Campaign calendar and approvals</Typography>
-          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{['draft', 'rejected'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => { setSelected(campaign); setChannel(campaign.channel || 'email'); setAudienceSegment(campaign.audience_segment); setTab(1); }}>Edit</Button>}{campaign.status === 'draft' && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</Button>}{canApprove && campaign.status === 'pending_approval' && <><Button size="small" color="error" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</Button><Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</Button></>}{campaign.status === 'approved' && <Button size="small" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</Button>}{['scheduled', 'published'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</Button>}{campaign.published_at && <Button size="small" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); } catch (cause) { setError(message(cause)); } }}>Analytics</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table>}
+        {tab === 'calendar' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Campaign calendar and approvals</Typography>
+          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{['draft', 'rejected'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => { setSelected(campaign); setChannel(campaign.channel || 'email'); setAudienceSegment(campaign.audience_segment); setTab('builder'); }}>Edit</Button>}{campaign.status === 'draft' && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</Button>}{canApprove && campaign.status === 'pending_approval' && <><Button size="small" color="error" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</Button><Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</Button></>}{campaign.status === 'approved' && <Button size="small" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</Button>}{['scheduled', 'published'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</Button>}{campaign.published_at && <Button size="small" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); } catch (cause) { setError(message(cause)); } }}>Analytics</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table>}
           {analytics && <Stack sx={{ mt: 2 }} spacing={1}><Typography variant="subtitle1">Performance — {analytics.campaign.name}</Typography>{analytics.performance.map((row) => <Typography key={`${row.channel}-${row.variant}-${row.status}`} variant="body2">{row.channel} · variant {row.variant} · {row.status}: {row.count}, opens {row.opens}, clicks {row.clicks}</Typography>)}</Stack>}
         </CardContent></Card>}
 
-        {tab === 1 && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>{selected ? `Edit draft: ${selected.name}` : 'Campaign builder and notification composer'}</Typography>
+        {tab === 'builder' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>{selected ? `Edit draft: ${selected.name}` : 'Campaign builder and notification composer'}</Typography>
           <form key={selected?.id ?? 'new-campaign'} onSubmit={submitCampaign}><Stack spacing={2}>
             <Grid container spacing={2}><Grid item xs={12} md={6}><TextField name="name" label="Campaign name" fullWidth required defaultValue={selected?.name || ''} /></Grid><Grid item xs={12} md={3}><TextField name="kind" select label="Campaign type" fullWidth defaultValue={selected?.kind || 'notification'}>{['campaign', 'promotion', 'landing_page', 'featured_collection', 'notification'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</TextField></Grid><Grid item xs={12} md={3}><TextField name="channel" select label="Channel" fullWidth value={channel} onChange={(event) => { const nextChannel = event.target.value; setChannel(nextChannel); setAudienceSegment((current) => current === 'email_consented' || current === 'push_consented' ? `${nextChannel}_consented` : current); }}>{['email', 'push'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Grid></Grid>
             <Grid container spacing={2}><Grid item xs={12} md={4}><TextField name="audience_segment" select label="Consent-based audience" fullWidth value={audienceSegment} onChange={(event) => setAudienceSegment(event.target.value)}>{['all_consented', 'subscribers', 'registered', 'email_consented', 'push_consented'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</TextField></Grid><Grid item xs={12} md={8}><TextField name="subject" label="Email / push subject" fullWidth defaultValue={selected?.subject || ''} /></Grid></Grid>
@@ -620,9 +626,9 @@ export function MarketingOperationsPage() {
           </Stack></form>
         </CardContent></Card>}
 
-        {tab === 2 && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Audience segments</Typography><Alert severity="info" sx={{ mb: 2 }}>Only aggregate counts are shown. Campaign dispatch selects active users who explicitly consented to the selected channel; verified email is required for email delivery.</Alert><Table size="small"><TableHead><TableRow><TableCell>Segment</TableCell><TableCell>Email eligible</TableCell><TableCell>Push eligible</TableCell></TableRow></TableHead><TableBody>{['all_consented', 'subscribers', 'registered'].map((key) => <TableRow key={key}><TableCell>{key.replaceAll('_', ' ')}</TableCell><TableCell>{segments?.[key]?.email ?? segments?.[key] ?? 0}</TableCell><TableCell>{segments?.[key]?.push ?? 0}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>}
+        {tab === 'segments' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Audience segments</Typography><Alert severity="info" sx={{ mb: 2 }}>Only aggregate counts are shown. Campaign dispatch selects active users who explicitly consented to the selected channel; verified email is required for email delivery.</Alert><Table size="small"><TableHead><TableRow><TableCell>Segment</TableCell><TableCell>Email eligible</TableCell><TableCell>Push eligible</TableCell></TableRow></TableHead><TableBody>{['all_consented', 'subscribers', 'registered'].map((key) => <TableRow key={key}><TableCell>{key.replaceAll('_', ' ')}</TableCell><TableCell>{segments?.[key]?.email ?? segments?.[key] ?? 0}</TableCell><TableCell>{segments?.[key]?.push ?? 0}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>}
 
-        {tab === 3 && canManageBanners && <Grid container spacing={2} alignItems="flex-start">
+        {tab === 'banners' && canManageBanners && <Grid container spacing={2} alignItems="flex-start">
           <Grid item xs={12}>
             <Card>
               <CardContent>
@@ -663,7 +669,7 @@ export function MarketingOperationsPage() {
           <DialogContent><Typography>“{bannerDelete?.title}” will be removed from the banner list and customer website. The banner record is retained for recovery.</Typography></DialogContent>
           <DialogActions><Button onClick={() => setBannerDelete(null)} disabled={busy}>Cancel</Button><Button color="error" variant="contained" onClick={confirmBannerDelete} disabled={busy}>{busy ? 'Deleting…' : 'Delete banner'}</Button></DialogActions>
         </Dialog>
-        {tab === 4 && canManageBanners && <Stack spacing={2}>
+        {tab === 'layout' && canManageBanners && <Stack spacing={2}>
           <Card><CardContent><Typography variant="h6">Saved homepage versions</Typography><Typography color="text.secondary" variant="body2" sx={{ mb: 1.5 }}>Each publish saves the previous layout. Restoring a version is audited and preserves the current layout for another rollback.</Typography>
             <Table size="small"><TableHead><TableRow><TableCell>Saved at</TableCell><TableCell>Change</TableCell><TableCell>Editor</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>
               {homepageRevisions.map((revision) => <TableRow key={revision.id}><TableCell>{new Date(revision.created_at).toLocaleString()}</TableCell><TableCell><Chip size="small" label={revision.change_type.replaceAll('_', ' ')} /></TableCell><TableCell>{[revision.first_name, revision.last_name].filter(Boolean).join(' ') || 'System'}</TableCell><TableCell align="right"><Button size="small" color="warning" disabled={busy} onClick={() => rollbackHomepage(revision)}>Restore</Button></TableCell></TableRow>)}

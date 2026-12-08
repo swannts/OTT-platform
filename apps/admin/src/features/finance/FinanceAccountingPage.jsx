@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
   Box,
@@ -28,8 +29,10 @@ function formatMinor(minor, currency = 'BDT') {
   return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
 }
 
+const FINANCE_TABS = ['trial-balance', 'settlements', 'ledger', 'ap-ar', 'tax-rules'];
+
 export function FinanceAccountingPage() {
-  const [tab, setTab] = useState(0);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(FINANCE_TABS, 'trial-balance');
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [overview, setOverview] = useState(null);
   const [taxRules, setTaxRules] = useState([]);
@@ -128,15 +131,15 @@ export function FinanceAccountingPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-          <Tab label="Trial Balance & Budget vs Paid Actual" />
-          <Tab label="Settlement Batches" />
-          <Tab label="General Ledger" />
-          <Tab label="AP / AR / Credit Notes" />
-          <Tab label="VAT & Tax Rules" />
+        <Tabs value={tab} onChange={handleTabChange}>
+          <Tab value="trial-balance" label="Trial Balance & Budget vs Paid Actual" />
+          <Tab value="settlements" label="Settlement Batches" />
+          <Tab value="ledger" label="General Ledger" />
+          <Tab value="ap-ar" label="AP / AR / Credit Notes" />
+          <Tab value="tax-rules" label="VAT & Tax Rules" />
         </Tabs>
 
-        {tab === 0 && (
+        {tab === 'trial-balance' && (
           <Stack spacing={3}>
             <Card>
               <CardContent>
@@ -198,7 +201,7 @@ export function FinanceAccountingPage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'settlements' && (
           <Card>
             <CardContent>
               <Typography variant="h6" sx={{ mb: 2 }}>SSLCOMMERZ Settlement Batches</Typography>
@@ -230,7 +233,7 @@ export function FinanceAccountingPage() {
           </Card>
         )}
 
-        {tab === 2 && (
+        {tab === 'ledger' && (
           <Card>
             <CardContent>
               <Typography variant="h6" sx={{ mb: 2 }}>General Ledger Entries ({period})</Typography>
@@ -256,7 +259,7 @@ export function FinanceAccountingPage() {
           </Card>
         )}
 
-        {tab === 3 && (
+        {tab === 'ap-ar' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -308,7 +311,7 @@ export function FinanceAccountingPage() {
           </Stack>
         )}
 
-        {tab === 4 && (
+        {tab === 'tax-rules' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>

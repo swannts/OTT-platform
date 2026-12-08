@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
   Box,
@@ -23,8 +24,10 @@ import {
 import { DashboardContent } from 'src/layouts/dashboard';
 import { advertisingOpsApi } from './advertisingOps.api';
 
+const ADVERTISING_TABS = ['agencies', 'campaigns', 'experiments'];
+
 export function AdvertisingCommercialsPage() {
-  const [tab, setTab] = useState(0);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(ADVERTISING_TABS, 'agencies');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [agencyName, setAgencyName] = useState('');
@@ -53,13 +56,13 @@ export function AdvertisingCommercialsPage() {
 
         {error && <Alert severity="error">{error}</Alert>}
 
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-          <Tab label="Agencies & Advertisers" />
-          <Tab label="Display Campaigns & Invoices" />
-          <Tab label="Homepage Experiments" />
+        <Tabs value={tab} onChange={handleTabChange}>
+          <Tab value="agencies" label="Agencies & Advertisers" />
+          <Tab value="campaigns" label="Display Campaigns & Invoices" />
+          <Tab value="experiments" label="Homepage Experiments" />
         </Tabs>
 
-        {tab === 0 && (
+        {tab === 'agencies' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -90,7 +93,7 @@ export function AdvertisingCommercialsPage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'campaigns' && (
           <Card>
             <CardContent>
               <TableContainer>
@@ -114,7 +117,7 @@ export function AdvertisingCommercialsPage() {
           </Card>
         )}
 
-        {tab === 2 && (
+        {tab === 'experiments' && (
           <Card>
             <CardContent>
               <TableContainer>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
   Box,
@@ -26,8 +27,10 @@ import {
 import { DashboardContent } from 'src/layouts/dashboard';
 import { securityGovernanceApi } from './securityGovernance.api';
 
+const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
+
 export function SecurityGovernancePage() {
-  const [tab, setTab] = useState(0);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(SECURITY_GOVERNANCE_TABS, 'cases');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -72,15 +75,15 @@ export function SecurityGovernancePage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-          <Tab label="Security & Fraud Cases" />
-          <Tab label="Temporary Permissions" />
-          <Tab label="Approval Delegations" />
-          <Tab label="Privileged Sessions" />
-          <Tab label="Access Reviews" />
+        <Tabs value={tab} onChange={handleTabChange}>
+          <Tab value="cases" label="Security & Fraud Cases" />
+          <Tab value="temporary-permissions" label="Temporary Permissions" />
+          <Tab value="delegations" label="Approval Delegations" />
+          <Tab value="sessions" label="Privileged Sessions" />
+          <Tab value="access-reviews" label="Access Reviews" />
         </Tabs>
 
-        {tab === 0 && (
+        {tab === 'cases' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -129,7 +132,7 @@ export function SecurityGovernancePage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'temporary-permissions' && (
           <Card>
             <CardContent>
               <TableContainer>
@@ -153,7 +156,7 @@ export function SecurityGovernancePage() {
           </Card>
         )}
 
-        {tab === 2 && (
+        {tab === 'delegations' && (
           <Card>
             <CardContent>
               <TableContainer>
@@ -177,7 +180,7 @@ export function SecurityGovernancePage() {
           </Card>
         )}
 
-        {tab === 3 && (
+        {tab === 'sessions' && (
           <Card>
             <CardContent>
               <TableContainer>
@@ -200,7 +203,7 @@ export function SecurityGovernancePage() {
           </Card>
         )}
 
-        {tab === 4 && (
+        {tab === 'access-reviews' && (
           <Card>
             <CardContent>
               <TableContainer>

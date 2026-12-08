@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -152,7 +153,8 @@ export function CatalogManagementPage() {
   const canSubmit = hasPermission(user, 'content.submit');
   const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
 
-  const [tab, setTab] = useState(0);
+  const CATALOG_TABS = ['movies-shows', 'seasons-episodes', 'genres', 'cast-crew', 'bulk-import'];
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(CATALOG_TABS, 'movies-shows');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [plans, setPlans] = useState([]);
@@ -402,12 +404,12 @@ export function CatalogManagementPage() {
   }, [canView, castApplied, castPage]);
 
   useEffect(() => {
-    if (tab === 0) loadEntertainments();
-    else if (tab === 1) {
+    if (tab === 'movies-shows') loadEntertainments();
+    else if (tab === 'seasons-episodes') {
       loadSeasons();
       loadEpisodes();
-    } else if (tab === 2) loadGenres();
-    else if (tab === 3) loadCastCrew();
+    } else if (tab === 'genres') loadGenres();
+    else if (tab === 'cast-crew') loadCastCrew();
   }, [tab, loadEntertainments, loadSeasons, loadEpisodes, loadGenres, loadCastCrew]);
 
   // Entertainment handlers
@@ -796,20 +798,20 @@ export function CatalogManagementPage() {
         <Card>
           <Tabs
             value={tab}
-            onChange={(_, value) => setTab(value)}
+            onChange={handleTabChange}
             variant="scrollable"
             scrollButtons="auto"
             sx={{ px: 2 }}
           >
-            <Tab label="Movies & TV Shows" />
-            <Tab label="Seasons & Episodes" />
-            <Tab label="Genres" />
-            <Tab label="Cast & Crew" />
-            <Tab label="Bulk Import" />
+            <Tab value="movies-shows" label="Movies & TV Shows" />
+            <Tab value="seasons-episodes" label="Seasons & Episodes" />
+            <Tab value="genres" label="Genres" />
+            <Tab value="cast-crew" label="Cast & Crew" />
+            <Tab value="bulk-import" label="Bulk Import" />
           </Tabs>
         </Card>
 
-        {tab === 0 && (
+        {tab === 'movies-shows' && (
           <Stack spacing={2}>
             <Card component="form" onSubmit={(e) => { e.preventDefault(); setEntPage(0); setEntApplied(Object.fromEntries(Object.entries(entFilters).filter(([, v]) => v !== ''))); }}>
               <CardContent>
@@ -909,7 +911,7 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'seasons-episodes' && (
           <Stack spacing={3}>
             <Card>
               <CardContent>
@@ -1051,7 +1053,7 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 2 && (
+        {tab === 'genres' && (
           <Stack spacing={2}>
             <Card component="form" onSubmit={(e) => { e.preventDefault(); setGenrePage(0); setGenreAppliedSearch(genreSearch.trim()); }}>
               <CardContent>
@@ -1106,7 +1108,7 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 3 && (
+        {tab === 'cast-crew' && (
           <Stack spacing={2}>
             <Card component="form" onSubmit={(e) => { e.preventDefault(); setCastPage(0); setCastApplied(Object.fromEntries(Object.entries(castFilters).filter(([, v]) => v !== ''))); }}>
               <CardContent>
@@ -1179,7 +1181,7 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 4 && (
+        {tab === 'bulk-import' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>

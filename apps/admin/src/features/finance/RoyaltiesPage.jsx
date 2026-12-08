@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
   Box,
@@ -28,8 +29,10 @@ function formatMinor(minor, currency = 'BDT') {
   return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
 }
 
+const ROYALTY_TABS = ['rules', 'statements', 'disputes'];
+
 export function RoyaltiesPage() {
-  const [tab, setTab] = useState(0);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(ROYALTY_TABS, 'rules');
   const [rules, setRules] = useState([]);
   const [statements, setStatements] = useState([]);
   const [disputes, setDisputes] = useState([]);
@@ -93,13 +96,13 @@ export function RoyaltiesPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-          <Tab label="Royalty Rules" />
-          <Tab label="Royalty Statements" />
-          <Tab label="Partner Disputes" />
+        <Tabs value={tab} onChange={handleTabChange}>
+          <Tab value="rules" label="Royalty Rules" />
+          <Tab value="statements" label="Royalty Statements" />
+          <Tab value="disputes" label="Partner Disputes" />
         </Tabs>
 
-        {tab === 0 && (
+        {tab === 'rules' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -147,7 +150,7 @@ export function RoyaltiesPage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'statements' && (
           <Card>
             <CardContent>
               <TableContainer>
@@ -177,7 +180,7 @@ export function RoyaltiesPage() {
           </Card>
         )}
 
-        {tab === 2 && (
+        {tab === 'disputes' && (
           <Card>
             <CardContent>
               <TableContainer>

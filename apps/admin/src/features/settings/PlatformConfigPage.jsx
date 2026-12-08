@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
   Box,
@@ -24,8 +25,10 @@ import {
 import { DashboardContent } from 'src/layouts/dashboard';
 import { platformConfigApi } from './platformConfig.api';
 
+const PLATFORM_CONFIG_TABS = ['feature-flags', 'translations', 'transcode-profiles', 'approval-policies'];
+
 export function PlatformConfigPage() {
-  const [tab, setTab] = useState(0);
+  const { value: tab, onChange: handleTabChange } = useUrlTabs(PLATFORM_CONFIG_TABS, 'feature-flags');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -57,14 +60,14 @@ export function PlatformConfigPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-          <Tab label="Feature Flags" />
-          <Tab label="Translations (EN/BN)" />
-          <Tab label="Transcode Profiles & Alerts" />
-          <Tab label="Approval Policies & Recurring Tasks" />
+        <Tabs value={tab} onChange={handleTabChange}>
+          <Tab value="feature-flags" label="Feature Flags" />
+          <Tab value="translations" label="Translations (EN/BN)" />
+          <Tab value="transcode-profiles" label="Transcode Profiles & Alerts" />
+          <Tab value="approval-policies" label="Approval Policies & Recurring Tasks" />
         </Tabs>
 
-        {tab === 0 && (
+        {tab === 'feature-flags' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -98,7 +101,7 @@ export function PlatformConfigPage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'translations' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -131,7 +134,7 @@ export function PlatformConfigPage() {
           </Stack>
         )}
 
-        {tab === 2 && (
+        {tab === 'transcode-profiles' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
@@ -162,7 +165,7 @@ export function PlatformConfigPage() {
           </Stack>
         )}
 
-        {tab === 3 && (
+        {tab === 'approval-policies' && (
           <Stack spacing={2}>
             <Card>
               <CardContent>
