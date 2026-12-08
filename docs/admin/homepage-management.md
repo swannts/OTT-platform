@@ -5,10 +5,12 @@ Homepage layout and Homepage banners. Laravel provides the API and persistence;
 the Laravel web interface is not part of this workflow.
 
 The layout editor controls the visibility and order of the six customer rows,
-their English and Bangla headings, the selected titles and order in Trending
-Now, and the premium promotion card. The banner editor continues to manage
-hero slides. Other catalog rows are populated from the existing content and
-live TV APIs.
+their English and Bangla headings, per-row English/Bangla visitor-language
+targeting, the selected titles and order in curated rows, and the premium
+promotion card. An empty language selection means all supported languages.
+The public API omits rows outside the visitor's resolved language. The banner
+editor continues to manage hero slides. Other catalog rows are populated from
+the existing content and live TV APIs.
 
 The admin endpoints are protected by `marketing.banners.manage`:
 

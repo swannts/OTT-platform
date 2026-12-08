@@ -228,6 +228,8 @@ class AdminMarketingController extends Controller
             'sections.*.enabled' => ['required', 'boolean'],
             'sections.*.title' => ['nullable', 'string', 'max:80'],
             'sections.*.title_bn' => ['nullable', 'string', 'max:80'],
+            'sections.*.target_languages' => ['sometimes', 'array', 'max:2'],
+            'sections.*.target_languages.*' => ['required', 'string', Rule::in(['en', 'bn']), 'distinct'],
             'sections.*.content_ids' => ['nullable', 'array', 'max:30'],
             'sections.*.content_ids.*' => ['string', 'uuid', 'distinct'],
             'premium_card.enabled' => ['required', 'boolean'],
@@ -321,7 +323,13 @@ class AdminMarketingController extends Controller
     public function publicHomepageConfig(): JsonResponse
     {
         $config = $this->readHomepageConfig();
-        $latestMovies = $this->resolveHomepageMovies($config);
+        $locale = in_array(app()->getLocale(), ['en', 'bn'], true) ? app()->getLocale() : 'en';
+        $config['sections'] = array_values(array_filter($config['sections'], static function (array $section) use ($locale): bool {
+            $targets = $section['target_languages'] ?? [];
+            return $targets === [] || in_array($locale, $targets, true);
+        }));
+        $latestSectionVisible = collect($config['sections'])->contains(fn (array $section): bool => $section['key'] === 'latest-movies' && $section['enabled']);
+        $latestMovies = $latestSectionVisible ? $this->resolveHomepageMovies($config) : [];
         $config['sections'] = app(HomepageSectionContentService::class)->hydrate($config['sections'], $latestMovies);
 
         return response()->json(['data' => $config + ['latest_movies' => $latestMovies]]);
@@ -343,6 +351,7 @@ class AdminMarketingController extends Controller
                 'enabled' => true,
                 'title' => self::HOMEPAGE_SECTION_TITLES[$key][0],
                 'title_bn' => self::HOMEPAGE_SECTION_TITLES[$key][1],
+                'target_languages' => [],
                 'content_ids' => null,
             ], self::HOMEPAGE_SECTIONS),
             'premium_card' => ['enabled' => true, 'title' => 'Go Premium', 'description' => 'Unlock exclusive content, ad-free experience and more.', 'image_url' => '', 'cta' => 'Upgrade Now', 'url' => '/pricing'],
@@ -353,7 +362,10 @@ class AdminMarketingController extends Controller
         $orderedKeys = $orderedKeys->concat(collect(self::HOMEPAGE_SECTIONS)->diff($orderedKeys))->values();
         $defaults['sections'] = $orderedKeys->map(function (string $key) use ($byKey): array {
             $section = $byKey->get($key, []);
-            return ['key' => $key, 'enabled' => (bool) ($section['enabled'] ?? true), 'title' => (string) ($section['title'] ?? ''), 'title_bn' => (string) ($section['title_bn'] ?? ''), 'content_ids' => isset(self::CURATED_SECTION_TYPES[$key]) && is_array($section['content_ids'] ?? null) ? array_values($section['content_ids']) : null];
+            $targets = is_array($section['target_languages'] ?? null)
+                ? array_values(array_intersect(['en', 'bn'], array_unique($section['target_languages'])))
+                : [];
+            return ['key' => $key, 'enabled' => (bool) ($section['enabled'] ?? true), 'title' => (string) ($section['title'] ?? ''), 'title_bn' => (string) ($section['title_bn'] ?? ''), 'target_languages' => $targets, 'content_ids' => isset(self::CURATED_SECTION_TYPES[$key]) && is_array($section['content_ids'] ?? null) ? array_values($section['content_ids']) : null];
         })->all();
         $defaults['premium_card'] = array_replace($defaults['premium_card'], array_intersect_key($config['premium_card'], $defaults['premium_card']));
         return $defaults;

@@ -53,6 +53,8 @@ export interface HomepageConfig {
     enabled: boolean;
     title: string;
     title_bn: string;
+    /** Empty means the row is available in every supported visitor language. */
+    target_languages?: Array<'en' | 'bn'>;
     content_ids: string[] | null;
     items?: unknown[];
     more_href?: string;

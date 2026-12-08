@@ -102,6 +102,34 @@ class MarketingOperationsTest extends TestCase
             ->assertJsonPath('data.sections.1.title_bn', 'নতুন পছন্দ');
     }
 
+    public function test_public_homepage_config_targets_sections_by_visitor_language_and_legacy_rows_remain_global(): void
+    {
+        DB::table('web_homepage_configs')->updateOrInsert(['id' => 1], [
+            'config' => json_encode([
+                'sections' => [
+                    ['key' => 'latest-movies', 'enabled' => true, 'title' => 'English picks', 'title_bn' => 'বাংলা পছন্দ', 'target_languages' => ['en'], 'content_ids' => []],
+                    ['key' => 'popular-movies', 'enabled' => true, 'title' => 'Shared row', 'title_bn' => '', 'target_languages' => []],
+                    ['key' => 'top-10', 'enabled' => true, 'title' => 'Bangla picks', 'title_bn' => 'বাংলা দশ', 'target_languages' => ['bn']],
+                ],
+                'premium_card' => ['enabled' => false, 'title' => 'Premium', 'description' => 'Premium access', 'image_url' => '', 'cta' => 'Upgrade', 'url' => '/pricing'],
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'updated_at' => now(),
+        ]);
+
+        $this->withHeaders(['app-locale' => 'en'])->getJson('/api/v3/homepage-config')
+            ->assertOk()
+            ->assertJsonCount(2, 'data.sections')
+            ->assertJsonPath('data.sections.0.key', 'latest-movies')
+            ->assertJsonPath('data.sections.1.key', 'popular-movies');
+
+        $this->withHeaders(['app-locale' => 'bn'])->getJson('/api/v3/homepage-config')
+            ->assertOk()
+            ->assertJsonCount(2, 'data.sections')
+            ->assertJsonPath('data.sections.0.key', 'popular-movies')
+            ->assertJsonPath('data.sections.1.key', 'top-10')
+            ->assertJsonPath('data.latest_movies', []);
+    }
+
     public function test_curated_homepage_rows_render_the_selected_catalog_items_in_admin_order(): void
     {
         $first = (string) Str::uuid7();
