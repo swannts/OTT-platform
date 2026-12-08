@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Models\User;
 use App\Notifications\AdminTaskActivityNotification;
 use App\Support\Rbac\AdminAuditLogger;
@@ -10,7 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-final class AdminTaskService
+final class AdminTaskService implements AdminTaskServiceInterface
 {
     public function index(User $actor, array $filters): array
     {
