@@ -187,6 +187,7 @@ Route::prefix('admin')->group(function () {
 
         Route::get('audit-logs', [\App\Http\Controllers\API\AdminAuditController::class, 'index'])->middleware('explicit.permission:audit.view');
         Route::get('audit-logs/export', [\App\Http\Controllers\API\AdminAuditController::class, 'export'])->middleware('explicit.permission:audit.export');
+        Route::get('ppv/operations', [\App\Http\Controllers\API\AdminPayPerViewOperationsController::class, 'index'])->middleware('explicit.permission:ppv.operations.view');
         Route::prefix('privacy/requests')->group(function (): void {
             Route::get('/', [\App\Http\Controllers\API\PrivacyRequestController::class, 'adminIndex'])->middleware('explicit.permission:privacy.requests.view');
             Route::get('/{requestId}', [\App\Http\Controllers\API\PrivacyRequestController::class, 'show'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.view');

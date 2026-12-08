@@ -156,6 +156,12 @@ export const navData = [
     subheader: 'Subscriptions',
     items: [
       {
+        title: 'Pay-per-view operations',
+        path: '/dashboard/ppv',
+        icon: ICONS.invoice,
+        permission: 'ppv.operations.view',
+      },
+      {
         title: 'Subscriptions',
         path: '/dashboard/subscriptions',
         icon: ICONS.invoice,
