@@ -67,6 +67,61 @@ class AdminTaskWorkflowTest extends TestCase
             ->assertJsonFragment(['action_url' => '/dashboard/tasks?task='.$taskId]);
     }
 
+    public function test_bulk_task_updates_are_bounded_audited_and_notify_participants(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('platform_admin');
+        $assignee = User::factory()->create();
+        $assignee->assignRole('content_editor');
+        $ids = [];
+        foreach (['Prepare captions', 'Review encoding'] as $title) {
+            $ids[] = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+                'title' => $title,
+                'assigned_to' => $assignee->id,
+            ])->assertCreated()->json('data.id');
+        }
+
+        $this->postJson('/api/admin/tasks/bulk', ['task_ids' => $ids, 'status' => 'in_progress'])
+            ->assertOk()->assertJsonPath('data.updated', 2)->assertJsonPath('data.selected', 2);
+        foreach ($ids as $id) {
+            $this->assertDatabaseHas('admin_tasks', ['id' => $id, 'status' => 'in_progress']);
+            $this->assertDatabaseHas('admin_task_events', ['task_id' => $id, 'event_type' => 'bulk_updated']);
+            $this->assertDatabaseHas('admin_audit_logs', ['action' => 'admin.task.bulk_updated', 'resource_id' => $id]);
+        }
+        $this->assertSame(2, $assignee->notifications()->whereJsonContains('data->subject', 'Task status changed')->count());
+
+        $this->postJson('/api/admin/tasks/bulk', ['task_ids' => $ids, 'assigned_to' => $manager->id])
+            ->assertOk()->assertJsonPath('data.updated', 2);
+        $this->assertDatabaseHas('admin_tasks', ['id' => $ids[0], 'assigned_to' => $manager->id]);
+        $this->assertSame(2, $assignee->notifications()->whereJsonContains('data->subject', 'Task assignment changed')->count());
+
+        $this->postJson('/api/admin/tasks/bulk', ['task_ids' => array_fill(0, 51, $ids[0]), 'status' => 'completed'])
+            ->assertUnprocessable();
+        $this->postJson('/api/admin/tasks/bulk', ['task_ids' => $ids, 'status' => 'completed', 'assigned_to' => $manager->id])
+            ->assertUnprocessable();
+    }
+
+    public function test_bulk_task_update_rolls_back_when_any_selected_task_is_not_visible(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('content_editor');
+        $outsider = User::factory()->create();
+        $outsider->assignRole('customer_support');
+        $managerTaskId = $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks', [
+            'title' => 'Visible to manager',
+        ])->assertCreated()->json('data.id');
+        $hiddenTaskId = $this->actingAs($outsider, 'sanctum')->postJson('/api/admin/tasks', [
+            'title' => 'Private task',
+        ])->assertCreated()->json('data.id');
+
+        $this->actingAs($manager, 'sanctum')->postJson('/api/admin/tasks/bulk', [
+            'task_ids' => [$managerTaskId, $hiddenTaskId], 'status' => 'completed',
+        ])->assertNotFound();
+
+        $this->assertDatabaseHas('admin_tasks', ['id' => $managerTaskId, 'status' => 'open']);
+        $this->assertDatabaseMissing('admin_task_events', ['task_id' => $managerTaskId, 'event_type' => 'bulk_updated']);
+    }
+
     public function test_task_deadline_filter_separates_overdue_and_upcoming_active_tasks(): void
     {
         Carbon::setTestNow('2026-12-08 12:00:00 UTC');

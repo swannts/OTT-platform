@@ -226,6 +226,83 @@ final class AdminTaskService
         return $this->show($actor, $taskId);
     }
 
+    /** Applies one bounded, all-or-nothing action to tasks the actor may already update. */
+    public function bulkUpdate(User $actor, array $data, AdminAuditLogger $audit): array
+    {
+        abort_unless($this->canViewTasks($actor), 403);
+        $isAssignment = array_key_exists('assigned_to', $data);
+        $canAssign = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        abort_if($isAssignment && ! $canAssign, 403);
+
+        $taskIds = array_values(array_unique($data['task_ids']));
+        abort_if(count($taskIds) !== count($data['task_ids']), 422, 'Select each task only once.');
+        $assigneeId = $isAssignment && $data['assigned_to'] !== null ? (int) $data['assigned_to'] : null;
+
+        $updatedCount = 0;
+        DB::transaction(function () use ($actor, $audit, $canAssign, $data, $isAssignment, $taskIds, $assigneeId, &$updatedCount): void {
+            $updatedCount = 0;
+            sort($taskIds, SORT_STRING);
+            if ($isAssignment && $assigneeId !== null) {
+                User::query()->whereKey($assigneeId)->lockForUpdate()->first();
+                $this->assertActiveStaff($assigneeId);
+            }
+            $tasks = [];
+            foreach ($taskIds as $taskId) {
+                $task = DB::table('admin_tasks')->where('id', $taskId)->lockForUpdate()->first();
+                abort_unless($task !== null && $this->canAccess($actor, $task), 404, 'One or more selected tasks are unavailable.');
+                if (! $isAssignment) {
+                    $isParticipant = (int) $task->created_by === (int) $actor->getKey()
+                        || (int) $task->assigned_to === (int) $actor->getKey();
+                    abort_unless($canAssign || $isParticipant, 403);
+                    if (in_array($task->status, ['completed', 'cancelled'], true)
+                        && $data['status'] !== 'open' && ! $canAssign) {
+                        abort(403, 'Only a task administrator can change a closed task.');
+                    }
+                }
+                $tasks[] = $task;
+            }
+
+            foreach ($tasks as $task) {
+                $before = [
+                    'status' => $task->status,
+                    'assigned_to' => $task->assigned_to === null ? null : (int) $task->assigned_to,
+                ];
+                $after = $isAssignment
+                    ? ['assigned_to' => $assigneeId]
+                    : ['status' => $data['status']];
+                if ($before === $after) continue;
+
+                $changes = $isAssignment
+                    ? ['assigned_to' => $assigneeId]
+                    : [
+                        'status' => $data['status'],
+                        'completed_at' => $data['status'] === 'completed' ? now('UTC') : null,
+                        'reminder_at' => in_array($data['status'], ['completed', 'cancelled'], true) ? null : $task->reminder_at,
+                    ];
+                $changes['updated_at'] = now('UTC');
+                DB::table('admin_tasks')->where('id', $task->id)->update($changes);
+                $updatedCount++;
+                $eventAfter = $after + ['bulk' => true];
+                $this->event((string) $task->id, $actor, 'bulk_updated', $before, $eventAfter);
+                $audit->record($actor, 'admin.task.bulk_updated', 'admin_task', (string) $task->id, $before, $eventAfter);
+
+                $updatedTask = (object) array_merge((array) $task, $changes);
+                if ($isAssignment) {
+                    if ($task->assigned_to !== null
+                        && (int) $task->assigned_to !== $assigneeId
+                        && (int) $task->assigned_to !== (int) $task->created_by) {
+                        $this->notifyParticipant((int) $task->assigned_to, $actor, (string) $task->id, 'Task assignment changed', 'An administrator changed task assignment.');
+                    }
+                    $this->notifyOtherParticipants($updatedTask, $actor, (string) $task->id, 'Task assignment changed', 'An administrator changed task assignment.');
+                } else {
+                    $this->notifyOtherParticipants($updatedTask, $actor, (string) $task->id, 'Task status changed', 'An administrator updated task status.');
+                }
+            }
+        }, 3);
+
+        return ['updated' => $updatedCount, 'selected' => count($taskIds), 'task_ids' => $taskIds];
+    }
+
     public function comment(User $actor, string $taskId, string $body, AdminAuditLogger $audit): array
     {
         DB::transaction(function () use ($actor, $taskId, $body, $audit): void {

@@ -7,6 +7,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
+import Checkbox from '@mui/material/Checkbox';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -60,6 +61,10 @@ export function AdminTasksPage() {
   const [detail, setDetail] = useState(null);
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState([]);
+  const [bulkStatus, setBulkStatus] = useState('');
+  const [bulkStatusConfirmOpen, setBulkStatusConfirmOpen] = useState(false);
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -77,6 +82,7 @@ export function AdminTasksPage() {
   }, [appliedSearch, canView, deadline, page, priority, scope, status]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setSelectedTaskIds([]); }, [appliedSearch, deadline, page, priority, scope, status]);
 
   useEffect(() => {
     const taskId = new URLSearchParams(window.location.search).get('task');
@@ -85,7 +91,7 @@ export function AdminTasksPage() {
   }, []);
 
   useEffect(() => {
-    if (!editorOpen || !canAssign) return undefined;
+    if ((!editorOpen && !bulkAssignOpen) || !canAssign) return undefined;
     let active = true;
     const timer = setTimeout(async () => {
       try {
@@ -96,7 +102,7 @@ export function AdminTasksPage() {
       }
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [assigneeSearch, canAssign, editorOpen]);
+  }, [assigneeSearch, bulkAssignOpen, canAssign, editorOpen]);
 
   const openCreate = () => {
     setForm(emptyTask);
@@ -133,6 +139,48 @@ export function AdminTasksPage() {
       if (detail?.id === row.id) setDetail(result.data);
       await load();
     } catch (cause) { setError(errorMessage(cause)); }
+  };
+
+  const applyBulkStatus = async () => {
+    if (!bulkStatus || selectedTaskIds.length === 0) return;
+    setSaving(true); setError(''); setNotice('');
+    try {
+      const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, status: bulkStatus });
+      setBulkStatusConfirmOpen(false); setSelectedTaskIds([]); setBulkStatus('');
+      setNotice(`Updated ${result.data?.updated || 0} of ${result.data?.selected || selectedTaskIds.length} selected tasks.`);
+      await load();
+    } catch (cause) { setBulkStatusConfirmOpen(false); setError(errorMessage(cause)); }
+    finally { setSaving(false); }
+  };
+
+  const applyBulkAssignee = async () => {
+    if (!selectedAssignee || selectedTaskIds.length === 0) return;
+    setSaving(true); setError(''); setNotice('');
+    try {
+      const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, assigned_to: selectedAssignee.id });
+      setBulkAssignOpen(false); setSelectedAssignee(null); setAssigneeSearch(''); setSelectedTaskIds([]);
+      setNotice(`Reassigned ${result.data?.updated || 0} of ${result.data?.selected || selectedTaskIds.length} selected tasks.`);
+      await load();
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setSaving(false); }
+  };
+
+  const toggleTaskSelection = (taskId) => setSelectedTaskIds((current) => (
+    current.includes(taskId) ? current.filter((id) => id !== taskId) : [...current, taskId]
+  ));
+  const pageTaskIds = rows.map((task) => task.id);
+  const allPageSelected = pageTaskIds.length > 0 && pageTaskIds.every((id) => selectedTaskIds.includes(id));
+  const somePageSelected = pageTaskIds.some((id) => selectedTaskIds.includes(id));
+  const selectPageTasks = (checked) => {
+    const next = checked
+      ? Array.from(new Set([...selectedTaskIds, ...pageTaskIds]))
+      : selectedTaskIds.filter((id) => !pageTaskIds.includes(id));
+    if (next.length > 50) {
+      setError('Bulk actions are limited to 50 tasks. Clear some selections first.');
+      return;
+    }
+    setError('');
+    setSelectedTaskIds(next);
   };
 
   const addComment = async (event) => {
@@ -172,12 +220,24 @@ export function AdminTasksPage() {
           <Button type="submit" variant="outlined">Search</Button>
         </Stack>
       </Card>
+      {selectedTaskIds.length > 0 && <Card sx={{ p: 1.5 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'center' }} spacing={1.5}>
+          <Typography variant="body2" sx={{ flexGrow: 1 }}>{selectedTaskIds.length} task{selectedTaskIds.length === 1 ? '' : 's'} selected (up to 50 per action).</Typography>
+          <Select size="small" displayEmpty value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} aria-label="Bulk task status">
+            <MenuItem value=""><em>Change status…</em></MenuItem>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}
+          </Select>
+          <Button variant="outlined" disabled={!bulkStatus || saving || selectedTaskIds.length > 50} onClick={() => setBulkStatusConfirmOpen(true)}>Apply status</Button>
+          {canAssign && <Button variant="outlined" onClick={() => { setSelectedAssignee(null); setAssigneeSearch(''); setBulkAssignOpen(true); }} disabled={saving || selectedTaskIds.length > 50}>Reassign</Button>}
+          <Button onClick={() => setSelectedTaskIds([])} disabled={saving}>Clear selection</Button>
+        </Stack>
+      </Card>}
       <TableContainer component={Card}>
         <Table size="small">
-          <TableHead><TableRow><TableCell>Task</TableCell><TableCell>Assignee</TableCell><TableCell>Priority</TableCell><TableCell>Deadline</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell padding="checkbox"><Checkbox checked={allPageSelected} indeterminate={!allPageSelected && somePageSelected} onChange={(event) => selectPageTasks(event.target.checked)} inputProps={{ 'aria-label': 'Select all tasks on this page' }} /></TableCell><TableCell>Task</TableCell><TableCell>Assignee</TableCell><TableCell>Priority</TableCell><TableCell>Deadline</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>
-            {loading && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
+            {loading && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
             {!loading && rows.map((task) => <TableRow hover key={task.id}>
+              <TableCell padding="checkbox"><Checkbox checked={selectedTaskIds.includes(task.id)} disabled={!selectedTaskIds.includes(task.id) && selectedTaskIds.length >= 50} onChange={() => toggleTaskSelection(task.id)} inputProps={{ 'aria-label': `Select ${task.title}` }} /></TableCell>
               <TableCell><Typography variant="subtitle2">{task.title}</Typography><Typography variant="caption" color="text.secondary">{task.description || `Created ${dateLabel(task.created_at)}`}</Typography>{task.reminder_at && <Typography display="block" variant="caption" color="text.secondary">Reminder {task.reminder_sent_at ? `sent ${dateLabel(task.reminder_sent_at)}` : `at ${dateLabel(task.reminder_at)}`}</Typography>}</TableCell>
               <TableCell>{task.assignee || 'Unassigned'}</TableCell>
               <TableCell><Chip size="small" label={humanize(task.priority)} color={task.priority === 'urgent' ? 'error' : task.priority === 'high' ? 'warning' : 'default'} /></TableCell>
@@ -185,7 +245,7 @@ export function AdminTasksPage() {
               <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <Chip size="small" label={humanize(task.status)} />}</TableCell>
               <TableCell align="right"><Button size="small" onClick={() => openDetail(task)}>Activity</Button></TableCell>
             </TableRow>)}
-            {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
+            {!loading && rows.length === 0 && <TableRow><TableCell colSpan={7} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
           </TableBody>
         </Table>
         <TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} />
@@ -207,6 +267,21 @@ export function AdminTasksPage() {
         </Stack></DialogContent>
         <DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || !form.title.trim()}>Create task</Button></DialogActions>
       </Box>
+    </Dialog>
+
+    <Dialog open={bulkAssignOpen} onClose={() => !saving && setBulkAssignOpen(false)} fullWidth maxWidth="sm">
+      <DialogTitle>Reassign selected tasks</DialogTitle>
+      <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+        <Typography variant="body2" color="text.secondary">Assign {selectedTaskIds.length} selected tasks to one active staff member. Every task is checked again before any changes are saved.</Typography>
+        <Autocomplete options={assignees} value={selectedAssignee} inputValue={assigneeSearch} onInputChange={(_, value, reason) => { setAssigneeSearch(value); if (reason === 'input') setSelectedAssignee(null); }} onChange={(_, value) => setSelectedAssignee(value)} getOptionLabel={(option) => option.name || ''} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={(params) => <TextField {...params} label="Assign to active staff" /> } />
+      </Stack></DialogContent>
+      <DialogActions><Button onClick={() => setBulkAssignOpen(false)} disabled={saving}>Cancel</Button><Button variant="contained" disabled={saving || !selectedAssignee || selectedTaskIds.length > 50} onClick={applyBulkAssignee}>Reassign tasks</Button></DialogActions>
+    </Dialog>
+
+    <Dialog open={bulkStatusConfirmOpen} onClose={() => !saving && setBulkStatusConfirmOpen(false)} fullWidth maxWidth="xs">
+      <DialogTitle>Confirm bulk status change</DialogTitle>
+      <DialogContent><Typography>Change the status of {selectedTaskIds.length} selected task{selectedTaskIds.length === 1 ? '' : 's'} to “{humanize(bulkStatus)}”?</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>The operation updates all selected tasks together or makes no changes. Participants will receive in-app notices.</Typography></DialogContent>
+      <DialogActions><Button onClick={() => setBulkStatusConfirmOpen(false)} disabled={saving}>Cancel</Button><Button variant="contained" disabled={saving || !bulkStatus || selectedTaskIds.length === 0} onClick={applyBulkStatus}>Confirm change</Button></DialogActions>
     </Dialog>
 
     <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} fullWidth maxWidth="md">

@@ -65,6 +65,19 @@ final class AdminTaskController extends Controller
         return response()->json(['data' => $tasks->update($request->user(), $task, $data, $audit)]);
     }
 
+    public function bulkUpdate(Request $request, AdminTaskService $tasks, AdminAuditLogger $audit): JsonResponse
+    {
+        $data = $request->validate([
+            'task_ids' => ['required', 'array', 'min:1', 'max:50'],
+            'task_ids.*' => ['required', 'uuid', 'distinct'],
+            'status' => ['sometimes', 'in:open,in_progress,completed,cancelled'],
+            'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
+        ]);
+        abort_if(array_key_exists('status', $data) === array_key_exists('assigned_to', $data), 422, 'Choose exactly one bulk action.');
+
+        return response()->json(['data' => $tasks->bulkUpdate($request->user(), $data, $audit)]);
+    }
+
     public function comment(Request $request, string $task, AdminTaskService $tasks, AdminAuditLogger $audit): JsonResponse
     {
         $data = $request->validate(['body' => ['required', 'string', 'min:1', 'max:4000']]);

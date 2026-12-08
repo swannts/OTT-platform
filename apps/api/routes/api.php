@@ -131,6 +131,7 @@ Route::prefix('admin')->group(function () {
         Route::get('tasks/assignees', [\App\Http\Controllers\API\AdminTaskController::class, 'assignees'])->middleware('explicit.permission:admin.tasks.assign');
         Route::get('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'index']);
         Route::post('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'store'])->middleware('explicit.permission:admin.tasks.create');
+        Route::post('tasks/bulk', [\App\Http\Controllers\API\AdminTaskController::class, 'bulkUpdate']);
         Route::get('tasks/{task}', [\App\Http\Controllers\API\AdminTaskController::class, 'show'])->whereUuid('task');
         Route::patch('tasks/{task}', [\App\Http\Controllers\API\AdminTaskController::class, 'update'])->whereUuid('task');
         Route::post('tasks/{task}/comments', [\App\Http\Controllers\API\AdminTaskController::class, 'comment'])->whereUuid('task');
