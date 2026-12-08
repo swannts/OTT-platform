@@ -13,7 +13,7 @@ return new class extends Migration
 
         Schema::create('admin_security_case_events', function (Blueprint $table): void {
             $table->uuid('id')->primary();
-            $table->uuid('case_id')->index();
+            $table->uuid('case_id');
             $table->string('event_type', 32);
             $table->string('from_status', 24)->nullable();
             $table->string('to_status', 24);

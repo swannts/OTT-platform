@@ -1,7 +1,7 @@
 'use client';
 
 import { z as zod } from 'zod';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
@@ -24,6 +24,7 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   Tabs,
   TextField,
@@ -62,6 +63,11 @@ export function SecurityGovernancePage() {
   const [caseTransition, setCaseTransition] = useState(null);
   const [caseTransitionNote, setCaseTransitionNote] = useState('');
   const [caseTransitionBusy, setCaseTransitionBusy] = useState(false);
+  const [caseFilters, setCaseFilters] = useState({ status: 'all', case_type: 'all', severity: 'all', search: '' });
+  const [casePage, setCasePage] = useState(0);
+  const [casePerPage, setCasePerPage] = useState(25);
+  const [caseListing, setCaseListing] = useState({ data: [], meta: { total: 0, last_page: 1, status_counts: {} } });
+  const caseRequestSequence = useRef(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -94,7 +100,25 @@ export function SecurityGovernancePage() {
     }
   }, [mfaMethods]);
 
+  const loadSecurityCases = useCallback(async () => {
+    const requestSequence = ++caseRequestSequence.current;
+    try {
+      const result = await securityGovernanceApi.cases({
+        ...caseFilters, search: caseFilters.search.trim() || undefined,
+        page: casePage + 1, per_page: casePerPage,
+      });
+      if (requestSequence === caseRequestSequence.current) setCaseListing(result);
+    } catch (e) {
+      if (requestSequence === caseRequestSequence.current) setError(e?.response?.data?.message || e?.message || 'Unable to load security cases.');
+    }
+  }, [caseFilters, casePage, casePerPage]);
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (tab !== 'cases') return undefined;
+    const timeout = setTimeout(loadSecurityCases, 250);
+    return () => clearTimeout(timeout);
+  }, [tab, loadSecurityCases]);
   useEffect(() => {
     if (tab !== 'access-reviews' || !canReviewAccess) return undefined;
     const timeout = setTimeout(loadReviewSubjects, 250);
@@ -104,7 +128,8 @@ export function SecurityGovernancePage() {
   const openCase = caseMethods.handleSubmit(async (formData) => {
     await securityGovernanceApi.storeCase(formData);
     caseMethods.reset({ case_type: 'fraud', severity: 'medium', summary: '' });
-    await load();
+    setNotice('Security case opened.');
+    await Promise.all([load(), loadSecurityCases()]);
   });
 
   const submitAccessReview = async (event) => {
@@ -170,7 +195,7 @@ export function SecurityGovernancePage() {
       setCaseTransition(null);
       setCaseTransitionNote('');
       setNotice(`Case moved to ${caseTransition.status}.`);
-      await load();
+      await Promise.all([load(), loadSecurityCases()]);
       if (caseHistoryId === caseTransition.id) setCaseEvents(await securityGovernanceApi.caseEvents(caseTransition.id));
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Unable to update the security case.');
@@ -180,7 +205,14 @@ export function SecurityGovernancePage() {
   };
 
   const selectedReviewSubject = reviewSubjects.find((subject) => String(subject.staff_id) === selectedReviewStaffId);
-  const caseHistoryCase = (data?.security_cases || []).find((item) => item.id === caseHistoryId);
+  const securityCases = caseListing?.data || [];
+  const caseHistoryCase = securityCases.find((item) => item.id === caseHistoryId);
+  const updateCaseFilter = (key, value) => {
+    setCasePage(0);
+    setCaseHistoryId('');
+    setCaseEvents([]);
+    setCaseFilters((current) => ({ ...current, [key]: value }));
+  };
 
   return (
     <DashboardContent maxWidth="xl">
@@ -249,11 +281,23 @@ export function SecurityGovernancePage() {
             </Card>}
             <Card>
               <CardContent>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
+                  <TextField label="Search summary or case UUID" size="small" value={caseFilters.search} onChange={(event) => updateCaseFilter('search', event.target.value)} sx={{ flex: 2 }} />
+                  <TextField select label="Status" size="small" value={caseFilters.status} onChange={(event) => updateCaseFilter('status', event.target.value)} sx={{ minWidth: 150 }}>
+                    {['all', 'open', 'investigating', 'resolved', 'dismissed'].map((value) => <MenuItem key={value} value={value}>{value === 'all' ? `All statuses (${Object.values(caseListing.meta?.status_counts || {}).reduce((sum, count) => sum + count, 0)})` : `${value} (${caseListing.meta?.status_counts?.[value] || 0})`}</MenuItem>)}
+                  </TextField>
+                  <TextField select label="Type" size="small" value={caseFilters.case_type} onChange={(event) => updateCaseFilter('case_type', event.target.value)} sx={{ minWidth: 170 }}>
+                    {['all', 'fraud', 'account_takeover', 'abuse', 'payment_risk'].map((value) => <MenuItem key={value} value={value}>{value === 'all' ? 'All types' : value.replaceAll('_', ' ')}</MenuItem>)}
+                  </TextField>
+                  <TextField select label="Severity" size="small" value={caseFilters.severity} onChange={(event) => updateCaseFilter('severity', event.target.value)} sx={{ minWidth: 150 }}>
+                    {['all', 'low', 'medium', 'high', 'critical'].map((value) => <MenuItem key={value} value={value}>{value === 'all' ? 'All severities' : value}</MenuItem>)}
+                  </TextField>
+                </Stack>
                 <TableContainer>
                   <Table size="small">
                     <TableHead><TableRow><TableCell>Type</TableCell><TableCell>Severity</TableCell><TableCell>Summary</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                     <TableBody>
-                      {(data?.security_cases || []).map((c) => (
+                      {securityCases.map((c) => (
                         <TableRow key={c.id}>
                           <TableCell>{c.case_type}</TableCell>
                           <TableCell><Chip size="small" label={c.severity} /></TableCell>
@@ -269,10 +313,11 @@ export function SecurityGovernancePage() {
                           </TableCell>
                         </TableRow>
                       ))}
-                      {(data?.security_cases || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No security cases.</TableCell></TableRow>}
+                      {securityCases.length === 0 && <TableRow><TableCell colSpan={5} align="center">No security cases match these filters.</TableCell></TableRow>}
                     </TableBody>
                   </Table>
                 </TableContainer>
+                <TablePagination component="div" count={caseListing.meta?.total || 0} page={casePage} onPageChange={(_, page) => setCasePage(page)} rowsPerPage={casePerPage} onRowsPerPageChange={(event) => { setCasePerPage(Number(event.target.value)); setCasePage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} />
                 {caseHistoryId && <Stack spacing={1.5} sx={{ mt: 2, p: 2, border: 1, borderColor: 'divider', borderRadius: 1 }}>
                   <Typography variant="subtitle1">Investigation history</Typography>
                   {caseEvents.map((event) => <Box key={event.id} sx={{ pl: 1.5, borderLeft: 2, borderColor: 'divider' }}>

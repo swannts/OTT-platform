@@ -59,4 +59,31 @@ class AdminSecurityCaseWorkflowTest extends TestCase
             'status' => 'resolved', 'resolution_note' => 'Case does not exist.',
         ])->assertNotFound();
     }
+
+    public function test_case_queue_filters_search_and_paginates_on_the_server(): void
+    {
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('platform_admin');
+        $this->actingAs($reviewer, 'sanctum');
+
+        foreach ([
+            ['fraud', 'critical', 'Repeated failed payment attempts need review.'],
+            ['account_takeover', 'high', 'Customer reported an unfamiliar device.'],
+            ['abuse', 'low', 'Review account abuse report from support.'],
+        ] as [$caseType, $severity, $summary]) {
+            $this->postJson('/api/admin/security/governance/cases', [
+                'case_type' => $caseType, 'severity' => $severity, 'summary' => $summary,
+            ])->assertCreated();
+        }
+
+        $this->getJson('/api/admin/security/governance/cases?status=open&severity=critical&per_page=1&page=1')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('meta.status_counts.open', 3)
+            ->assertJsonPath('data.0.case_type', 'fraud');
+
+        $this->getJson('/api/admin/security/governance/cases?search=unfamiliar%20device')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.severity', 'high');
+
+        $this->getJson('/api/admin/security/governance/cases?per_page=101')->assertUnprocessable();
+    }
 }

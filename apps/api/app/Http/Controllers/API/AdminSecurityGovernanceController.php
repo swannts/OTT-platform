@@ -616,6 +616,42 @@ class AdminSecurityGovernanceController extends Controller
             ->get(['events.id', 'events.event_type', 'events.from_status', 'events.to_status', 'events.note', 'events.created_at', 'actor.email as actor_email'])]);
     }
 
+    public function securityCases(Request $request): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.view'), 403);
+        $filters = $request->validate([
+            'status' => ['sometimes', 'string', 'in:all,open,investigating,resolved,dismissed'],
+            'case_type' => ['sometimes', 'string', 'in:all,fraud,account_takeover,abuse,payment_risk'],
+            'severity' => ['sometimes', 'string', 'in:all,low,medium,high,critical'],
+            'search' => ['sometimes', 'string', 'max:120'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $query = DB::table('admin_security_cases');
+        if (($filters['status'] ?? 'all') !== 'all') $query->where('status', $filters['status']);
+        if (($filters['case_type'] ?? 'all') !== 'all') $query->where('case_type', $filters['case_type']);
+        if (($filters['severity'] ?? 'all') !== 'all') $query->where('severity', $filters['severity']);
+        if (! empty($filters['search'])) {
+            $term = trim($filters['search']);
+            $query->where(fn ($cases) => $cases->where('summary', 'like', '%'.addcslashes($term, '%_\\').'%')
+                ->orWhere('id', $term));
+        }
+
+        $page = $query->orderByDesc('created_at')->orderByDesc('id')->paginate((int) ($filters['per_page'] ?? 25));
+        $counts = DB::table('admin_security_cases')->select('status', DB::raw('COUNT(*) as total'))->groupBy('status')
+            ->pluck('total', 'status')->map(fn ($count): int => (int) $count)->all();
+
+        return response()->json([
+            'data' => $page->items(),
+            'meta' => [
+                'current_page' => $page->currentPage(), 'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(), 'total' => $page->total(),
+                'status_counts' => array_replace(['open' => 0, 'investigating' => 0, 'resolved' => 0, 'dismissed' => 0], $counts),
+            ],
+        ]);
+    }
+
     public function addSecurityCaseNote(Request $request, string $caseId, AdminAuditLogger $audit): JsonResponse
     {
         abort_unless(ExplicitPermission::allows($request->user(), 'security.governance.manage'), 403);
