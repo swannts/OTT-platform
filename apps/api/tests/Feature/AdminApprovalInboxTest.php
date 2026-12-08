@@ -78,4 +78,25 @@ class AdminApprovalInboxTest extends TestCase
             ->assertOk()->assertJsonPath('data', [])->assertJsonPath('meta.total', 0);
         $this->actingAs($editor, 'sanctum')->getJson('/api/admin/approvals/inbox?domain=content')->assertForbidden();
     }
+
+    public function test_inbox_includes_privacy_decisions_without_exposing_customer_identity(): void
+    {
+        $customer = User::factory()->create(['email' => 'private-customer@example.test']);
+        $reviewer = User::factory()->create();
+        $approver = User::factory()->create();
+        $approver->assignRole('platform_admin');
+        $requestId = (string) \Illuminate\Support\Str::uuid7();
+        DB::table('admin_privacy_requests')->insert([
+            'id' => $requestId, 'user_id' => $customer->id, 'request_type' => 'account_deletion',
+            'status' => 'in_review', 'identity_verified_at' => now(), 'review_owner_id' => $reviewer->id,
+            'review_started_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($approver, 'sanctum')->getJson('/api/admin/approvals/inbox?domain=privacy')
+            ->assertOk()->assertJsonPath('meta.counts_by_domain.privacy', 1)
+            ->assertJsonPath('data.0.id', 'privacy:'.$requestId)
+            ->assertJsonPath('data.0.summary', 'Account deletion request')
+            ->assertJsonPath('data.0.href', '/dashboard/governance/privacy-requests')
+            ->assertJsonMissing(['email' => 'private-customer@example.test']);
+    }
 }
