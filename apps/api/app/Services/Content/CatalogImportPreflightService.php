@@ -23,7 +23,7 @@ final class CatalogImportPreflightService
         'genres' => [ImportGenresJob::class, 'success'],
     ];
 
-    /** @return array{valid: bool, message: string, errors: list<string>} */
+    /** @return array{valid: bool, message: string, errors: list<string>, invalid_rows: ?int} */
     public function validate(string $entityType, string $filePath): array
     {
         [$job, $validKey] = self::VALIDATORS[$entityType] ?? throw new \InvalidArgumentException('Unsupported catalog import type.');
@@ -31,21 +31,30 @@ final class CatalogImportPreflightService
         try {
             $result = $job::validateImportData($filePath);
         } catch (Throwable) {
-            return ['valid' => false, 'message' => 'The import file could not be validated. Check its format and required columns.', 'errors' => []];
+            return ['valid' => false, 'message' => 'The import file could not be validated. Check its format and required columns.', 'errors' => [], 'invalid_rows' => null];
         }
 
         $valid = ($result[$validKey] ?? false) === true;
-        $errors = collect($result['errors'] ?? [])
+        $allErrors = collect($result['errors'] ?? [])
             ->filter(fn (mixed $error): bool => is_string($error) && trim($error) !== '')
             ->map(fn (string $error): string => mb_substr(trim($error), 0, 500))
-            ->take(20)
             ->values()
             ->all();
+        $invalidRows = isset($result['error_count']) ? max(0, (int) $result['error_count']) : null;
+        $errors = array_slice($allErrors, 0, 20);
+        if ($invalidRows !== null && $invalidRows > count($errors)) {
+            $errors[] = 'Additional invalid rows: '.($invalidRows - count($errors)).'.';
+        }
 
         return [
             'valid' => $valid,
-            'message' => $valid ? 'Initial import validation passed.' : (string) ($result['message'] ?? 'The import file did not pass validation.'),
+            'message' => $valid
+                ? 'Full-file import validation passed.'
+                : ($invalidRows !== null
+                    ? "Full-file validation found {$invalidRows} invalid row(s)."
+                    : (string) ($result['message'] ?? 'The import file did not pass validation.')),
             'errors' => $errors,
+            'invalid_rows' => $invalidRows,
         ];
     }
 }

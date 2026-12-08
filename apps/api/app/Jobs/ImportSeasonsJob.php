@@ -56,10 +56,8 @@ class ImportSeasonsJob implements ShouldQueue
                 $handle = fopen($fullPath, 'r');
                 if ($handle !== false) {
                     $header = fgetcsv($handle);
-                    $rowCount = 0;
-                    while (($row = fgetcsv($handle)) !== false && $rowCount < 10) { // Check first 10 rows
+                    while (($row = fgetcsv($handle)) !== false) {
                         $rows[] = array_combine($header, $row);
-                        $rowCount++;
                     }
                     fclose($handle);
                 }
@@ -74,7 +72,7 @@ class ImportSeasonsJob implements ShouldQueue
             try {
                 $excelData = \Maatwebsite\Excel\Facades\Excel::toArray([], $fullPath);
                 $header = $excelData[0][0] ?? [];
-                $dataRows = array_slice($excelData[0], 1, 10); // First 10 data rows
+                $dataRows = array_slice($excelData[0], 1);
                 foreach ($dataRows as $row) {
                     $rows[] = array_combine($header, $row);
                 }
@@ -157,26 +155,22 @@ class ImportSeasonsJob implements ShouldQueue
             }
 
             if (!empty($rowErrors)) {
-                $errors[] = "Row {$rowNumber}: " . implode(', ', $rowErrors);
+                if ($errorCount < 20) $errors[] = "Row {$rowNumber}: " . implode(', ', $rowErrors);
                 $errorCount++;
-            }
-            
-            // Stop after 5 errors to avoid overwhelming the user
-            if ($errorCount >= 5) {
-                $errors[] = __('messages.more_errors_showing_first');
-                break;
             }
         }
         
         if (!empty($errors)) {
+            if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
             return [
                 'valid' => false,
                 'message' => __('messages.validation_errors_found'),
-                'errors' => $errors
+                'errors' => $errors,
+                'error_count' => $errorCount,
             ];
         }
         
-        return ['valid' => true];
+        return ['valid' => true, 'error_count' => 0];
     }
 
     public function handle()

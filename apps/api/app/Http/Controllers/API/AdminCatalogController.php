@@ -780,6 +780,7 @@ class AdminCatalogController extends Controller
                     'entity_type' => $data['entity_type'],
                     'status' => 'validation_failed',
                     'errors' => $validation['errors'],
+                    'invalid_rows' => $validation['invalid_rows'],
                 ],
             ], 422);
         }
@@ -812,8 +813,10 @@ class AdminCatalogController extends Controller
                 'status' => 'queued',
                 'validation' => [
                     'status' => 'sample_passed',
+                    'scope' => 'full_file',
                     'message' => $validation['message'],
                     'errors' => [],
+                    'invalid_rows' => 0,
                 ],
             ],
         ], 202);

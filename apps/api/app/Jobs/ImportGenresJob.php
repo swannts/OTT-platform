@@ -51,13 +51,11 @@ class ImportGenresJob implements ShouldQueue
                 $rows = collect();
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     if (($headers = fgetcsv($handle)) !== false) {
-                        $rowLimit = 0;
-                        while (($dataRow = fgetcsv($handle)) !== false && $rowLimit < 100) { // read up to 50 for safety
+                        while (($dataRow = fgetcsv($handle)) !== false) {
                             $minLength = min(count($headers), count($dataRow));
                             $headersSlice = array_slice($headers, 0, $minLength);
                             $rowSlice = array_slice($dataRow, 0, $minLength);
                             $rows->push(array_combine($headersSlice, $rowSlice));
-                            $rowLimit++;
                         }
                     }
                     fclose($handle);
@@ -93,8 +91,7 @@ class ImportGenresJob implements ShouldQueue
                 ];
             }
             
-            // Validate first 10 rows
-            $rowsToValidate = $rows->take(10);
+            $rowsToValidate = $rows;
             $errorCount = 0;
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
@@ -130,25 +127,21 @@ class ImportGenresJob implements ShouldQueue
                 }
                 
                 if (!empty($rowErrors)) {
-                    $errors[] = "Row {$rowNumber}: " . implode('; ', $rowErrors);
+                    if ($errorCount < 20) $errors[] = "Row {$rowNumber}: " . implode('; ', $rowErrors);
                     $errorCount++;
-                }
-                
-                // Stop after 5 errors to avoid overwhelming the user
-                if ($errorCount >= 5) {
-                    $errors[] = __('messages.more_errors_showing_first');
-                    break;
                 }
             }
             
             if (!empty($errors)) {
+                if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
                 return [
                     'success' => false,
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_count' => $errorCount,
                 ];
             }
             
-            return ['success' => true];
+            return ['success' => true, 'error_count' => 0];
             
         } catch (\Exception $e) {
             return [

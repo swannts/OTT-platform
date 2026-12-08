@@ -100,7 +100,7 @@ class ImportCastCrewJob implements ShouldQueue
                 ];
             }
 
-            $rowsToValidate = $rows->take(10);
+            $rowsToValidate = $rows;
             $errorCount = 0;
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
@@ -139,24 +139,21 @@ class ImportCastCrewJob implements ShouldQueue
 
                 if (!empty($rowErrors)) {
                     $displayRow = $row['_csvRowNumber'] ?? ($rowIndex + 2);
-                    $errors[] = "Row " . $displayRow . ": " . implode('; ', $rowErrors);
+                    if ($errorCount < 20) $errors[] = "Row " . $displayRow . ": " . implode('; ', $rowErrors);
                     $errorCount++;
-                }
-                
-                if ($errorCount >= 5) {
-                    $errors[] = __('messages.more_errors_showing_first');
-                    break;
                 }
             }
 
             if (!empty($errors)) {
+                if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
                 return [
                     'success' => false,
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_count' => $errorCount,
                 ];
             }
 
-            return ['success' => true];
+            return ['success' => true, 'error_count' => 0];
 
         } catch (\Exception $e) {
             return [

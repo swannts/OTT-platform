@@ -36,4 +36,27 @@ class AdminCatalogImportPreflightTest extends TestCase
             ->assertJsonStructure(['errors' => ['file']]);
         Queue::assertNothingPushed();
     }
+
+    public function test_genre_import_preflight_checks_rows_beyond_the_old_sample_limit(): void
+    {
+        Queue::fake();
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $lines = ['Name,Description,Status,Image URL'];
+        for ($row = 1; $row <= 110; $row++) {
+            $name = $row === 105 ? '' : "Genre {$row}";
+            $lines[] = implode(',', [$name, 'A valid description', 'Active', 'https://example.test/genre.jpg']);
+        }
+
+        $response = $this->actingAs($editor, 'sanctum')->post('/api/admin/catalog/import', [
+            'entity_type' => 'genres',
+            'file' => UploadedFile::fake()->createWithContent('many-genres.csv', implode("\n", $lines)),
+        ], ['Accept' => 'application/json']);
+
+        $response->assertStatus(422)
+            ->assertJsonPath('data.status', 'validation_failed')
+            ->assertJsonPath('data.invalid_rows', 1);
+        $this->assertStringContainsString('Row 106:', json_encode($response->json('data.errors')));
+        Queue::assertNothingPushed();
+    }
 }

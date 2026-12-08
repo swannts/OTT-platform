@@ -82,13 +82,11 @@ class ImportEpisodesJob implements ShouldQueue
                 $rows = collect();
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     if (($headers = fgetcsv($handle)) !== false) {
-                        $rowLimit = 0;
-                        while (($dataRow = fgetcsv($handle)) !== false && $rowLimit < 100) {
+                        while (($dataRow = fgetcsv($handle)) !== false) {
                             $minLength = min(count($headers), count($dataRow));
                             $headersSlice = array_slice($headers, 0, $minLength);
                             $rowSlice = array_slice($dataRow, 0, $minLength);
                             $rows->push(array_combine($headersSlice, $rowSlice));
-                            $rowLimit++;
                         }
                     }
                     fclose($handle);
@@ -126,8 +124,7 @@ class ImportEpisodesJob implements ShouldQueue
                 ];
             }
             
-            // Validate first 10 rows
-            $rowsToValidate = $rows->take(10);
+            $rowsToValidate = $rows;
             $errorCount = 0;
             $displayRow = 2; // header is row 1
             foreach ($rowsToValidate as $rowIndex => $row) {
@@ -240,27 +237,23 @@ class ImportEpisodesJob implements ShouldQueue
                 
               
                 if (!empty($rowErrors)) {
-                    $errors[] = "Row " . ($displayRow) . ": " . implode('; ', $rowErrors);
+                    if ($errorCount < 20) $errors[] = "Row " . ($displayRow) . ": " . implode('; ', $rowErrors);
                     $errorCount++;
                 }
                 $displayRow++;
-                
-                // Stop after 5 errors to avoid overwhelming the user
-                if ($errorCount >= 5) {
-                    $errors[] = __('messages.more_errors_showing_first');
-                    break;
-                }
             }
             
             if (!empty($errors)) {
+                if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
                 return [
                     'valid' => false,
                     'message' => __('messages.validation_errors_found'),
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_count' => $errorCount,
                 ];
             }
             
-            return ['valid' => true];
+            return ['valid' => true, 'error_count' => 0];
             
         } catch (\Exception $e) {
             return [
