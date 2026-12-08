@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import dayjs from 'dayjs';
 import Alert from '@mui/material/Alert';
 import Accordion from '@mui/material/Accordion';
@@ -22,12 +25,12 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableContainer from '@mui/material/TableContainer';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/material/styles';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
+import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 import { Chart, useChart } from 'src/components/chart';
 import { DashboardContent } from 'src/layouts/dashboard';
@@ -52,6 +55,10 @@ const METRIC_KEYS_BY_GROUP = {
 };
 const today = new Date().toISOString().slice(0, 10);
 const priorMonth = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+const ScheduleReportSchema = zod.object({
+  group: zod.string().min(1, 'Report is required.'),
+  scheduled_at: zod.string().min(1, 'Run time is required.'),
+});
 const errorText = (error) => error?.response?.data?.message || 'The analytics request could not be completed.';
 const dateText = (value) => (value ? new Date(value).toLocaleString() : '—');
 
@@ -177,12 +184,7 @@ export function AnalyticsDashboardPage() {
   const permissions = GROUPS.filter((group) => hasPermission(user, group.permission));
   const canExport = hasPermission(user, 'analytics.export');
   const [selectedGroup, setSelectedGroup] = useState('audience');
-  const [from, setFrom] = useState(priorMonth);
-  const [to, setTo] = useState(today);
   const [appliedRange, setAppliedRange] = useState({ from: priorMonth, to: today });
-  const [contentTypeFilter, setContentTypeFilter] = useState('');
-  const [contentIdFilter, setContentIdFilter] = useState('');
-  const [platformFilter, setPlatformFilter] = useState('');
   const [appliedFilters, setAppliedFilters] = useState({});
   const [data, setData] = useState(null);
   const [realtime, setRealtime] = useState(null);
@@ -191,6 +193,25 @@ export function AnalyticsDashboardPage() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const filterMethods = useForm({
+    defaultValues: {
+      from: priorMonth,
+      to: today,
+      content_type: '',
+      content_id: '',
+      platform: '',
+    },
+  });
+  const scheduleMethods = useForm({
+    resolver: zodResolver(ScheduleReportSchema),
+    defaultValues: {
+      group: permissions[0]?.key || 'audience',
+      scheduled_at: '',
+    },
+  });
+  const from = filterMethods.watch('from');
+  const to = filterMethods.watch('to');
+  const contentTypeFilter = filterMethods.watch('content_type');
   const canAccess = hasAnyPermission(user, GROUPS.map((group) => group.permission));
   const canViewRealtime = hasPermission(user, 'analytics.audience.view') || hasPermission(user, 'analytics.playback.view');
   const activeGroup = permissions.some((group) => group.key === selectedGroup)
@@ -208,8 +229,8 @@ export function AnalyticsDashboardPage() {
   ].map((item) => [String(item.content_id), item])).values()];
   const setPreset = (days) => {
     const end = dayjs();
-    setFrom(end.subtract(days - 1, 'day').format('YYYY-MM-DD'));
-    setTo(end.format('YYYY-MM-DD'));
+    filterMethods.setValue('from', end.subtract(days - 1, 'day').format('YYYY-MM-DD'));
+    filterMethods.setValue('to', end.format('YYYY-MM-DD'));
   };
 
   const loadDashboard = useCallback(async () => {
@@ -304,16 +325,25 @@ export function AnalyticsDashboardPage() {
     }
   };
 
-  const schedule = async (event) => {
-    event.preventDefault(); const form = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const applyPeriodFilters = filterMethods.handleSubmit((formData) => {
+    setBusy(true);
+    setAppliedRange({ from: formData.from, to: formData.to });
+    setAppliedFilters({
+      content_type: formData.content_type,
+      content_id: formData.content_id,
+      platform: formData.platform,
+    });
+  });
+
+  const schedule = scheduleMethods.handleSubmit(async (formData) => {
     setBusy(true); setError(''); setNotice('');
     try {
-      await analyticsApi.scheduleReport({ group: form.group, ...appliedRange, scheduled_at: new Date(form.scheduled_at).toISOString() });
+      await analyticsApi.scheduleReport({ group: formData.group, ...appliedRange, scheduled_at: new Date(formData.scheduled_at).toISOString() });
       setNotice('Aggregate report scheduled. It will appear here after the report runner processes it.');
       await refreshReports();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   const downloadReportCsv = async (report) => {
     try {
@@ -351,50 +381,62 @@ export function AnalyticsDashboardPage() {
     </Grid>}
     <Card sx={{ mb: 3, border: 1, borderColor: 'divider', borderRadius: 2.5, boxShadow: '0 8px 24px rgba(15, 23, 42, 0.04)', overflow: 'visible' }}>
       <CardContent sx={{ p: { xs: 2, md: 2.5 }, '&:last-child': { pb: { xs: 2, md: 2.5 } } }}>
-        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ lg: 'center' }}>
-          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: { lg: 250 } }}>
-            <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 1.5, bgcolor: 'primary.lighter', color: 'primary.dark', flexShrink: 0 }}>
-              <Iconify icon="solar:calendar-date-bold-duotone" width={25} />
-            </Box>
-            <Box>
-              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Reporting period</Typography>
-              <Typography variant="body2" color="text.secondary">Choose dates for the metrics below.</Typography>
-            </Box>
+        <Form methods={filterMethods} onSubmit={applyPeriodFilters}>
+          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ lg: 'center' }}>
+            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: { lg: 250 } }}>
+              <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 1.5, bgcolor: 'primary.lighter', color: 'primary.dark', flexShrink: 0 }}>
+                <Iconify icon="solar:calendar-date-bold-duotone" width={25} />
+              </Box>
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Reporting period</Typography>
+                <Typography variant="body2" color="text.secondary">Choose dates for the metrics below.</Typography>
+              </Box>
+            </Stack>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ p: 1, borderRadius: 2, bgcolor: 'background.neutral' }}>
+              <DatePicker
+                label="From"
+                value={fromDate}
+                maxDate={toDate || undefined}
+                onChange={(value) => filterMethods.setValue('from', value?.isValid() ? value.format('YYYY-MM-DD') : '')}
+                slotProps={{ textField: { size: 'small', sx: { width: { xs: '100%', sm: 160 }, bgcolor: 'background.paper', borderRadius: 1 } } }}
+              />
+              <DatePicker
+                label="To"
+                value={toDate}
+                minDate={fromDate || undefined}
+                onChange={(value) => filterMethods.setValue('to', value?.isValid() ? value.format('YYYY-MM-DD') : '')}
+                slotProps={{ textField: { size: 'small', sx: { width: { xs: '100%', sm: 160 }, bgcolor: 'background.paper', borderRadius: 1 } } }}
+              />
+              <Button type="submit" variant="contained" disabled={busy || !from || !to || from > to} sx={{ minHeight: 40, px: 2, whiteSpace: 'nowrap' }}>Apply period</Button>
+              <Button type="button" variant="outlined" onClick={refresh} disabled={busy} startIcon={<Iconify icon="solar:refresh-bold" />} sx={{ minHeight: 40, px: 1.5, whiteSpace: 'nowrap', bgcolor: 'background.paper' }}>Refresh</Button>
+            </Stack>
           </Stack>
-          <Stack component="form" onSubmit={(event) => { event.preventDefault(); setBusy(true); setAppliedRange({ from, to }); setAppliedFilters({ content_type: contentTypeFilter, content_id: contentIdFilter, platform: platformFilter }); }} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ p: 1, borderRadius: 2, bgcolor: 'background.neutral' }}>
-            <DatePicker
-              label="From"
-              value={fromDate}
-              maxDate={toDate || undefined}
-              onChange={(value) => setFrom(value?.isValid() ? value.format('YYYY-MM-DD') : '')}
-              slotProps={{ textField: { size: 'small', sx: { width: { xs: '100%', sm: 160 }, bgcolor: 'background.paper', borderRadius: 1 } } }}
-            />
-            <DatePicker
-              label="To"
-              value={toDate}
-              minDate={fromDate || undefined}
-              onChange={(value) => setTo(value?.isValid() ? value.format('YYYY-MM-DD') : '')}
-              slotProps={{ textField: { size: 'small', sx: { width: { xs: '100%', sm: 160 }, bgcolor: 'background.paper', borderRadius: 1 } } }}
-            />
-            <Button type="submit" variant="contained" disabled={busy || !from || !to || from > to} sx={{ minHeight: 40, px: 2, whiteSpace: 'nowrap' }}>Apply period</Button>
-            <Button type="button" variant="outlined" onClick={refresh} disabled={busy} startIcon={<Iconify icon="solar:refresh-bold" />} sx={{ minHeight: 40, px: 1.5, whiteSpace: 'nowrap', bgcolor: 'background.paper' }}>Refresh</Button>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ minWidth: 150 }}>Content and playback filters</Typography>
+            <Field.Select
+              name="content_type"
+              size="small"
+              label="Content type"
+              fullWidth={false}
+              onChange={(event) => {
+                filterMethods.setValue('content_type', event.target.value);
+                filterMethods.setValue('content_id', '');
+              }}
+              sx={{ minWidth: 150, bgcolor: 'background.paper' }}
+            >
+              <MenuItem value="">All types</MenuItem>
+              {['movie', 'tvshow', 'episode', 'video', 'livetv'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}
+            </Field.Select>
+            <Field.Select name="content_id" size="small" label="Title" fullWidth={false} sx={{ minWidth: 220, bgcolor: 'background.paper' }}>
+              <MenuItem value="">All titles</MenuItem>
+              {contentOptions.filter((item) => !contentTypeFilter || item.type === contentTypeFilter).map((item) => <MenuItem key={item.content_id} value={String(item.content_id)}>{item.title || item.name}</MenuItem>)}
+            </Field.Select>
+            <Field.Select name="platform" size="small" label="Device platform" fullWidth={false} sx={{ minWidth: 170, bgcolor: 'background.paper' }}>
+              <MenuItem value="">All platforms</MenuItem>
+              {(data?.playback?.platform_distribution || []).map((item) => <MenuItem key={item.platform} value={item.platform}>{item.platform}</MenuItem>)}
+            </Field.Select>
           </Stack>
-        </Stack>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ minWidth: 150 }}>Content and playback filters</Typography>
-          <TextField select size="small" label="Content type" value={contentTypeFilter} onChange={(event) => { setContentTypeFilter(event.target.value); setContentIdFilter(''); }} sx={{ minWidth: 150, bgcolor: 'background.paper' }}>
-            <MenuItem value="">All types</MenuItem>
-            {['movie', 'tvshow', 'episode', 'video', 'livetv'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label="Title" value={contentIdFilter} onChange={(event) => setContentIdFilter(event.target.value)} sx={{ minWidth: 220, bgcolor: 'background.paper' }}>
-            <MenuItem value="">All titles</MenuItem>
-            {contentOptions.filter((item) => !contentTypeFilter || item.type === contentTypeFilter).map((item) => <MenuItem key={item.content_id} value={String(item.content_id)}>{item.title || item.name}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label="Device platform" value={platformFilter} onChange={(event) => setPlatformFilter(event.target.value)} sx={{ minWidth: 170, bgcolor: 'background.paper' }}>
-            <MenuItem value="">All platforms</MenuItem>
-            {(data?.playback?.platform_distribution || []).map((item) => <MenuItem key={item.platform} value={item.platform}>{item.platform}</MenuItem>)}
-          </TextField>
-        </Stack>
+        </Form>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
           <Stack direction="row" spacing={0.75} alignItems="center">
             <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>Quick range</Typography>
@@ -496,13 +538,15 @@ export function AnalyticsDashboardPage() {
     </Accordion>}
 
     {activeGroup === 'reports' && canExport && <><Typography variant="h6" sx={{ mt: 3, mb: 1.5 }}>Report builder</Typography><Card><CardContent>
-      <Stack component="form" onSubmit={schedule} direction={{ xs: 'column', md: 'row' }} spacing={1}>
-        <TextField select name="group" label="Report" defaultValue={permissions[0]?.key || 'audience'} size="small" sx={{ minWidth: 190 }}>
-          {permissions.map((group) => <MenuItem key={group.key} value={group.key}>{group.label}</MenuItem>)}
-        </TextField>
-        <TextField name="scheduled_at" label="Run at" type="datetime-local" required size="small" InputLabelProps={{ shrink: true }} />
-        <Button type="submit" variant="contained" disabled={busy}>Schedule report</Button>
-      </Stack>
+      <Form methods={scheduleMethods} onSubmit={schedule}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+          <Field.Select name="group" label="Report" size="small" fullWidth={false} sx={{ minWidth: 190 }}>
+            {permissions.map((group) => <MenuItem key={group.key} value={group.key}>{group.label}</MenuItem>)}
+          </Field.Select>
+          <Field.Text name="scheduled_at" label="Run at" type="datetime-local" size="small" fullWidth={false} InputLabelProps={{ shrink: true }} />
+          <Button type="submit" variant="contained" disabled={busy}>Schedule report</Button>
+        </Stack>
+      </Form>
     </CardContent></Card>
     <Stack direction="row" justifyContent="flex-end" sx={{ mt: 2 }}><Button onClick={refreshReports} disabled={reportsBusy}>{reportsBusy ? 'Refreshing…' : 'Refresh report status'}</Button></Stack>
     <DataTable title="Scheduled and generated reports" columns={[{ key: 'metric_group', label: 'Report' }, { key: 'date_from', label: 'From' }, { key: 'date_to', label: 'To' }, { key: 'scheduled_at', label: 'Scheduled' }, { key: 'status', label: 'Status' }, { key: 'attempt_display', label: 'Attempts' }, { key: 'claimed_at', label: 'Processing since' }, { key: 'generated_at', label: 'Generated' }, { key: 'error_code', label: 'Issue' }]} rows={reports.map((report) => ({ ...report, attempt_display: `${report.attempts ?? 0} / 3`, claimed_at: dateText(report.claimed_at), scheduled_at: dateText(report.scheduled_at), generated_at: dateText(report.generated_at) }))} keyField="id" />

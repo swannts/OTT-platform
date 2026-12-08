@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
@@ -19,9 +22,9 @@ import {
   TableHead,
   TableRow,
   Tabs,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { accountingApi } from './accounting.api';
 
@@ -30,6 +33,27 @@ function formatMinor(minor, currency = 'BDT') {
 }
 
 const FINANCE_TABS = ['trial-balance', 'settlements', 'ledger', 'ap-ar', 'tax-rules'];
+
+const defaultTaxForm = { code: '', name: '', scope: 'subscription', rate_bps: 0, is_inclusive: false, is_active: true };
+const defaultDocForm = { doc_type: 'ap_bill', doc_number: '', counterparty_name: '', subtotal_minor: 0, tax_minor: 0, currency: 'BDT' };
+
+const TaxRuleSchema = zod.object({
+  code: zod.string().trim().min(1, 'Code is required.'),
+  name: zod.string().trim().min(1, 'Name is required.'),
+  scope: zod.string().min(1),
+  rate_bps: zod.coerce.number().min(0),
+  is_inclusive: zod.boolean().default(false),
+  is_active: zod.boolean().default(true),
+});
+
+const DocSchema = zod.object({
+  doc_type: zod.string().min(1),
+  doc_number: zod.string().trim().min(1, 'Doc number is required.'),
+  counterparty_name: zod.string().trim().min(1, 'Counterparty is required.'),
+  subtotal_minor: zod.coerce.number().min(0),
+  tax_minor: zod.coerce.number().min(0),
+  currency: zod.string().default('BDT'),
+});
 
 export function FinanceAccountingPage() {
   const { value: tab, onChange: handleTabChange } = useUrlTabs(FINANCE_TABS, 'trial-balance');
@@ -42,8 +66,13 @@ export function FinanceAccountingPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [taxForm, setTaxForm] = useState({ code: '', name: '', scope: 'subscription', rate_bps: '0', is_inclusive: false, is_active: true });
-  const [docForm, setDocForm] = useState({ doc_type: 'ap_bill', doc_number: '', counterparty_name: '', subtotal_minor: '0', tax_minor: '0', currency: 'BDT' });
+  const periodMethods = useForm({ defaultValues: { period: new Date().toISOString().slice(0, 7) } });
+  const taxMethods = useForm({ resolver: zodResolver(TaxRuleSchema), defaultValues: defaultTaxForm });
+  const docMethods = useForm({ resolver: zodResolver(DocSchema), defaultValues: defaultDocForm });
+  const watchedDocNumber = docMethods.watch('doc_number');
+  const watchedCounterparty = docMethods.watch('counterparty_name');
+  const watchedTaxCode = taxMethods.watch('code');
+  const watchedTaxName = taxMethods.watch('name');
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -78,38 +107,38 @@ export function FinanceAccountingPage() {
     }
   };
 
-  const handleSaveTax = async () => {
+  const handleSaveTax = taxMethods.handleSubmit(async (data) => {
     setError('');
     try {
       await accountingApi.saveTaxRule({
-        ...taxForm,
-        rate_bps: Number(taxForm.rate_bps || 0),
+        ...data,
+        rate_bps: Number(data.rate_bps || 0),
       });
       setNotice('Tax rule saved.');
-      setTaxForm({ code: '', name: '', scope: 'subscription', rate_bps: '0', is_inclusive: false, is_active: true });
+      taxMethods.reset(defaultTaxForm);
       await loadAll();
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Failed to save tax rule.');
     }
-  };
+  });
 
-  const handleCreateDoc = async () => {
+  const handleCreateDoc = docMethods.handleSubmit(async (data) => {
     setError('');
     try {
       await accountingApi.storeDocument({
-        ...docForm,
-        subtotal_minor: Number(docForm.subtotal_minor || 0),
-        tax_minor: Number(docForm.tax_minor || 0),
+        ...data,
+        subtotal_minor: Number(data.subtotal_minor || 0),
+        tax_minor: Number(data.tax_minor || 0),
         period,
         idempotency_key: crypto.randomUUID(),
       });
       setNotice('AP/AR document submitted for independent approval.');
-      setDocForm({ doc_type: 'ap_bill', doc_number: '', counterparty_name: '', subtotal_minor: '0', tax_minor: '0', currency: 'BDT' });
+      docMethods.reset(defaultDocForm);
       await loadAll();
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Failed to create document.');
     }
-  };
+  });
 
   return (
     <DashboardContent maxWidth="xl">
@@ -121,11 +150,13 @@ export function FinanceAccountingPage() {
               BDT general ledger, SSLCOMMERZ settlement reconciliation, AP/AR & credit notes, VAT rules, and period locking.
             </Typography>
           </Box>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <TextField size="small" label="Period (YYYY-MM)" value={period} onChange={(e) => setPeriod(e.target.value)} sx={{ width: 150 }} />
-            <Button variant="outlined" size="small" onClick={() => handlePeriodAction('close')}>Close Period</Button>
-            <Button variant="contained" size="small" color="warning" onClick={() => handlePeriodAction('lock')}>Lock Period</Button>
-          </Stack>
+          <Form methods={periodMethods}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Field.Text name="period" size="small" label="Period (YYYY-MM)" fullWidth={false} sx={{ width: 150 }} onChange={(e) => { periodMethods.setValue('period', e.target.value); setPeriod(e.target.value); }} />
+              <Button variant="outlined" size="small" onClick={() => handlePeriodAction('close')}>Close Period</Button>
+              <Button variant="contained" size="small" color="warning" onClick={() => handlePeriodAction('lock')}>Lock Period</Button>
+            </Stack>
+          </Form>
         </Stack>
 
         {error && <Alert severity="error">{error}</Alert>}
@@ -264,18 +295,20 @@ export function FinanceAccountingPage() {
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>Create AP Bill / AR Invoice / Credit Note</Typography>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField select size="small" label="Type" value={docForm.doc_type} onChange={(e) => setDocForm((f) => ({ ...f, doc_type: e.target.value }))} sx={{ minWidth: 150 }}>
-                    <MenuItem value="ap_bill">AP Bill</MenuItem>
-                    <MenuItem value="ar_invoice">AR Invoice</MenuItem>
-                    <MenuItem value="credit_note">Credit Note</MenuItem>
-                  </TextField>
-                  <TextField size="small" label="Doc Number" value={docForm.doc_number} onChange={(e) => setDocForm((f) => ({ ...f, doc_number: e.target.value }))} />
-                  <TextField size="small" label="Counterparty" value={docForm.counterparty_name} onChange={(e) => setDocForm((f) => ({ ...f, counterparty_name: e.target.value }))} />
-                  <TextField size="small" label="Subtotal (minor)" type="number" value={docForm.subtotal_minor} onChange={(e) => setDocForm((f) => ({ ...f, subtotal_minor: e.target.value }))} />
-                  <TextField size="small" label="Tax (minor)" type="number" value={docForm.tax_minor} onChange={(e) => setDocForm((f) => ({ ...f, tax_minor: e.target.value }))} />
-                  <Button variant="contained" onClick={handleCreateDoc} disabled={!docForm.doc_number || !docForm.counterparty_name}>Submit</Button>
-                </Stack>
+                <Form methods={docMethods} onSubmit={handleCreateDoc}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Select name="doc_type" size="small" label="Type" fullWidth={false} sx={{ minWidth: 150 }}>
+                      <MenuItem value="ap_bill">AP Bill</MenuItem>
+                      <MenuItem value="ar_invoice">AR Invoice</MenuItem>
+                      <MenuItem value="credit_note">Credit Note</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="doc_number" size="small" label="Doc Number" fullWidth={false} />
+                    <Field.Text name="counterparty_name" size="small" label="Counterparty" fullWidth={false} />
+                    <Field.Text name="subtotal_minor" size="small" label="Subtotal (minor)" type="number" fullWidth={false} />
+                    <Field.Text name="tax_minor" size="small" label="Tax (minor)" type="number" fullWidth={false} />
+                    <Button type="submit" variant="contained" disabled={!watchedDocNumber || !watchedCounterparty}>Submit</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>
@@ -316,18 +349,20 @@ export function FinanceAccountingPage() {
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>Configure VAT / Tax Rule</Typography>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField size="small" label="Code" value={taxForm.code} onChange={(e) => setTaxForm((f) => ({ ...f, code: e.target.value }))} />
-                  <TextField size="small" label="Name" value={taxForm.name} onChange={(e) => setTaxForm((f) => ({ ...f, name: e.target.value }))} />
-                  <TextField select size="small" label="Scope" value={taxForm.scope} onChange={(e) => setTaxForm((f) => ({ ...f, scope: e.target.value }))} sx={{ minWidth: 140 }}>
-                    <MenuItem value="subscription">Subscription</MenuItem>
-                    <MenuItem value="pay_per_view">Pay-Per-View</MenuItem>
-                    <MenuItem value="advertising">Advertising</MenuItem>
-                    <MenuItem value="general">General</MenuItem>
-                  </TextField>
-                  <TextField size="small" label="Rate (bps, e.g. 1500 = 15%)" type="number" value={taxForm.rate_bps} onChange={(e) => setTaxForm((f) => ({ ...f, rate_bps: e.target.value }))} />
-                  <Button variant="contained" onClick={handleSaveTax} disabled={!taxForm.code || !taxForm.name}>Save Rule</Button>
-                </Stack>
+                <Form methods={taxMethods} onSubmit={handleSaveTax}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Text name="code" size="small" label="Code" fullWidth={false} />
+                    <Field.Text name="name" size="small" label="Name" fullWidth={false} />
+                    <Field.Select name="scope" size="small" label="Scope" fullWidth={false} sx={{ minWidth: 140 }}>
+                      <MenuItem value="subscription">Subscription</MenuItem>
+                      <MenuItem value="pay_per_view">Pay-Per-View</MenuItem>
+                      <MenuItem value="advertising">Advertising</MenuItem>
+                      <MenuItem value="general">General</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="rate_bps" size="small" label="Rate (bps, e.g. 1500 = 15%)" type="number" fullWidth={false} />
+                    <Button type="submit" variant="contained" disabled={!watchedTaxCode || !watchedTaxName}>Save Rule</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>

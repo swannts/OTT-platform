@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
@@ -18,20 +21,26 @@ import {
   TableHead,
   TableRow,
   Tabs,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { advertisingOpsApi } from './advertisingOps.api';
 
 const ADVERTISING_TABS = ['agencies', 'campaigns', 'experiments'];
+const NameSchema = zod.object({
+  name: zod.string().trim().min(1, 'Name is required.'),
+});
 
 export function AdvertisingCommercialsPage() {
   const { value: tab, onChange: handleTabChange } = useUrlTabs(ADVERTISING_TABS, 'agencies');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [agencyName, setAgencyName] = useState('');
-  const [advertiserName, setAdvertiserName] = useState('');
+
+  const agencyMethods = useForm({ resolver: zodResolver(NameSchema), defaultValues: { name: '' } });
+  const advertiserMethods = useForm({ resolver: zodResolver(NameSchema), defaultValues: { name: '' } });
+  const agencyName = agencyMethods.watch('name');
+  const advertiserName = advertiserMethods.watch('name');
 
   const load = useCallback(async () => {
     setError('');
@@ -43,6 +52,28 @@ export function AdvertisingCommercialsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const handleAddAgency = agencyMethods.handleSubmit(async (values) => {
+    setError('');
+    try {
+      await advertisingOpsApi.storeAgency({ name: values.name.trim() });
+      agencyMethods.reset({ name: '' });
+      await load();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to add agency.');
+    }
+  });
+
+  const handleAddAdvertiser = advertiserMethods.handleSubmit(async (values) => {
+    setError('');
+    try {
+      await advertisingOpsApi.storeAdvertiser({ name: values.name.trim(), currency: 'BDT' });
+      advertiserMethods.reset({ name: '' });
+      await load();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to add advertiser.');
+    }
+  });
 
   return (
     <DashboardContent maxWidth="xl">
@@ -67,10 +98,18 @@ export function AdvertisingCommercialsPage() {
             <Card>
               <CardContent>
                 <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField size="small" label="New Agency Name" value={agencyName} onChange={(e) => setAgencyName(e.target.value)} />
-                  <Button variant="contained" disabled={!agencyName.trim()} onClick={async () => { await advertisingOpsApi.storeAgency({ name: agencyName }); setAgencyName(''); await load(); }}>Add Agency</Button>
-                  <TextField size="small" label="New Advertiser Name" value={advertiserName} onChange={(e) => setAdvertiserName(e.target.value)} />
-                  <Button variant="contained" disabled={!advertiserName.trim()} onClick={async () => { await advertisingOpsApi.storeAdvertiser({ name: advertiserName, currency: 'BDT' }); setAdvertiserName(''); await load(); }}>Add Advertiser</Button>
+                  <Form methods={agencyMethods} onSubmit={handleAddAgency}>
+                    <Stack direction="row" spacing={1.5}>
+                      <Field.Text name="name" size="small" label="New Agency Name" fullWidth={false} />
+                      <Button type="submit" variant="contained" disabled={!agencyName?.trim()}>Add Agency</Button>
+                    </Stack>
+                  </Form>
+                  <Form methods={advertiserMethods} onSubmit={handleAddAdvertiser}>
+                    <Stack direction="row" spacing={1.5}>
+                      <Field.Text name="name" size="small" label="New Advertiser Name" fullWidth={false} />
+                      <Button type="submit" variant="contained" disabled={!advertiserName?.trim()}>Add Advertiser</Button>
+                    </Stack>
+                  </Form>
                 </Stack>
               </CardContent>
             </Card>

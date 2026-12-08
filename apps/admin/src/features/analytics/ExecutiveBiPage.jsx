@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Alert,
   Box,
@@ -15,21 +18,36 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { executiveApi } from './executive.api';
+
+const TargetSchema = zod.object({
+  department: zod.string().trim().min(1, 'Department is required.'),
+  metric_key: zod.string().trim().min(1, 'Metric key is required.'),
+  target_value: zod.coerce.number(),
+});
 
 function formatBdt(minor) {
   return `${(Number(minor || 0) / 100).toFixed(2)} BDT`;
 }
 
 export function ExecutiveBiPage() {
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [targetForm, setTargetForm] = useState({ department: 'finance', metric_key: 'net_collected_minor', target_value: '' });
+
+  const periodMethods = useForm({
+    defaultValues: { period: new Date().toISOString().slice(0, 7) },
+  });
+  const period = periodMethods.watch('period');
+
+  const targetMethods = useForm({
+    resolver: zodResolver(TargetSchema),
+    defaultValues: { department: 'finance', metric_key: 'net_collected_minor', target_value: '' },
+  });
+  const targetValue = targetMethods.watch('target_value');
 
   const load = useCallback(async () => {
     setError('');
@@ -41,6 +59,22 @@ export function ExecutiveBiPage() {
   }, [period]);
 
   useEffect(() => { load(); }, [load]);
+
+  const handleSaveTarget = targetMethods.handleSubmit(async (formData) => {
+    await executiveApi.saveTarget({
+      period,
+      department: formData.department,
+      metric_key: formData.metric_key,
+      target_value: Number(formData.target_value),
+      currency: 'BDT',
+    });
+    targetMethods.reset({
+      department: formData.department,
+      metric_key: formData.metric_key,
+      target_value: '',
+    });
+    await load();
+  });
 
   const rev = data?.revenue_distinction || {};
   const unit = data?.unit_economics || {};
@@ -55,7 +89,9 @@ export function ExecutiveBiPage() {
               Collected vs settled vs recognized revenue, unit economics, subscription cohorts, and departmental targets.
             </Typography>
           </Box>
-          <TextField size="small" label="Period (YYYY-MM)" value={period} onChange={(e) => setPeriod(e.target.value)} sx={{ width: 150 }} />
+          <Form methods={periodMethods} onSubmit={periodMethods.handleSubmit(() => load())}>
+            <Field.Text name="period" size="small" label="Period (YYYY-MM)" fullWidth={false} sx={{ width: 150 }} />
+          </Form>
         </Stack>
 
         {error && <Alert severity="error">{error}</Alert>}
@@ -70,12 +106,14 @@ export function ExecutiveBiPage() {
         <Card>
           <CardContent>
             <Typography variant="h6" sx={{ mb: 2 }}>Business Targets ({period})</Typography>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
-              <TextField size="small" label="Department" value={targetForm.department} onChange={(e) => setTargetForm((f) => ({ ...f, department: e.target.value }))} />
-              <TextField size="small" label="Metric Key" value={targetForm.metric_key} onChange={(e) => setTargetForm((f) => ({ ...f, metric_key: e.target.value }))} />
-              <TextField size="small" label="Target Value" type="number" value={targetForm.target_value} onChange={(e) => setTargetForm((f) => ({ ...f, target_value: e.target.value }))} />
-              <Button variant="contained" disabled={!targetForm.target_value} onClick={async () => { await executiveApi.saveTarget({ period, ...targetForm, target_value: Number(targetForm.target_value), currency: 'BDT' }); setTargetForm((f) => ({ ...f, target_value: '' })); await load(); }}>Save Target</Button>
-            </Stack>
+            <Form methods={targetMethods} onSubmit={handleSaveTarget}>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
+                <Field.Text name="department" size="small" label="Department" fullWidth={false} />
+                <Field.Text name="metric_key" size="small" label="Metric Key" fullWidth={false} />
+                <Field.Text name="target_value" size="small" label="Target Value" type="number" fullWidth={false} />
+                <Button type="submit" variant="contained" disabled={!targetValue}>Save Target</Button>
+              </Stack>
+            </Form>
             <TableContainer>
               <Table size="small">
                 <TableHead><TableRow><TableCell>Department</TableCell><TableCell>Metric</TableCell><TableCell>Target</TableCell><TableCell>Currency</TableCell></TableRow></TableHead>

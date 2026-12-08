@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -13,9 +14,9 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -29,7 +30,6 @@ export function ReleaseCalendarPage() {
   const { user } = useAuthContext();
   const canView = hasPermission(user, 'content.view');
   const [filters, setFilters] = useState({ from: '', to: '', content_type: '', publication: '' });
-  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
@@ -37,6 +37,19 @@ export function ReleaseCalendarPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const filterMethods = useForm({
+    defaultValues: { from: '', to: '', content_type: '', publication: '', search: '' },
+  });
+  const fromVal = filterMethods.watch('from');
+  const toVal = filterMethods.watch('to');
+  const contentTypeVal = filterMethods.watch('content_type');
+  const publicationVal = filterMethods.watch('publication');
+
+  useEffect(() => {
+    setPage(0);
+    setFilters({ from: fromVal, to: toVal, content_type: contentTypeVal, publication: publicationVal });
+  }, [fromVal, toVal, contentTypeVal, publicationVal]);
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -50,8 +63,10 @@ export function ReleaseCalendarPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const updateFilter = (field) => (event) => { setPage(0); setFilters((current) => ({ ...current, [field]: event.target.value })); };
-  const applySearch = (event) => { event.preventDefault(); setPage(0); setSearch(searchInput.trim()); };
+  const applySearch = filterMethods.handleSubmit((data) => {
+    setPage(0);
+    setSearch((data.search || '').trim());
+  });
   const dateLabel = (value) => value ? new Date(`${value}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC' }) : '—';
 
   if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view catalog releases.</Alert></DashboardContent>;
@@ -62,14 +77,16 @@ export function ReleaseCalendarPage() {
       {error && <Alert severity="error">{error}</Alert>}
       <Alert severity="info">This calendar reflects catalog release dates. An approved content review and existing media quality and licensing checks are still required before publication; entries here do not create or change a schedule.</Alert>
       <Card><CardContent>
-        <Stack component="form" onSubmit={applySearch} direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
-          <TextField size="small" label="From" type="date" value={filters.from} onChange={updateFilter('from')} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" label="To" type="date" value={filters.to} onChange={updateFilter('to')} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" select label="Catalog type" value={filters.content_type} onChange={updateFilter('content_type')} sx={{ minWidth: 175 }}><MenuItem value="">All types</MenuItem>{Object.entries(typeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
-          <TextField size="small" select label="Publication" value={filters.publication} onChange={updateFilter('publication')} sx={{ minWidth: 150 }}><MenuItem value="">All states</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="published">Published</MenuItem></TextField>
-          <TextField size="small" label="Search title" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} sx={{ minWidth: 200 }} />
-          <Button type="submit" variant="contained">Search</Button>
-        </Stack>
+        <Form methods={filterMethods} onSubmit={applySearch}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
+            <Field.Text name="from" size="small" label="From" type="date" fullWidth={false} InputLabelProps={{ shrink: true }} />
+            <Field.Text name="to" size="small" label="To" type="date" fullWidth={false} InputLabelProps={{ shrink: true }} />
+            <Field.Select name="content_type" size="small" label="Catalog type" fullWidth={false} sx={{ minWidth: 175 }}><MenuItem value="">All types</MenuItem>{Object.entries(typeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</Field.Select>
+            <Field.Select name="publication" size="small" label="Publication" fullWidth={false} sx={{ minWidth: 150 }}><MenuItem value="">All states</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="published">Published</MenuItem></Field.Select>
+            <Field.Text name="search" size="small" label="Search title" fullWidth={false} sx={{ minWidth: 200 }} />
+            <Button type="submit" variant="contained">Search</Button>
+          </Stack>
+        </Form>
         <Table size="small" sx={{ minWidth: 800 }}><TableHead><TableRow>{['Release date', 'Content', 'Type', 'Publication', 'Artwork'].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
           {rows.map((row) => <TableRow key={`${row.content_type}:${row.content_id}`} hover>
             <TableCell>{dateLabel(row.release_date)}</TableCell>

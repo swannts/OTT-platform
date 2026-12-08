@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -12,9 +15,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -22,6 +23,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+
+import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -46,6 +49,10 @@ const DOMAIN_PERMISSIONS = {
   faqs: 'cms.faqs.approve', blogs: 'cms.blogs.approve', advertising: 'advertising.campaigns.approve', privacy: 'privacy.requests.approve',
 };
 
+const AssignmentSchema = zod.object({
+  reviewer_id: zod.string().optional().default(''),
+});
+
 export function AdminApprovalInboxPage() {
   const { user } = useAuthContext();
   const [domain, setDomain] = useState('all');
@@ -57,10 +64,15 @@ export function AdminApprovalInboxPage() {
   const [notice, setNotice] = useState('');
   const [assignmentItem, setAssignmentItem] = useState(null);
   const [reviewers, setReviewers] = useState([]);
-  const [reviewerId, setReviewerId] = useState('');
   const [assignmentLoading, setAssignmentLoading] = useState(false);
   const [assignmentSaving, setAssignmentSaving] = useState(false);
   const [assignmentError, setAssignmentError] = useState('');
+
+  const filterMethods = useForm({ defaultValues: { domain: 'all', assignment: 'all' } });
+  const assignmentMethods = useForm({
+    resolver: zodResolver(AssignmentSchema),
+    defaultValues: { reviewer_id: '' },
+  });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,7 +94,7 @@ export function AdminApprovalInboxPage() {
 
   const openAssignment = async (item) => {
     setAssignmentItem(item);
-    setReviewerId(item.assignment ? String(item.assignment.user_id) : '');
+    assignmentMethods.reset({ reviewer_id: item.assignment ? String(item.assignment.user_id) : '' });
     setReviewers([]);
     setAssignmentError('');
     setAssignmentLoading(true);
@@ -96,13 +108,13 @@ export function AdminApprovalInboxPage() {
     }
   };
 
-  const saveAssignment = async () => {
+  const saveAssignment = assignmentMethods.handleSubmit(async (formData) => {
     if (!assignmentItem) return;
     setAssignmentSaving(true);
     setAssignmentError('');
     try {
       await rbacApi.assignApproval(assignmentItem.domain, assignmentItem.subject_id, {
-        assigned_to: reviewerId ? Number(reviewerId) : null,
+        assigned_to: formData.reviewer_id ? Number(formData.reviewer_id) : null,
       });
       setAssignmentItem(null);
       setNotice('Reviewer assignment saved. The department workflow still controls the final decision.');
@@ -112,7 +124,7 @@ export function AdminApprovalInboxPage() {
     } finally {
       setAssignmentSaving(false);
     }
-  };
+  });
 
   return (
     <DashboardContent>
@@ -129,18 +141,44 @@ export function AdminApprovalInboxPage() {
             <Typography variant="h6">Pending approvals</Typography>
             <Typography variant="body2" color="text.secondary">This inbox aggregates authorized queues; approval rules and audit records remain owned by each department.</Typography>
           </Box>
-          <Stack direction="row" spacing={1}>
-            <Select size="small" value={domain} onChange={(event) => { setDomain(event.target.value); setPage(1); }} aria-label="Filter approval domain" sx={{ minWidth: 190 }}>
-              <MenuItem value="all">All available domains</MenuItem>
-              {Object.entries(DOMAIN_NAMES).filter(([key]) => hasPermission(user, DOMAIN_PERMISSIONS[key])).map(([key, name]) => <MenuItem key={key} value={key}>{name}</MenuItem>)}
-            </Select>
-            <Select size="small" value={assignmentFilter} onChange={(event) => { setAssignmentFilter(event.target.value); setPage(1); }} aria-label="Filter reviewer assignment" sx={{ minWidth: 170 }}>
-              <MenuItem value="all">All assignments</MenuItem>
-              <MenuItem value="mine">Assigned to me</MenuItem>
-              <MenuItem value="unassigned">Unassigned</MenuItem>
-            </Select>
-            <Button onClick={load} disabled={loading}>Refresh</Button>
-          </Stack>
+          <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
+            <Stack direction="row" spacing={1}>
+              <Field.Select
+                name="domain"
+                size="small"
+                label="Domain"
+                fullWidth={false}
+                onChange={(event) => {
+                  filterMethods.setValue('domain', event.target.value);
+                  setDomain(event.target.value);
+                  setPage(1);
+                }}
+                inputProps={{ 'aria-label': 'Filter approval domain' }}
+                sx={{ minWidth: 190 }}
+              >
+                <MenuItem value="all">All available domains</MenuItem>
+                {Object.entries(DOMAIN_NAMES).filter(([key]) => hasPermission(user, DOMAIN_PERMISSIONS[key])).map(([key, name]) => <MenuItem key={key} value={key}>{name}</MenuItem>)}
+              </Field.Select>
+              <Field.Select
+                name="assignment"
+                size="small"
+                label="Assignment"
+                fullWidth={false}
+                onChange={(event) => {
+                  filterMethods.setValue('assignment', event.target.value);
+                  setAssignmentFilter(event.target.value);
+                  setPage(1);
+                }}
+                inputProps={{ 'aria-label': 'Filter reviewer assignment' }}
+                sx={{ minWidth: 170 }}
+              >
+                <MenuItem value="all">All assignments</MenuItem>
+                <MenuItem value="mine">Assigned to me</MenuItem>
+                <MenuItem value="unassigned">Unassigned</MenuItem>
+              </Field.Select>
+              <Button onClick={load} disabled={loading}>Refresh</Button>
+            </Stack>
+          </Form>
         </Stack>
         {error && <Alert severity="error" sx={{ mx: 2, mb: 2 }}>{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mx: 2, mb: 2 }}>{notice}</Alert>}
@@ -172,24 +210,26 @@ export function AdminApprovalInboxPage() {
         </Stack>
       </Card>
       <Dialog open={Boolean(assignmentItem)} onClose={() => !assignmentSaving && setAssignmentItem(null)} fullWidth maxWidth="sm">
-        <DialogTitle>Assign approval reviewer</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <Typography variant="body2" color="text.secondary">{assignmentItem?.title} · {DOMAIN_NAMES[assignmentItem?.domain] || assignmentItem?.domain}. Only active staff with this domain’s approval permission can be assigned. This does not approve the request.</Typography>
-            {assignmentError && <Alert severity="error">{assignmentError}</Alert>}
-            <TextField select fullWidth label="Reviewer" value={reviewerId} disabled={assignmentLoading || assignmentSaving} onChange={(event) => setReviewerId(event.target.value)} helperText={assignmentLoading ? 'Loading eligible reviewers…' : 'Select Unassigned to remove the current reviewer.'}>
-              <MenuItem value="">Unassigned</MenuItem>
-              {assignmentItem?.assignment && !reviewers.some((reviewer) => String(reviewer.id) === String(assignmentItem.assignment.user_id)) && (
-                <MenuItem value={String(assignmentItem.assignment.user_id)} disabled>{assignmentItem.assignment.name} (no longer eligible)</MenuItem>
-              )}
-              {reviewers.map((reviewer) => <MenuItem key={reviewer.id} value={String(reviewer.id)}>{reviewer.name}</MenuItem>)}
-            </TextField>
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setAssignmentItem(null)} disabled={assignmentSaving}>Cancel</Button>
-          <Button variant="contained" onClick={saveAssignment} disabled={assignmentLoading || assignmentSaving || !assignmentItem}>{assignmentSaving ? 'Saving…' : 'Save assignment'}</Button>
-        </DialogActions>
+        <Form methods={assignmentMethods} onSubmit={saveAssignment}>
+          <DialogTitle>Assign approval reviewer</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">{assignmentItem?.title} · {DOMAIN_NAMES[assignmentItem?.domain] || assignmentItem?.domain}. Only active staff with this domain’s approval permission can be assigned. This does not approve the request.</Typography>
+              {assignmentError && <Alert severity="error">{assignmentError}</Alert>}
+              <Field.Select name="reviewer_id" label="Reviewer" disabled={assignmentLoading || assignmentSaving} helperText={assignmentLoading ? 'Loading eligible reviewers…' : 'Select Unassigned to remove the current reviewer.'}>
+                <MenuItem value="">Unassigned</MenuItem>
+                {assignmentItem?.assignment && !reviewers.some((reviewer) => String(reviewer.id) === String(assignmentItem.assignment.user_id)) && (
+                  <MenuItem value={String(assignmentItem.assignment.user_id)} disabled>{assignmentItem.assignment.name} (no longer eligible)</MenuItem>
+                )}
+                {reviewers.map((reviewer) => <MenuItem key={reviewer.id} value={String(reviewer.id)}>{reviewer.name}</MenuItem>)}
+              </Field.Select>
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setAssignmentItem(null)} disabled={assignmentSaving}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={assignmentLoading || assignmentSaving || !assignmentItem}>{assignmentSaving ? 'Saving…' : 'Save assignment'}</Button>
+          </DialogActions>
+        </Form>
       </Dialog>
     </DashboardContent>
   );

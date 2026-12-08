@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -16,9 +19,9 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -52,6 +55,13 @@ function formatPercent(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value}%` : 'not reported';
 }
 
+const IncidentSchema = zod.object({
+  title: zod.string().trim().min(1, 'Title is required.').max(180),
+  summary: zod.string().trim().min(1, 'Summary is required.'),
+  severity: zod.string().default('medium'),
+  affected_services: zod.array(zod.string()).default([]),
+});
+
 export function TechnicalOperationsPage() {
   const { user } = useAuthContext();
   const canHealth = hasPermission(user, 'operations.health.view');
@@ -76,7 +86,13 @@ export function TechnicalOperationsPage() {
   const [playbackFilters, setPlaybackFilters] = useState({ hours: 24, event_code: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ title: '', summary: '', severity: 'medium', affected_services: [] });
+
+  const playbackFilterMethods = useForm({ defaultValues: { hours: 24, event_code: '' } });
+  const incidentFilterMethods = useForm({ defaultValues: { status: '', severity: '', service: '' } });
+  const incidentMethods = useForm({
+    resolver: zodResolver(IncidentSchema),
+    defaultValues: { title: '', summary: '', severity: 'medium', affected_services: [] },
+  });
 
   const loadOperations = useCallback(() => Promise.allSettled([
       ...(canHealth ? [rbacApi.operationsHealth()] : []),
@@ -155,13 +171,12 @@ export function TechnicalOperationsPage() {
     finally { setBusy(false); }
   };
 
-  const createIncident = (event) => {
-    event.preventDefault();
-    return runAction(async () => {
-      await rbacApi.createOperationsIncident(form);
-      setForm({ title: '', summary: '', severity: 'medium', affected_services: [] });
-    });
-  };
+  const createIncident = incidentMethods.handleSubmit((data) => (
+    runAction(async () => {
+      await rbacApi.createOperationsIncident(data);
+      incidentMethods.reset({ title: '', summary: '', severity: 'medium', affected_services: [] });
+    })
+  ));
 
   return <DashboardContent>
     <RbacPageHeader title="Technical operations" description="Live dependency checks, playback activity and quality signals, bounded failure queues, and audited incident response." />
@@ -216,14 +231,41 @@ export function TechnicalOperationsPage() {
     {canPlayback && <Card sx={{ mb: 3 }}><CardContent>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
         <Stack><Typography variant="h6">Playback monitoring</Typography><Typography variant="body2" color="text.secondary">Server-authorized sessions and client-reported playback outcomes. Personal viewer and device identifiers are withheld.</Typography></Stack>
-        <Stack direction="row" spacing={1}>
-          <TextField select size="small" label="Time window" value={playbackFilters.hours} onChange={(event) => { setPlaybackPage(0); setPlaybackFilters((current) => ({ ...current, hours: Number(event.target.value) })); }} sx={{ minWidth: 145 }}>
-            {[24, 72, 168].map((hours) => <MenuItem key={hours} value={hours}>{hours === 24 ? 'Last 24 hours' : hours === 72 ? 'Last 3 days' : 'Last 7 days'}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label="Event type" value={playbackFilters.event_code} onChange={(event) => { setPlaybackPage(0); setPlaybackFilters((current) => ({ ...current, event_code: event.target.value })); }} sx={{ minWidth: 220 }}>
-            <MenuItem value="">All event types</MenuItem>{playback.map((event) => <MenuItem key={event.event_code} value={event.event_code}>{event.event_code}</MenuItem>)}
-          </TextField>
-        </Stack>
+        <Form methods={playbackFilterMethods} onSubmit={(e) => e.preventDefault()}>
+          <Stack direction="row" spacing={1}>
+            <Field.Select
+              name="hours"
+              size="small"
+              label="Time window"
+              fullWidth={false}
+              sx={{ minWidth: 145 }}
+              onChange={(event) => {
+                const hours = Number(event.target.value);
+                playbackFilterMethods.setValue('hours', hours);
+                setPlaybackPage(0);
+                setPlaybackFilters((current) => ({ ...current, hours }));
+              }}
+            >
+              {[24, 72, 168].map((hours) => <MenuItem key={hours} value={hours}>{hours === 24 ? 'Last 24 hours' : hours === 72 ? 'Last 3 days' : 'Last 7 days'}</MenuItem>)}
+            </Field.Select>
+            <Field.Select
+              name="event_code"
+              size="small"
+              label="Event type"
+              fullWidth={false}
+              sx={{ minWidth: 220 }}
+              onChange={(event) => {
+                const event_code = event.target.value;
+                playbackFilterMethods.setValue('event_code', event_code);
+                setPlaybackPage(0);
+                setPlaybackFilters((current) => ({ ...current, event_code }));
+              }}
+            >
+              <MenuItem value="">All event types</MenuItem>
+              {playback.map((event) => <MenuItem key={event.event_code} value={event.event_code}>{event.event_code}</MenuItem>)}
+            </Field.Select>
+          </Stack>
+        </Form>
       </Stack>
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
         {[
@@ -298,34 +340,75 @@ export function TechnicalOperationsPage() {
     </CardContent></Card>}
 
     {canIncidents && <Grid container spacing={3}>
-      <Grid item xs={12} md={5}><Card><CardContent component="form" onSubmit={createIncident}>
+      <Grid item xs={12} md={5}><Card><CardContent><Form methods={incidentMethods} onSubmit={createIncident}>
         <Typography variant="h6" sx={{ mb: 2 }}>Open incident</Typography>
         <Stack spacing={2}>
-          <TextField required label="Title" inputProps={{ maxLength: 180 }} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
-          <TextField required multiline minRows={3} label="Summary (no secrets or customer credentials)" value={form.summary} onChange={(event) => setForm({ ...form, summary: event.target.value })} />
-          <TextField select label="Severity" value={form.severity} onChange={(event) => setForm({ ...form, severity: event.target.value })}>
+          <Field.Text name="title" label="Title *" inputProps={{ maxLength: 180 }} />
+          <Field.Text name="summary" multiline minRows={3} label="Summary (no secrets or customer credentials) *" />
+          <Field.Select name="severity" label="Severity">
             {['low', 'medium', 'high', 'critical'].map((severity) => <MenuItem key={severity} value={severity}>{severity}</MenuItem>)}
-          </TextField>
-          <TextField select SelectProps={{ multiple: true }} label="Affected services" value={form.affected_services} onChange={(event) => setForm({ ...form, affected_services: event.target.value })}>
+          </Field.Select>
+          <Field.Select name="affected_services" label="Affected services" SelectProps={{ multiple: true }}>
             {['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((service) => <MenuItem key={service} value={service}>{service.replaceAll('_', ' ')}</MenuItem>)}
-          </TextField>
+          </Field.Select>
           <Button type="submit" variant="contained" disabled={busy}>Create incident</Button>
         </Stack>
-      </CardContent></Card></Grid>
+      </Form></CardContent></Card></Grid>
       <Grid item xs={12} md={7}><Card><CardContent>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
           <Typography variant="h6">Incident log</Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField select size="small" label="Status" value={incidentFilters.status} onChange={(event) => { setIncidentPage(0); setIncidentFilters((current) => ({ ...current, status: event.target.value })); }} sx={{ minWidth: 135 }}>
-              <MenuItem value="">All statuses</MenuItem>{['open', 'acknowledged', 'resolved'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-            </TextField>
-            <TextField select size="small" label="Severity" value={incidentFilters.severity} onChange={(event) => { setIncidentPage(0); setIncidentFilters((current) => ({ ...current, severity: event.target.value })); }} sx={{ minWidth: 135 }}>
-              <MenuItem value="">All severities</MenuItem>{['low', 'medium', 'high', 'critical'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-            </TextField>
-            <TextField select size="small" label="Service" value={incidentFilters.service} onChange={(event) => { setIncidentPage(0); setIncidentFilters((current) => ({ ...current, service: event.target.value })); }} sx={{ minWidth: 155 }}>
-              <MenuItem value="">All services</MenuItem>{['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}
-            </TextField>
-          </Stack>
+          <Form methods={incidentFilterMethods} onSubmit={(e) => e.preventDefault()}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <Field.Select
+                name="status"
+                size="small"
+                label="Status"
+                fullWidth={false}
+                sx={{ minWidth: 135 }}
+                onChange={(event) => {
+                  const status = event.target.value;
+                  incidentFilterMethods.setValue('status', status);
+                  setIncidentPage(0);
+                  setIncidentFilters((current) => ({ ...current, status }));
+                }}
+              >
+                <MenuItem value="">All statuses</MenuItem>
+                {['open', 'acknowledged', 'resolved'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+              </Field.Select>
+              <Field.Select
+                name="severity"
+                size="small"
+                label="Severity"
+                fullWidth={false}
+                sx={{ minWidth: 135 }}
+                onChange={(event) => {
+                  const severity = event.target.value;
+                  incidentFilterMethods.setValue('severity', severity);
+                  setIncidentPage(0);
+                  setIncidentFilters((current) => ({ ...current, severity }));
+                }}
+              >
+                <MenuItem value="">All severities</MenuItem>
+                {['low', 'medium', 'high', 'critical'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+              </Field.Select>
+              <Field.Select
+                name="service"
+                size="small"
+                label="Service"
+                fullWidth={false}
+                sx={{ minWidth: 155 }}
+                onChange={(event) => {
+                  const service = event.target.value;
+                  incidentFilterMethods.setValue('service', service);
+                  setIncidentPage(0);
+                  setIncidentFilters((current) => ({ ...current, service }));
+                }}
+              >
+                <MenuItem value="">All services</MenuItem>
+                {['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}
+              </Field.Select>
+            </Stack>
+          </Form>
         </Stack>
         <Stack spacing={1.5}>{incidents.map((incident) => <Stack key={incident.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
           <Stack><Typography variant="subtitle2">{incident.title}</Typography><Typography variant="body2" color="text.secondary">{incident.summary}</Typography><Typography variant="caption">{incident.severity} · {(incident.affected_services || []).map((service) => service.replaceAll('_', ' ')).join(', ') || 'services not specified'} · opened {incident.created_at}</Typography></Stack>

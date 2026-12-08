@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -13,8 +14,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 
 import { DashboardContent } from 'src/layouts/dashboard';
@@ -37,6 +38,16 @@ export function AuditLogPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const filterMethods = useForm({
+    defaultValues: {
+      actor_id: '',
+      action: '',
+      resource_id: '',
+      from: '',
+      to: '',
+    },
+  });
 
   const activeFilters = useMemo(
     () => Object.fromEntries(Object.entries(filters).filter(([, value]) => value.trim() !== '')),
@@ -70,6 +81,7 @@ export function AuditLogPage() {
   const updateFilter = (name, value) => {
     setLoading(true);
     setError('');
+    filterMethods.setValue(name, value);
     setFilters((current) => ({ ...current, [name]: value }));
     setPage(0);
   };
@@ -96,43 +108,50 @@ export function AuditLogPage() {
       <Stack spacing={2}>
         {error && <Alert severity="error">{error}</Alert>}
         <Card>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ p: 2 }}>
-            <TextField
-              size="small"
-              type="number"
-              label="Actor ID"
-              value={filters.actor_id}
-              onChange={(event) => updateFilter('actor_id', event.target.value)}
-            />
-            <TextField
-              size="small"
-              label="Action"
-              value={filters.action}
-              onChange={(event) => updateFilter('action', event.target.value)}
-            />
-            <TextField
-              size="small"
-              label="Resource ID"
-              value={filters.resource_id}
-              onChange={(event) => updateFilter('resource_id', event.target.value)}
-            />
-            <TextField
-              size="small"
-              type="date"
-              label="From"
-              InputLabelProps={{ shrink: true }}
-              value={filters.from}
-              onChange={(event) => updateFilter('from', event.target.value)}
-            />
-            <TextField
-              size="small"
-              type="date"
-              label="To"
-              InputLabelProps={{ shrink: true }}
-              value={filters.to}
-              onChange={(event) => updateFilter('to', event.target.value)}
-            />
-          </Stack>
+          <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ p: 2 }}>
+              <Field.Text
+                name="actor_id"
+                size="small"
+                type="number"
+                label="Actor ID"
+                fullWidth={false}
+                onChange={(event) => updateFilter('actor_id', event.target.value)}
+              />
+              <Field.Text
+                name="action"
+                size="small"
+                label="Action"
+                fullWidth={false}
+                onChange={(event) => updateFilter('action', event.target.value)}
+              />
+              <Field.Text
+                name="resource_id"
+                size="small"
+                label="Resource ID"
+                fullWidth={false}
+                onChange={(event) => updateFilter('resource_id', event.target.value)}
+              />
+              <Field.Text
+                name="from"
+                size="small"
+                type="date"
+                label="From"
+                fullWidth={false}
+                InputLabelProps={{ shrink: true }}
+                onChange={(event) => updateFilter('from', event.target.value)}
+              />
+              <Field.Text
+                name="to"
+                size="small"
+                type="date"
+                label="To"
+                fullWidth={false}
+                InputLabelProps={{ shrink: true }}
+                onChange={(event) => updateFilter('to', event.target.value)}
+              />
+            </Stack>
+          </Form>
           <TableContainer>
             <Table>
               <TableHead>

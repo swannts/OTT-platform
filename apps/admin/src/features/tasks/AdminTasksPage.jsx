@@ -1,8 +1,10 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -22,9 +24,9 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -32,6 +34,20 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { tasksApi } from './tasks.api';
 
 const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null };
+const TaskSchema = zod.object({
+  title: zod.string().trim().min(1, 'Task title is required.').max(160),
+  description: zod.string().max(10000).optional().default(''),
+  priority: zod.string().default('normal'),
+  due_at: zod.string().optional().default(''),
+  reminder_at: zod.string().optional().default(''),
+  assigned_to: zod.any().nullable().optional().default(null),
+});
+const BulkAssignSchema = zod.object({
+  assigned_to: zod.any().refine((value) => Boolean(value?.id), 'Select an active staff member.'),
+});
+const CommentSchema = zod.object({
+  comment: zod.string().trim().min(1, 'Comment is required.').max(4000),
+});
 const errorMessage = (error) => error.response?.data?.message || 'The task operation could not be completed.';
 const dateLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : 'No deadline';
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
@@ -45,7 +61,6 @@ export function AdminTasksPage() {
   const [status, setStatus] = useState('');
   const [priority, setPriority] = useState('');
   const [deadline, setDeadline] = useState('');
-  const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState([]);
@@ -54,17 +69,22 @@ export function AdminTasksPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
-  const [form, setForm] = useState(emptyTask);
   const [assignees, setAssignees] = useState([]);
   const [assigneeSearch, setAssigneeSearch] = useState('');
-  const [selectedAssignee, setSelectedAssignee] = useState(null);
   const [detail, setDetail] = useState(null);
-  const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [bulkStatus, setBulkStatus] = useState('');
   const [bulkStatusConfirmOpen, setBulkStatusConfirmOpen] = useState(false);
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
+
+  const filterMethods = useForm({
+    defaultValues: { scope: 'assigned', status: '', priority: '', deadline: '', search: '' },
+  });
+  const bulkStatusMethods = useForm({ defaultValues: { bulkStatus: '' } });
+  const taskMethods = useForm({ resolver: zodResolver(TaskSchema), defaultValues: emptyTask });
+  const bulkAssignMethods = useForm({ resolver: zodResolver(BulkAssignSchema), defaultValues: { assigned_to: null } });
+  const commentMethods = useForm({ resolver: zodResolver(CommentSchema), defaultValues: { comment: '' } });
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -105,30 +125,28 @@ export function AdminTasksPage() {
   }, [assigneeSearch, bulkAssignOpen, canAssign, editorOpen]);
 
   const openCreate = () => {
-    setForm(emptyTask);
-    setSelectedAssignee(null);
+    taskMethods.reset(emptyTask);
     setAssigneeSearch('');
     setError('');
     setEditorOpen(true);
   };
 
-  const saveTask = async (event) => {
-    event.preventDefault();
+  const saveTask = taskMethods.handleSubmit(async (data) => {
     setSaving(true); setError(''); setNotice('');
     try {
       await tasksApi.create({
-        ...form,
-        due_at: form.due_at ? new Date(form.due_at).toISOString() : null,
-        reminder_at: form.reminder_at ? new Date(form.reminder_at).toISOString() : null,
-        ...(canAssign && selectedAssignee ? { assigned_to: selectedAssignee.id } : {}),
+        ...data,
+        due_at: data.due_at ? new Date(data.due_at).toISOString() : null,
+        reminder_at: data.reminder_at ? new Date(data.reminder_at).toISOString() : null,
+        ...(canAssign && data.assigned_to ? { assigned_to: data.assigned_to.id } : {}),
       });
       setEditorOpen(false); setNotice('Task created and recorded in its activity history.'); await load();
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setSaving(false); }
-  };
+  });
 
   const openDetail = async (row) => {
-    try { setDetail((await tasksApi.get(row.id)).data); setComment(''); }
+    try { setDetail((await tasksApi.get(row.id)).data); commentMethods.reset({ comment: '' }); }
     catch (cause) { setError(errorMessage(cause)); }
   };
 
@@ -146,24 +164,24 @@ export function AdminTasksPage() {
     setSaving(true); setError(''); setNotice('');
     try {
       const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, status: bulkStatus });
-      setBulkStatusConfirmOpen(false); setSelectedTaskIds([]); setBulkStatus('');
+      setBulkStatusConfirmOpen(false); setSelectedTaskIds([]); setBulkStatus(''); bulkStatusMethods.reset({ bulkStatus: '' });
       setNotice(`Updated ${result.data?.updated || 0} of ${result.data?.selected || selectedTaskIds.length} selected tasks.`);
       await load();
     } catch (cause) { setBulkStatusConfirmOpen(false); setError(errorMessage(cause)); }
     finally { setSaving(false); }
   };
 
-  const applyBulkAssignee = async () => {
-    if (!selectedAssignee || selectedTaskIds.length === 0) return;
+  const applyBulkAssignee = bulkAssignMethods.handleSubmit(async (data) => {
+    if (!data.assigned_to || selectedTaskIds.length === 0) return;
     setSaving(true); setError(''); setNotice('');
     try {
-      const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, assigned_to: selectedAssignee.id });
-      setBulkAssignOpen(false); setSelectedAssignee(null); setAssigneeSearch(''); setSelectedTaskIds([]);
+      const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, assigned_to: data.assigned_to.id });
+      setBulkAssignOpen(false); bulkAssignMethods.reset({ assigned_to: null }); setAssigneeSearch(''); setSelectedTaskIds([]);
       setNotice(`Reassigned ${result.data?.updated || 0} of ${result.data?.selected || selectedTaskIds.length} selected tasks.`);
       await load();
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setSaving(false); }
-  };
+  });
 
   const toggleTaskSelection = (taskId) => setSelectedTaskIds((current) => (
     current.includes(taskId) ? current.filter((id) => id !== taskId) : [...current, taskId]
@@ -183,16 +201,26 @@ export function AdminTasksPage() {
     setSelectedTaskIds(next);
   };
 
-  const addComment = async (event) => {
-    event.preventDefault();
-    if (!detail || !comment.trim()) return;
+  const addComment = commentMethods.handleSubmit(async (data) => {
+    if (!detail) return;
     setSaving(true); setError('');
     try {
-      setDetail((await tasksApi.comment(detail.id, comment.trim())).data);
-      setComment('');
+      setDetail((await tasksApi.comment(detail.id, data.comment.trim())).data);
+      commentMethods.reset({ comment: '' });
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setSaving(false); }
-  };
+  });
+
+  const handleSearch = filterMethods.handleSubmit((data) => {
+    const trimmed = (data.search || '').trim();
+    if (trimmed && trimmed.length < 2) {
+      setError('Enter at least two characters to search tasks.');
+      return;
+    }
+    setError('');
+    setPage(0);
+    setAppliedSearch(trimmed);
+  });
 
   const title = useMemo(() => canAssign ? 'Administrative tasks' : 'My tasks', [canAssign]);
   if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view administrative tasks.</Alert></DashboardContent>;
@@ -203,33 +231,109 @@ export function AdminTasksPage() {
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card sx={{ p: 2 }}>
-        <Stack component="form" onSubmit={(event) => { event.preventDefault(); if (search.trim() && search.trim().length < 2) { setError('Enter at least two characters to search tasks.'); return; } setError(''); setPage(0); setAppliedSearch(search.trim()); }} direction={{ xs: 'column', lg: 'row' }} spacing={1.5}>
-          <Select size="small" value={scope} onChange={(event) => { setScope(event.target.value); setPage(0); }} sx={{ minWidth: 160 }} aria-label="Task scope">
-            <MenuItem value="assigned">Assigned to me</MenuItem><MenuItem value="created">Created by me</MenuItem>{canAssign && <MenuItem value="all">All staff tasks</MenuItem>}
-          </Select>
-          <Select size="small" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task status filter">
-            <MenuItem value="">All statuses</MenuItem><MenuItem value="open">Open</MenuItem><MenuItem value="in_progress">In progress</MenuItem><MenuItem value="completed">Completed</MenuItem><MenuItem value="cancelled">Cancelled</MenuItem>
-          </Select>
-          <Select size="small" value={priority} onChange={(event) => { setPriority(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task priority filter">
-            <MenuItem value="">All priorities</MenuItem><MenuItem value="urgent">Urgent</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="low">Low</MenuItem>
-          </Select>
-          <Select size="small" value={deadline} onChange={(event) => { setDeadline(event.target.value); setPage(0); }} sx={{ minWidth: 150 }} aria-label="Task deadline filter">
-            <MenuItem value="">All deadlines</MenuItem><MenuItem value="overdue">Overdue</MenuItem><MenuItem value="upcoming">Upcoming</MenuItem>
-          </Select>
-          <TextField size="small" label="Search tasks" value={search} onChange={(event) => setSearch(event.target.value)} fullWidth />
-          <Button type="submit" variant="outlined">Search</Button>
-        </Stack>
+        <Form methods={filterMethods} onSubmit={handleSearch}>
+          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5}>
+            <Field.Select
+              name="scope"
+              size="small"
+              label="Scope"
+              fullWidth={false}
+              sx={{ minWidth: 160 }}
+              onChange={(event) => {
+                const val = event.target.value;
+                filterMethods.setValue('scope', val);
+                setScope(val);
+                setPage(0);
+              }}
+            >
+              <MenuItem value="assigned">Assigned to me</MenuItem>
+              <MenuItem value="created">Created by me</MenuItem>
+              {canAssign && <MenuItem value="all">All staff tasks</MenuItem>}
+            </Field.Select>
+            <Field.Select
+              name="status"
+              size="small"
+              label="Status"
+              fullWidth={false}
+              sx={{ minWidth: 150 }}
+              onChange={(event) => {
+                const val = event.target.value;
+                filterMethods.setValue('status', val);
+                setStatus(val);
+                setPage(0);
+              }}
+            >
+              <MenuItem value="">All statuses</MenuItem>
+              <MenuItem value="open">Open</MenuItem>
+              <MenuItem value="in_progress">In progress</MenuItem>
+              <MenuItem value="completed">Completed</MenuItem>
+              <MenuItem value="cancelled">Cancelled</MenuItem>
+            </Field.Select>
+            <Field.Select
+              name="priority"
+              size="small"
+              label="Priority"
+              fullWidth={false}
+              sx={{ minWidth: 150 }}
+              onChange={(event) => {
+                const val = event.target.value;
+                filterMethods.setValue('priority', val);
+                setPriority(val);
+                setPage(0);
+              }}
+            >
+              <MenuItem value="">All priorities</MenuItem>
+              <MenuItem value="urgent">Urgent</MenuItem>
+              <MenuItem value="high">High</MenuItem>
+              <MenuItem value="normal">Normal</MenuItem>
+              <MenuItem value="low">Low</MenuItem>
+            </Field.Select>
+            <Field.Select
+              name="deadline"
+              size="small"
+              label="Deadline"
+              fullWidth={false}
+              sx={{ minWidth: 150 }}
+              onChange={(event) => {
+                const val = event.target.value;
+                filterMethods.setValue('deadline', val);
+                setDeadline(val);
+                setPage(0);
+              }}
+            >
+              <MenuItem value="">All deadlines</MenuItem>
+              <MenuItem value="overdue">Overdue</MenuItem>
+              <MenuItem value="upcoming">Upcoming</MenuItem>
+            </Field.Select>
+            <Field.Text name="search" size="small" label="Search tasks" />
+            <Button type="submit" variant="outlined">Search</Button>
+          </Stack>
+        </Form>
       </Card>
       {selectedTaskIds.length > 0 && <Card sx={{ p: 1.5 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'center' }} spacing={1.5}>
-          <Typography variant="body2" sx={{ flexGrow: 1 }}>{selectedTaskIds.length} task{selectedTaskIds.length === 1 ? '' : 's'} selected (up to 50 per action).</Typography>
-          <Select size="small" displayEmpty value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} aria-label="Bulk task status">
-            <MenuItem value=""><em>Change status…</em></MenuItem>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}
-          </Select>
-          <Button variant="outlined" disabled={!bulkStatus || saving || selectedTaskIds.length > 50} onClick={() => setBulkStatusConfirmOpen(true)}>Apply status</Button>
-          {canAssign && <Button variant="outlined" onClick={() => { setSelectedAssignee(null); setAssigneeSearch(''); setBulkAssignOpen(true); }} disabled={saving || selectedTaskIds.length > 50}>Reassign</Button>}
-          <Button onClick={() => setSelectedTaskIds([])} disabled={saving}>Clear selection</Button>
-        </Stack>
+        <Form methods={bulkStatusMethods} onSubmit={(e) => e.preventDefault()}>
+          <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'center' }} spacing={1.5}>
+            <Typography variant="body2" sx={{ flexGrow: 1 }}>{selectedTaskIds.length} task{selectedTaskIds.length === 1 ? '' : 's'} selected (up to 50 per action).</Typography>
+            <Field.Select
+              name="bulkStatus"
+              size="small"
+              label="Change status"
+              fullWidth={false}
+              sx={{ minWidth: 180 }}
+              onChange={(event) => {
+                const val = event.target.value;
+                bulkStatusMethods.setValue('bulkStatus', val);
+                setBulkStatus(val);
+              }}
+            >
+              <MenuItem value="">None</MenuItem>
+              {['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}
+            </Field.Select>
+            <Button variant="outlined" disabled={!bulkStatus || saving || selectedTaskIds.length > 50} onClick={() => setBulkStatusConfirmOpen(true)}>Apply status</Button>
+            {canAssign && <Button variant="outlined" onClick={() => { bulkAssignMethods.reset({ assigned_to: null }); setAssigneeSearch(''); setBulkAssignOpen(true); }} disabled={saving || selectedTaskIds.length > 50}>Reassign</Button>}
+            <Button onClick={() => setSelectedTaskIds([])} disabled={saving}>Clear selection</Button>
+          </Stack>
+        </Form>
       </Card>}
       <TableContainer component={Card}>
         <Table size="small">
@@ -253,29 +357,61 @@ export function AdminTasksPage() {
     </Stack>
 
     <Dialog open={editorOpen} onClose={() => !saving && setEditorOpen(false)} fullWidth maxWidth="sm">
-      <Box component="form" onSubmit={saveTask}>
+      <Form methods={taskMethods} onSubmit={saveTask}>
         <DialogTitle>Create administrative task</DialogTitle>
         <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField required label="Task title" value={form.title} onChange={(event) => setForm((value) => ({ ...value, title: event.target.value }))} inputProps={{ maxLength: 160 }} />
-          <TextField multiline minRows={3} label="Description" value={form.description} onChange={(event) => setForm((value) => ({ ...value, description: event.target.value }))} inputProps={{ maxLength: 10000 }} />
+          <Field.Text name="title" label="Task title *" inputProps={{ maxLength: 160 }} />
+          <Field.Text name="description" multiline minRows={3} label="Description" inputProps={{ maxLength: 10000 }} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-            <TextField select fullWidth label="Priority" value={form.priority} onChange={(event) => setForm((value) => ({ ...value, priority: event.target.value }))}><MenuItem value="low">Low</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="urgent">Urgent</MenuItem></TextField>
-            <TextField fullWidth type="datetime-local" label="Due date" value={form.due_at} onChange={(event) => setForm((value) => ({ ...value, due_at: event.target.value }))} InputLabelProps={{ shrink: true }} />
+            <Field.Select name="priority" label="Priority">
+              <MenuItem value="low">Low</MenuItem>
+              <MenuItem value="normal">Normal</MenuItem>
+              <MenuItem value="high">High</MenuItem>
+              <MenuItem value="urgent">Urgent</MenuItem>
+            </Field.Select>
+            <Field.Text name="due_at" type="datetime-local" label="Due date" InputLabelProps={{ shrink: true }} />
           </Stack>
-          <TextField fullWidth type="datetime-local" label="Reminder time (optional)" value={form.reminder_at} onChange={(event) => setForm((value) => ({ ...value, reminder_at: event.target.value }))} InputLabelProps={{ shrink: true }} helperText="Send one in-app reminder to the assigned staff member. Uses your device time zone." />
-          {canAssign && <Autocomplete options={assignees} value={selectedAssignee} inputValue={assigneeSearch} onInputChange={(_, value, reason) => { setAssigneeSearch(value); if (reason === 'input') setSelectedAssignee(null); }} onChange={(_, value) => setSelectedAssignee(value)} getOptionLabel={(option) => option.name || ''} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={(params) => <TextField {...params} label="Assign to" helperText="Search active staff. Leave blank to assign to yourself." />} />}
+          <Field.Text name="reminder_at" type="datetime-local" label="Reminder time (optional)" InputLabelProps={{ shrink: true }} helperText="Send one in-app reminder to the assigned staff member. Uses your device time zone." />
+          {canAssign && (
+            <Field.Autocomplete
+              name="assigned_to"
+              label="Assign to"
+              helperText="Search active staff. Leave blank to assign to yourself."
+              options={assignees}
+              inputValue={assigneeSearch}
+              onInputChange={(_, value, reason) => {
+                setAssigneeSearch(value);
+                if (reason === 'input') taskMethods.setValue('assigned_to', null);
+              }}
+              getOptionLabel={(option) => option?.name || ''}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+            />
+          )}
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || !form.title.trim()}>Create task</Button></DialogActions>
-      </Box>
+        <DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving}>Create task</Button></DialogActions>
+      </Form>
     </Dialog>
 
     <Dialog open={bulkAssignOpen} onClose={() => !saving && setBulkAssignOpen(false)} fullWidth maxWidth="sm">
-      <DialogTitle>Reassign selected tasks</DialogTitle>
-      <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Typography variant="body2" color="text.secondary">Assign {selectedTaskIds.length} selected tasks to one active staff member. Every task is checked again before any changes are saved.</Typography>
-        <Autocomplete options={assignees} value={selectedAssignee} inputValue={assigneeSearch} onInputChange={(_, value, reason) => { setAssigneeSearch(value); if (reason === 'input') setSelectedAssignee(null); }} onChange={(_, value) => setSelectedAssignee(value)} getOptionLabel={(option) => option.name || ''} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={(params) => <TextField {...params} label="Assign to active staff" /> } />
-      </Stack></DialogContent>
-      <DialogActions><Button onClick={() => setBulkAssignOpen(false)} disabled={saving}>Cancel</Button><Button variant="contained" disabled={saving || !selectedAssignee || selectedTaskIds.length > 50} onClick={applyBulkAssignee}>Reassign tasks</Button></DialogActions>
+      <Form methods={bulkAssignMethods} onSubmit={applyBulkAssignee}>
+        <DialogTitle>Reassign selected tasks</DialogTitle>
+        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+          <Typography variant="body2" color="text.secondary">Assign {selectedTaskIds.length} selected tasks to one active staff member. Every task is checked again before any changes are saved.</Typography>
+          <Field.Autocomplete
+            name="assigned_to"
+            label="Assign to active staff"
+            options={assignees}
+            inputValue={assigneeSearch}
+            onInputChange={(_, value, reason) => {
+              setAssigneeSearch(value);
+              if (reason === 'input') bulkAssignMethods.setValue('assigned_to', null);
+            }}
+            getOptionLabel={(option) => option?.name || ''}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+          />
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setBulkAssignOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || selectedTaskIds.length > 50}>Reassign tasks</Button></DialogActions>
+      </Form>
     </Dialog>
 
     <Dialog open={bulkStatusConfirmOpen} onClose={() => !saving && setBulkStatusConfirmOpen(false)} fullWidth maxWidth="xs">
@@ -292,7 +428,7 @@ export function AdminTasksPage() {
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.status)} /><Chip label={humanize(detail.priority)} /><Chip label={detail.assignee || 'Unassigned'} />{detail.due_at && <Chip label={`Due ${dateLabel(detail.due_at)}`} />}{detail.reminder_at && <Chip label={detail.reminder_sent_at ? `Reminder sent ${dateLabel(detail.reminder_sent_at)}` : `Reminder ${dateLabel(detail.reminder_at)}`} />}</Stack>
           <Typography variant="subtitle2">Comments</Typography>
           {(detail.comments || []).map((entry) => <Box key={entry.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}><Typography variant="body2">{entry.body}</Typography><Typography variant="caption" color="text.secondary">{entry.author} · {dateLabel(entry.created_at)}</Typography></Box>)}
-          <Box component="form" onSubmit={addComment}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField fullWidth size="small" label="Add an internal comment" value={comment} onChange={(event) => setComment(event.target.value)} inputProps={{ maxLength: 4000 }} /><Button type="submit" disabled={saving || !comment.trim()} variant="outlined">Comment</Button></Stack></Box>
+          <Form methods={commentMethods} onSubmit={addComment}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Field.Text name="comment" size="small" label="Add an internal comment" inputProps={{ maxLength: 4000 }} /><Button type="submit" disabled={saving} variant="outlined">Comment</Button></Stack></Form>
           <Typography variant="subtitle2">Activity history</Typography>
           {(detail.events || []).map((event) => <Typography variant="body2" color="text.secondary" key={event.id}>{event.actor} {humanize(event.event)} · {dateLabel(event.created_at)}</Typography>)}
           {(detail.escalations || []).length > 0 && <>

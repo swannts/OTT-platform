@@ -1,8 +1,10 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -11,13 +13,11 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -25,8 +25,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -34,6 +34,32 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { notificationTemplatesApi } from './notificationTemplates.api';
 
 const emptyMapping = { subject: '', template_detail: '', notification_subject: '', notification_template_detail: '', notification_message: '', notification_link: '', status: true };
+const emptyEditorValues = {
+  language: 'en',
+  user_type: 'user',
+  status: false,
+  channels: {},
+  subject: '',
+  template_detail: '',
+  notification_subject: '',
+  notification_template_detail: '',
+  notification_message: '',
+  notification_link: '',
+  reason: '',
+};
+const EditorSchema = zod.object({
+  language: zod.string().default('en'),
+  user_type: zod.string().default('user'),
+  status: zod.boolean().default(false),
+  channels: zod.record(zod.string(), zod.boolean()).default({}),
+  subject: zod.string().optional().default(''),
+  template_detail: zod.string().optional().default(''),
+  notification_subject: zod.string().optional().default(''),
+  notification_template_detail: zod.string().optional().default(''),
+  notification_message: zod.string().optional().default(''),
+  notification_link: zod.string().optional().default(''),
+  reason: zod.string().trim().min(5, 'Audit reason must be at least 5 characters.').max(1000),
+});
 const readable = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 const errorText = (error) => error?.response?.data?.message || 'Notification templates could not be loaded.';
 
@@ -44,18 +70,22 @@ export function NotificationTemplatesPage() {
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
-  const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [selected, setSelected] = useState(null);
-  const [language, setLanguage] = useState('en');
-  const [userType, setUserType] = useState('user');
-  const [mapping, setMapping] = useState(emptyMapping);
-  const [reason, setReason] = useState('');
+  const [mappingExtra, setMappingExtra] = useState(emptyMapping);
   const [saving, setSaving] = useState(false);
+
+  const searchMethods = useForm({ defaultValues: { query: '' } });
+  const editorMethods = useForm({ resolver: zodResolver(EditorSchema), defaultValues: emptyEditorValues });
+  const watchedLanguage = editorMethods.watch('language');
+  const watchedUserType = editorMethods.watch('user_type');
+  const watchedNotificationMessage = editorMethods.watch('notification_message');
+  const watchedNotificationTemplateDetail = editorMethods.watch('notification_template_detail');
+  const watchedTemplateDetail = editorMethods.watch('template_detail');
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -68,44 +98,90 @@ export function NotificationTemplatesPage() {
 
   useEffect(() => { if (canManage) load(); }, [canManage, load]);
 
+  const applyMappingToForm = useCallback((templateData, lang, type) => {
+    const existing = (templateData?.mappings || []).find((item) => item.language === lang && item.user_type === type);
+    const merged = existing ? { ...emptyMapping, ...existing } : emptyMapping;
+    setMappingExtra(merged);
+    editorMethods.setValue('subject', merged.subject || '');
+    editorMethods.setValue('template_detail', merged.template_detail || '');
+    editorMethods.setValue('notification_subject', merged.notification_subject || '');
+    editorMethods.setValue('notification_template_detail', merged.notification_template_detail || '');
+    editorMethods.setValue('notification_message', merged.notification_message || '');
+    editorMethods.setValue('notification_link', merged.notification_link || '');
+  }, [editorMethods]);
+
   const openEditor = async (template) => {
-    setError(''); setNotice(''); setSelected(null); setEditorOpen(true); setMapping(emptyMapping); setReason('');
+    setError(''); setNotice(''); setSelected(null); setEditorOpen(true);
+    editorMethods.reset(emptyEditorValues);
+    setMappingExtra(emptyMapping);
     try {
       const response = await notificationTemplatesApi.get(template.id);
-      setSelected(response.data);
-      const existing = (response.data.mappings || []).find((item) => item.language === language && item.user_type === userType);
-      setMapping(existing ? { ...emptyMapping, ...existing } : emptyMapping);
+      const data = response.data;
+      setSelected(data);
+      const channels = Object.fromEntries(Object.entries(data.channels || {}).map(([k, v]) => [k, Boolean(v)]));
+      const existing = (data.mappings || []).find((item) => item.language === 'en' && item.user_type === 'user');
+      const merged = existing ? { ...emptyMapping, ...existing } : emptyMapping;
+      setMappingExtra(merged);
+      editorMethods.reset({
+        language: 'en',
+        user_type: 'user',
+        status: Boolean(data.status),
+        channels,
+        subject: merged.subject || '',
+        template_detail: merged.template_detail || '',
+        notification_subject: merged.notification_subject || '',
+        notification_template_detail: merged.notification_template_detail || '',
+        notification_message: merged.notification_message || '',
+        notification_link: merged.notification_link || '',
+        reason: '',
+      });
     } catch (cause) { setError(errorText(cause)); setEditorOpen(false); }
   };
 
   const changeMappingScope = (nextLanguage, nextUserType) => {
-    setLanguage(nextLanguage); setUserType(nextUserType);
-    const existing = (selected?.mappings || []).find((item) => item.language === nextLanguage && item.user_type === nextUserType);
-    setMapping(existing ? { ...emptyMapping, ...existing } : emptyMapping);
+    editorMethods.setValue('language', nextLanguage);
+    editorMethods.setValue('user_type', nextUserType);
+    applyMappingToForm(selected, nextLanguage, nextUserType);
   };
 
-  const save = async () => {
+  const save = editorMethods.handleSubmit(async (data) => {
     if (!selected) return;
     setSaving(true); setError(''); setNotice('');
     try {
+      const mergedMapping = {
+        ...mappingExtra,
+        subject: data.subject,
+        template_detail: data.template_detail,
+        notification_subject: data.notification_subject,
+        notification_template_detail: data.notification_template_detail,
+        notification_message: data.notification_message,
+        notification_link: data.notification_link,
+      };
       const response = await notificationTemplatesApi.update(selected.id, {
-        status: selected.status, channels: selected.channels || {}, language, user_type: userType,
-        mapping: Object.fromEntries(Object.entries(mapping).filter(([key]) => key !== 'id').map(([key, value]) => [key, value === '' ? null : value])),
-        reason: reason.trim(),
+        status: data.status,
+        channels: data.channels || {},
+        language: data.language,
+        user_type: data.user_type,
+        mapping: Object.fromEntries(Object.entries(mergedMapping).filter(([key]) => key !== 'id').map(([key, value]) => [key, value === '' ? null : value])),
+        reason: data.reason.trim(),
       });
       setSelected(response.data);
-      setMapping({ ...emptyMapping, ...(response.data.mappings || []).find((item) => item.language === language && item.user_type === userType) });
       setEditorOpen(false);
       setNotice('Notification template saved. No notification was sent.');
       await load();
     } catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
-  };
+  });
+
+  const handleSearch = searchMethods.handleSubmit((data) => {
+    setPage(0);
+    setAppliedQuery((data.query || '').trim());
+  });
 
   const preview = useMemo(() => {
-    const source = mapping.notification_message || mapping.notification_template_detail || mapping.template_detail || '';
+    const source = watchedNotificationMessage || watchedNotificationTemplateDetail || watchedTemplateDetail || '';
     return source.replace(/\[\[\s*([a-zA-Z0-9_]+)\s*\]\]/g, (_match, key) => `⟨${key}⟩`);
-  }, [mapping]);
+  }, [watchedNotificationMessage, watchedNotificationTemplateDetail, watchedTemplateDetail]);
 
   if (!canManage) return <DashboardContent><Alert severity="error">You do not have permission to manage notification templates.</Alert></DashboardContent>;
 
@@ -115,11 +191,13 @@ export function NotificationTemplatesPage() {
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card><CardContent>
-        <Stack spacing={1.5} component="form" onSubmit={(event) => { event.preventDefault(); setPage(0); setAppliedQuery(query.trim()); }} direction={{ xs: 'column', sm: 'row' }}>
-          <TextField fullWidth size="small" label="Search templates" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <Button type="submit" variant="contained">Search</Button>
-          <Button onClick={() => { setQuery(''); setAppliedQuery(''); setPage(0); }}>Reset</Button>
-        </Stack>
+        <Form methods={searchMethods} onSubmit={handleSearch}>
+          <Stack spacing={1.5} direction={{ xs: 'column', sm: 'row' }}>
+            <Field.Text name="query" size="small" label="Search templates" />
+            <Button type="submit" variant="contained">Search</Button>
+            <Button onClick={() => { searchMethods.reset({ query: '' }); setAppliedQuery(''); setPage(0); }}>Reset</Button>
+          </Stack>
+        </Form>
       </CardContent></Card>
       <TableContainer component={Paper} variant="outlined"><Table size="small">
         <TableHead><TableRow><TableCell>Template</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Channels</TableCell><TableCell>Language variants</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
@@ -138,27 +216,29 @@ export function NotificationTemplatesPage() {
     </Stack>
 
     <Dialog open={editorOpen} onClose={() => !saving && setEditorOpen(false)} maxWidth="lg" fullWidth>
-      <DialogTitle>{selected ? `Edit ${selected.label || readable(selected.type)}` : 'Loading template…'}</DialogTitle>
-      <DialogContent dividers>
-        {selected && <Stack spacing={2} sx={{ pt: 0.5 }}>
-          <Alert severity="info">Updates affect future notifications. The current sender chooses templates by recipient type; language records are editable here, but delivery locale selection depends on the caller.</Alert>
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} sm={6}><TextField select fullWidth label="Language record" value={language} onChange={(event) => changeMappingScope(event.target.value, userType)}><MenuItem value="en">English</MenuItem><MenuItem value="bn">Bangla</MenuItem></TextField></Grid>
-            <Grid item xs={12} sm={6}><TextField select fullWidth label="Recipient type" value={userType} onChange={(event) => changeMappingScope(language, event.target.value)}><MenuItem value="user">Customer</MenuItem><MenuItem value="admin">Administrator</MenuItem><MenuItem value="demo_admin">Demo administrator</MenuItem></TextField></Grid>
-            <Grid item xs={12}><FormControlLabel control={<Switch checked={Boolean(selected.status)} onChange={(event) => setSelected((current) => ({ ...current, status: event.target.checked }))} />} label="Template enabled" /></Grid>
-            {Object.entries(selected.channels || {}).map(([channel, value]) => <Grid item xs={12} sm={6} key={channel}><FormControlLabel control={<Switch checked={Boolean(value)} onChange={(event) => setSelected((current) => ({ ...current, channels: { ...current.channels, [channel]: event.target.checked } }))} />} label={`${readable(channel)} channel`} /></Grid>)}
-            <Grid item xs={12} md={6}><TextField fullWidth label="Email subject" value={mapping.subject || ''} onChange={(event) => setMapping((current) => ({ ...current, subject: event.target.value }))} /></Grid>
-            <Grid item xs={12} md={6}><TextField fullWidth label="Push notification subject" value={mapping.notification_subject || ''} onChange={(event) => setMapping((current) => ({ ...current, notification_subject: event.target.value }))} /></Grid>
-            <Grid item xs={12} md={6}><TextField fullWidth multiline minRows={7} label="Email body / HTML" value={mapping.template_detail || ''} onChange={(event) => setMapping((current) => ({ ...current, template_detail: event.target.value }))} /></Grid>
-            <Grid item xs={12} md={6}><TextField fullWidth multiline minRows={7} label="Push / in-app body" value={mapping.notification_template_detail || ''} onChange={(event) => setMapping((current) => ({ ...current, notification_template_detail: event.target.value }))} /></Grid>
-            <Grid item xs={12} md={6}><TextField fullWidth multiline minRows={2} label="Plain notification message" value={mapping.notification_message || ''} onChange={(event) => setMapping((current) => ({ ...current, notification_message: event.target.value }))} /></Grid>
-            <Grid item xs={12} md={6}><TextField fullWidth label="Notification destination link" value={mapping.notification_link || ''} onChange={(event) => setMapping((current) => ({ ...current, notification_link: event.target.value }))} /></Grid>
-            <Grid item xs={12}><Paper variant="outlined" sx={{ p: 2 }}><Typography variant="subtitle2" gutterBottom>Preview · {language.toUpperCase()}</Typography><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{preview || 'No preview content. Add a message above.'}</Typography><Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Dynamic values appear as ⟨placeholder⟩. Preview uses no customer data and sends nothing.</Typography></Paper></Grid>
-            <Grid item xs={12}><TextField fullWidth required multiline minRows={2} label="Required audit reason" value={reason} onChange={(event) => setReason(event.target.value)} inputProps={{ maxLength: 1000 }} /></Grid>
-          </Grid>
-        </Stack>}
-      </DialogContent>
-      <DialogActions sx={{ p: 2 }}><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button variant="contained" onClick={save} disabled={!selected || saving || reason.trim().length < 5}>{saving ? 'Saving…' : 'Save template'}</Button></DialogActions>
+      <Form methods={editorMethods} onSubmit={save}>
+        <DialogTitle>{selected ? `Edit ${selected.label || readable(selected.type)}` : 'Loading template…'}</DialogTitle>
+        <DialogContent dividers>
+          {selected && <Stack spacing={2} sx={{ pt: 0.5 }}>
+            <Alert severity="info">Updates affect future notifications. The current sender chooses templates by recipient type; language records are editable here, but delivery locale selection depends on the caller.</Alert>
+            <Grid container spacing={1.5}>
+              <Grid item xs={12} sm={6}><Field.Select name="language" label="Language record" onChange={(event) => changeMappingScope(event.target.value, watchedUserType)}><MenuItem value="en">English</MenuItem><MenuItem value="bn">Bangla</MenuItem></Field.Select></Grid>
+              <Grid item xs={12} sm={6}><Field.Select name="user_type" label="Recipient type" onChange={(event) => changeMappingScope(watchedLanguage, event.target.value)}><MenuItem value="user">Customer</MenuItem><MenuItem value="admin">Administrator</MenuItem><MenuItem value="demo_admin">Demo administrator</MenuItem></Field.Select></Grid>
+              <Grid item xs={12}><Field.Switch name="status" label="Template enabled" /></Grid>
+              {Object.keys(selected.channels || {}).map((channel) => <Grid item xs={12} sm={6} key={channel}><Field.Switch name={`channels.${channel}`} label={`${readable(channel)} channel`} /></Grid>)}
+              <Grid item xs={12} md={6}><Field.Text name="subject" label="Email subject" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="notification_subject" label="Push notification subject" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="template_detail" multiline minRows={7} label="Email body / HTML" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="notification_template_detail" multiline minRows={7} label="Push / in-app body" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="notification_message" multiline minRows={2} label="Plain notification message" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="notification_link" label="Notification destination link" /></Grid>
+              <Grid item xs={12}><Paper variant="outlined" sx={{ p: 2 }}><Typography variant="subtitle2" gutterBottom>Preview · {(watchedLanguage || 'en').toUpperCase()}</Typography><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{preview || 'No preview content. Add a message above.'}</Typography><Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Dynamic values appear as ⟨placeholder⟩. Preview uses no customer data and sends nothing.</Typography></Paper></Grid>
+              <Grid item xs={12}><Field.Text name="reason" multiline minRows={2} label="Required audit reason *" inputProps={{ maxLength: 1000 }} /></Grid>
+            </Grid>
+          </Stack>}
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={!selected || saving}>{saving ? 'Saving…' : 'Save template'}</Button></DialogActions>
+      </Form>
     </Dialog>
   </DashboardContent>;
 }

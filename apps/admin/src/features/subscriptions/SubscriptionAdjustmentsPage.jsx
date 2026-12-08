@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Alert,
   Box,
@@ -16,23 +19,38 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { subscriptionOpsApi } from './subscriptionOps.api';
+
+const defaultAdjustmentValues = {
+  user_id: '',
+  subscription_id: '',
+  plan_id: '',
+  adjustment_type: 'complimentary',
+  days: 30,
+  reason: '',
+};
+
+const AdjustmentSchema = zod.object({
+  user_id: zod.coerce.number().min(1, 'Customer ID is required.'),
+  subscription_id: zod.union([zod.coerce.number(), zod.literal('')]).optional().default(''),
+  plan_id: zod.union([zod.coerce.number(), zod.literal('')]).optional().default(''),
+  adjustment_type: zod.string().min(1),
+  days: zod.coerce.number().min(1, 'Days must be at least 1.'),
+  reason: zod.string().trim().min(5, 'Reason must be at least 5 characters.'),
+});
 
 export function SubscriptionAdjustmentsPage() {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [form, setForm] = useState({
-    user_id: '',
-    subscription_id: '',
-    plan_id: '',
-    adjustment_type: 'complimentary',
-    days: '30',
-    reason: '',
+
+  const methods = useForm({
+    resolver: zodResolver(AdjustmentSchema),
+    defaultValues: defaultAdjustmentValues,
   });
 
   const load = useCallback(async () => {
@@ -47,25 +65,25 @@ export function SubscriptionAdjustmentsPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = methods.handleSubmit(async (data) => {
     setError('');
     try {
       await subscriptionOpsApi.requestAdjustment({
-        user_id: Number(form.user_id),
-        subscription_id: form.subscription_id ? Number(form.subscription_id) : null,
-        plan_id: form.plan_id ? Number(form.plan_id) : null,
-        adjustment_type: form.adjustment_type,
-        days: Number(form.days || 1),
-        reason: form.reason,
+        user_id: Number(data.user_id),
+        subscription_id: data.subscription_id && Number(data.subscription_id) > 0 ? Number(data.subscription_id) : null,
+        plan_id: data.plan_id && Number(data.plan_id) > 0 ? Number(data.plan_id) : null,
+        adjustment_type: data.adjustment_type,
+        days: Number(data.days || 1),
+        reason: data.reason.trim(),
         idempotency_key: crypto.randomUUID(),
       });
       setNotice('Subscription adjustment submitted for independent approval.');
-      setForm({ user_id: '', subscription_id: '', plan_id: '', adjustment_type: 'complimentary', days: '30', reason: '' });
+      methods.reset(defaultAdjustmentValues);
       await load();
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Failed to submit adjustment.');
     }
-  };
+  });
 
   return (
     <DashboardContent maxWidth="xl">
@@ -83,20 +101,22 @@ export function SubscriptionAdjustmentsPage() {
         <Card>
           <CardContent>
             <Typography variant="h6" sx={{ mb: 2 }}>Request Subscription Adjustment</Typography>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-              <TextField size="small" label="Customer ID" type="number" value={form.user_id} onChange={(e) => setForm((f) => ({ ...f, user_id: e.target.value }))} />
-              <TextField size="small" label="Subscription ID (optional)" type="number" value={form.subscription_id} onChange={(e) => setForm((f) => ({ ...f, subscription_id: e.target.value }))} />
-              <TextField size="small" label="Plan ID (optional)" type="number" value={form.plan_id} onChange={(e) => setForm((f) => ({ ...f, plan_id: e.target.value }))} />
-              <TextField select size="small" label="Type" value={form.adjustment_type} onChange={(e) => setForm((f) => ({ ...f, adjustment_type: e.target.value }))} sx={{ minWidth: 150 }}>
-                <MenuItem value="complimentary">Complimentary</MenuItem>
-                <MenuItem value="extension">Extension</MenuItem>
-                <MenuItem value="grace_period">Grace Period</MenuItem>
-                <MenuItem value="reconciliation">Reconciliation</MenuItem>
-              </TextField>
-              <TextField size="small" label="Days" type="number" value={form.days} onChange={(e) => setForm((f) => ({ ...f, days: e.target.value }))} sx={{ width: 90 }} />
-              <TextField fullWidth size="small" label="Reason" value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} />
-              <Button variant="contained" disabled={!form.user_id || form.reason.trim().length < 5} onClick={handleSubmit}>Submit</Button>
-            </Stack>
+            <Form methods={methods} onSubmit={handleSubmit}>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                <Field.Text name="user_id" size="small" label="Customer ID" type="number" fullWidth={false} />
+                <Field.Text name="subscription_id" size="small" label="Subscription ID (optional)" type="number" fullWidth={false} />
+                <Field.Text name="plan_id" size="small" label="Plan ID (optional)" type="number" fullWidth={false} />
+                <Field.Select name="adjustment_type" size="small" label="Type" fullWidth={false} sx={{ minWidth: 150 }}>
+                  <MenuItem value="complimentary">Complimentary</MenuItem>
+                  <MenuItem value="extension">Extension</MenuItem>
+                  <MenuItem value="grace_period">Grace Period</MenuItem>
+                  <MenuItem value="reconciliation">Reconciliation</MenuItem>
+                </Field.Select>
+                <Field.Text name="days" size="small" label="Days" type="number" fullWidth={false} sx={{ width: 90 }} />
+                <Field.Text name="reason" size="small" label="Reason" />
+                <Button type="submit" variant="contained">Submit</Button>
+              </Stack>
+            </Form>
           </CardContent>
         </Card>
 

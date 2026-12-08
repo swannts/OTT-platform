@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
 
 import Alert from '@mui/material/Alert';
 import Accordion from '@mui/material/Accordion';
@@ -13,11 +14,11 @@ import CardContent from '@mui/material/CardContent';
 import LinearProgress from '@mui/material/LinearProgress';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import * as tus from 'tus-js-client';
 
+import { Form, Field } from 'src/components/hook-form';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { mediaApi } from '../media.api';
 
@@ -44,14 +45,20 @@ function errorMessage(error) {
 
 export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   const [items, setItems] = useState([]);
-  const [category, setCategory] = useState(replacementAsset?.category || 'video');
-  const [concurrency, setConcurrency] = useState(2);
   const [dragOver, setDragOver] = useState(false);
   const [fileDialogOpen, setFileDialogOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [batchHistory, setBatchHistory] = useState([]);
   const [batchPage, setBatchPage] = useState(1);
   const [batchMeta, setBatchMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
+  const uploadOptionsMethods = useForm({
+    defaultValues: {
+      category: replacementAsset?.category || 'video',
+      concurrency: 2,
+    },
+  });
+  const category = uploadOptionsMethods.watch('category');
+  const concurrency = uploadOptionsMethods.watch('concurrency');
   const tasks = useRef(new Map());
   const queue = useRef([]);
   const active = useRef(0);
@@ -438,15 +445,17 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
             <Typography variant="h6">Upload manager</Typography>
             <Typography variant="body2" color="text.secondary">Resumable uploads. The local pipeline verifies chunk checksums; Bunny Stream uploads directly with TUS.{replacementAsset ? ` This upload creates a replacement version for ${replacementAsset.display_name || replacementAsset.original_name}.` : ''}</Typography>
           </Box>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-            {!replacementAsset && <TextField select label="Asset category" size="small" value={category} onChange={(event) => setCategory(event.target.value)} sx={{ minWidth: 220 }}>
-              {CATEGORIES.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-            </TextField>}
-            <TextField select label="Concurrent uploads" size="small" value={concurrency} onChange={(event) => setConcurrency(Number(event.target.value))} sx={{ minWidth: 190 }}>
-              {[1, 2, 3].map((value) => <MenuItem key={value} value={value}>{value} at a time</MenuItem>)}
-            </TextField>
-            <Button variant="contained" onClick={() => setFileDialogOpen(true)} disabled={Boolean(replacementAsset && !['ready', 'failed'].includes(replacementAsset.status))}>{replacementAsset ? 'Select replacement source' : 'Add video files'}</Button>
-          </Stack>
+          <Form methods={uploadOptionsMethods}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+              {!replacementAsset && <Field.Select name="category" label="Asset category" size="small" fullWidth={false} sx={{ minWidth: 220 }}>
+                {CATEGORIES.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+              </Field.Select>}
+              <Field.Select name="concurrency" label="Concurrent uploads" size="small" fullWidth={false} onChange={(event) => uploadOptionsMethods.setValue('concurrency', Number(event.target.value))} sx={{ minWidth: 190 }}>
+                {[1, 2, 3].map((value) => <MenuItem key={value} value={value}>{value} at a time</MenuItem>)}
+              </Field.Select>
+              <Button variant="contained" onClick={() => setFileDialogOpen(true)} disabled={Boolean(replacementAsset && !['ready', 'failed'].includes(replacementAsset.status))}>{replacementAsset ? 'Select replacement source' : 'Add video files'}</Button>
+            </Stack>
+          </Form>
           <Box
             onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
             onDragLeave={() => setDragOver(false)}

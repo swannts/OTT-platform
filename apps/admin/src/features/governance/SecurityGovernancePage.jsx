@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
@@ -9,10 +12,8 @@ import {
   Card,
   CardContent,
   Chip,
-  FormControlLabel,
   MenuItem,
   Stack,
-  Switch,
   Tab,
   Table,
   TableBody,
@@ -21,31 +22,49 @@ import {
   TableHead,
   TableRow,
   Tabs,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { securityGovernanceApi } from './securityGovernance.api';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
+const CaseSchema = zod.object({
+  case_type: zod.string().default('fraud'),
+  severity: zod.string().default('medium'),
+  summary: zod.string().trim().min(5, 'Summary must be at least 5 characters.'),
+});
 
 export function SecurityGovernancePage() {
   const { value: tab, onChange: handleTabChange } = useUrlTabs(SECURITY_GOVERNANCE_TABS, 'cases');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [caseForm, setCaseForm] = useState({ case_type: 'fraud', severity: 'medium', summary: '' });
+
+  const mfaMethods = useForm({ defaultValues: { mfa_enforced: false } });
+  const caseMethods = useForm({
+    resolver: zodResolver(CaseSchema),
+    defaultValues: { case_type: 'fraud', severity: 'medium', summary: '' },
+  });
 
   const load = useCallback(async () => {
     setError('');
     try {
-      setData(await securityGovernanceApi.overview());
+      const overview = await securityGovernanceApi.overview();
+      setData(overview);
+      mfaMethods.reset({ mfa_enforced: Boolean(overview?.mfa_enforced) });
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Unable to load security governance.');
     }
-  }, []);
+  }, [mfaMethods]);
 
   useEffect(() => { load(); }, [load]);
+
+  const openCase = caseMethods.handleSubmit(async (formData) => {
+    await securityGovernanceApi.storeCase(formData);
+    caseMethods.reset({ case_type: 'fraud', severity: 'medium', summary: '' });
+    await load();
+  });
 
   return (
     <DashboardContent maxWidth="xl">
@@ -57,19 +76,23 @@ export function SecurityGovernancePage() {
               Staff MFA policy, privileged sessions, temporary permissions, approval delegations, periodic access reviews, and fraud/security cases.
             </Typography>
           </Box>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={Boolean(data?.mfa_enforced)}
-                onChange={async (e) => {
-                  await securityGovernanceApi.updateMfaPolicy(e.target.checked);
-                  setNotice('Staff MFA policy updated.');
-                  await load();
-                }}
-              />
-            }
-            label="Enforce Staff MFA"
-          />
+          <Form methods={mfaMethods} onSubmit={(e) => e.preventDefault()}>
+            <Field.Switch
+              name="mfa_enforced"
+              label="Enforce Staff MFA"
+              slotProps={{
+                switch: {
+                  onChange: async (e) => {
+                    const checked = e.target.checked;
+                    mfaMethods.setValue('mfa_enforced', checked);
+                    await securityGovernanceApi.updateMfaPolicy(checked);
+                    setNotice('Staff MFA policy updated.');
+                    await load();
+                  },
+                },
+              }}
+            />
+          </Form>
         </Stack>
 
         {error && <Alert severity="error">{error}</Alert>}
@@ -88,22 +111,24 @@ export function SecurityGovernancePage() {
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>Open Security / Fraud Case</Typography>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField select size="small" label="Type" value={caseForm.case_type} onChange={(e) => setCaseForm((f) => ({ ...f, case_type: e.target.value }))} sx={{ minWidth: 160 }}>
-                    <MenuItem value="fraud">Fraud</MenuItem>
-                    <MenuItem value="account_takeover">Account Takeover</MenuItem>
-                    <MenuItem value="abuse">Abuse</MenuItem>
-                    <MenuItem value="payment_risk">Payment Risk</MenuItem>
-                  </TextField>
-                  <TextField select size="small" label="Severity" value={caseForm.severity} onChange={(e) => setCaseForm((f) => ({ ...f, severity: e.target.value }))} sx={{ minWidth: 130 }}>
-                    <MenuItem value="low">Low</MenuItem>
-                    <MenuItem value="medium">Medium</MenuItem>
-                    <MenuItem value="high">High</MenuItem>
-                    <MenuItem value="critical">Critical</MenuItem>
-                  </TextField>
-                  <TextField fullWidth size="small" label="Summary" value={caseForm.summary} onChange={(e) => setCaseForm((f) => ({ ...f, summary: e.target.value }))} />
-                  <Button variant="contained" disabled={caseForm.summary.trim().length < 5} onClick={async () => { await securityGovernanceApi.storeCase(caseForm); setCaseForm({ case_type: 'fraud', severity: 'medium', summary: '' }); await load(); }}>Open Case</Button>
-                </Stack>
+                <Form methods={caseMethods} onSubmit={openCase}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Select name="case_type" size="small" label="Type" fullWidth={false} sx={{ minWidth: 160 }}>
+                      <MenuItem value="fraud">Fraud</MenuItem>
+                      <MenuItem value="account_takeover">Account Takeover</MenuItem>
+                      <MenuItem value="abuse">Abuse</MenuItem>
+                      <MenuItem value="payment_risk">Payment Risk</MenuItem>
+                    </Field.Select>
+                    <Field.Select name="severity" size="small" label="Severity" fullWidth={false} sx={{ minWidth: 130 }}>
+                      <MenuItem value="low">Low</MenuItem>
+                      <MenuItem value="medium">Medium</MenuItem>
+                      <MenuItem value="high">High</MenuItem>
+                      <MenuItem value="critical">Critical</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="summary" size="small" label="Summary" />
+                    <Button type="submit" variant="contained">Open Case</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>

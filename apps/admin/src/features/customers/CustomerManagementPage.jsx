@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -19,8 +22,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -31,6 +34,21 @@ import { customersApi } from './customers.api';
 const errorMessage = (error) => error?.response?.data?.message || 'The customer operation could not be completed.';
 const displayName = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ') || customer.username || 'Unnamed customer';
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString() : '—');
+const defaultFilterValues = { search: '', status: '', registered_from: '', registered_to: '', subscription_lifecycle: '', device_presence: '' };
+const defaultAccountValues = { reason: '', first_name: '', last_name: '', username: '', email: '', mobile: '' };
+
+const NoteSchema = zod.object({
+  note: zod.string().trim().min(3, 'Internal note must be at least 3 characters.'),
+});
+
+const ActionSchema = zod.object({
+  reason: zod.string().trim().min(5, 'Reason must be at least 5 characters.').max(1000),
+  first_name: zod.string().optional().default(''),
+  last_name: zod.string().optional().default(''),
+  username: zod.string().optional().default(''),
+  email: zod.string().optional().default(''),
+  mobile: zod.string().optional().default(''),
+});
 
 export function CustomerManagementPage() {
   const { user } = useAuthContext();
@@ -41,8 +59,7 @@ export function CustomerManagementPage() {
   const canViewPlayback = hasPermission(user, 'support.playback.view');
   const [rows, setRows] = useState([]);
   const [pagination, setPagination] = useState({ page: 0, perPage: 25, total: 0 });
-  const [searchInput, setSearchInput] = useState('');
-  const [filters, setFilters] = useState({ search: '', status: '', registered_from: '', registered_to: '', subscription_lifecycle: '', device_presence: '' });
+  const [filters, setFilters] = useState(defaultFilterValues);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -51,10 +68,12 @@ export function CustomerManagementPage() {
   const [playback, setPlayback] = useState(null);
   const [notes, setNotes] = useState([]);
   const [action, setAction] = useState(null);
-  const [reason, setReason] = useState('');
-  const [accountForm, setAccountForm] = useState({ first_name: '', last_name: '', username: '', email: '', mobile: '' });
-  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const filterMethods = useForm({ defaultValues: defaultFilterValues });
+  const noteMethods = useForm({ resolver: zodResolver(NoteSchema), defaultValues: { note: '' } });
+  const actionMethods = useForm({ resolver: zodResolver(ActionSchema), defaultValues: defaultAccountValues });
+  const noteInputValue = useWatch({ control: noteMethods.control, name: 'note' });
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -91,27 +110,54 @@ export function CustomerManagementPage() {
     } catch (cause) { setError(errorMessage(cause)); }
   };
 
-  const submitAction = async () => {
-    if (!selected || !action) return;
+  const handleSearch = filterMethods.handleSubmit((data) => {
+    setPagination((current) => ({ ...current, page: 0 }));
+    setFilters((current) => ({ ...current, search: (data.search || '').trim() }));
+  });
+
+  const submitNoteAction = noteMethods.handleSubmit(async (data) => {
+    if (!selected || action?.type !== 'note') return;
     setBusy(true); setError(''); setNotice('');
     try {
-      if (action.type === 'status') await customersApi.setStatus(selected.id, { status: action.status, reason });
-      if (action.type === 'reset') await customersApi.sendPasswordReset(selected.id, { reason });
+      const created = await customersApi.addNote(selected.id, { note: data.note.trim() });
+      setNotes((current) => [created, ...current]);
+      noteMethods.reset({ note: '' });
+      setNotice('Internal note added.');
+      setAction(null);
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setBusy(false); }
+  });
+
+  const submitAction = actionMethods.handleSubmit(async (data) => {
+    if (!selected || !action || action.type === 'note') return;
+    if (action.type === 'edit' && !data.email.trim()) {
+      actionMethods.setError('email', { message: 'Email is required.' });
+      return;
+    }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      if (action.type === 'status') await customersApi.setStatus(selected.id, { status: action.status, reason: data.reason.trim() });
+      if (action.type === 'reset') await customersApi.sendPasswordReset(selected.id, { reason: data.reason.trim() });
       if (action.type === 'edit') {
-        const updated = await customersApi.update(selected.id, { ...accountForm, reason });
+        const accountPayload = {
+          first_name: data.first_name,
+          last_name: data.last_name,
+          username: data.username,
+          email: data.email,
+          mobile: data.mobile,
+          reason: data.reason.trim(),
+        };
+        const updated = await customersApi.update(selected.id, accountPayload);
         setDetail((current) => current ? { ...current, customer: { ...current.customer, ...updated } } : current);
       }
-      if (action.type === 'note') {
-        const created = await customersApi.addNote(selected.id, { note });
-        setNotes((current) => [created, ...current]); setNote('');
-      }
-      if (action.type !== 'note') await load();
-      setNotice(action.type === 'reset' ? 'Password reset assistance was queued through the account recovery flow.' : action.type === 'note' ? 'Internal note added.' : action.type === 'edit' ? 'Customer account details updated.' : 'Customer account status updated.');
-      setAction(null); setReason('');
+      await load();
+      setNotice(action.type === 'reset' ? 'Password reset assistance was queued through the account recovery flow.' : action.type === 'edit' ? 'Customer account details updated.' : 'Customer account status updated.');
+      setAction(null);
+      actionMethods.reset(defaultAccountValues);
       if (action.type === 'status') { setSelected(null); setDetail(null); }
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view customer accounts.</Alert></DashboardContent>;
 
@@ -121,22 +167,24 @@ export function CustomerManagementPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-        <Stack direction="row" flexWrap="wrap" alignItems="center" spacing={1.5} useFlexGap component="form" onSubmit={(event) => { event.preventDefault(); setPagination((current) => ({ ...current, page: 0 })); setFilters((current) => ({ ...current, search: searchInput.trim() })); }}>
-          <TextField size="small" label="Search name, email, phone or customer ID" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} sx={{ minWidth: { xs: '100%', md: 260 }, flex: '2 1 260px' }} />
-          <TextField select size="small" label="Account status" value={filters.status} onChange={(event) => updateFilter('status', event.target.value)} sx={{ minWidth: 170, flex: '1 1 170px' }}>
-            <MenuItem value="">All customers</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="suspended">Suspended</MenuItem><MenuItem value="banned">Banned</MenuItem>
-          </TextField>
-          <TextField select size="small" label="Subscription" value={filters.subscription_lifecycle} onChange={(event) => updateFilter('subscription_lifecycle', event.target.value)} sx={{ minWidth: 210, flex: '1 1 210px' }}>
-            <MenuItem value="">All subscription states</MenuItem><MenuItem value="active">Current non-trial subscription</MenuItem><MenuItem value="expiring_7_days">Non-trial expiry within 7 days</MenuItem><MenuItem value="expired">Expired, no current non-trial access</MenuItem><MenuItem value="trial">Current trial</MenuItem><MenuItem value="none">No active subscription records</MenuItem>
-          </TextField>
-          <TextField select size="small" label="Registered devices" value={filters.device_presence} onChange={(event) => updateFilter('device_presence', event.target.value)} sx={{ minWidth: 180, flex: '1 1 180px' }}>
-            <MenuItem value="">Any device status</MenuItem><MenuItem value="registered">Has registered device</MenuItem><MenuItem value="none">No active devices</MenuItem>
-          </TextField>
-          <TextField type="date" size="small" label="Registered from (UTC)" InputLabelProps={{ shrink: true }} value={filters.registered_from} onChange={(event) => updateFilter('registered_from', event.target.value)} sx={{ minWidth: 175, flex: '1 1 175px' }} />
-          <TextField type="date" size="small" label="Registered to (UTC)" InputLabelProps={{ shrink: true }} value={filters.registered_to} onChange={(event) => updateFilter('registered_to', event.target.value)} sx={{ minWidth: 175, flex: '1 1 175px' }} />
-          <Button type="submit" variant="contained">Search</Button>
-          <Button onClick={() => { setSearchInput(''); setPagination((current) => ({ ...current, page: 0 })); setFilters({ search: '', status: '', registered_from: '', registered_to: '', subscription_lifecycle: '', device_presence: '' }); }}>Reset</Button>
-        </Stack>
+        <Form methods={filterMethods} onSubmit={handleSearch}>
+          <Stack direction="row" flexWrap="wrap" alignItems="center" spacing={1.5} useFlexGap>
+            <Field.Text name="search" size="small" label="Search name, email, phone or customer ID" fullWidth={false} sx={{ minWidth: { xs: '100%', md: 260 }, flex: '2 1 260px' }} />
+            <Field.Select name="status" size="small" label="Account status" fullWidth={false} onChange={(event) => { filterMethods.setValue('status', event.target.value); updateFilter('status', event.target.value); }} sx={{ minWidth: 170, flex: '1 1 170px' }}>
+              <MenuItem value="">All customers</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="suspended">Suspended</MenuItem><MenuItem value="banned">Banned</MenuItem>
+            </Field.Select>
+            <Field.Select name="subscription_lifecycle" size="small" label="Subscription" fullWidth={false} onChange={(event) => { filterMethods.setValue('subscription_lifecycle', event.target.value); updateFilter('subscription_lifecycle', event.target.value); }} sx={{ minWidth: 210, flex: '1 1 210px' }}>
+              <MenuItem value="">All subscription states</MenuItem><MenuItem value="active">Current non-trial subscription</MenuItem><MenuItem value="expiring_7_days">Non-trial expiry within 7 days</MenuItem><MenuItem value="expired">Expired, no current non-trial access</MenuItem><MenuItem value="trial">Current trial</MenuItem><MenuItem value="none">No active subscription records</MenuItem>
+            </Field.Select>
+            <Field.Select name="device_presence" size="small" label="Registered devices" fullWidth={false} onChange={(event) => { filterMethods.setValue('device_presence', event.target.value); updateFilter('device_presence', event.target.value); }} sx={{ minWidth: 180, flex: '1 1 180px' }}>
+              <MenuItem value="">Any device status</MenuItem><MenuItem value="registered">Has registered device</MenuItem><MenuItem value="none">No active devices</MenuItem>
+            </Field.Select>
+            <Field.Text name="registered_from" type="date" size="small" label="Registered from (UTC)" fullWidth={false} InputLabelProps={{ shrink: true }} onChange={(event) => { filterMethods.setValue('registered_from', event.target.value); updateFilter('registered_from', event.target.value); }} sx={{ minWidth: 175, flex: '1 1 175px' }} />
+            <Field.Text name="registered_to" type="date" size="small" label="Registered to (UTC)" fullWidth={false} InputLabelProps={{ shrink: true }} onChange={(event) => { filterMethods.setValue('registered_to', event.target.value); updateFilter('registered_to', event.target.value); }} sx={{ minWidth: 175, flex: '1 1 175px' }} />
+            <Button type="submit" variant="contained">Search</Button>
+            <Button onClick={() => { filterMethods.reset(defaultFilterValues); setPagination((current) => ({ ...current, page: 0 })); setFilters(defaultFilterValues); }}>Reset</Button>
+          </Stack>
+        </Form>
       </Paper>
       <TableContainer component={Paper} variant="outlined">
         <Table size="small">
@@ -164,10 +212,10 @@ export function CustomerManagementPage() {
               <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1}>
                 <Box><Typography variant="body2">{detail.customer.email} · {detail.customer.mobile || 'No phone'} · Joined {formatDate(detail.customer.created_at)}</Typography><Chip sx={{ mt: 1 }} size="small" label={detail.customer.is_banned ? 'Banned' : detail.customer.status ? 'Active' : 'Suspended'} /></Box>
                 <Stack direction="row" spacing={1} flexWrap="wrap">
-                  {canEdit && <Button onClick={() => { setAccountForm({ first_name: detail.customer.first_name || '', last_name: detail.customer.last_name || '', username: detail.customer.username || '', email: detail.customer.email || '', mobile: detail.customer.mobile || '' }); setReason(''); setAction({ type: 'edit' }); }}>Edit account</Button>}
-                  {canEdit && <Button onClick={() => { setReason(''); setAction({ type: 'reset' }); }}>Send password reset</Button>}
-                  {(detail.customer.is_banned ? canBan : canSuspend) && <Button color={detail.customer.status && !detail.customer.is_banned ? 'warning' : 'success'} onClick={() => { setReason(''); setAction({ type: 'status', status: detail.customer.status && !detail.customer.is_banned ? 'suspended' : 'active' }); }}>{detail.customer.status && !detail.customer.is_banned ? 'Suspend account' : 'Restore account'}</Button>}
-                  {canBan && !detail.customer.is_banned && <Button color="error" onClick={() => { setReason(''); setAction({ type: 'status', status: 'banned' }); }}>Ban account</Button>}
+                  {canEdit && <Button onClick={() => { actionMethods.reset({ reason: '', first_name: detail.customer.first_name || '', last_name: detail.customer.last_name || '', username: detail.customer.username || '', email: detail.customer.email || '', mobile: detail.customer.mobile || '' }); setAction({ type: 'edit' }); }}>Edit account</Button>}
+                  {canEdit && <Button onClick={() => { actionMethods.reset(defaultAccountValues); setAction({ type: 'reset' }); }}>Send password reset</Button>}
+                  {(detail.customer.is_banned ? canBan : canSuspend) && <Button color={detail.customer.status && !detail.customer.is_banned ? 'warning' : 'success'} onClick={() => { actionMethods.reset(defaultAccountValues); setAction({ type: 'status', status: detail.customer.status && !detail.customer.is_banned ? 'suspended' : 'active' }); }}>{detail.customer.status && !detail.customer.is_banned ? 'Suspend account' : 'Restore account'}</Button>}
+                  {canBan && !detail.customer.is_banned && <Button color="error" onClick={() => { actionMethods.reset(defaultAccountValues); setAction({ type: 'status', status: 'banned' }); }}>Ban account</Button>}
                 </Stack>
               </Stack>
               <DataSection title="Profiles" rows={detail.profiles} columns={['name', 'is_child_profile']} />
@@ -188,7 +236,7 @@ export function CustomerManagementPage() {
               {detail.support_tickets !== undefined && <DataSection title="Support history" rows={detail.support_tickets} columns={['public_id', 'subject', 'priority', 'status', 'created_at']} />}
               {detail.security_events !== undefined && <DataSection title="Account security events" rows={detail.security_events} columns={['action', 'outcome', 'created_at']} />}
               <Box><Typography variant="subtitle2" sx={{ mb: 1 }}>Internal customer notes</Typography>{notes.map((item) => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, mb: 1 }}><Typography>{item.note}</Typography><Typography variant="caption" color="text.secondary">Staff #{item.author_id} · {formatDate(item.created_at)}</Typography></Paper>)}
-                {canEdit && <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}><TextField fullWidth size="small" multiline minRows={2} label="Add internal note" value={note} onChange={(event) => setNote(event.target.value)} /><Button disabled={!note.trim()} onClick={() => { setAction({ type: 'note' }); setReason(''); }}>Add note</Button></Stack>}
+                {canEdit && <Form methods={noteMethods} onSubmit={(event) => { event.preventDefault(); setAction({ type: 'note' }); }}><Stack direction={{ xs: 'column', md: 'row' }} spacing={1}><Field.Text name="note" size="small" multiline minRows={2} label="Add internal note" /><Button type="submit" disabled={!noteInputValue?.trim()}>Add note</Button></Stack></Form>}
               </Box>
             </>}
           </Stack>}
@@ -197,15 +245,27 @@ export function CustomerManagementPage() {
       </Dialog>
 
       <Dialog open={Boolean(action)} onClose={() => !busy && setAction(null)} fullWidth maxWidth="sm">
-        <DialogTitle>{action?.type === 'reset' ? 'Password reset assistance' : action?.type === 'edit' ? 'Edit customer account' : action?.type === 'note' ? 'Add internal note' : 'Confirm account change'}</DialogTitle>
-        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-          {action?.type === 'status' && <Alert severity="warning">This changes account access and is recorded in the audit log.</Alert>}
-          {action?.type === 'note' ? <TextField multiline minRows={4} label="Internal note" value={note} onChange={(event) => setNote(event.target.value)} required /> : <TextField multiline minRows={3} label="Required reason" value={reason} onChange={(event) => setReason(event.target.value)} required inputProps={{ maxLength: 1000 }} />}
-          {action?.type === 'edit' && <>
-            {['first_name', 'last_name', 'username', 'email', 'mobile'].map((field) => <TextField key={field} label={field.replaceAll('_', ' ')} value={accountForm[field]} onChange={(event) => setAccountForm((current) => ({ ...current, [field]: event.target.value }))} />)}
-          </>}
-        </Stack></DialogContent>
-        <DialogActions><Button disabled={busy} onClick={() => setAction(null)}>Cancel</Button><Button disabled={busy || (action?.type === 'note' ? note.trim().length < 3 : reason.trim().length < 5) || (action?.type === 'edit' && !accountForm.email.trim())} variant="contained" onClick={submitAction}>{busy ? 'Saving…' : 'Confirm'}</Button></DialogActions>
+        {action?.type === 'note' ? (
+          <Form methods={noteMethods} onSubmit={submitNoteAction}>
+            <DialogTitle>Add internal note</DialogTitle>
+            <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+              <Field.Text name="note" multiline minRows={4} label="Internal note *" />
+            </Stack></DialogContent>
+            <DialogActions><Button disabled={busy} onClick={() => setAction(null)}>Cancel</Button><Button type="submit" disabled={busy} variant="contained">{busy ? 'Saving…' : 'Confirm'}</Button></DialogActions>
+          </Form>
+        ) : (
+          <Form methods={actionMethods} onSubmit={submitAction}>
+            <DialogTitle>{action?.type === 'reset' ? 'Password reset assistance' : action?.type === 'edit' ? 'Edit customer account' : 'Confirm account change'}</DialogTitle>
+            <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+              {action?.type === 'status' && <Alert severity="warning">This changes account access and is recorded in the audit log.</Alert>}
+              <Field.Text name="reason" multiline minRows={3} label="Required reason *" inputProps={{ maxLength: 1000 }} />
+              {action?.type === 'edit' && <>
+                {['first_name', 'last_name', 'username', 'email', 'mobile'].map((field) => <Field.Text key={field} name={field} label={field.replaceAll('_', ' ')} />)}
+              </>}
+            </Stack></DialogContent>
+            <DialogActions><Button disabled={busy} onClick={() => setAction(null)}>Cancel</Button><Button type="submit" disabled={busy} variant="contained">{busy ? 'Saving…' : 'Confirm'}</Button></DialogActions>
+          </Form>
+        )}
       </Dialog>
     </DashboardContent>
   );

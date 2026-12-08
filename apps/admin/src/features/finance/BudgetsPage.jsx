@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -18,8 +21,8 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -29,6 +32,18 @@ import { budgetsApi } from './budgets.api';
 const categories = [['content_acquisition', 'Content acquisition'], ['infrastructure', 'Infrastructure'], ['marketing', 'Marketing'], ['operations', 'Operations']];
 const errorText = (error) => error?.response?.data?.message || 'The budget operation could not be completed.';
 const month = () => new Date().toISOString().slice(0, 7);
+
+const BudgetSchema = zod.object({
+  period: zod.string().trim().min(1, 'Period is required.'),
+  category: zod.string().min(1, 'Category is required.'),
+  currency: zod.string().trim().regex(/^[A-Za-z]{3}$/, 'Currency code must be 3 letters.'),
+  amount_minor: zod.coerce.number().int('Amount must be a whole number.').min(1, 'Amount must be at least 1.'),
+  submission_reason: zod.string().trim().min(5, 'Budget basis / reason must be at least 5 characters.').max(1000),
+});
+
+const ReviewSchema = zod.object({
+  reason: zod.string().trim().min(5, 'Decision reason must be at least 5 characters.').max(1000),
+});
 
 export function BudgetsPage() {
   const { user } = useAuthContext();
@@ -49,6 +64,16 @@ export function BudgetsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const filterMethods = useForm({ defaultValues: { period: month(), category: '', currency: '' } });
+  const createMethods = useForm({
+    resolver: zodResolver(BudgetSchema),
+    defaultValues: { period: month(), category: 'operations', currency: 'BDT', amount_minor: '', submission_reason: '' },
+  });
+  const reviewMethods = useForm({
+    resolver: zodResolver(ReviewSchema),
+    defaultValues: { reason: '' },
+  });
+
   const refresh = useCallback(async () => {
     if (!canView) return;
     setLoading(true); setError('');
@@ -61,23 +86,31 @@ export function BudgetsPage() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  const submit = async (event) => {
-    event.preventDefault(); const form = new FormData(event.currentTarget); setBusy(true); setError(''); setNotice('');
+  const submit = createMethods.handleSubmit(async (data) => {
+    setBusy(true); setError(''); setNotice('');
     try {
-      await budgetsApi.create({ period: form.get('period'), category: form.get('category'), currency: String(form.get('currency')).toUpperCase(), amount_minor: String(form.get('amount_minor')), submission_reason: String(form.get('submission_reason')).trim(), idempotency_key: window.crypto.randomUUID() });
+      await budgetsApi.create({
+        period: data.period,
+        category: data.category,
+        currency: data.currency.toUpperCase(),
+        amount_minor: String(data.amount_minor),
+        submission_reason: data.submission_reason.trim(),
+        idempotency_key: window.crypto.randomUUID(),
+      });
       setOpen(false); setNotice('Budget revision submitted for independent approval.'); await refresh();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
-  const review = async (event) => {
-    event.preventDefault(); const reason = String(new FormData(event.currentTarget).get('reason') || '').trim(); setBusy(true); setError(''); setNotice('');
+  const review = reviewMethods.handleSubmit(async (data) => {
+    if (!target) return;
+    setBusy(true); setError(''); setNotice('');
     try {
-      await budgetsApi.review(target.id, { decision: target.decision, reason }); setTarget(null);
+      await budgetsApi.review(target.id, { decision: target.decision, reason: data.reason.trim() }); setTarget(null);
       setNotice(target.decision === 'approve' ? 'Budget revision approved and made current.' : 'Budget revision rejected.'); await refresh();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view finance budgets.</Alert></DashboardContent>;
 
@@ -89,12 +122,14 @@ export function BudgetsPage() {
       <Card><CardContent>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
           <Typography variant="h6">Monthly allocations</Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField size="small" label="Period" type="month" value={period} onChange={(event) => { setPage(0); setPeriod(event.target.value); }} InputLabelProps={{ shrink: true }} />
-            <TextField size="small" select label="Category" value={category} onChange={(event) => { setPage(0); setCategory(event.target.value); }} sx={{ minWidth: 180 }}><MenuItem value="">All categories</MenuItem>{categories.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
-            <TextField size="small" label="Currency" value={currency} onChange={(event) => { setPage(0); setCurrency(event.target.value.toUpperCase().slice(0, 3)); }} inputProps={{ maxLength: 3 }} sx={{ width: 110 }} />
-            {canManage && <Button variant="contained" onClick={() => setOpen(true)}>Propose budget</Button>}
-          </Stack>
+          <Form methods={filterMethods}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <Field.Text name="period" size="small" label="Period" type="month" fullWidth={false} InputLabelProps={{ shrink: true }} onChange={(event) => { filterMethods.setValue('period', event.target.value); setPage(0); setPeriod(event.target.value); }} />
+              <Field.Select name="category" size="small" label="Category" fullWidth={false} sx={{ minWidth: 180 }} onChange={(event) => { filterMethods.setValue('category', event.target.value); setPage(0); setCategory(event.target.value); }}><MenuItem value="">All categories</MenuItem>{categories.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</Field.Select>
+              <Field.Text name="currency" size="small" label="Currency" fullWidth={false} inputProps={{ maxLength: 3 }} sx={{ width: 110 }} onChange={(event) => { const next = event.target.value.toUpperCase().slice(0, 3); filterMethods.setValue('currency', next); setPage(0); setCurrency(next); }} />
+              {canManage && <Button variant="contained" onClick={() => { createMethods.reset({ period: period || month(), category: category || 'operations', currency: currency || 'BDT', amount_minor: '', submission_reason: '' }); setOpen(true); }}>Propose budget</Button>}
+            </Stack>
+          </Form>
         </Stack>
         <Table size="small" sx={{ minWidth: 950 }}><TableHead><TableRow>{['Period / category', 'Currency', 'Revision', 'Allocation (minor)', 'Approved claims (minor)', 'Pending claims (minor)', 'Status', 'Submitted by', 'Actions'].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
           {rows.map((row) => <TableRow key={row.id} hover>
@@ -103,7 +138,7 @@ export function BudgetsPage() {
             <TableCell>{row.approved_claims_minor}</TableCell><TableCell>{row.pending_claims_minor}</TableCell>
             <TableCell><Chip size="small" label={row.status.replaceAll('_', ' ')} color={row.status === 'approved' ? 'success' : row.status === 'pending_approval' ? 'warning' : row.status === 'rejected' ? 'error' : 'default'} />{row.decision_reason && <Typography display="block" variant="caption">{row.decision_reason}</Typography>}</TableCell>
             <TableCell>{row.submitter_name || `Staff ${row.submitted_by}`}</TableCell>
-            <TableCell>{canApprove && row.status === 'pending_approval' && Number(row.submitted_by) !== Number(user?.id) && <Stack direction="row"><Button size="small" color="error" disabled={busy} onClick={() => setTarget({ id: row.id, decision: 'reject', label: `${row.period} · ${row.category}` })}>Reject</Button><Button size="small" disabled={busy} onClick={() => setTarget({ id: row.id, decision: 'approve', label: `${row.period} · ${row.category}` })}>Approve</Button></Stack>}</TableCell>
+            <TableCell>{canApprove && row.status === 'pending_approval' && Number(row.submitted_by) !== Number(user?.id) && <Stack direction="row"><Button size="small" color="error" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'reject', label: `${row.period} · ${row.category}` }); }}>Reject</Button><Button size="small" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'approve', label: `${row.period} · ${row.category}` }); }}>Approve</Button></Stack>}</TableCell>
           </TableRow>)}
           {!loading && rows.length === 0 && <TableRow><TableCell colSpan={9} align="center">No budget revisions match these filters.</TableCell></TableRow>}
           {loading && <TableRow><TableCell colSpan={9} align="center">Loading budget revisions…</TableCell></TableRow>}
@@ -112,17 +147,17 @@ export function BudgetsPage() {
       </CardContent></Card>
     </Stack>
     <Dialog open={open} onClose={() => !busy && setOpen(false)} fullWidth maxWidth="sm"><DialogTitle>Propose monthly budget</DialogTitle>
-      <form onSubmit={submit}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+      <Form methods={createMethods} onSubmit={submit}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
         <Alert severity="warning">A proposal does not become the active allocation until an independent reviewer approves it. Amounts use invoice currency minor units.</Alert>
-        <TextField name="period" label="Period" type="month" required defaultValue={period || month()} InputLabelProps={{ shrink: true }} />
-        <TextField name="category" label="Category" select required defaultValue={category || 'operations'}>{categories.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
-        <TextField name="currency" label="Currency code" required defaultValue={currency || 'BDT'} inputProps={{ minLength: 3, maxLength: 3, pattern: '[A-Za-z]{3}' }} />
-        <TextField name="amount_minor" label="Monthly allocation (minor units)" type="number" required inputProps={{ min: 1, step: 1, max: 9223372036854775807 }} />
-        <TextField name="submission_reason" label="Budget basis / reason" required multiline minRows={3} inputProps={{ minLength: 5, maxLength: 1000 }} />
-      </Stack></DialogContent><DialogActions><Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Submitting…' : 'Submit for approval'}</Button></DialogActions></form>
+        <Field.Text name="period" label="Period *" type="month" InputLabelProps={{ shrink: true }} />
+        <Field.Select name="category" label="Category *">{categories.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</Field.Select>
+        <Field.Text name="currency" label="Currency code *" inputProps={{ minLength: 3, maxLength: 3 }} />
+        <Field.Text name="amount_minor" label="Monthly allocation (minor units) *" type="number" inputProps={{ min: 1, step: 1, max: 9223372036854775807 }} />
+        <Field.Text name="submission_reason" label="Budget basis / reason *" multiline minRows={3} inputProps={{ minLength: 5, maxLength: 1000 }} />
+      </Stack></DialogContent><DialogActions><Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Submitting…' : 'Submit for approval'}</Button></DialogActions></Form>
     </Dialog>
     <Dialog open={Boolean(target)} onClose={() => !busy && setTarget(null)} fullWidth maxWidth="sm"><DialogTitle>{target?.decision === 'approve' ? 'Approve budget revision' : 'Reject budget revision'}</DialogTitle>
-      <form onSubmit={review}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Typography>{target?.label}</Typography><TextField name="reason" label="Decision reason" required multiline minRows={3} inputProps={{ minLength: 5, maxLength: 1000 }} /></Stack></DialogContent><DialogActions><Button onClick={() => setTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={target?.decision === 'reject' ? 'error' : 'primary'} disabled={busy}>Record decision</Button></DialogActions></form>
+      <Form methods={reviewMethods} onSubmit={review}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Typography>{target?.label}</Typography><Field.Text name="reason" label="Decision reason *" multiline minRows={3} inputProps={{ minLength: 5, maxLength: 1000 }} /></Stack></DialogContent><DialogActions><Button onClick={() => setTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={target?.decision === 'reject' ? 'error' : 'primary'} disabled={busy}>Record decision</Button></DialogActions></Form>
     </Dialog>
   </DashboardContent>;
 }

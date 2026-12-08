@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,7 +17,6 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -23,8 +25,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 
 import { DashboardContent } from 'src/layouts/dashboard';
@@ -34,13 +36,17 @@ import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
 const emptyForm = { title: '', description: '', is_active: true, permissions: [] };
+const RoleSchema = zod.object({
+  title: zod.string().trim().min(1, 'Role name is required.').max(191),
+  description: zod.string().optional().default(''),
+  is_active: zod.boolean().default(true),
+  permissions: zod.array(zod.string()).default([]),
+});
 
 export function RolesManagementPage() {
   const { user, checkUserSession } = useAuthContext();
   const [roles, setRoles] = useState([]);
   const [permissionGroups, setPermissionGroups] = useState({});
-  const [search, setSearch] = useState('');
-  const [scope, setScope] = useState('all');
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -49,8 +55,13 @@ export function RolesManagementPage() {
   const [dialog, setDialog] = useState(false);
   const [history, setHistory] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+
+  const filterMethods = useForm({ defaultValues: { search: '', scope: 'all' } });
+  const roleMethods = useForm({ resolver: zodResolver(RoleSchema), defaultValues: emptyForm });
+  const search = useWatch({ control: filterMethods.control, name: 'search' }) || '';
+  const scope = useWatch({ control: filterMethods.control, name: 'scope' }) || 'all';
+  const selectedPermissions = useWatch({ control: roleMethods.control, name: 'permissions' }) || [];
 
   const canCreateRoles = hasPermission(user, 'admin.roles.create');
   const canUpdateRoles = hasPermission(user, 'admin.roles.update');
@@ -95,52 +106,54 @@ export function RolesManagementPage() {
 
   const startCreate = () => {
     setSelected(null);
-    setForm(emptyForm);
+    roleMethods.reset(emptyForm);
     setDialog(true);
   };
 
   const startEdit = (role) => {
     setSelected(role);
-    setForm({
+    roleMethods.reset({
       title: role.title,
       description: role.description || '',
-      is_active: role.is_active,
+      is_active: Boolean(role.is_active),
       permissions: role.permissions || [],
     });
     setDialog(true);
   };
 
-  const togglePermission = (name) =>
-    setForm((current) => ({
-      ...current,
-      permissions: current.permissions.includes(name)
-        ? current.permissions.filter((permission) => permission !== name)
-        : [...current.permissions, name],
-    }));
+  const togglePermission = (name) => {
+    const current = roleMethods.getValues('permissions') || [];
+    roleMethods.setValue(
+      'permissions',
+      current.includes(name)
+        ? current.filter((permission) => permission !== name)
+        : [...current, name],
+    );
+  };
 
   const toggleModule = (items) => {
     const names = items.map((permission) => permission.name);
-    const allSelected = names.every((name) => form.permissions.includes(name));
-    setForm((current) => ({
-      ...current,
-      permissions: allSelected
-        ? current.permissions.filter((name) => !names.includes(name))
-        : [...new Set([...current.permissions, ...names])],
-    }));
+    const current = roleMethods.getValues('permissions') || [];
+    const allSelected = names.every((name) => current.includes(name));
+    roleMethods.setValue(
+      'permissions',
+      allSelected
+        ? current.filter((name) => !names.includes(name))
+        : [...new Set([...current, ...names])],
+    );
   };
 
-  const save = async (event) => {
-    event.preventDefault();
+  const save = roleMethods.handleSubmit(async (data) => {
     setLoading(true);
     setSaving(true);
     setError('');
     try {
       const payload = {
-        title: form.title,
-        description: form.description,
-        is_active: form.is_active,
+        title: data.title,
+        description: data.description,
+        is_active: data.is_active,
       };
-      if (canManagePermissions) payload.permissions = form.permissions;
+      if (canManagePermissions) payload.permissions = data.permissions;
       if (selected) await rbacApi.updateRole(selected.id, payload);
       else await rbacApi.createRole(payload);
       setDialog(false);
@@ -157,7 +170,7 @@ export function RolesManagementPage() {
     } finally {
       setSaving(false);
     }
-  };
+  });
 
   const removeRole = async (role) => {
     if (!window.confirm(`Delete the custom role “${role.title}”?`)) return;
@@ -214,34 +227,39 @@ export function RolesManagementPage() {
           </Alert>
         )}
         <Card>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ p: 2 }}>
-            <TextField
-              label="Search roles"
-              size="small"
-              value={search}
-              onChange={(event) => {
-                setLoading(true);
-                setError('');
-                setSearch(event.target.value);
-                setPage(0);
-              }}
-            />
-            <Select
-              size="small"
-              value={scope}
-              onChange={(event) => {
-                setLoading(true);
-                setError('');
-                setScope(event.target.value);
-                setPage(0);
-              }}
-              aria-label="Filter roles"
-            >
-              <MenuItem value="all">All roles</MenuItem>
-              <MenuItem value="system">System roles</MenuItem>
-              <MenuItem value="custom">Custom roles</MenuItem>
-            </Select>
-          </Stack>
+          <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ p: 2 }}>
+              <Field.Text
+                name="search"
+                label="Search roles"
+                size="small"
+                fullWidth={false}
+                onChange={(event) => {
+                  setLoading(true);
+                  setError('');
+                  filterMethods.setValue('search', event.target.value);
+                  setPage(0);
+                }}
+              />
+              <Field.Select
+                name="scope"
+                size="small"
+                fullWidth={false}
+                sx={{ minWidth: 160 }}
+                onChange={(event) => {
+                  setLoading(true);
+                  setError('');
+                  filterMethods.setValue('scope', event.target.value);
+                  setPage(0);
+                }}
+                aria-label="Filter roles"
+              >
+                <MenuItem value="all">All roles</MenuItem>
+                <MenuItem value="system">System roles</MenuItem>
+                <MenuItem value="custom">Custom roles</MenuItem>
+              </Field.Select>
+            </Stack>
+          </Form>
           <TableContainer>
             <Table>
               <TableHead>
@@ -338,31 +356,23 @@ export function RolesManagementPage() {
       </Stack>
 
       <Dialog open={dialog} onClose={() => setDialog(false)} fullWidth maxWidth="md">
-        <Box component="form" onSubmit={save}>
+        <Form methods={roleMethods} onSubmit={save}>
           <DialogTitle>{selected ? 'Edit custom role' : 'Create custom role'}</DialogTitle>
           <DialogContent dividers>
             <Stack spacing={2.5}>
-              <TextField
-                required
-                label="Role name"
-                value={form.title}
-                onChange={(event) => setForm({ ...form, title: event.target.value })}
+              <Field.Text
+                name="title"
+                label="Role name *"
                 inputProps={{ maxLength: 191 }}
               />
-              <TextField
+              <Field.Text
+                name="description"
                 multiline
                 minRows={2}
                 label="Description"
-                value={form.description}
-                onChange={(event) => setForm({ ...form, description: event.target.value })}
               />
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={form.is_active}
-                    onChange={(event) => setForm({ ...form, is_active: event.target.checked })}
-                  />
-                }
+              <Field.Checkbox
+                name="is_active"
                 label="Role is active"
               />
               {!canManagePermissions && (
@@ -376,10 +386,10 @@ export function RolesManagementPage() {
                   <FormControlLabel
                     control={
                       <Checkbox
-                        checked={items.every((item) => form.permissions.includes(item.name))}
+                        checked={items.every((item) => selectedPermissions.includes(item.name))}
                         indeterminate={
-                          items.some((item) => form.permissions.includes(item.name)) &&
-                          !items.every((item) => form.permissions.includes(item.name))
+                          items.some((item) => selectedPermissions.includes(item.name)) &&
+                          !items.every((item) => selectedPermissions.includes(item.name))
                         }
                         disabled={!canManagePermissions}
                         onChange={() => toggleModule(items)}
@@ -405,7 +415,7 @@ export function RolesManagementPage() {
                           <Checkbox
                             size="small"
                             disabled={!canManagePermissions}
-                            checked={form.permissions.includes(permission.name)}
+                            checked={selectedPermissions.includes(permission.name)}
                             onChange={() => togglePermission(permission.name)}
                           />
                         }
@@ -430,7 +440,7 @@ export function RolesManagementPage() {
               {saving ? 'Saving…' : 'Save role'}
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       <Dialog open={Boolean(history)} onClose={() => setHistory(null)} fullWidth maxWidth="md">

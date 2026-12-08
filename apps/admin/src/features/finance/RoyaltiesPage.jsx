@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
@@ -19,9 +22,9 @@ import {
   TableHead,
   TableRow,
   Tabs,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { royaltiesApi } from './royalties.api';
 
@@ -29,7 +32,30 @@ function formatMinor(minor, currency = 'BDT') {
   return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
 }
 
+function GenerateStatementForm({ rule, onGenerate }) {
+  const methods = useForm({ defaultValues: { period: new Date().toISOString().slice(0, 7) } });
+  const handleSubmit = methods.handleSubmit((data) => onGenerate(rule, data.period));
+
+  return (
+    <Form methods={methods} onSubmit={handleSubmit}>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <Field.Text name="period" size="small" type="month" label="Statement period" fullWidth={false} InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
+        <Button type="submit" size="small">{rule.status === 'superseded' ? 'Generate historical' : 'Generate statement'}</Button>
+      </Stack>
+    </Form>
+  );
+}
+
 const ROYALTY_TABS = ['rules', 'statements', 'disputes'];
+
+const RuleSchema = zod.object({
+  partner_id: zod.string().trim().min(1, 'Partner UUID is required.'),
+  licensing_model: zod.string().min(1),
+  percentage_bps: zod.union([zod.string(), zod.number()]).optional().default(''),
+  fixed_fee_minor: zod.coerce.number().min(0),
+  minimum_guarantee_minor: zod.coerce.number().min(0).default(0),
+  effective_from: zod.string().min(1),
+});
 
 export function RoyaltiesPage() {
   const { value: tab, onChange: handleTabChange } = useUrlTabs(ROYALTY_TABS, 'rules');
@@ -39,14 +65,18 @@ export function RoyaltiesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [ruleForm, setRuleForm] = useState({
-    partner_id: '',
-    licensing_model: 'revenue_share',
-    percentage_bps: '',
-    fixed_fee_minor: '0',
-    minimum_guarantee_minor: '0',
-    effective_from: new Date().toISOString().slice(0, 10),
+  const ruleMethods = useForm({
+    resolver: zodResolver(RuleSchema),
+    defaultValues: {
+      partner_id: '',
+      licensing_model: 'revenue_share',
+      percentage_bps: '',
+      fixed_fee_minor: 0,
+      minimum_guarantee_minor: 0,
+      effective_from: new Date().toISOString().slice(0, 10),
+    },
   });
+  const watchedPartnerId = ruleMethods.watch('partner_id');
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -66,14 +96,15 @@ export function RoyaltiesPage() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  const handleCreateRule = async () => {
+  const handleCreateRule = ruleMethods.handleSubmit(async (data) => {
     setError('');
     try {
       await royaltiesApi.storeRule({
-        ...ruleForm,
-        percentage_bps: ruleForm.percentage_bps === '' ? null : Number(ruleForm.percentage_bps),
-        fixed_fee_minor: Number(ruleForm.fixed_fee_minor || 0),
-        minimum_guarantee_minor: Number(ruleForm.minimum_guarantee_minor || 0),
+        ...data,
+        partner_id: data.partner_id.trim(),
+        percentage_bps: data.percentage_bps === '' ? null : Number(data.percentage_bps),
+        fixed_fee_minor: Number(data.fixed_fee_minor || 0),
+        minimum_guarantee_minor: Number(data.minimum_guarantee_minor || 0),
         currency: 'BDT',
       });
       setNotice('Contractual royalty rule draft created.');
@@ -81,7 +112,7 @@ export function RoyaltiesPage() {
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Failed to create royalty rule.');
     }
-  };
+  });
 
   return (
     <DashboardContent maxWidth="xl">
@@ -107,18 +138,20 @@ export function RoyaltiesPage() {
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>New Contractual Royalty Rule</Typography>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField size="small" label="Partner UUID" value={ruleForm.partner_id} onChange={(e) => setRuleForm((f) => ({ ...f, partner_id: e.target.value }))} />
-                  <TextField select size="small" label="Model" value={ruleForm.licensing_model} onChange={(e) => setRuleForm((f) => ({ ...f, licensing_model: e.target.value }))} sx={{ minWidth: 160 }}>
-                    <MenuItem value="fixed_fee">Fixed Fee</MenuItem>
-                    <MenuItem value="revenue_share">Revenue Share</MenuItem>
-                    <MenuItem value="minimum_guarantee">Minimum Guarantee</MenuItem>
-                  </TextField>
-                  <TextField size="small" label="Share (bps)" type="number" value={ruleForm.percentage_bps} onChange={(e) => setRuleForm((f) => ({ ...f, percentage_bps: e.target.value }))} />
-                  <TextField size="small" label="Fixed / MG (minor)" type="number" value={ruleForm.fixed_fee_minor} onChange={(e) => setRuleForm((f) => ({ ...f, fixed_fee_minor: e.target.value }))} />
-                  <TextField size="small" label="Effective From" type="date" value={ruleForm.effective_from} onChange={(e) => setRuleForm((f) => ({ ...f, effective_from: e.target.value }))} />
-                  <Button variant="contained" onClick={handleCreateRule} disabled={!ruleForm.partner_id}>Create Rule</Button>
-                </Stack>
+                <Form methods={ruleMethods} onSubmit={handleCreateRule}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Text name="partner_id" size="small" label="Partner UUID" fullWidth={false} />
+                    <Field.Select name="licensing_model" size="small" label="Model" fullWidth={false} sx={{ minWidth: 160 }}>
+                      <MenuItem value="fixed_fee">Fixed Fee</MenuItem>
+                      <MenuItem value="revenue_share">Revenue Share</MenuItem>
+                      <MenuItem value="minimum_guarantee">Minimum Guarantee</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="percentage_bps" size="small" label="Share (bps)" type="number" fullWidth={false} />
+                    <Field.Text name="fixed_fee_minor" size="small" label="Fixed / MG (minor)" type="number" fullWidth={false} />
+                    <Field.Text name="effective_from" size="small" label="Effective From" type="date" fullWidth={false} InputLabelProps={{ shrink: true }} />
+                    <Button type="submit" variant="contained" disabled={!watchedPartnerId}>Create Rule</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>
@@ -133,11 +166,25 @@ export function RoyaltiesPage() {
                           <TableCell>v{r.rule_version}</TableCell>
                           <TableCell>{r.licensing_model}</TableCell>
                           <TableCell>{r.percentage_bps !== null ? `${(r.percentage_bps / 100).toFixed(2)}%` : '—'}</TableCell>
-                          <TableCell>{r.effective_from}</TableCell>
+                          <TableCell>{r.effective_from} – {r.effective_to || 'open'}</TableCell>
                           <TableCell><Chip size="small" label={r.status} /></TableCell>
                           <TableCell>
                             {r.status === 'draft' && <Button size="small" onClick={async () => { await royaltiesApi.approveRule(r.id); await loadAll(); }}>Approve</Button>}
-                            {r.status === 'approved' && <Button size="small" onClick={async () => { await royaltiesApi.generateStatement({ rule_id: r.id, period: new Date().toISOString().slice(0, 7) }); await loadAll(); }}>Generate Statement</Button>}
+                            {['approved', 'superseded'].includes(r.status) && (
+                              <GenerateStatementForm
+                                rule={r}
+                                onGenerate={async (rule, selectedPeriod) => {
+                                  setError('');
+                                  try {
+                                    await royaltiesApi.generateStatement({ rule_id: rule.id, period: selectedPeriod || new Date().toISOString().slice(0, 7) });
+                                    setNotice(rule.status === 'superseded' ? 'Historical royalty statement generated.' : 'Royalty statement generated.');
+                                    await loadAll();
+                                  } catch (e) {
+                                    setError(e?.response?.data?.message || e?.message || 'Unable to generate the statement for this period.');
+                                  }
+                                }}
+                              />
+                            )}
                           </TableCell>
                         </TableRow>
                       ))}

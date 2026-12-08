@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -19,8 +22,9 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+
+import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -33,6 +37,10 @@ const typeOptions = [
   { value: 'episode', label: 'Episodes' },
   { value: 'video', label: 'Standalone videos' },
 ];
+
+const ActionSchema = zod.object({
+  reason: zod.string().trim().min(8, 'Provide a reason with at least eight characters.').max(1000),
+});
 
 const messageOf = (error, fallback) => error?.response?.data?.message || Object.values(error?.response?.data?.errors || {}).flat()[0] || fallback;
 const labelOf = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -55,7 +63,10 @@ export function ContentArchivePage() {
   const [notice, setNotice] = useState('');
   const [action, setAction] = useState(null);
   const [actionError, setActionError] = useState('');
-  const [reason, setReason] = useState('');
+
+  const searchMethods = useForm({ defaultValues: { content_type: 'entertainment', search: '' } });
+  const archiveFilterMethods = useForm({ defaultValues: { content_type: '' } });
+  const actionMethods = useForm({ resolver: zodResolver(ActionSchema), defaultValues: { reason: '' } });
 
   const loadArchives = useCallback(async (nextPage = page, type = archiveTypeFilter) => {
     setLoading(true);
@@ -73,16 +84,16 @@ export function ContentArchivePage() {
 
   useEffect(() => { loadArchives(); }, [loadArchives]);
 
-  const search = async (event) => {
-    event.preventDefault();
-    if (searchText.trim().length < 2) {
+  const search = searchMethods.handleSubmit(async (formData) => {
+    const query = (formData.search || '').trim();
+    if (query.length < 2) {
       setError('Enter at least two characters to search published content.');
       return;
     }
     setLoading(true);
     setError('');
     try {
-      const response = await rbacApi.searchArchiveableContent({ content_type: contentType, search: searchText.trim() });
+      const response = await rbacApi.searchArchiveableContent({ content_type: formData.content_type, search: query });
       setSearchResults(response.data || []);
       setSelectedIds([]);
     } catch (cause) {
@@ -90,37 +101,33 @@ export function ContentArchivePage() {
     } finally {
       setLoading(false);
     }
-  };
+  });
 
   const beginAction = (kind, record) => {
     setAction({ kind, record });
     setActionError('');
-    setReason('');
+    actionMethods.reset({ reason: '' });
   };
 
-  const performAction = async (event) => {
-    event.preventDefault();
-    if (reason.trim().length < 8) {
-      setActionError('Provide a reason with at least eight characters.');
-      return;
-    }
+  const performAction = actionMethods.handleSubmit(async (formData) => {
+    const trimmedReason = formData.reason.trim();
     setBusy(true);
     setError('');
     setNotice('');
     try {
       if (action.kind === 'archive') {
-        await rbacApi.archiveContent(action.record.content_type, action.record.id, { reason: reason.trim() });
+        await rbacApi.archiveContent(action.record.content_type, action.record.id, { reason: trimmedReason });
         setSearchResults((current) => current.filter((item) => item.id !== action.record.id));
         setSelectedIds((current) => current.filter((id) => id !== action.record.id));
         setNotice('Content archived. It is no longer published.');
       } else if (action.kind === 'archive-many') {
-        await rbacApi.archiveContentMany(action.record.content_type, { content_ids: action.record.items.map((item) => item.id), reason: reason.trim() });
+        await rbacApi.archiveContentMany(action.record.content_type, { content_ids: action.record.items.map((item) => item.id), reason: trimmedReason });
         const selected = new Set(action.record.items.map((item) => item.id));
         setSearchResults((current) => current.filter((item) => !selected.has(item.id)));
         setSelectedIds([]);
         setNotice(`${action.record.items.length} titles were archived together. They are no longer published.`);
       } else {
-        await rbacApi.restoreArchivedContent(action.record.id, { reason: reason.trim() });
+        await rbacApi.restoreArchivedContent(action.record.id, { reason: trimmedReason });
         setPage(0);
         setNotice('Content restored as an unpublished draft. Submit and approve it again before publication.');
       }
@@ -131,7 +138,7 @@ export function ContentArchivePage() {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   return (
     <DashboardContent>
@@ -144,13 +151,33 @@ export function ContentArchivePage() {
           <Typography variant="h6" sx={{ mb: 1 }}>Archive a published title</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Archiving changes publication status without deleting catalog, rights, payment, or media history.</Typography>
           {!canArchive && <Alert severity="info" sx={{ mb: 2 }}>You can review archived records, but your role cannot archive content.</Alert>}
-          <Stack component="form" onSubmit={search} direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-            <TextField select label="Content type" value={contentType} onChange={(event) => { setContentType(event.target.value); setSearchResults([]); setSelectedIds([]); }} sx={{ minWidth: 210 }}>
-              {typeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
-            </TextField>
-            <TextField fullWidth label="Search published titles" value={searchText} onChange={(event) => setSearchText(event.target.value)} />
-            <Button type="submit" variant="contained" disabled={loading}>Search</Button>
-          </Stack>
+          <Form methods={searchMethods} onSubmit={search}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+              <Field.Select
+                name="content_type"
+                label="Content type"
+                fullWidth={false}
+                onChange={(event) => {
+                  searchMethods.setValue('content_type', event.target.value);
+                  setContentType(event.target.value);
+                  setSearchResults([]);
+                  setSelectedIds([]);
+                }}
+                sx={{ minWidth: 210 }}
+              >
+                {typeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+              </Field.Select>
+              <Field.Text
+                name="search"
+                label="Search published titles"
+                onChange={(event) => {
+                  searchMethods.setValue('search', event.target.value);
+                  setSearchText(event.target.value);
+                }}
+              />
+              <Button type="submit" variant="contained" disabled={loading}>Search</Button>
+            </Stack>
+          </Form>
           {searchResults.length > 0 && <>
           {canArchive && <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}><Button variant="outlined" color="warning" disabled={!selectedIds.length || loading} onClick={() => beginAction('archive-many', { content_type: contentType, items: searchResults.filter((item) => selectedIds.includes(item.id)) })}>Archive selected ({selectedIds.length})</Button></Stack>}
           <Table size="small" sx={{ mt: 2 }}>
@@ -170,9 +197,22 @@ export function ContentArchivePage() {
         <CardContent>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between" sx={{ mb: 2 }}>
             <Stack><Typography variant="h6">Currently archived</Typography><Typography variant="body2" color="text.secondary">Restored titles remain drafts and require the normal editorial approval flow.</Typography></Stack>
-            <TextField select size="small" label="Content type" value={archiveTypeFilter} onChange={(event) => { setArchiveTypeFilter(event.target.value); setPage(0); }} sx={{ minWidth: 200 }}>
-              <MenuItem value="">All types</MenuItem>{typeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
-            </TextField>
+            <Form methods={archiveFilterMethods} onSubmit={(event) => event.preventDefault()}>
+              <Field.Select
+                name="content_type"
+                size="small"
+                label="Content type"
+                fullWidth={false}
+                onChange={(event) => {
+                  archiveFilterMethods.setValue('content_type', event.target.value);
+                  setArchiveTypeFilter(event.target.value);
+                  setPage(0);
+                }}
+                sx={{ minWidth: 200 }}
+              >
+                <MenuItem value="">All types</MenuItem>{typeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+              </Field.Select>
+            </Form>
           </Stack>
           <Table size="small">
             <TableHead><TableRow><TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Archived by</TableCell><TableCell>Archived at</TableCell><TableCell>Reason</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
@@ -188,17 +228,17 @@ export function ContentArchivePage() {
       </Card>
 
       <Dialog open={Boolean(action)} onClose={() => !busy && setAction(null)} fullWidth maxWidth="sm">
-        <Stack component="form" onSubmit={performAction}>
+        <Form methods={actionMethods} onSubmit={performAction}>
           <DialogTitle>{action?.kind === 'archive' || action?.kind === 'archive-many' ? 'Archive published content' : 'Restore content as draft'}</DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{action?.kind === 'archive-many' ? `${action.record.items.length} selected title${action.record.items.length === 1 ? '' : 's'} will be archived in one transaction.` : action?.record?.name || action?.record?.title}</Typography>
             {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
             {action?.kind === 'archive-many' && <Alert severity="warning" sx={{ mb: 2 }}>The entire selection succeeds together or remains unchanged. A series with published episodes must be handled after its episodes.</Alert>}
-            <TextField autoFocus required fullWidth multiline minRows={3} label="Administrative reason" value={reason} onChange={(event) => setReason(event.target.value)} inputProps={{ maxLength: 1000, minLength: 8 }} helperText="This reason is retained in the content audit history." />
+            <Field.Text name="reason" autoFocus required multiline minRows={3} label="Administrative reason" inputProps={{ maxLength: 1000, minLength: 8 }} helperText="This reason is retained in the content audit history." />
             {action?.kind === 'restore' && <Alert severity="info" sx={{ mt: 2 }}>The item returns as a draft. Existing approval, licensing, and media readiness checks still apply before publication.</Alert>}
           </DialogContent>
           <DialogActions><Button onClick={() => setAction(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={action?.kind === 'archive' || action?.kind === 'archive-many' ? 'warning' : 'primary'} disabled={busy}>{busy ? 'Saving…' : action?.kind === 'archive' || action?.kind === 'archive-many' ? 'Archive content' : 'Restore as draft'}</Button></DialogActions>
-        </Stack>
+        </Form>
       </Dialog>
     </DashboardContent>
   );

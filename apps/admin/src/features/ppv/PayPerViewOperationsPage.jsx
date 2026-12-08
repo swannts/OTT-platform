@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -14,9 +15,9 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Link from 'next/link';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -34,6 +35,8 @@ export function PayPerViewOperationsPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const filterMethods = useForm({ defaultValues: { search: '', content_type: '', status: '' } });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -59,7 +62,15 @@ export function PayPerViewOperationsPage() {
         </Stack>
         {error && <Alert severity="error">{error}</Alert>}
         <Alert severity="info">The existing fulfillment path derives rental expiry from the availability-window field. Confirm the intended commercial meaning before changing offer terms; the separately configured rental duration is not currently authoritative for that expiry.</Alert>
-        <Card sx={{ p: 2 }}><Stack direction={{ xs: 'column', md: 'row' }} spacing={2}><TextField size="small" label="Search titles" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /><TextField select size="small" label="Content type" value={contentType} onChange={(event) => { setContentType(event.target.value); setPage(0); }} sx={{ minWidth: 190 }}>{typeOptions.map(([value, label]) => <MenuItem key={value || 'all'} value={value}>{label}</MenuItem>)}</TextField><TextField select size="small" label="Offer status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }} sx={{ minWidth: 170 }}><MenuItem value="">All statuses</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem></TextField></Stack></Card>
+        <Card sx={{ p: 2 }}>
+          <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+              <Field.Text name="search" size="small" label="Search titles" fullWidth={false} onChange={(event) => { filterMethods.setValue('search', event.target.value); setSearch(event.target.value); setPage(0); }} />
+              <Field.Select name="content_type" size="small" label="Content type" fullWidth={false} onChange={(event) => { filterMethods.setValue('content_type', event.target.value); setContentType(event.target.value); setPage(0); }} sx={{ minWidth: 190 }}>{typeOptions.map(([value, label]) => <MenuItem key={value || 'all'} value={value}>{label}</MenuItem>)}</Field.Select>
+              <Field.Select name="status" size="small" label="Offer status" fullWidth={false} onChange={(event) => { filterMethods.setValue('status', event.target.value); setStatus(event.target.value); setPage(0); }} sx={{ minWidth: 170 }}><MenuItem value="">All statuses</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem></Field.Select>
+            </Stack>
+          </Form>
+        </Card>
         <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Price</TableCell><TableCell>Purchase terms</TableCell><TableCell>Access</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell></TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={`${row.content_type}:${row.id}`}><TableCell><Typography variant="body2" fontWeight={600}>{row.title || 'Untitled'}</Typography>{row.title_bn && <Typography variant="caption" display="block" color="text.secondary">{row.title_bn}</Typography>}{row.series_title && <Typography variant="caption" display="block" color="text.secondary">{row.series_title}</Typography>}</TableCell><TableCell>{row.content_type}</TableCell><TableCell>{row.price == null ? 'Not set' : `BDT ${Number(row.price).toFixed(2)}`}{row.discount && Number(row.discount) > 0 ? <Typography variant="caption" display="block" color="text.secondary">{row.discount}% discount</Typography> : null}</TableCell><TableCell>{row.purchase_type || 'Not set'}<Typography variant="caption" display="block" color="text.secondary">Access duration: {row.access_duration ?? '—'} day(s)</Typography><Typography variant="caption" display="block" color="text.secondary">Availability window: {row.available_for ?? '—'} day(s)</Typography></TableCell><TableCell><Typography variant="body2">{row.active_access} active</Typography><Typography variant="caption" color="text.secondary">{row.total_access} total records</Typography></TableCell><TableCell><Chip size="small" color={row.status ? 'success' : 'default'} label={row.status ? 'Active' : 'Inactive'} /></TableCell><TableCell>{row.updated_at ? new Date(row.updated_at).toLocaleDateString() : '—'}</TableCell></TableRow>)}{!loading && rows.length === 0 && <TableRow><TableCell colSpan={7}>No PPV offers match these filters.</TableCell></TableRow>}</TableBody></Table></TableContainer><TablePagination component="div" count={total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={25} rowsPerPageOptions={[25]} /></Card>
         <Typography variant="caption" color="text.secondary">Rental counts are entitlement records in the PPV ledger, not a revenue calculation. Use Finance operations for verified collections, refunds, and provider reconciliation.</Typography>
       </Stack>

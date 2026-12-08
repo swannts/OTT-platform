@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
@@ -19,22 +22,48 @@ import {
   TableHead,
   TableRow,
   Tabs,
-  TextField,
   Typography,
 } from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { platformConfigApi } from './platformConfig.api';
 
 const PLATFORM_CONFIG_TABS = ['feature-flags', 'translations', 'transcode-profiles', 'approval-policies'];
+const FlagSchema = zod.object({
+  flag_key: zod.string().trim().min(1, 'Flag Key is required.'),
+  description: zod.string().optional().default(''),
+  is_enabled: zod.boolean().default(false),
+});
+const TransSchema = zod.object({
+  locale: zod.string().default('bn'),
+  translation_key: zod.string().trim().min(1, 'Key is required.'),
+  translation_value: zod.string().trim().min(1, 'Value is required.'),
+});
+const PolicySchema = zod.object({
+  domain: zod.string().trim().min(1, 'Domain is required.'),
+  default_sla_hours: zod.coerce.number().min(1, 'SLA Hours must be at least 1.').default(24),
+  escalation_role: zod.string().optional().default(''),
+  is_active: zod.boolean().default(true),
+});
 
 export function PlatformConfigPage() {
   const { value: tab, onChange: handleTabChange } = useUrlTabs(PLATFORM_CONFIG_TABS, 'feature-flags');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [flagForm, setFlagForm] = useState({ flag_key: '', description: '', is_enabled: false });
-  const [transForm, setTransForm] = useState({ locale: 'bn', translation_key: '', translation_value: '' });
-  const [policyForm, setPolicyForm] = useState({ domain: 'content', default_sla_hours: '24', escalation_role: 'platform_admin', is_active: true });
+
+  const flagMethods = useForm({
+    resolver: zodResolver(FlagSchema),
+    defaultValues: { flag_key: '', description: '', is_enabled: false },
+  });
+  const transMethods = useForm({
+    resolver: zodResolver(TransSchema),
+    defaultValues: { locale: 'bn', translation_key: '', translation_value: '' },
+  });
+  const policyMethods = useForm({
+    resolver: zodResolver(PolicySchema),
+    defaultValues: { domain: 'content', default_sla_hours: 24, escalation_role: 'platform_admin', is_active: true },
+  });
 
   const load = useCallback(async () => {
     setError('');
@@ -46,6 +75,29 @@ export function PlatformConfigPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const saveFlag = flagMethods.handleSubmit(async (formData) => {
+    await platformConfigApi.saveFeatureFlag(formData);
+    flagMethods.reset({ flag_key: '', description: '', is_enabled: false });
+    setNotice('Feature flag saved.');
+    await load();
+  });
+
+  const saveTranslation = transMethods.handleSubmit(async (formData) => {
+    await platformConfigApi.saveTranslation(formData);
+    transMethods.reset({ locale: 'bn', translation_key: '', translation_value: '' });
+    setNotice('Translation saved.');
+    await load();
+  });
+
+  const savePolicy = policyMethods.handleSubmit(async (formData) => {
+    await platformConfigApi.saveApprovalPolicy({
+      ...formData,
+      default_sla_hours: Number(formData.default_sla_hours || 24),
+    });
+    setNotice('Approval policy saved.');
+    await load();
+  });
 
   return (
     <DashboardContent maxWidth="xl">
@@ -71,11 +123,13 @@ export function PlatformConfigPage() {
           <Stack spacing={2}>
             <Card>
               <CardContent>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField size="small" label="Flag Key" value={flagForm.flag_key} onChange={(e) => setFlagForm((f) => ({ ...f, flag_key: e.target.value }))} />
-                  <TextField fullWidth size="small" label="Description" value={flagForm.description} onChange={(e) => setFlagForm((f) => ({ ...f, description: e.target.value }))} />
-                  <Button variant="contained" disabled={!flagForm.flag_key} onClick={async () => { await platformConfigApi.saveFeatureFlag(flagForm); setFlagForm({ flag_key: '', description: '', is_enabled: false }); setNotice('Feature flag saved.'); await load(); }}>Save Flag</Button>
-                </Stack>
+                <Form methods={flagMethods} onSubmit={saveFlag}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Text name="flag_key" size="small" label="Flag Key *" fullWidth={false} />
+                    <Field.Text name="description" size="small" label="Description" />
+                    <Button type="submit" variant="contained">Save Flag</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>
@@ -105,15 +159,17 @@ export function PlatformConfigPage() {
           <Stack spacing={2}>
             <Card>
               <CardContent>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField select size="small" label="Locale" value={transForm.locale} onChange={(e) => setTransForm((f) => ({ ...f, locale: e.target.value }))} sx={{ minWidth: 110 }}>
-                    <MenuItem value="bn">Bangla (bn)</MenuItem>
-                    <MenuItem value="en">English (en)</MenuItem>
-                  </TextField>
-                  <TextField size="small" label="Key" value={transForm.translation_key} onChange={(e) => setTransForm((f) => ({ ...f, translation_key: e.target.value }))} />
-                  <TextField fullWidth size="small" label="Value" value={transForm.translation_value} onChange={(e) => setTransForm((f) => ({ ...f, translation_value: e.target.value }))} />
-                  <Button variant="contained" disabled={!transForm.translation_key || !transForm.translation_value} onClick={async () => { await platformConfigApi.saveTranslation(transForm); setTransForm({ locale: 'bn', translation_key: '', translation_value: '' }); setNotice('Translation saved.'); await load(); }}>Save</Button>
-                </Stack>
+                <Form methods={transMethods} onSubmit={saveTranslation}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Select name="locale" size="small" label="Locale" fullWidth={false} sx={{ minWidth: 110 }}>
+                      <MenuItem value="bn">Bangla (bn)</MenuItem>
+                      <MenuItem value="en">English (en)</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="translation_key" size="small" label="Key *" fullWidth={false} />
+                    <Field.Text name="translation_value" size="small" label="Value *" />
+                    <Button type="submit" variant="contained">Save</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>
@@ -170,12 +226,14 @@ export function PlatformConfigPage() {
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>Approval Routing & SLA Policy</Typography>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <TextField size="small" label="Domain" value={policyForm.domain} onChange={(e) => setPolicyForm((f) => ({ ...f, domain: e.target.value }))} />
-                  <TextField size="small" label="SLA Hours" type="number" value={policyForm.default_sla_hours} onChange={(e) => setPolicyForm((f) => ({ ...f, default_sla_hours: e.target.value }))} />
-                  <TextField size="small" label="Escalation Role" value={policyForm.escalation_role} onChange={(e) => setPolicyForm((f) => ({ ...f, escalation_role: e.target.value }))} />
-                  <Button variant="contained" onClick={async () => { await platformConfigApi.saveApprovalPolicy({ ...policyForm, default_sla_hours: Number(policyForm.default_sla_hours || 24) }); setNotice('Approval policy saved.'); await load(); }}>Save Policy</Button>
-                </Stack>
+                <Form methods={policyMethods} onSubmit={savePolicy}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Text name="domain" size="small" label="Domain *" fullWidth={false} />
+                    <Field.Text name="default_sla_hours" size="small" label="SLA Hours" type="number" fullWidth={false} />
+                    <Field.Text name="escalation_role" size="small" label="Escalation Role" fullWidth={false} />
+                    <Button type="submit" variant="contained">Save Policy</Button>
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
             <Card>

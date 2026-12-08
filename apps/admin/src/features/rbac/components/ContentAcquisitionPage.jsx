@@ -1,17 +1,18 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
-import Checkbox from '@mui/material/Checkbox';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -20,8 +21,9 @@ import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+
+import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -38,6 +40,45 @@ const EMPTY_OPPORTUNITY = {
   original_language: '', territory_codes: '', proposed_rights_start_date: '', proposed_rights_end_date: '',
 };
 const CONTENT_TYPES = ['movie', 'tvshow', 'documentary', 'video', 'short_form', 'other'];
+
+const LicensorSchema = zod.object({
+  legal_name: zod.string().trim().min(1, 'Legal name is required.'),
+  display_name: zod.string().optional().default(''),
+  country_code: zod.string().max(2).optional().default(''),
+  primary_contact_name: zod.string().optional().default(''),
+  primary_contact_email: zod.string().email('Enter a valid email address.').or(zod.literal('')).optional().default(''),
+  primary_contact_phone: zod.string().optional().default(''),
+  website_url: zod.string().optional().default(''),
+  notes: zod.string().optional().default(''),
+  status: zod.string().optional().default('active'),
+  status_reason: zod.string().max(1000).optional().default(''),
+});
+
+const OpportunitySchema = zod.object({
+  licensor_id: zod.union([zod.string(), zod.number()]).refine((value) => String(value).trim().length > 0, 'Licensor is required.'),
+  content_type: zod.string().min(1, 'Content type is required.'),
+  content_title: zod.string().trim().min(1, 'Proposed title (English) is required.'),
+  content_title_bn: zod.string().optional().default(''),
+  synopsis: zod.string().optional().default(''),
+  proposal_rationale: zod.string().trim().min(8, 'Acquisition rationale must be at least 8 characters.').max(5000),
+  original_language: zod.string().optional().default(''),
+  territory_codes: zod.string().optional().default(''),
+  proposed_rights_start_date: zod.string().optional().default(''),
+  proposed_rights_end_date: zod.string().optional().default(''),
+});
+
+const DecisionSchema = zod.object({
+  decision: zod.string().min(1),
+  reason: zod.string().trim().min(8, 'Decision reason must be at least 8 characters.').max(1000),
+});
+
+const NegotiationSchema = zod.object({
+  contact_method: zod.string().min(1),
+  summary: zod.string().trim().min(8, 'Contact summary must be at least 8 characters.').max(5000),
+  follow_up: zod.string().max(5000).optional().default(''),
+  create_follow_up_task: zod.boolean().default(false),
+  idempotency_key: zod.string().optional(),
+});
 
 function firstError(error, fallback) {
   const errors = error.response?.data?.errors;
@@ -62,20 +103,28 @@ export function ContentAcquisitionPage() {
   const [opportunityDialog, setOpportunityDialog] = useState(false);
   const [licensorTarget, setLicensorTarget] = useState(null);
   const [opportunityTarget, setOpportunityTarget] = useState(null);
-  const [licensorForm, setLicensorForm] = useState(EMPTY_LICENSOR);
-  const [opportunityForm, setOpportunityForm] = useState(EMPTY_OPPORTUNITY);
   const [decisionTarget, setDecisionTarget] = useState(null);
-  const [decision, setDecision] = useState('approved_to_negotiate');
-  const [decisionReason, setDecisionReason] = useState('');
   const [negotiationTarget, setNegotiationTarget] = useState(null);
   const [negotiationEntries, setNegotiationEntries] = useState([]);
-  const [negotiationForm, setNegotiationForm] = useState({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false });
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+
+  const filterMethods = useForm({ defaultValues: { search: '', stage: '' } });
+  const licensorMethods = useForm({ resolver: zodResolver(LicensorSchema), defaultValues: EMPTY_LICENSOR });
+  const opportunityMethods = useForm({ resolver: zodResolver(OpportunitySchema), defaultValues: EMPTY_OPPORTUNITY });
+  const decisionMethods = useForm({ resolver: zodResolver(DecisionSchema), defaultValues: { decision: 'approved_to_negotiate', reason: '' } });
+  const negotiationMethods = useForm({
+    resolver: zodResolver(NegotiationSchema),
+    defaultValues: { contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: '' },
+  });
+
+  const watchedLicensorStatus = licensorMethods.watch('status');
+  const watchedDecision = decisionMethods.watch('decision');
+  const watchedCreateTask = negotiationMethods.watch('create_follow_up_task');
   const canView = hasPermission(user, 'licensing.acquisition.view');
   const canManage = hasPermission(user, 'licensing.acquisition.manage');
   const canApprove = hasPermission(user, 'licensing.acquisition.approve');
@@ -122,7 +171,7 @@ export function ContentAcquisitionPage() {
 
   const openLicensor = (licensor = null) => {
     setLicensorTarget(licensor);
-    setLicensorForm(licensor ? {
+    licensorMethods.reset(licensor ? {
       legal_name: licensor.legal_name || '', display_name: licensor.display_name || '', country_code: licensor.country_code || '',
       primary_contact_name: licensor.primary_contact_name || '', primary_contact_email: licensor.primary_contact_email || '',
       primary_contact_phone: licensor.primary_contact_phone || '', website_url: licensor.website_url || '', notes: licensor.notes || '', status: licensor.status || 'active', status_reason: '',
@@ -132,7 +181,7 @@ export function ContentAcquisitionPage() {
 
   const openOpportunity = (opportunity = null) => {
     setOpportunityTarget(opportunity);
-    setOpportunityForm(opportunity ? {
+    opportunityMethods.reset(opportunity ? {
       licensor_id: opportunity.licensor_id,
       content_type: opportunity.content_type,
       content_title: opportunity.content_title || '', content_title_bn: opportunity.content_title_bn || '',
@@ -144,10 +193,13 @@ export function ContentAcquisitionPage() {
     setOpportunityDialog(true);
   };
 
-  const saveLicensor = async (event) => {
-    event.preventDefault();
+  const saveLicensor = licensorMethods.handleSubmit(async (formData) => {
+    if (licensorTarget && formData.status !== licensorTarget.status && (formData.status_reason || '').trim().length < 8) {
+      licensorMethods.setError('status_reason', { message: 'Reason for status change must be at least 8 characters.' });
+      return;
+    }
     await run(async () => {
-      const payload = { ...licensorForm, country_code: licensorForm.country_code.trim().toUpperCase() || null };
+      const payload = { ...formData, country_code: (formData.country_code || '').trim().toUpperCase() || null };
       if (licensorTarget) await rbacApi.updateContentAcquisitionLicensor(licensorTarget.id, payload);
       else {
         const createPayload = { ...payload };
@@ -157,61 +209,63 @@ export function ContentAcquisitionPage() {
       }
       setLicensorDialog(false);
     }, licensorTarget ? 'Licensor record updated.' : 'Licensor added.');
-  };
+  });
 
-  const saveOpportunity = async (event) => {
-    event.preventDefault();
+  const saveOpportunity = opportunityMethods.handleSubmit(async (formData) => {
     await run(async () => {
-      const payload = opportunityPayload(opportunityForm);
+      const payload = opportunityPayload(formData);
       if (opportunityTarget) await rbacApi.updateContentAcquisitionOpportunity(opportunityTarget.id, payload);
       else await rbacApi.createContentAcquisitionOpportunity(payload);
       setOpportunityDialog(false);
     }, opportunityTarget ? 'Acquisition opportunity saved as a draft.' : 'Acquisition opportunity created as a draft.');
-  };
+  });
 
   const submitOpportunity = (opportunity) => run(
     () => rbacApi.submitContentAcquisitionOpportunity(opportunity.id),
     'Opportunity submitted for independent review.'
   );
 
-  const decideOpportunity = async (event) => {
-    event.preventDefault();
+  const decideOpportunity = decisionMethods.handleSubmit(async (formData) => {
     if (!decisionTarget) return;
     const target = decisionTarget;
     await run(async () => {
-      await rbacApi.decideContentAcquisitionOpportunity(target.id, { decision, reason: decisionReason.trim() });
-      setDecisionTarget(null); setDecisionReason('');
-    }, decision === 'rejected' ? 'Opportunity rejected with an audit reason.' : 'Opportunity approved to proceed to negotiation.');
-  };
+      await rbacApi.decideContentAcquisitionOpportunity(target.id, { decision: formData.decision, reason: formData.reason.trim() });
+      setDecisionTarget(null);
+      decisionMethods.reset({ decision: 'approved_to_negotiate', reason: '' });
+    }, formData.decision === 'rejected' ? 'Opportunity rejected with an audit reason.' : 'Opportunity approved to proceed to negotiation.');
+  });
 
   const openNegotiations = async (opportunity) => {
     setError('');
     try {
       const result = await rbacApi.contentAcquisitionNegotiations(opportunity.id);
       setNegotiationEntries(result.data || []);
-      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
+      negotiationMethods.reset({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
       setNegotiationTarget(opportunity);
     } catch (loadError) {
       setError(firstError(loadError, 'Negotiation history could not be loaded.'));
     }
   };
 
-  const recordNegotiation = async (event) => {
-    event.preventDefault();
+  const recordNegotiation = negotiationMethods.handleSubmit(async (formData) => {
     if (!negotiationTarget) return;
+    if (formData.create_follow_up_task && !(formData.follow_up || '').trim()) {
+      negotiationMethods.setError('follow_up', { message: 'Follow-up details are required to create a task.' });
+      return;
+    }
     setBusy(true); setError(''); setMessage('');
     try {
-      await rbacApi.recordContentAcquisitionNegotiation(negotiationTarget.id, negotiationForm);
+      await rbacApi.recordContentAcquisitionNegotiation(negotiationTarget.id, formData);
       const result = await rbacApi.contentAcquisitionNegotiations(negotiationTarget.id);
       setNegotiationEntries(result.data || []);
-      setNegotiationForm({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
+      negotiationMethods.reset({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
       setMessage('Negotiation update recorded in the opportunity history.');
     } catch (actionError) {
       setError(firstError(actionError, 'The negotiation update could not be recorded.'));
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   if (!hasAnyPermission(user, ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'])) {
     return <DashboardContent><Alert severity="warning">You do not have permission to access content acquisition.</Alert></DashboardContent>;
@@ -228,13 +282,34 @@ export function ContentAcquisitionPage() {
         <Card sx={{ p: 2 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
             <Box><Typography variant="h6">Acquisition opportunities</Typography><Typography variant="body2" color="text.secondary">Track title proposals, claimed terms, and independent negotiation approval.</Typography></Box>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
-              <TextField size="small" label="Search title or licensor" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
-              <TextField select size="small" label="Stage" value={stageFilter} onChange={(event) => setStageFilter(event.target.value)} sx={{ minWidth: 190 }}>
-                <MenuItem value="">All stages</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="in_review">In review</MenuItem><MenuItem value="approved_to_negotiate">Approved to negotiate</MenuItem><MenuItem value="rejected">Rejected</MenuItem>
-              </TextField>
-              {canManage && <Button variant="contained" onClick={() => openOpportunity()}>Add opportunity</Button>}
-            </Stack>
+            <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+                <Field.Text
+                  name="search"
+                  size="small"
+                  label="Search title or licensor"
+                  fullWidth={false}
+                  onChange={(event) => {
+                    filterMethods.setValue('search', event.target.value);
+                    setSearchInput(event.target.value);
+                  }}
+                />
+                <Field.Select
+                  name="stage"
+                  size="small"
+                  label="Stage"
+                  fullWidth={false}
+                  onChange={(event) => {
+                    filterMethods.setValue('stage', event.target.value);
+                    setStageFilter(event.target.value);
+                  }}
+                  sx={{ minWidth: 190 }}
+                >
+                  <MenuItem value="">All stages</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="in_review">In review</MenuItem><MenuItem value="approved_to_negotiate">Approved to negotiate</MenuItem><MenuItem value="rejected">Rejected</MenuItem>
+                </Field.Select>
+                {canManage && <Button variant="contained" onClick={() => openOpportunity()}>Add opportunity</Button>}
+              </Stack>
+            </Form>
           </Stack>
           <TableContainer>
             <Table size="small">
@@ -248,7 +323,7 @@ export function ContentAcquisitionPage() {
                   <TableCell><Stack spacing={0.5}><Chip size="small" label={item.stage.replaceAll('_', ' ')} color={item.stage === 'approved_to_negotiate' ? 'success' : item.stage === 'rejected' ? 'error' : item.stage === 'in_review' ? 'warning' : 'default'} />{item.decision_reason && <Typography variant="caption" color="text.secondary">{item.decision_reason}</Typography>}</Stack></TableCell>
                   <TableCell><Stack direction="row" spacing={0.5}>
                     {canManage && ['draft', 'rejected'].includes(item.stage) && <><Button size="small" onClick={() => openOpportunity(item)}>Edit</Button><Button size="small" onClick={() => submitOpportunity(item)} disabled={busy}>Submit</Button></>}
-                    {canApprove && item.stage === 'in_review' && <><Button size="small" onClick={() => { setDecisionTarget(item); setDecision('approved_to_negotiate'); }}>Review</Button></>}
+                    {canApprove && item.stage === 'in_review' && <><Button size="small" onClick={() => { setDecisionTarget(item); decisionMethods.reset({ decision: 'approved_to_negotiate', reason: '' }); }}>Review</Button></>}
                     {item.stage === 'approved_to_negotiate' && <Button size="small" onClick={() => openNegotiations(item)}>Negotiation history</Button>}
                   </Stack></TableCell>
                 </TableRow>)}
@@ -271,42 +346,58 @@ export function ContentAcquisitionPage() {
       </Stack>
 
       <Dialog open={licensorDialog} onClose={() => !busy && setLicensorDialog(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={saveLicensor}><DialogTitle>{licensorTarget ? 'Edit licensor' : 'Add licensor'}</DialogTitle><DialogContent><Stack spacing={1.5} sx={{ pt: 1 }}>
-          <TextField required label="Legal name" value={licensorForm.legal_name} onChange={(event) => setLicensorForm({ ...licensorForm, legal_name: event.target.value })} />
-          <TextField label="Display name" value={licensorForm.display_name} onChange={(event) => setLicensorForm({ ...licensorForm, display_name: event.target.value })} />
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}><TextField label="Country code" inputProps={{ maxLength: 2 }} value={licensorForm.country_code} onChange={(event) => setLicensorForm({ ...licensorForm, country_code: event.target.value.toUpperCase() })} /><TextField label="Primary contact" fullWidth value={licensorForm.primary_contact_name} onChange={(event) => setLicensorForm({ ...licensorForm, primary_contact_name: event.target.value })} /></Stack>
-      <TextField type="email" label="Contact email" value={licensorForm.primary_contact_email} onChange={(event) => setLicensorForm({ ...licensorForm, primary_contact_email: event.target.value })} />
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}><TextField label="Contact phone" fullWidth value={licensorForm.primary_contact_phone} onChange={(event) => setLicensorForm({ ...licensorForm, primary_contact_phone: event.target.value })} /><TextField label="Website" fullWidth value={licensorForm.website_url} onChange={(event) => setLicensorForm({ ...licensorForm, website_url: event.target.value })} /></Stack>
-          {licensorTarget && <TextField select label="Status" value={licensorForm.status} onChange={(event) => setLicensorForm({ ...licensorForm, status: event.target.value })}><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem></TextField>}
-          {licensorTarget && licensorForm.status !== licensorTarget.status && <TextField required multiline minRows={2} label="Reason for status change" value={licensorForm.status_reason} onChange={(event) => setLicensorForm({ ...licensorForm, status_reason: event.target.value })} inputProps={{ minLength: 8, maxLength: 1000 }} />}
-          <TextField multiline minRows={2} label="Internal notes" value={licensorForm.notes} onChange={(event) => setLicensorForm({ ...licensorForm, notes: event.target.value })} />
-        </Stack></DialogContent><DialogActions><Button onClick={() => setLicensorDialog(false)}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>Save licensor</Button></DialogActions></Box>
+        <Form methods={licensorMethods} onSubmit={saveLicensor}><DialogTitle>{licensorTarget ? 'Edit licensor' : 'Add licensor'}</DialogTitle><DialogContent><Stack spacing={1.5} sx={{ pt: 1 }}>
+          <Field.Text name="legal_name" required label="Legal name" />
+          <Field.Text name="display_name" label="Display name" />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <Field.Text name="country_code" label="Country code" fullWidth={false} inputProps={{ maxLength: 2 }} onChange={(event) => licensorMethods.setValue('country_code', event.target.value.toUpperCase())} />
+            <Field.Text name="primary_contact_name" label="Primary contact" />
+          </Stack>
+          <Field.Text name="primary_contact_email" type="email" label="Contact email" />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <Field.Text name="primary_contact_phone" label="Contact phone" />
+            <Field.Text name="website_url" label="Website" />
+          </Stack>
+          {licensorTarget && <Field.Select name="status" label="Status"><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem></Field.Select>}
+          {licensorTarget && watchedLicensorStatus !== licensorTarget.status && <Field.Text name="status_reason" required multiline minRows={2} label="Reason for status change" inputProps={{ minLength: 8, maxLength: 1000 }} />}
+          <Field.Text name="notes" multiline minRows={2} label="Internal notes" />
+        </Stack></DialogContent><DialogActions><Button onClick={() => setLicensorDialog(false)}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>Save licensor</Button></DialogActions></Form>
       </Dialog>
 
       <Dialog open={opportunityDialog} onClose={() => !busy && setOpportunityDialog(false)} fullWidth maxWidth="md">
-        <Box component="form" onSubmit={saveOpportunity}><DialogTitle>{opportunityTarget ? 'Edit acquisition opportunity' : 'New acquisition opportunity'}</DialogTitle><DialogContent>
+        <Form methods={opportunityMethods} onSubmit={saveOpportunity}><DialogTitle>{opportunityTarget ? 'Edit acquisition opportunity' : 'New acquisition opportunity'}</DialogTitle><DialogContent>
           <Alert severity="info" sx={{ mb: 2 }}>Dates and territories below are proposed by the licensor and are not active playback rights.</Alert>
           <Stack spacing={1.5} sx={{ pt: 1 }}>
-            <TextField select required label="Licensor" value={opportunityForm.licensor_id} onChange={(event) => setOpportunityForm({ ...opportunityForm, licensor_id: event.target.value })}>{licensors.filter((item) => item.status === 'active').map((item) => <MenuItem key={item.id} value={item.id}>{item.display_name || item.legal_name}</MenuItem>)}</TextField>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}><TextField select required label="Content type" value={opportunityForm.content_type} onChange={(event) => setOpportunityForm({ ...opportunityForm, content_type: event.target.value })}>{CONTENT_TYPES.map((type) => <MenuItem key={type} value={type}>{type.replaceAll('_', ' ')}</MenuItem>)}</TextField><TextField required fullWidth label="Proposed title (English)" value={opportunityForm.content_title} onChange={(event) => setOpportunityForm({ ...opportunityForm, content_title: event.target.value })} /><TextField fullWidth label="Proposed title (Bangla)" value={opportunityForm.content_title_bn} onChange={(event) => setOpportunityForm({ ...opportunityForm, content_title_bn: event.target.value })} /></Stack>
-            <TextField multiline minRows={3} label="Synopsis" value={opportunityForm.synopsis} onChange={(event) => setOpportunityForm({ ...opportunityForm, synopsis: event.target.value })} />
-            <TextField required multiline minRows={2} label="Acquisition rationale" helperText="Explain why this title is being considered. This is not a budget or rights approval." value={opportunityForm.proposal_rationale} onChange={(event) => setOpportunityForm({ ...opportunityForm, proposal_rationale: event.target.value })} inputProps={{ minLength: 8, maxLength: 5000 }} />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}><TextField label="Original language" value={opportunityForm.original_language} onChange={(event) => setOpportunityForm({ ...opportunityForm, original_language: event.target.value })} /><TextField fullWidth label="Proposed territories (ISO codes, comma separated)" placeholder="BD, MY, ID" value={opportunityForm.territory_codes} onChange={(event) => setOpportunityForm({ ...opportunityForm, territory_codes: event.target.value })} /></Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}><TextField type="date" label="Proposed rights start" InputLabelProps={{ shrink: true }} value={opportunityForm.proposed_rights_start_date} onChange={(event) => setOpportunityForm({ ...opportunityForm, proposed_rights_start_date: event.target.value })} /><TextField type="date" label="Proposed rights end" InputLabelProps={{ shrink: true }} value={opportunityForm.proposed_rights_end_date} onChange={(event) => setOpportunityForm({ ...opportunityForm, proposed_rights_end_date: event.target.value })} /></Stack>
+            <Field.Select name="licensor_id" required label="Licensor">{licensors.filter((item) => item.status === 'active').map((item) => <MenuItem key={item.id} value={item.id}>{item.display_name || item.legal_name}</MenuItem>)}</Field.Select>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <Field.Select name="content_type" required label="Content type" fullWidth={false}>{CONTENT_TYPES.map((type) => <MenuItem key={type} value={type}>{type.replaceAll('_', ' ')}</MenuItem>)}</Field.Select>
+              <Field.Text name="content_title" required label="Proposed title (English)" />
+              <Field.Text name="content_title_bn" label="Proposed title (Bangla)" />
+            </Stack>
+            <Field.Text name="synopsis" multiline minRows={3} label="Synopsis" />
+            <Field.Text name="proposal_rationale" required multiline minRows={2} label="Acquisition rationale" helperText="Explain why this title is being considered. This is not a budget or rights approval." inputProps={{ minLength: 8, maxLength: 5000 }} />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <Field.Text name="original_language" label="Original language" fullWidth={false} />
+              <Field.Text name="territory_codes" label="Proposed territories (ISO codes, comma separated)" placeholder="BD, MY, ID" />
+            </Stack>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <Field.Text name="proposed_rights_start_date" type="date" label="Proposed rights start" fullWidth={false} InputLabelProps={{ shrink: true }} />
+              <Field.Text name="proposed_rights_end_date" type="date" label="Proposed rights end" fullWidth={false} InputLabelProps={{ shrink: true }} />
+            </Stack>
           </Stack>
-        </DialogContent><DialogActions><Button onClick={() => setOpportunityDialog(false)}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>Save draft</Button></DialogActions></Box>
+        </DialogContent><DialogActions><Button onClick={() => setOpportunityDialog(false)}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>Save draft</Button></DialogActions></Form>
       </Dialog>
 
       <Dialog open={Boolean(decisionTarget)} onClose={() => !busy && setDecisionTarget(null)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={decideOpportunity}><DialogTitle>Review acquisition opportunity</DialogTitle><DialogContent><Stack spacing={1.5} sx={{ pt: 1 }}>
+        <Form methods={decisionMethods} onSubmit={decideOpportunity}><DialogTitle>Review acquisition opportunity</DialogTitle><DialogContent><Stack spacing={1.5} sx={{ pt: 1 }}>
           <Typography variant="body2">{decisionTarget?.content_title} · {decisionTarget?.licensor_display_name || decisionTarget?.licensor_name}</Typography>
           <Typography variant="body2" color="text.secondary">Rationale: {decisionTarget?.proposal_rationale}</Typography>
-          <TextField select label="Decision" value={decision} onChange={(event) => setDecision(event.target.value)}><MenuItem value="approved_to_negotiate">Approve to negotiate</MenuItem><MenuItem value="rejected">Reject</MenuItem></TextField>
-          <TextField required multiline minRows={3} label="Decision reason" value={decisionReason} onChange={(event) => setDecisionReason(event.target.value)} inputProps={{ minLength: 8, maxLength: 1000 }} />
-        </Stack></DialogContent><DialogActions><Button onClick={() => setDecisionTarget(null)}>Cancel</Button><Button type="submit" variant="contained" color={decision === 'rejected' ? 'error' : 'primary'} disabled={busy}>Record decision</Button></DialogActions></Box>
+          <Field.Select name="decision" label="Decision"><MenuItem value="approved_to_negotiate">Approve to negotiate</MenuItem><MenuItem value="rejected">Reject</MenuItem></Field.Select>
+          <Field.Text name="reason" required multiline minRows={3} label="Decision reason" inputProps={{ minLength: 8, maxLength: 1000 }} />
+        </Stack></DialogContent><DialogActions><Button onClick={() => setDecisionTarget(null)}>Cancel</Button><Button type="submit" variant="contained" color={watchedDecision === 'rejected' ? 'error' : 'primary'} disabled={busy}>Record decision</Button></DialogActions></Form>
       </Dialog>
 
-        <Dialog open={Boolean(negotiationTarget)} onClose={() => !busy && setNegotiationTarget(null)} fullWidth maxWidth="md">
+      <Dialog open={Boolean(negotiationTarget)} onClose={() => !busy && setNegotiationTarget(null)} fullWidth maxWidth="md">
         <DialogTitle>Negotiation history</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
@@ -325,18 +416,18 @@ export function ContentAcquisitionPage() {
                 {entry.follow_up_task_id && <Button size="small" component="a" href={`/dashboard/tasks?task=${encodeURIComponent(entry.follow_up_task_id)}`} sx={{ mt: 1, px: 0, justifyContent: 'flex-start' }}>Open follow-up task</Button>}
               </Card>
             )) : <Typography color="text.secondary">No negotiation updates recorded yet.</Typography>}
-            {canManage && <Box component="form" onSubmit={recordNegotiation}>
+            {canManage && <Form methods={negotiationMethods} onSubmit={recordNegotiation}>
               <Stack spacing={1.5}>
                 <Typography variant="subtitle1">Record an update</Typography>
-                <TextField select label="Contact method" value={negotiationForm.contact_method} onChange={(event) => setNegotiationForm({ ...negotiationForm, contact_method: event.target.value })}>
+                <Field.Select name="contact_method" label="Contact method">
                   <MenuItem value="email">Email</MenuItem><MenuItem value="phone">Phone</MenuItem><MenuItem value="meeting">Meeting</MenuItem><MenuItem value="other">Other</MenuItem>
-                </TextField>
-                <TextField required multiline minRows={3} label="Contact summary" helperText="Do not enter proposed prices or other terms that require formal approval." value={negotiationForm.summary} onChange={(event) => setNegotiationForm({ ...negotiationForm, summary: event.target.value })} inputProps={{ minLength: 8, maxLength: 5000 }} />
-                <TextField required={negotiationForm.create_follow_up_task} multiline minRows={2} label="Follow-up" value={negotiationForm.follow_up} onChange={(event) => setNegotiationForm({ ...negotiationForm, follow_up: event.target.value })} inputProps={{ maxLength: 5000 }} />
-                {canCreateTask && <FormControlLabel control={<Checkbox checked={negotiationForm.create_follow_up_task} onChange={(event) => setNegotiationForm({ ...negotiationForm, create_follow_up_task: event.target.checked })} />} label="Create a task assigned to me" />}
+                </Field.Select>
+                <Field.Text name="summary" required multiline minRows={3} label="Contact summary" helperText="Do not enter proposed prices or other terms that require formal approval." inputProps={{ minLength: 8, maxLength: 5000 }} />
+                <Field.Text name="follow_up" required={watchedCreateTask} multiline minRows={2} label="Follow-up" inputProps={{ maxLength: 5000 }} />
+                {canCreateTask && <Field.Checkbox name="create_follow_up_task" label="Create a task assigned to me" />}
                 <Button type="submit" variant="contained" disabled={busy}>Add to history</Button>
               </Stack>
-            </Box>}
+            </Form>}
           </Stack>
         </DialogContent>
         <DialogActions><Button onClick={() => setNegotiationTarget(null)} disabled={busy}>Close</Button></DialogActions>

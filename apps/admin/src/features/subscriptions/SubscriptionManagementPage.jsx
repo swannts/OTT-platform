@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFieldArray, useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -14,12 +17,10 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -28,9 +29,9 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from 'src/features/rbac/permissions';
@@ -38,9 +39,99 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { Iconify } from 'src/components/iconify';
 import { subscriptionsApi } from './subscriptions.api';
 
-const emptyPlan = { name: '', price: '', level: '1', duration: 'month', duration_value: '1', trial_days: '0', description: '', status: true };
+const emptyPlan = {
+  name: '',
+  name_translations: { bn: '' },
+  price: '',
+  level: 1,
+  duration: 'month',
+  duration_value: 1,
+  trial_days: 0,
+  device_limit: 1,
+  profile_limit: 1,
+  simultaneous_streams: 1,
+  max_video_quality: '',
+  description: '',
+  status: 'true',
+  regional_prices: [],
+};
+const emptyCoupon = {
+  code: '',
+  discount: '',
+  discount_type: 'percentage',
+  max_redemptions: '',
+  per_user_limit: '',
+  subscription_plan_ids: [],
+  start_date: '',
+  expire_date: '',
+  description: '',
+  status: 'true',
+};
+const emptyTrialPolicy = {
+  name: '',
+  trial_days: 7,
+  subscription_plan_id: '',
+  first_subscription_only: true,
+  status: true,
+  description: '',
+};
+const defaultSubscriberFilters = { search: '', status: '', lifecycle: '', plan_id: '', from: '', to: '' };
+const defaultSimulation = { plan_id: '', required_plan_level: 1, profile_count: 1, device_count: 1, stream_count: 1, requested_video_quality: '720' };
+
 const errorMessage = (error) => error?.response?.data?.message || 'The subscription request could not be completed.';
-const numberOrNull = (value) => value === '' || value === null || value === undefined ? null : Number(value);
+const numberOrNull = (value) => (value === '' || value === null || value === undefined || Number(value) === 0 ? null : Number(value));
+
+const PlanSchema = zod.object({
+  name: zod.string().trim().min(1, 'Plan name (English) is required.').max(120),
+  name_translations: zod.object({ bn: zod.string().max(120).optional().default('') }).optional().default({ bn: '' }),
+  price: zod.coerce.number().min(0, 'Base price must be 0 or greater.'),
+  level: zod.coerce.number().min(0, 'Entitlement level must be 0 or greater.'),
+  duration: zod.string().min(1),
+  duration_value: zod.coerce.number().min(1).max(120),
+  trial_days: zod.coerce.number().min(0).max(90).optional().default(0),
+  device_limit: zod.union([zod.coerce.number().min(1).max(100), zod.literal('')]).optional().default(''),
+  profile_limit: zod.union([zod.coerce.number().min(1).max(50), zod.literal('')]).optional().default(''),
+  simultaneous_streams: zod.union([zod.coerce.number().min(1).max(10), zod.literal('')]).optional().default(''),
+  max_video_quality: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  status: zod.string().optional().default('true'),
+  regional_prices: zod.array(zod.object({
+    country_code: zod.string().optional().default(''),
+    currency_code: zod.string().optional().default(''),
+    amount: zod.union([zod.coerce.number().min(0), zod.literal('')]).optional().default(''),
+  })).optional().default([]),
+});
+
+const CouponSchema = zod.object({
+  code: zod.string().trim().min(1, 'Coupon code is required.').max(64),
+  discount_type: zod.string().min(1),
+  discount: zod.coerce.number().min(0),
+  max_redemptions: zod.union([zod.coerce.number(), zod.literal('')]).optional().default(''),
+  per_user_limit: zod.union([zod.coerce.number(), zod.literal('')]).optional().default(''),
+  subscription_plan_ids: zod.array(zod.string()).min(1, 'Select at least one eligible plan.'),
+  start_date: zod.string().optional().default(''),
+  expire_date: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  status: zod.string().default('true'),
+});
+
+const TrialPolicySchema = zod.object({
+  name: zod.string().trim().min(1, 'Policy name is required.'),
+  trial_days: zod.coerce.number().min(1).max(90),
+  subscription_plan_id: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  first_subscription_only: zod.boolean().default(true),
+  status: zod.boolean().default(true),
+});
+
+const SimulationSchema = zod.object({
+  plan_id: zod.union([zod.string().min(1, 'Select a plan to test.'), zod.number()]),
+  required_plan_level: zod.coerce.number().min(0),
+  profile_count: zod.coerce.number().min(1),
+  device_count: zod.coerce.number().min(1),
+  stream_count: zod.coerce.number().min(1),
+  requested_video_quality: zod.string().min(1),
+});
 
 function SubscriptionTableSkeletonRows({ columns, rows = 4 }) {
   return Array.from({ length: rows }, (_, rowIndex) => (
@@ -63,8 +154,7 @@ export function SubscriptionManagementPage() {
   const [subscribers, setSubscribers] = useState([]);
   const [subscriberMeta, setSubscriberMeta] = useState({ total: 0, per_page: 25 });
   const [subscriberPage, setSubscriberPage] = useState(0);
-  const [subscriberFilters, setSubscriberFilters] = useState({ search: '', status: '', lifecycle: '', plan_id: '', from: '', to: '' });
-  const [appliedSubscriberFilters, setAppliedSubscriberFilters] = useState({ search: '', status: '', lifecycle: '', plan_id: '', from: '', to: '' });
+  const [appliedSubscriberFilters, setAppliedSubscriberFilters] = useState(defaultSubscriberFilters);
   const [selectedSubscriber, setSelectedSubscriber] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [trialPolicies, setTrialPolicies] = useState([]);
@@ -75,9 +165,23 @@ export function SubscriptionManagementPage() {
   const [editing, setEditing] = useState(null);
   const [editingCoupon, setEditingCoupon] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [simulation, setSimulation] = useState({ plan_id: '', required_plan_level: '1', profile_count: '1', device_count: '1', stream_count: '1', requested_video_quality: '720' });
   const [simulationResult, setSimulationResult] = useState(null);
   const [simulating, setSimulating] = useState(false);
+
+  const subscriberFilterMethods = useForm({ defaultValues: defaultSubscriberFilters });
+  const simulationMethods = useForm({ resolver: zodResolver(SimulationSchema), defaultValues: defaultSimulation });
+  const planMethods = useForm({ resolver: zodResolver(PlanSchema), defaultValues: emptyPlan });
+  const couponMethods = useForm({ resolver: zodResolver(CouponSchema), defaultValues: emptyCoupon });
+  const trialPolicyMethods = useForm({ resolver: zodResolver(TrialPolicySchema), defaultValues: emptyTrialPolicy });
+
+  const {
+    fields: regionalPriceFields,
+    append: appendRegionalPrice,
+    remove: removeRegionalPrice,
+  } = useFieldArray({ control: planMethods.control, name: 'regional_prices' });
+
+  const watchedRegionalPrices = useWatch({ control: planMethods.control, name: 'regional_prices' }) || [];
+  const watchedSimulationPlanId = useWatch({ control: simulationMethods.control, name: 'plan_id' });
   const canView = hasPermission(user, 'subscriptions.view');
   const canCreate = hasPermission(user, 'subscriptions.plans.create');
   const canUpdate = hasPermission(user, 'subscriptions.plans.update');
@@ -172,27 +276,28 @@ export function SubscriptionManagementPage() {
     };
   }, [applySubscriptions, canView, loadSubscriptions]);
 
-  const save = async (event) => {
-    event.preventDefault();
+  const save = planMethods.handleSubmit(async (data) => {
     setBusy(true); setError(''); setNotice('');
-    const form = new FormData(event.currentTarget);
-    const values = Object.fromEntries(form.entries());
-    delete values['name_translations.bn'];
-    values.name_translations = {
-      en: String(form.get('name') || '').trim(),
-      bn: String(form.get('name_translations.bn') || '').trim(),
-    };
-    values.price = Number(values.price);
-    values.level = Number(values.level);
-    values.duration_value = Number(values.duration_value);
-    values.trial_days = Number(values.trial_days || 0);
-    values.status = values.status === 'true';
-    values.regional_prices = editing?.regional_prices || [];
-    values.limits = {
-      device_limit: numberOrNull(form.get('device_limit')),
-      profile_limit: numberOrNull(form.get('profile_limit')),
-      simultaneous_streams: numberOrNull(form.get('simultaneous_streams')),
-      max_video_quality: numberOrNull(form.get('max_video_quality')),
+    const values = {
+      name: data.name.trim(),
+      name_translations: {
+        en: data.name.trim(),
+        bn: (data.name_translations?.bn || '').trim(),
+      },
+      price: Number(data.price),
+      level: Number(data.level),
+      duration: data.duration,
+      duration_value: Number(data.duration_value),
+      trial_days: Number(data.trial_days || 0),
+      description: data.description || '',
+      status: data.status === 'true',
+      regional_prices: data.regional_prices || [],
+      limits: {
+        device_limit: numberOrNull(data.device_limit),
+        profile_limit: numberOrNull(data.profile_limit),
+        simultaneous_streams: numberOrNull(data.simultaneous_streams),
+        max_video_quality: numberOrNull(data.max_video_quality),
+      },
     };
     try {
       if (editing?.id) await subscriptionsApi.updatePlan(editing.id, values);
@@ -200,7 +305,7 @@ export function SubscriptionManagementPage() {
       setEditing(null); setNotice(editing?.id ? 'Plan updated.' : 'Plan created.'); await refresh();
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   const archive = async (plan) => {
     if (!window.confirm(`Archive ${plan.name}? Existing subscribers keep their saved entitlement snapshot.`)) return;
@@ -210,37 +315,35 @@ export function SubscriptionManagementPage() {
     finally { setBusy(false); }
   };
 
-  const runSimulation = async (event) => {
-    event.preventDefault(); setSimulationResult(null); setError(''); setSimulating(true);
+  const runSimulation = simulationMethods.handleSubmit(async (data) => {
+    setSimulationResult(null); setError(''); setSimulating(true);
     try {
       const response = await subscriptionsApi.simulate({
-        ...simulation,
-        plan_id: Number(simulation.plan_id),
-        required_plan_level: Number(simulation.required_plan_level),
-        profile_count: Number(simulation.profile_count),
-        device_count: Number(simulation.device_count),
-        stream_count: Number(simulation.stream_count),
-        requested_video_quality: Number(simulation.requested_video_quality),
+        plan_id: Number(data.plan_id),
+        required_plan_level: Number(data.required_plan_level),
+        profile_count: Number(data.profile_count),
+        device_count: Number(data.device_count),
+        stream_count: Number(data.stream_count),
+        requested_video_quality: Number(data.requested_video_quality),
       });
       setSimulationResult(response.data);
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setSimulating(false); }
-  };
+  });
 
-  const saveCoupon = async (event) => {
-    event.preventDefault(); setBusy(true); setError(''); setNotice('');
-    const form = new FormData(event.currentTarget);
+  const saveCoupon = couponMethods.handleSubmit(async (data) => {
+    setBusy(true); setError(''); setNotice('');
     const values = {
-      code: String(form.get('code') || '').trim().toUpperCase(),
-      discount: Number(form.get('discount')),
-      discount_type: form.get('discount_type'),
-      max_redemptions: numberOrNull(form.get('max_redemptions')),
-      per_user_limit: numberOrNull(form.get('per_user_limit')),
-      start_date: form.get('start_date') || null,
-      expire_date: form.get('expire_date') || null,
-      description: form.get('description') || null,
-      status: form.get('status') === 'true',
-      subscription_plan_ids: String(form.get('subscription_plan_ids') || '').split(',').filter(Boolean).map(Number),
+      code: data.code.trim().toUpperCase(),
+      discount: Number(data.discount),
+      discount_type: data.discount_type,
+      max_redemptions: numberOrNull(data.max_redemptions),
+      per_user_limit: numberOrNull(data.per_user_limit),
+      start_date: data.start_date || null,
+      expire_date: data.expire_date || null,
+      description: data.description || null,
+      status: data.status === 'true',
+      subscription_plan_ids: (data.subscription_plan_ids || []).filter(Boolean).map(Number),
     };
     try {
       if (editingCoupon?.id) await subscriptionsApi.updateCoupon(editingCoupon.id, values);
@@ -248,7 +351,7 @@ export function SubscriptionManagementPage() {
       setEditingCoupon(null); setNotice(editingCoupon?.id ? 'Coupon updated.' : 'Coupon created.'); await refresh();
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   const archiveCoupon = async (coupon) => {
     if (!window.confirm(`Deactivate coupon ${coupon.code}? Existing redemptions remain recorded.`)) return;
@@ -283,17 +386,16 @@ export function SubscriptionManagementPage() {
     }
   };
 
-  const saveTrialPolicy = async (event) => {
-    event.preventDefault();
+  const saveTrialPolicy = trialPolicyMethods.handleSubmit(async (data) => {
     if (!editingTrialPolicy) return;
     setBusy(true); setError(''); setNotice('');
     const payload = {
-      name: String(editingTrialPolicy.name || '').trim(),
-      trial_days: Number(editingTrialPolicy.trial_days || 0),
-      subscription_plan_id: editingTrialPolicy.subscription_plan_id ? Number(editingTrialPolicy.subscription_plan_id) : null,
-      first_subscription_only: Boolean(editingTrialPolicy.first_subscription_only),
-      status: Boolean(editingTrialPolicy.status),
-      description: editingTrialPolicy.description || null,
+      name: data.name.trim(),
+      trial_days: Number(data.trial_days || 0),
+      subscription_plan_id: data.subscription_plan_id ? Number(data.subscription_plan_id) : null,
+      first_subscription_only: Boolean(data.first_subscription_only),
+      status: Boolean(data.status),
+      description: data.description || null,
     };
     try {
       if (editingTrialPolicy.id) await subscriptionsApi.updateTrialPolicy(editingTrialPolicy.id, payload);
@@ -306,7 +408,12 @@ export function SubscriptionManagementPage() {
     } finally {
       setBusy(false);
     }
-  };
+  });
+
+  const handleSubscriberFilter = subscriberFilterMethods.handleSubmit((data) => {
+    setSubscriberPage(0);
+    setAppliedSubscriberFilters({ ...data });
+  });
 
   const showPaidTransactions = performance.some((plan) => plan.paid_transactions !== undefined);
   const showGrossRevenue = performance.some((plan) => plan.revenue_by_currency !== undefined);
@@ -320,11 +427,11 @@ export function SubscriptionManagementPage() {
         description="Manage plans, subscriber activity, coupons, trial policies, and entitlement rules."
         action={
           activeSection === 'plans' && canCreate ? (
-            <Button variant="contained" onClick={() => setEditing({ ...emptyPlan })}>Create plan</Button>
+            <Button variant="contained" onClick={() => { planMethods.reset(emptyPlan); setEditing({ ...emptyPlan }); }}>Create plan</Button>
           ) : activeSection === 'coupons' && canManageCoupons ? (
-            <Button variant="contained" onClick={() => setEditingCoupon({ code: '', discount: '', discount_type: 'percentage', status: true, subscription_plan_ids: [] })}>Create coupon</Button>
+            <Button variant="contained" onClick={() => { couponMethods.reset(emptyCoupon); setEditingCoupon({ ...emptyCoupon }); }}>Create coupon</Button>
           ) : activeSection === 'trials' && canManageTrials ? (
-            <Button variant="contained" onClick={() => setEditingTrialPolicy({ name: '', trial_days: '7', subscription_plan_id: '', first_subscription_only: true, status: true, description: '' })}>Create trial policy</Button>
+            <Button variant="contained" onClick={() => { trialPolicyMethods.reset(emptyTrialPolicy); setEditingTrialPolicy({ ...emptyTrialPolicy }); }}>Create trial policy</Button>
           ) : null
         }
       />
@@ -350,7 +457,7 @@ export function SubscriptionManagementPage() {
               <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={canActOnPlans ? 8 : 7} /> : plans.map((plan) => <TableRow key={plan.id} hover>
                 <TableCell><Typography variant="subtitle2">{plan.name_translations?.en || plan.name}</Typography>{plan.name_translations?.bn && <Typography variant="caption" color="text.secondary" display="block">{plan.name_translations.bn}</Typography>}<Typography variant="caption" color="text.secondary">{plan.identifier}</Typography></TableCell>
                 <TableCell>{plan.price}</TableCell><TableCell>{plan.regional_prices?.length || 0} countries</TableCell><TableCell>{plan.duration_value} {plan.duration}{plan.duration_value === 1 ? '' : 's'}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.subscriptions_count ?? 0}</TableCell><TableCell>{plan.status ? 'Active' : 'Archived'}</TableCell>
-                {canActOnPlans && <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}>{canUpdate && <Button size="small" onClick={() => setEditing({ ...plan, price: String(plan.price ?? ''), level: String(plan.level), duration_value: String(plan.duration_value), trial_days: String(plan.trial_days ?? 0), device_limit: String(plan.entitlements?.['device-limit'] ?? ''), profile_limit: String(plan.entitlements?.['profile-limit'] ?? ''), simultaneous_streams: String(plan.entitlements?.['simultaneous-streams'] ?? ''), max_video_quality: String(plan.entitlements?.['max-video-quality'] ?? '') })}>Edit</Button>}{canArchive && Boolean(plan.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archive(plan)}>Archive</Button>}</Stack></TableCell>}
+                {canActOnPlans && <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}>{canUpdate && <Button size="small" onClick={() => { const nextPlan = { name: plan.name_translations?.en ?? plan.name ?? '', name_translations: { bn: plan.name_translations?.bn ?? '' }, price: plan.price ?? '', level: Number(plan.level ?? 1), duration: plan.duration ?? 'month', duration_value: Number(plan.duration_value ?? 1), trial_days: Number(plan.trial_days ?? 0), device_limit: plan.entitlements?.['device-limit'] ?? '', profile_limit: plan.entitlements?.['profile-limit'] ?? '', simultaneous_streams: plan.entitlements?.['simultaneous-streams'] ?? '', max_video_quality: plan.entitlements?.['max-video-quality'] != null ? String(plan.entitlements['max-video-quality']) : '', description: plan.description ?? '', status: plan.status ? 'true' : 'false', regional_prices: plan.regional_prices || [] }; planMethods.reset(nextPlan); setEditing({ ...plan }); }}>Edit</Button>}{canArchive && Boolean(plan.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archive(plan)}>Archive</Button>}</Stack></TableCell>}
               </TableRow>)}</TableBody>
             </Table>
           ) : <Typography color="text.secondary">No plans found.</Typography>}
@@ -358,51 +465,43 @@ export function SubscriptionManagementPage() {
         </>}
         {activeSection === 'subscribers' && canViewSubscribers && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Subscribers</Typography>
-          <Grid
-            container
-            spacing={1.5}
-            component="form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setSubscriberPage(0);
-              setAppliedSubscriberFilters({ ...subscriberFilters });
-            }}
-            sx={{ mb: 2 }}
-          >
-            <Grid item xs={12} md={3}>
-              <TextField fullWidth size="small" label="Search email or user ID" value={subscriberFilters.search} onChange={(event) => setSubscriberFilters((current) => ({ ...current, search: event.target.value }))} />
+          <Form methods={subscriberFilterMethods} onSubmit={handleSubscriberFilter}>
+            <Grid container spacing={1.5} sx={{ mb: 2 }}>
+              <Grid item xs={12} md={3}>
+                <Field.Text name="search" size="small" label="Search email or user ID" />
+              </Grid>
+              <Grid item xs={6} md={2}>
+                <Field.Select name="status" size="small" label="Status">
+                  <MenuItem value="">All</MenuItem>
+                  {['active', 'trialing', 'cancelled', 'expired', 'past_due'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+                </Field.Select>
+              </Grid>
+              <Grid item xs={6} md={2}>
+                <Field.Select name="lifecycle" size="small" label="Lifecycle">
+                  <MenuItem value="">All lifecycle states</MenuItem>
+                  <MenuItem value="active">Active paid</MenuItem>
+                  <MenuItem value="expiring_7_days">Expires within 7 days</MenuItem>
+                  <MenuItem value="expired">Expired access</MenuItem>
+                  <MenuItem value="trial">Current trials</MenuItem>
+                </Field.Select>
+              </Grid>
+              <Grid item xs={6} md={2}>
+                <Field.Select name="plan_id" size="small" label="Plan">
+                  <MenuItem value="">All plans</MenuItem>
+                  {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
+                </Field.Select>
+              </Grid>
+              <Grid item xs={6} md={2}>
+                <Field.Text name="from" size="small" type="date" label="Created from" InputLabelProps={{ shrink: true }} />
+              </Grid>
+              <Grid item xs={6} md={2}>
+                <Field.Text name="to" size="small" type="date" label="Created through" InputLabelProps={{ shrink: true }} />
+              </Grid>
+              <Grid item xs={12} md={1}>
+                <Button type="submit" variant="contained" fullWidth sx={{ height: 40 }}>Filter</Button>
+              </Grid>
             </Grid>
-            <Grid item xs={6} md={2}>
-              <TextField select fullWidth size="small" label="Status" value={subscriberFilters.status} onChange={(event) => setSubscriberFilters((current) => ({ ...current, status: event.target.value }))}>
-                <MenuItem value="">All</MenuItem>
-                {['active', 'trialing', 'cancelled', 'expired', 'past_due'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-              </TextField>
-            </Grid>
-            <Grid item xs={6} md={2}>
-              <TextField select fullWidth size="small" label="Lifecycle" value={subscriberFilters.lifecycle} onChange={(event) => setSubscriberFilters((current) => ({ ...current, lifecycle: event.target.value }))}>
-                <MenuItem value="">All lifecycle states</MenuItem>
-                <MenuItem value="active">Active paid</MenuItem>
-                <MenuItem value="expiring_7_days">Expires within 7 days</MenuItem>
-                <MenuItem value="expired">Expired access</MenuItem>
-                <MenuItem value="trial">Current trials</MenuItem>
-              </TextField>
-            </Grid>
-            <Grid item xs={6} md={2}>
-              <TextField select fullWidth size="small" label="Plan" value={subscriberFilters.plan_id} onChange={(event) => setSubscriberFilters((current) => ({ ...current, plan_id: event.target.value }))}>
-                <MenuItem value="">All plans</MenuItem>
-                {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
-              </TextField>
-            </Grid>
-            <Grid item xs={6} md={2}>
-              <TextField fullWidth size="small" type="date" label="Created from" InputLabelProps={{ shrink: true }} value={subscriberFilters.from} onChange={(event) => setSubscriberFilters((current) => ({ ...current, from: event.target.value }))} />
-            </Grid>
-            <Grid item xs={6} md={2}>
-              <TextField fullWidth size="small" type="date" label="Created through" InputLabelProps={{ shrink: true }} value={subscriberFilters.to} onChange={(event) => setSubscriberFilters((current) => ({ ...current, to: event.target.value }))} />
-            </Grid>
-            <Grid item xs={12} md={1}>
-              <Button type="submit" variant="contained" fullWidth sx={{ height: 40 }}>Filter</Button>
-            </Grid>
-          </Grid>
+          </Form>
           {loading || subscribers.length > 0 ? (
             <>
               <Table size="small"><TableHead><TableRow><TableCell>Account</TableCell><TableCell>Plan</TableCell><TableCell>Status</TableCell><TableCell>Started</TableCell><TableCell>Expires</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
@@ -445,7 +544,7 @@ export function SubscriptionManagementPage() {
         </CardContent></Card>}
         {activeSection === 'coupons' && canManageCoupons && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Coupons</Typography>
-          {loading || coupons.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Code</TableCell><TableCell>Discount</TableCell><TableCell>Plans</TableCell><TableCell>Uses / cap</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} /> : coupons.map((coupon) => <TableRow key={coupon.id}><TableCell>{coupon.code}</TableCell><TableCell>{coupon.discount_type === 'percentage' ? `${coupon.discount}%` : coupon.discount}</TableCell><TableCell>{(coupon.subscription_plans || []).map((plan) => plan.name).join(', ')}</TableCell><TableCell>{coupon.redemptions_count ?? 0} / {coupon.max_redemptions ?? '∞'}<Typography display="block" variant="caption" color="text.secondary">{coupon.pending_reservations_count ?? 0} reserved · {coupon.per_user_limit ?? '∞'} per account</Typography></TableCell><TableCell>{coupon.status ? 'Active' : 'Inactive'}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end"><Button size="small" onClick={() => setEditingCoupon({ ...coupon, subscription_plan_ids: (coupon.subscription_plans || []).map((plan) => String(plan.id)) })}>Edit</Button>{Boolean(coupon.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archiveCoupon(coupon)}>Deactivate</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table> : <Typography color="text.secondary">No coupons found.</Typography>}
+          {loading || coupons.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Code</TableCell><TableCell>Discount</TableCell><TableCell>Plans</TableCell><TableCell>Uses / cap</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} /> : coupons.map((coupon) => <TableRow key={coupon.id}><TableCell>{coupon.code}</TableCell><TableCell>{coupon.discount_type === 'percentage' ? `${coupon.discount}%` : coupon.discount}</TableCell><TableCell>{(coupon.subscription_plans || []).map((plan) => plan.name).join(', ')}</TableCell><TableCell>{coupon.redemptions_count ?? 0} / {coupon.max_redemptions ?? '∞'}<Typography display="block" variant="caption" color="text.secondary">{coupon.pending_reservations_count ?? 0} reserved · {coupon.per_user_limit ?? '∞'} per account</Typography></TableCell><TableCell>{coupon.status ? 'Active' : 'Inactive'}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end"><Button size="small" onClick={() => { couponMethods.reset({ code: coupon.code ?? '', discount: coupon.discount ?? '', discount_type: coupon.discount_type ?? 'percentage', max_redemptions: coupon.max_redemptions ?? '', per_user_limit: coupon.per_user_limit ?? '', subscription_plan_ids: (coupon.subscription_plans || []).map((plan) => String(plan.id)), start_date: coupon.start_date?.slice?.(0, 10) ?? '', expire_date: coupon.expire_date?.slice?.(0, 10) ?? '', description: coupon.description ?? '', status: coupon.status ? 'true' : 'false' }); setEditingCoupon({ ...coupon }); }}>Edit</Button>{Boolean(coupon.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archiveCoupon(coupon)}>Deactivate</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table> : <Typography color="text.secondary">No coupons found.</Typography>}
         </CardContent></Card>}
         {activeSection === 'trials' && canManageTrials && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Trial policies</Typography>
@@ -460,7 +559,7 @@ export function SubscriptionManagementPage() {
                     <TableCell>{policy.plan_name || plans.find((p) => Number(p.id) === Number(policy.subscription_plan_id))?.name || 'All plans'}</TableCell>
                     <TableCell>{policy.first_subscription_only ? 'First subscription only' : 'All eligible accounts'}</TableCell>
                     <TableCell><Chip size="small" label={policy.status ? 'Active' : 'Inactive'} color={policy.status ? 'success' : 'default'} /></TableCell>
-                    <TableCell align="right"><Button size="small" onClick={() => setEditingTrialPolicy({ ...policy, trial_days: String(policy.trial_days ?? 7), subscription_plan_id: policy.subscription_plan_id ? String(policy.subscription_plan_id) : '' })}>Edit</Button></TableCell>
+                    <TableCell align="right"><Button size="small" onClick={() => { trialPolicyMethods.reset({ name: policy.name ?? '', trial_days: Number(policy.trial_days ?? 7), subscription_plan_id: policy.subscription_plan_id ? String(policy.subscription_plan_id) : '', description: policy.description ?? '', first_subscription_only: Boolean(policy.first_subscription_only), status: Boolean(policy.status) }); setEditingTrialPolicy({ ...policy }); }}>Edit</Button></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -472,33 +571,35 @@ export function SubscriptionManagementPage() {
             <Typography variant="h6">Entitlement simulator</Typography>
             <Typography variant="body2" color="text.secondary">Check whether a plan can satisfy a member’s access and playback requirements.</Typography>
           </Stack>
-          <Stack component="form" onSubmit={runSimulation} spacing={2.5}>
-            <Grid container spacing={2}>
-              <Grid item xs={12} sm={6} md={4}>
-                <TextField select required fullWidth label="Plan to test" value={simulation.plan_id} onChange={(event) => { setSimulation({ ...simulation, plan_id: event.target.value }); setSimulationResult(null); }}>
-                  {plans.map((plan) => <MenuItem key={plan.id} value={plan.id}>{plan.name_translations?.en || plan.name}</MenuItem>)}
-                </TextField>
-              </Grid>
-              {[
-                { key: 'required_plan_level', label: 'Required plan level', min: 0 },
-                { key: 'profile_count', label: 'Profiles needed', min: 1 },
-                { key: 'device_count', label: 'Devices needed', min: 1 },
-                { key: 'stream_count', label: 'Concurrent streams', min: 1 },
-              ].map(({ key, label, min }) => (
-                <Grid item xs={6} sm={3} md={2} key={key}>
-                  <TextField fullWidth type="number" label={label} value={simulation[key]} onChange={(event) => { setSimulation({ ...simulation, [key]: event.target.value }); setSimulationResult(null); }} inputProps={{ min, required: true }} />
+          <Form methods={simulationMethods} onSubmit={runSimulation}>
+            <Stack spacing={2.5}>
+              <Grid container spacing={2}>
+                <Grid item xs={12} sm={6} md={4}>
+                  <Field.Select name="plan_id" label="Plan to test">
+                    {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
+                  </Field.Select>
                 </Grid>
-              ))}
-            </Grid>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}>
-              <TextField select label="Requested video quality" value={simulation.requested_video_quality} onChange={(event) => { setSimulation({ ...simulation, requested_video_quality: event.target.value }); setSimulationResult(null); }} sx={{ width: { xs: '100%', sm: 260 } }}>
-                {[480, 720, 1080, 1440, 2160].map((quality) => <MenuItem key={quality} value={String(quality)}>{quality}p</MenuItem>)}
-              </TextField>
-              <Button type="submit" variant="contained" startIcon={<Iconify icon="solar:play-bold" />} disabled={simulating || loading || plans.length === 0 || !simulation.plan_id} sx={{ minWidth: 156, minHeight: 44 }}>
-                {simulating ? 'Checking…' : 'Run simulation'}
-              </Button>
+                {[
+                  { key: 'required_plan_level', label: 'Required plan level', min: 0 },
+                  { key: 'profile_count', label: 'Profiles needed', min: 1 },
+                  { key: 'device_count', label: 'Devices needed', min: 1 },
+                  { key: 'stream_count', label: 'Concurrent streams', min: 1 },
+                ].map(({ key, label, min }) => (
+                  <Grid item xs={6} sm={3} md={2} key={key}>
+                    <Field.Text name={key} type="number" label={label} inputProps={{ min }} />
+                  </Grid>
+                ))}
+              </Grid>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}>
+                <Field.Select name="requested_video_quality" label="Requested video quality" fullWidth={false} sx={{ width: { xs: '100%', sm: 260 } }}>
+                  {[480, 720, 1080, 1440, 2160].map((quality) => <MenuItem key={quality} value={String(quality)}>{quality}p</MenuItem>)}
+                </Field.Select>
+                <Button type="submit" variant="contained" startIcon={<Iconify icon="solar:play-bold" />} disabled={simulating || loading || plans.length === 0 || !watchedSimulationPlanId} sx={{ minWidth: 156, minHeight: 44 }}>
+                  {simulating ? 'Checking…' : 'Run simulation'}
+                </Button>
+              </Stack>
             </Stack>
-          </Stack>
+          </Form>
           {simulationResult && <Alert sx={{ mt: 2.5 }} severity={simulationResult.eligible ? 'success' : 'warning'}>
             <Stack spacing={1}>
               <Typography variant="subtitle2">{simulationResult.eligible ? 'This plan meets the requested entitlements' : 'This plan does not meet all requirements'}</Typography>
@@ -510,59 +611,85 @@ export function SubscriptionManagementPage() {
         </CardContent></Card>}
       </Stack>
       <Dialog open={Boolean(editing)} onClose={() => !busy && setEditing(null)} fullWidth maxWidth="md">
-        <DialogTitle>{editing?.id ? 'Edit plan' : 'Create plan'}</DialogTitle>
-        <form onSubmit={save}><DialogContent><Stack spacing={2} sx={{ pt: 1}}>
-          <TextField name="name" label="Plan name (English)" defaultValue={editing?.name_translations?.en ?? editing?.name ?? ''} required inputProps={{ maxLength: 120 }} />
-          <TextField name="name_translations.bn" label="Plan name (বাংলা)" defaultValue={editing?.name_translations?.bn ?? ''} inputProps={{ maxLength: 120 }} />
-          <TextField name="price" label="Base price" type="number" defaultValue={editing?.price ?? ''} required inputProps={{ min: 0, step: '0.01' }} />
-          <Stack spacing={1}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between">
-              <Typography variant="subtitle2">Regional price overrides</Typography>
-              <Button size="small" onClick={() => setEditing({ ...editing, regional_prices: [...(editing.regional_prices || []), { country_code: '', currency_code: pricingOptions.currencies[0]?.code || '', amount: '' }] })}>Add country price</Button>
+        <Form methods={planMethods} onSubmit={save}>
+          <DialogTitle>{editing?.id ? 'Edit plan' : 'Create plan'}</DialogTitle>
+          <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+            <Field.Text name="name" label="Plan name (English) *" inputProps={{ maxLength: 120 }} />
+            <Field.Text name="name_translations.bn" label="Plan name (বাংলা)" inputProps={{ maxLength: 120 }} />
+            <Field.Text name="price" label="Base price *" type="number" inputProps={{ min: 0, step: '0.01' }} />
+            <Stack spacing={1}>
+              <Stack direction="row" alignItems="center" justifyContent="space-between">
+                <Typography variant="subtitle2">Regional price overrides</Typography>
+                <Button size="small" onClick={() => appendRegionalPrice({ country_code: '', currency_code: pricingOptions.currencies[0]?.code || '', amount: '' })}>Add country price</Button>
+              </Stack>
+              <Typography variant="caption" color="text.secondary">With no overrides, checkout uses the base price and primary currency. Once overrides exist, checkout requires a trusted edge country and an exact country price.</Typography>
+              {regionalPriceFields.map((fieldItem, index) => {
+                const currentRow = watchedRegionalPrices[index] || {};
+                return (
+                  <Stack key={fieldItem.id} direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
+                    <Field.Select name={`regional_prices.${index}.country_code`} label="Country">
+                      {pricingOptions.countries.filter((country) => country.code === currentRow.country_code || !watchedRegionalPrices.some((row, rowIndex) => rowIndex !== index && row.country_code === country.code)).map((country) => <MenuItem key={country.code} value={country.code}>{country.name} ({country.code})</MenuItem>)}
+                    </Field.Select>
+                    <Field.Select name={`regional_prices.${index}.currency_code`} label="Currency">
+                      {pricingOptions.currencies.map((currency) => <MenuItem key={currency.code} value={currency.code}>{currency.name} ({currency.code})</MenuItem>)}
+                    </Field.Select>
+                    <Field.Text name={`regional_prices.${index}.amount`} label="Amount" type="number" inputProps={{ min: 0, step: pricingOptions.currencies.find((currency) => currency.code === currentRow.currency_code)?.decimal_places === 0 ? '1' : '0.01' }} />
+                    <Button color="error" onClick={() => removeRegionalPrice(index)}>Remove</Button>
+                  </Stack>
+                );
+              })}
             </Stack>
-            <Typography variant="caption" color="text.secondary">With no overrides, checkout uses the base price and primary currency. Once overrides exist, checkout requires a trusted edge country and an exact country price.</Typography>
-            {(editing?.regional_prices || []).map((regionalPrice, index) => <Stack key={`${regionalPrice.country_code}-${index}`} direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
-              <TextField select label="Country" value={regionalPrice.country_code} onChange={(event) => {
-                const next = [...editing.regional_prices];
-                next[index] = { ...next[index], country_code: event.target.value };
-                setEditing({ ...editing, regional_prices: next });
-              }} fullWidth>
-                {pricingOptions.countries.filter((country) => country.code === regionalPrice.country_code || !editing.regional_prices.some((row, rowIndex) => rowIndex !== index && row.country_code === country.code)).map((country) => <MenuItem key={country.code} value={country.code}>{country.name} ({country.code})</MenuItem>)}
-              </TextField>
-              <TextField select label="Currency" value={regionalPrice.currency_code} onChange={(event) => {
-                const next = [...editing.regional_prices];
-                next[index] = { ...next[index], currency_code: event.target.value };
-                setEditing({ ...editing, regional_prices: next });
-              }} fullWidth>{pricingOptions.currencies.map((currency) => <MenuItem key={currency.code} value={currency.code}>{currency.name} ({currency.code})</MenuItem>)}</TextField>
-              <TextField label="Amount" type="number" value={regionalPrice.amount} onChange={(event) => {
-                const next = [...editing.regional_prices];
-                next[index] = { ...next[index], amount: event.target.value };
-                setEditing({ ...editing, regional_prices: next });
-              }} inputProps={{ min: 0, step: pricingOptions.currencies.find((currency) => currency.code === regionalPrice.currency_code)?.decimal_places === 0 ? '1' : '0.01' }} fullWidth />
-              <Button color="error" onClick={() => setEditing({ ...editing, regional_prices: editing.regional_prices.filter((_, rowIndex) => rowIndex !== index) })}>Remove</Button>
-            </Stack>)}
-          </Stack>
-          <TextField name="level" label="Entitlement level" type="number" defaultValue={editing?.level ?? '1'} required inputProps={{ min: 0 }} />
-          <Stack direction="row" spacing={2}><TextField name="duration_value" label="Duration count" type="number" defaultValue={editing?.duration_value ?? '1'} required inputProps={{ min: 1, max: 120 }} /><TextField name="duration" label="Billing period" select defaultValue={editing?.duration ?? 'month'} fullWidth>{['day', 'week', 'month', 'year'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></Stack>
-          {canManageTrials && <TextField name="trial_days" label="Free trial days (first subscription only)" type="number" defaultValue={editing?.trial_days ?? '0'} inputProps={{ min: 0, max: 90 }} />}
-          <Typography variant="subtitle2">Entitlement limits</Typography>
-          <Stack direction="row" spacing={2}><TextField name="device_limit" label="Registered devices" type="number" defaultValue={editing?.device_limit ?? '1'} inputProps={{ min: 1, max: 100 }} /><TextField name="profile_limit" label="Profiles" type="number" defaultValue={editing?.profile_limit ?? '1'} inputProps={{ min: 1, max: 50 }} /><TextField name="simultaneous_streams" label="Concurrent streams" type="number" defaultValue={editing?.simultaneous_streams ?? '1'} inputProps={{ min: 1, max: 10 }} /></Stack>
-          <TextField name="max_video_quality" label="Maximum playback quality" select defaultValue={editing?.max_video_quality ?? ''}><MenuItem value="">Unrestricted</MenuItem>{[480, 720, 1080, 1440, 2160].map((quality) => <MenuItem key={quality} value={String(quality)}>{quality}p</MenuItem>)}</TextField>
-          <TextField name="description" label="Description" defaultValue={editing?.description ?? ''} multiline minRows={3} />
-          {!editing?.id && <TextField name="status" label="Status" select defaultValue="true"><MenuItem value="true">Active</MenuItem><MenuItem value="false">Draft</MenuItem></TextField>}
-        </Stack></DialogContent><DialogActions><Button onClick={() => setEditing(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></DialogActions></form>
+            <Field.Text name="level" label="Entitlement level *" type="number" inputProps={{ min: 0 }} />
+            <Stack direction="row" spacing={2}>
+              <Field.Text name="duration_value" label="Duration count *" type="number" fullWidth={false} inputProps={{ min: 1, max: 120 }} />
+              <Field.Select name="duration" label="Billing period">{['day', 'week', 'month', 'year'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+            </Stack>
+            {canManageTrials && <Field.Text name="trial_days" label="Free trial days (first subscription only)" type="number" inputProps={{ min: 0, max: 90 }} />}
+            <Typography variant="subtitle2">Entitlement limits</Typography>
+            <Stack direction="row" spacing={2}>
+              <Field.Text name="device_limit" label="Registered devices" type="number" fullWidth={false} inputProps={{ min: 1, max: 100 }} />
+              <Field.Text name="profile_limit" label="Profiles" type="number" fullWidth={false} inputProps={{ min: 1, max: 50 }} />
+              <Field.Text name="simultaneous_streams" label="Concurrent streams" type="number" fullWidth={false} inputProps={{ min: 1, max: 10 }} />
+            </Stack>
+            <Field.Select name="max_video_quality" label="Maximum playback quality"><MenuItem value="">Unrestricted</MenuItem>{[480, 720, 1080, 1440, 2160].map((quality) => <MenuItem key={quality} value={String(quality)}>{quality}p</MenuItem>)}</Field.Select>
+            <Field.Text name="description" label="Description" multiline minRows={3} />
+            {!editing?.id && <Field.Select name="status" label="Status"><MenuItem value="true">Active</MenuItem><MenuItem value="false">Draft</MenuItem></Field.Select>}
+          </Stack></DialogContent>
+          <DialogActions><Button onClick={() => setEditing(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></DialogActions>
+        </Form>
       </Dialog>
       <Dialog open={Boolean(editingCoupon)} onClose={() => !busy && setEditingCoupon(null)} fullWidth maxWidth="sm">
-        <DialogTitle>{editingCoupon?.id ? 'Edit coupon' : 'Create coupon'}</DialogTitle>
-        <form onSubmit={saveCoupon}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField name="code" label="Coupon code" defaultValue={editingCoupon?.code ?? ''} required inputProps={{ maxLength: 64 }} />
-          <Stack direction="row" spacing={2}><TextField name="discount_type" label="Discount type" select defaultValue={editingCoupon?.discount_type ?? 'percentage'} fullWidth><MenuItem value="percentage">Percentage</MenuItem><MenuItem value="fixed">Fixed amount</MenuItem></TextField><TextField name="discount" label="Discount" type="number" defaultValue={editingCoupon?.discount ?? ''} required inputProps={{ min: 0, step: '0.01' }} /></Stack>
-          <Stack direction="row" spacing={2}><TextField name="max_redemptions" label="Total uses (blank is unlimited)" type="number" defaultValue={editingCoupon?.max_redemptions ?? ''} inputProps={{ min: 1, max: 10000000 }} fullWidth /><TextField name="per_user_limit" label="Uses per account (blank is unlimited)" type="number" defaultValue={editingCoupon?.per_user_limit ?? ''} inputProps={{ min: 1, max: 1000 }} fullWidth /></Stack>
-          <TextField name="subscription_plan_ids" label="Eligible plans" select SelectProps={{ multiple: true }} defaultValue={editingCoupon?.subscription_plan_ids ?? []} required>{plans.filter((plan) => plan.status).map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}{plan.name_translations?.bn ? ` (${plan.name_translations.bn})` : ''}</MenuItem>)}</TextField>
-          <Stack direction="row" spacing={2}><TextField name="start_date" type="date" label="Starts" defaultValue={editingCoupon?.start_date?.slice?.(0, 10) ?? ''} InputLabelProps={{ shrink: true }} fullWidth /><TextField name="expire_date" type="date" label="Expires" defaultValue={editingCoupon?.expire_date?.slice?.(0, 10) ?? ''} InputLabelProps={{ shrink: true }} fullWidth /></Stack>
-          <TextField name="description" label="Description" defaultValue={editingCoupon?.description ?? ''} multiline minRows={2} />
-          <TextField name="status" label="Status" select defaultValue={editingCoupon?.status ? 'true' : 'false'}><MenuItem value="true">Active</MenuItem><MenuItem value="false">Inactive</MenuItem></TextField>
-        </Stack></DialogContent><DialogActions><Button onClick={() => setEditingCoupon(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></DialogActions></form>
+        <Form methods={couponMethods} onSubmit={saveCoupon}>
+          <DialogTitle>{editingCoupon?.id ? 'Edit coupon' : 'Create coupon'}</DialogTitle>
+          <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+            <Field.Text name="code" label="Coupon code *" inputProps={{ maxLength: 64 }} />
+            <Stack direction="row" spacing={2}>
+              <Field.Select name="discount_type" label="Discount type"><MenuItem value="percentage">Percentage</MenuItem><MenuItem value="fixed">Fixed amount</MenuItem></Field.Select>
+              <Field.Text name="discount" label="Discount *" type="number" fullWidth={false} inputProps={{ min: 0, step: '0.01' }} />
+            </Stack>
+            <Stack direction="row" spacing={2}>
+              <Field.Text name="max_redemptions" label="Total uses (blank is unlimited)" type="number" inputProps={{ min: 1, max: 10000000 }} />
+              <Field.Text name="per_user_limit" label="Uses per account (blank is unlimited)" type="number" inputProps={{ min: 1, max: 1000 }} />
+            </Stack>
+            <Field.MultiSelect
+              name="subscription_plan_ids"
+              label="Eligible plans *"
+              checkbox
+              chip
+              options={plans.filter((plan) => plan.status).map((plan) => ({
+                value: String(plan.id),
+                label: `${plan.name_translations?.en || plan.name}${plan.name_translations?.bn ? ` (${plan.name_translations.bn})` : ''}`,
+              }))}
+            />
+            <Stack direction="row" spacing={2}>
+              <Field.Text name="start_date" type="date" label="Starts" InputLabelProps={{ shrink: true }} />
+              <Field.Text name="expire_date" type="date" label="Expires" InputLabelProps={{ shrink: true }} />
+            </Stack>
+            <Field.Text name="description" label="Description" multiline minRows={2} />
+            <Field.Select name="status" label="Status"><MenuItem value="true">Active</MenuItem><MenuItem value="false">Inactive</MenuItem></Field.Select>
+          </Stack></DialogContent>
+          <DialogActions><Button onClick={() => setEditingCoupon(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></DialogActions>
+        </Form>
       </Dialog>
       <Dialog open={Boolean(cancelTarget)} onClose={() => !busy && setCancelTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Cancel subscription at period end?</DialogTitle>
@@ -580,26 +707,26 @@ export function SubscriptionManagementPage() {
       </Dialog>
 
       <Dialog open={Boolean(editingTrialPolicy)} onClose={() => !busy && setEditingTrialPolicy(null)} fullWidth maxWidth="sm">
-        <DialogTitle>{editingTrialPolicy?.id ? 'Edit trial policy' : 'Create trial policy'}</DialogTitle>
-        <form onSubmit={saveTrialPolicy}>
+        <Form methods={trialPolicyMethods} onSubmit={saveTrialPolicy}>
+          <DialogTitle>{editingTrialPolicy?.id ? 'Edit trial policy' : 'Create trial policy'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField required label="Policy name" value={editingTrialPolicy?.name ?? ''} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, name: event.target.value }))} />
-              <TextField required type="number" label="Trial days" value={editingTrialPolicy?.trial_days ?? '7'} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, trial_days: event.target.value }))} inputProps={{ min: 1, max: 90 }} />
-              <TextField select label="Target plan (optional)" value={editingTrialPolicy?.subscription_plan_id ?? ''} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, subscription_plan_id: event.target.value }))}>
+              <Field.Text name="name" label="Policy name *" />
+              <Field.Text name="trial_days" type="number" label="Trial days *" inputProps={{ min: 1, max: 90 }} />
+              <Field.Select name="subscription_plan_id" label="Target plan (optional)">
                 <MenuItem value="">All plans</MenuItem>
                 {plans.map((plan) => <MenuItem key={plan.id} value={String(plan.id)}>{plan.name_translations?.en || plan.name}</MenuItem>)}
-              </TextField>
-              <TextField label="Description" multiline minRows={2} value={editingTrialPolicy?.description ?? ''} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, description: event.target.value }))} />
-              <FormControlLabel control={<Switch checked={Boolean(editingTrialPolicy?.first_subscription_only)} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, first_subscription_only: event.target.checked }))} />} label="First subscription only" />
-              <FormControlLabel control={<Switch checked={Boolean(editingTrialPolicy?.status)} onChange={(event) => setEditingTrialPolicy((current) => ({ ...current, status: event.target.checked }))} />} label="Active" />
+              </Field.Select>
+              <Field.Text name="description" label="Description" multiline minRows={2} />
+              <Field.Switch name="first_subscription_only" label="First subscription only" />
+              <Field.Switch name="status" label="Active" />
             </Stack>
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setEditingTrialPolicy(null)} disabled={busy}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
-        </form>
+        </Form>
       </Dialog>
 
       <Drawer anchor="right" open={Boolean(selectedSubscriber)} onClose={() => setSelectedSubscriber(null)}>
