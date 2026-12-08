@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Schema;
 /** Checks Spatie grants and active temporary permissions directly, without consulting Laravel Gate overrides. */
 final class ExplicitPermission
 {
-    public static function allows(User $user, string $name): bool
+    public static function allows(User $user, string $name, ?string $resourceDepartment = null): bool
     {
         $accountIsEligible = $user->newQuery()
             ->whereKey($user->getKey())
@@ -52,14 +52,26 @@ final class ExplicitPermission
                 if ($scope === '') {
                     return true;
                 }
+                if ($resourceDepartment === null || $resourceDepartment === '') {
+                    continue;
+                }
                 if (Schema::hasTable('admin_department_staff') && Schema::hasTable('admin_departments')) {
-                    $inDepartment = DB::table('admin_department_staff as ds')
-                        ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
-                        ->where('ds.user_id', $user->getKey())
-                        ->where('d.is_active', true)
+                    $department = DB::table('admin_departments')
+                        ->where('is_active', true)
                         ->where(function ($q) use ($scope): void {
-                            $q->where('d.slug', $scope)->orWhere('d.id', $scope);
+                            $q->where('slug', $scope)->orWhere('id', $scope);
                         })
+                        ->first(['id', 'slug']);
+                    if (! $department) {
+                        continue;
+                    }
+                    $matchesResource = $resourceDepartment === (string) $department->id || $resourceDepartment === (string) $department->slug;
+                    if (! $matchesResource) {
+                        continue;
+                    }
+                    $inDepartment = DB::table('admin_department_staff')
+                        ->where('user_id', $user->getKey())
+                        ->where('department_id', $department->id)
                         ->exists();
                     if ($inDepartment) {
                         return true;
@@ -69,5 +81,10 @@ final class ExplicitPermission
         }
 
         return false;
+    }
+
+    public static function allowsForDepartment(User $user, string $name, string $resourceDepartment): bool
+    {
+        return self::allows($user, $name, $resourceDepartment);
     }
 }

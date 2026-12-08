@@ -112,51 +112,65 @@ class AdminSubscriptionOpsController extends Controller
             // Serialize adjustments with payments/renewals/refunds via customer row lock.
             \App\Models\User::query()->whereKey($row->user_id)->lockForUpdate()->firstOrFail();
 
-            // Apply governed complimentary grant / extension without fabricating financial records or deactivating paid periods.
-            if ($row->subscription_id) {
-                $sub = Subscription::query()
+            // Record governed complimentary/extension access separately without mutating paid subscription rows.
+            $plan = $row->plan_id ? Plan::query()->findOrFail($row->plan_id) : null;
+            if (! $plan && $row->subscription_id) {
+                $sourceSub = Subscription::query()
                     ->whereKey($row->subscription_id)
                     ->where('user_id', $row->user_id)
                     ->lockForUpdate()
                     ->firstOrFail();
-                abort_unless($sub->status === 'active', 409, 'Replaced or inactive subscriptions cannot be reactivated.');
-                $hasNewerActive = Subscription::query()
-                    ->where('user_id', $row->user_id)
-                    ->where('status', 'active')
-                    ->where('id', '>', $sub->id)
-                    ->exists();
-                abort_if($hasNewerActive, 409, 'A newer active subscription exists; apply the adjustment to the current subscription.');
+                $plan = Plan::query()->findOrFail($sourceSub->plan_id);
+            }
+            abort_unless((bool) $plan, 422, 'A valid plan or source subscription is required.');
 
-                $base = $sub->end_date && Carbon::parse($sub->end_date)->isFuture() ? Carbon::parse($sub->end_date) : $now;
-                $sub->forceFill([
-                    'end_date' => $base->copy()->addDays((int) $row->days),
-                ])->save();
-                \App\Models\User::query()->whereKey($row->user_id)->update(['is_subscribe' => 1]);
-            } elseif ($row->plan_id) {
-                $plan = Plan::query()->findOrFail($row->plan_id);
-                $latest = Subscription::query()
-                    ->where('user_id', $row->user_id)
-                    ->where('status', 'active')
-                    ->lockForUpdate()
-                    ->latest('id')
-                    ->first();
-                $base = $latest && $latest->end_date && Carbon::parse($latest->end_date)->isFuture() ? Carbon::parse($latest->end_date) : $now;
-                Subscription::query()->create([
-                    'plan_id' => $plan->id,
+            $latestActive = Subscription::query()
+                ->where('user_id', $row->user_id)
+                ->where('status', 'active')
+                ->where('end_date', '>', $now)
+                ->lockForUpdate()
+                ->orderByDesc('end_date')
+                ->first();
+
+            $effectiveStart = $latestActive && $latestActive->end_date
+                ? Carbon::parse($latestActive->end_date, 'UTC')
+                : $now;
+            $effectiveEnd = $effectiveStart->copy()->addDays((int) $row->days);
+            $isImmediatelyActive = $effectiveStart->lte($now);
+
+            $governedSub = Subscription::query()->create([
+                'plan_id' => $plan->id,
+                'user_id' => $row->user_id,
+                'name' => $plan->name.' (Governed '.$row->adjustment_type.')',
+                'identifier' => 'governed:'.$row->adjustment_type.':'.$row->id,
+                'type' => 'day',
+                'duration' => (string) $row->days,
+                'level' => $plan->level ?? 1,
+                'amount' => 0,
+                'total_amount' => 0,
+                'status' => $isImmediatelyActive ? 'active' : 'scheduled',
+                'is_trial' => 0,
+                'start_date' => $effectiveStart,
+                'end_date' => $effectiveEnd,
+                'payment_id' => null,
+            ]);
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('governed_entitlement_periods')) {
+                DB::table('governed_entitlement_periods')->insert([
+                    'id' => (string) Str::uuid7(),
+                    'adjustment_id' => $row->id,
                     'user_id' => $row->user_id,
-                    'name' => $plan->name.' (Governed '.$row->adjustment_type.')',
-                    'identifier' => 'governed:'.$row->adjustment_type.':'.$row->id,
-                    'type' => $plan->duration ?? 'day',
-                    'duration' => (string) $row->days,
-                    'level' => $plan->level ?? 1,
-                    'amount' => 0,
-                    'total_amount' => 0,
-                    'status' => 'active',
-                    'is_trial' => 0,
-                    'start_date' => $base,
-                    'end_date' => $base->copy()->addDays((int) $row->days),
-                    'payment_id' => null,
+                    'subscription_id' => $governedSub->id,
+                    'grant_type' => $row->adjustment_type,
+                    'duration_seconds' => (int) $row->days * 86400,
+                    'period_start_at' => $effectiveStart,
+                    'period_end_at' => $effectiveEnd,
+                    'created_at' => $now,
+                    'updated_at' => $now,
                 ]);
+            }
+
+            if ($isImmediatelyActive) {
                 \App\Models\User::query()->whereKey($row->user_id)->update(['is_subscribe' => 1]);
             }
 

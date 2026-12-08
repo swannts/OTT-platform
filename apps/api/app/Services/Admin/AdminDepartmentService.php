@@ -29,7 +29,7 @@ final class AdminDepartmentService
 
     public function show(User $actor, string $id): array
     {
-        $this->authorizeView($actor);
+        abort_unless(ExplicitPermission::allowsForDepartment($actor, 'admin.departments.view', $id), 403);
         $department = $this->departmentQuery()->where('departments.id', $id)->first();
         abort_unless($department !== null, 404);
         return $this->payload($department, true);

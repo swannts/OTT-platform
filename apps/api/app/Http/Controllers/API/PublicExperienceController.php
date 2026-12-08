@@ -46,16 +46,14 @@ class PublicExperienceController extends Controller
 
         $userId = $request->user()?->getKey();
         $ipHash = hash('sha256', (string) ($request->ip() ?: 'unknown'));
-        $consentGranted = $request->boolean('consent', false);
+        $consentGranted = false;
 
         if ($userId !== null && Schema::hasTable('marketing_consents')) {
-            $dbConsent = DB::table('marketing_consents')
+            $consentGranted = (bool) DB::table('marketing_consents')
                 ->where('user_id', $userId)
                 ->where('channel', 'advertising')
-                ->value('consented');
-            if ($dbConsent !== null) {
-                $consentGranted = (bool) $dbConsent;
-            }
+                ->where('consented', true)
+                ->exists();
         }
 
         $campaigns = DB::table('ad_display_campaigns')
@@ -141,18 +139,16 @@ class PublicExperienceController extends Controller
             return response()->json(['message' => 'Campaign is not active.'], 409);
         }
 
-        $authoritativeConsent = (bool) $data['consent_verified'];
+        $authoritativeConsent = false;
         if ($actorUserId !== null && Schema::hasTable('marketing_consents')) {
-            $dbConsent = DB::table('marketing_consents')
+            $authoritativeConsent = (bool) DB::table('marketing_consents')
                 ->where('user_id', $actorUserId)
                 ->where('channel', 'advertising')
-                ->value('consented');
-            if ($dbConsent !== null) {
-                $authoritativeConsent = (bool) $dbConsent;
-            }
+                ->where('consented', true)
+                ->exists();
         }
         if ($campaign->consent_required && ! $authoritativeConsent) {
-            return response()->json(['message' => 'Advertising consent is required before recording ad events.'], 403);
+            return response()->json(['message' => 'Authoritative advertising consent record is required before recording ad events.'], 403);
         }
 
         $result = DB::transaction(function () use ($data, $campaign, $token, $actorUserId, $ipHash, $authoritativeConsent): string {
