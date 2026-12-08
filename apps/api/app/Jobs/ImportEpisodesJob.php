@@ -83,10 +83,7 @@ class ImportEpisodesJob implements ShouldQueue
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     if (($headers = fgetcsv($handle)) !== false) {
                         while (($dataRow = fgetcsv($handle)) !== false) {
-                            $minLength = min(count($headers), count($dataRow));
-                            $headersSlice = array_slice($headers, 0, $minLength);
-                            $rowSlice = array_slice($dataRow, 0, $minLength);
-                            $rows->push(array_combine($headersSlice, $rowSlice));
+                            $rows->push(self::mapImportRow($headers, $dataRow));
                         }
                     }
                     fclose($handle);
@@ -94,13 +91,7 @@ class ImportEpisodesJob implements ShouldQueue
             } else {
                 $rows = collect(Excel::toArray(new \stdClass(), $fullPath)[0]);
                 $headers = $rows->shift();
-                $rows = $rows->map(function ($row) use ($headers) {
-                    // Ensure both arrays have the same length
-                    $minLength = min(count($headers), count($row));
-                    $headersSlice = array_slice($headers, 0, $minLength);
-                    $rowSlice = array_slice($row, 0, $minLength);
-                    return array_combine($headersSlice, $rowSlice);
-                });
+                $rows = $rows->map(fn ($row) => self::mapImportRow($headers, $row));
             }
             
             // Check if required headers exist
@@ -129,6 +120,7 @@ class ImportEpisodesJob implements ShouldQueue
             $displayRow = 2; // header is row 1
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
+                if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
                 
                 
                 // Check required fields

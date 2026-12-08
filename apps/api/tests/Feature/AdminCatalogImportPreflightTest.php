@@ -44,8 +44,11 @@ class AdminCatalogImportPreflightTest extends TestCase
         $editor->assignRole('content_editor');
         $lines = ['Name,Description,Status,Image URL'];
         for ($row = 1; $row <= 110; $row++) {
-            $name = $row === 105 ? '' : "Genre {$row}";
-            $lines[] = implode(',', [$name, 'A valid description', 'Active', 'https://example.test/genre.jpg']);
+            if ($row === 105) {
+                $lines[] = 'Genre 105,A valid description,Active';
+                continue;
+            }
+            $lines[] = implode(',', ["Genre {$row}", 'A valid description', 'Active', 'https://example.test/genre.jpg']);
         }
 
         $response = $this->actingAs($editor, 'sanctum')->post('/api/admin/catalog/import', [
@@ -57,6 +60,7 @@ class AdminCatalogImportPreflightTest extends TestCase
             ->assertJsonPath('data.status', 'validation_failed')
             ->assertJsonPath('data.invalid_rows', 1);
         $this->assertStringContainsString('Row 106:', json_encode($response->json('data.errors')));
+        $this->assertStringContainsString('Expected 4 columns, received 3.', json_encode($response->json('data.errors')));
         Queue::assertNothingPushed();
     }
 }

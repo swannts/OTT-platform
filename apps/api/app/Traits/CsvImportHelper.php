@@ -5,6 +5,27 @@ namespace App\Traits;
 trait CsvImportHelper
 {
     /**
+     * Map an import row without concealing missing or extra cells from preflight validation.
+     *
+     * @param array<int, mixed> $headers
+     * @param array<int, mixed> $row
+     * @return array<string, mixed>
+     */
+    protected static function mapImportRow(array $headers, array $row): array
+    {
+        $expected = count($headers);
+        $actual = count($row);
+        $values = array_pad(array_slice($row, 0, $expected), $expected, null);
+        $mapped = $expected > 0 ? array_combine($headers, $values) : [];
+
+        if ($actual !== $expected) {
+            $mapped['_import_row_shape_error'] = "Expected {$expected} columns, received {$actual}.";
+        }
+
+        return $mapped;
+    }
+
+    /**
      * Clean CSV row by removing blank columns and trimming whitespace
      * 
      * @param array $row

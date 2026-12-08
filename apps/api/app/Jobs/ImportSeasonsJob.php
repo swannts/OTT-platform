@@ -57,7 +57,7 @@ class ImportSeasonsJob implements ShouldQueue
                 if ($handle !== false) {
                     $header = fgetcsv($handle);
                     while (($row = fgetcsv($handle)) !== false) {
-                        $rows[] = array_combine($header, $row);
+                        $rows[] = self::mapImportRow($header, $row);
                     }
                     fclose($handle);
                 }
@@ -74,7 +74,7 @@ class ImportSeasonsJob implements ShouldQueue
                 $header = $excelData[0][0] ?? [];
                 $dataRows = array_slice($excelData[0], 1);
                 foreach ($dataRows as $row) {
-                    $rows[] = array_combine($header, $row);
+                    $rows[] = self::mapImportRow($header, $row);
                 }
             } catch (\Exception $e) {
                 return [
@@ -99,6 +99,7 @@ class ImportSeasonsJob implements ShouldQueue
         foreach ($rows as $index => $row) {
             $rowErrors = [];
             $rowNumber = $index + 2; // +2 to match CSV row numbers (Row 1 = header, Row 2 = first data row)
+            if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
             
             // Basic validation for seasons
             if (empty($row['Name'])) {

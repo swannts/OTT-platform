@@ -60,7 +60,7 @@ class ImportMoviesJob implements ShouldQueue
                 if ($handle !== false) {
                     $header = fgetcsv($handle);
                     while (($row = fgetcsv($handle)) !== false) {
-                        $rows[] = array_combine($header, $row);
+                        $rows[] = self::mapImportRow($header, $row);
                     }
                     fclose($handle);
                 }
@@ -77,7 +77,7 @@ class ImportMoviesJob implements ShouldQueue
                 $header = $excelData[0][0] ?? [];
                 $dataRows = array_slice($excelData[0], 1);
                 foreach ($dataRows as $row) {
-                    $rows[] = array_combine($header, $row);
+                    $rows[] = self::mapImportRow($header, $row);
                 }
             } catch (\Exception $e) {
                 return [
@@ -102,6 +102,7 @@ class ImportMoviesJob implements ShouldQueue
         foreach ($rows as $index => $row) {
             $rowErrors = [];
             $rowNumber = $index + 2; // Actual row number in file (header is row 1, first data row is row 2)
+            if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
             
             // Basic validation for movies (required fields first)
             if (empty($row['Name'])) {

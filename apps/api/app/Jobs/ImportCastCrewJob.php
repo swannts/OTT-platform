@@ -57,10 +57,7 @@ class ImportCastCrewJob implements ShouldQueue
                 }
                 $rowIndex = 2;
                 while (($csvRow = fgetcsv($handle)) !== false) {
-                    if (count($csvRow) < count($headers)) {
-                        $csvRow = array_pad($csvRow, count($headers), '');
-                    }
-                    $row = array_combine($headers, array_slice($csvRow, 0, count($headers)));
+                    $row = self::mapImportRow($headers, $csvRow);
                     $allBlank = true;
                     foreach ($row as $cell) { if (trim((string)$cell) !== '') { $allBlank = false; break; } }
                     if ($allBlank) { $rowIndex++; continue; }
@@ -72,13 +69,7 @@ class ImportCastCrewJob implements ShouldQueue
             } else {
                 $rows = collect(Excel::toArray(new \stdClass(), $fullPath)[0]);
                 $headers = $rows->shift();
-                $rows = $rows->map(function ($row) use ($headers) {
-                    $minLength = min(count($headers), count($row));
-                    $headersSlice = array_slice($headers, 0, $minLength);
-                    $rowSlice = array_slice($row, 0, $minLength);
-                    $assoc = array_combine($headersSlice, $rowSlice);
-                    return $assoc;
-                });
+                $rows = $rows->map(fn ($row) => self::mapImportRow($headers, $row));
             }
 
             $requiredHeaders = ['Name', 'Type'];
@@ -104,6 +95,7 @@ class ImportCastCrewJob implements ShouldQueue
             $errorCount = 0;
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
+                if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
 
                 if (!isset($row['Name']) || trim((string)$row['Name']) === '') {
                     $rowErrors[] = __('messages.name_required');
