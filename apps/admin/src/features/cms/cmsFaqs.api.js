@@ -10,4 +10,5 @@ export const cmsFaqsApi = {
   submit: (id) => axios.post(`${base}/revisions/${encodeURIComponent(id)}/submit`).then((response) => response.data),
   approve: (id, data) => axios.post(`${base}/revisions/${encodeURIComponent(id)}/approve`, data).then((response) => response.data),
   reject: (id, data) => axios.post(`${base}/revisions/${encodeURIComponent(id)}/reject`, data).then((response) => response.data),
+  restoreAsDraft: (id, data) => axios.post(`${base}/revisions/${encodeURIComponent(id)}/restore`, data).then((response) => response.data),
 };

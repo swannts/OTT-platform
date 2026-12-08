@@ -102,6 +102,7 @@ Route::prefix('admin')->group(function () {
         Route::post('cms/faqs/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
         Route::post('cms/faqs/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
         Route::post('cms/faqs/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
+        Route::post('cms/faqs/revisions/{revision}/restore', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'restoreAsDraft'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
         Route::prefix('advertising/campaigns')->group(function (): void {
             Route::get('/', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'campaigns'])->middleware('explicit.permission:advertising.campaigns.view');
             Route::get('/revisions', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'revisions'])->middleware('explicit.permission:advertising.campaigns.view');

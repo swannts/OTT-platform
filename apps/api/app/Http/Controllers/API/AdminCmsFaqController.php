@@ -173,17 +173,20 @@ final class AdminCmsFaqController extends Controller
                 $before = ['question' => $faq->question, 'status' => (bool) $faq->status];
                 DB::table('faqs')->where('id', $faq->id)->update($attributes);
                 $publicId = $faq->public_id;
+                $publishedFaqId = $faq->id;
             } else {
                 $publicId = (string) Str::uuid7();
                 $attributes += ['public_id' => $publicId, 'created_by' => $request->user()->id, 'created_at' => now('UTC'), 'deleted_at' => null];
-                DB::table('faqs')->insert($attributes);
+                $publishedFaqId = DB::table('faqs')->insertGetId($attributes);
                 $before = null;
             }
-            DB::table('admin_cms_faq_revisions')->where('id', $revision)->update([
+            $revisionUpdate = [
                 'status' => 'published', 'reviewed_by' => $request->user()->id,
                 'reviewed_at' => now('UTC'), 'review_note' => $data['review_note'] ?? null,
                 'updated_at' => now('UTC'),
-            ]);
+            ];
+            if ($record->faq_id === null) $revisionUpdate['faq_id'] = $publishedFaqId;
+            DB::table('admin_cms_faq_revisions')->where('id', $revision)->update($revisionUpdate);
             $audit->record($request->user(), 'cms.faq.revision.approved', 'admin_cms_faq_revision', $revision,
                 $before, ['faq_public_id' => $publicId, 'status' => (bool) $record->publish_status ? 'published' : 'inactive', 'review_note' => $data['review_note'] ?? null]);
         }, 3);
@@ -210,6 +213,38 @@ final class AdminCmsFaqController extends Controller
         }, 3);
 
         return response()->json(['data' => $this->revisionPayload($revision)]);
+    }
+
+    public function restoreAsDraft(Request $request, string $revision, AdminAuditLogger $audit): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:1000']]);
+        $reason = trim($data['reason']);
+        abort_if(mb_strlen($reason) < 5, 422, 'A meaningful restoration reason is required.');
+        $newRevisionId = (string) Str::uuid7();
+
+        DB::transaction(function () use ($request, $revision, $reason, $newRevisionId, $audit): void {
+            $historical = DB::table('admin_cms_faq_revisions')->where('id', $revision)->lockForUpdate()->first();
+            abort_unless($historical, 404);
+            abort_unless($historical->status === 'published' && in_array($historical->operation, ['create', 'update'], true) && $historical->faq_id !== null,
+                409, 'Only a previously published FAQ version linked to a current record can be restored.');
+
+            $faq = DB::table('faqs')->where('id', $historical->faq_id)->whereNull('deleted_at')->lockForUpdate()->first();
+            abort_unless($faq, 409, 'The FAQ record is no longer available.');
+            $restorationReason = 'Restore from published revision '.$revision.'. '.$reason;
+            $now = now('UTC');
+            DB::table('admin_cms_faq_revisions')->insert([
+                'id' => $newRevisionId, 'faq_id' => $faq->id, 'operation' => 'update',
+                'question' => $historical->question, 'question_bn' => $historical->question_bn,
+                'answer' => $historical->answer, 'answer_bn' => $historical->answer_bn,
+                'publish_status' => $historical->publish_status,
+                'source_hash' => $this->faqHash($faq), 'status' => 'draft',
+                'change_reason' => $restorationReason, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $audit->record($request->user(), 'cms.faq.revision.restored_as_draft', 'admin_cms_faq_revision', $newRevisionId,
+                null, ['faq_public_id' => $faq->public_id, 'restored_from_revision' => $revision, 'status' => 'draft', 'reason' => $reason]);
+        }, 3);
+
+        return response()->json(['data' => $this->revisionPayload($newRevisionId)], 201);
     }
 
     private function validatedRevision(Request $request, bool $creating): array

@@ -83,4 +83,46 @@ class AdminCmsFaqWorkflowTest extends TestCase
         $this->postJson('/api/admin/cms/faqs/revisions/'.$revisionB.'/approve')->assertStatus(409);
         $this->assertDatabaseHas('faqs', ['public_id' => $publicId, 'question' => 'How do I contact the support team?']);
     }
+
+    public function test_published_faq_version_can_be_restored_only_as_an_independently_reviewed_draft(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('super-admin');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('platform_admin');
+
+        $originalId = $this->actingAs($editor, 'sanctum')->postJson('/api/admin/cms/faqs/revisions', [
+            'operation' => 'create', 'question' => 'How do I contact support?',
+            'answer' => 'Open the support section in your account.', 'publish_status' => true,
+            'reason' => 'Publish the original support answer.',
+        ])->assertCreated()->json('data.id');
+        $this->postJson('/api/admin/cms/faqs/revisions/'.$originalId.'/submit')->assertOk();
+        $publicId = $this->actingAs($reviewer, 'sanctum')->postJson('/api/admin/cms/faqs/revisions/'.$originalId.'/approve')
+            ->assertOk()->json('data.faq_public_id');
+
+        $newerId = $this->actingAs($editor, 'sanctum')->postJson('/api/admin/cms/faqs/revisions', [
+            'operation' => 'update', 'faq_public_id' => $publicId,
+            'question' => 'Where can I get account help?', 'answer' => 'Submit a help request from your account.',
+            'publish_status' => true, 'reason' => 'Update the support instructions.',
+        ])->assertCreated()->json('data.id');
+        $this->postJson('/api/admin/cms/faqs/revisions/'.$newerId.'/submit')->assertOk();
+        $this->actingAs($reviewer, 'sanctum')->postJson('/api/admin/cms/faqs/revisions/'.$newerId.'/approve')->assertOk();
+
+        $restored = $this->actingAs($editor, 'sanctum')->postJson('/api/admin/cms/faqs/revisions/'.$originalId.'/restore', [
+            'reason' => 'The updated instructions are no longer accurate.',
+        ])->assertCreated()->assertJsonPath('data.status', 'draft')
+            ->assertJsonPath('data.operation', 'update')
+            ->assertJsonPath('data.question', 'How do I contact support?')
+            ->json('data');
+        $this->assertStringContainsString($originalId, $restored['change_reason']);
+        $this->assertDatabaseHas('faqs', ['public_id' => $publicId, 'question' => 'Where can I get account help?']);
+
+        $this->postJson('/api/admin/cms/faqs/revisions/'.$restored['id'].'/submit')->assertOk();
+        $this->postJson('/api/admin/cms/faqs/revisions/'.$restored['id'].'/approve')->assertForbidden();
+        $this->actingAs($reviewer, 'sanctum')->postJson('/api/admin/cms/faqs/revisions/'.$restored['id'].'/approve')->assertOk();
+        $this->assertDatabaseHas('faqs', ['public_id' => $publicId, 'question' => 'How do I contact support?']);
+        $this->assertDatabaseHas('admin_audit_logs', [
+            'action' => 'cms.faq.revision.restored_as_draft', 'resource_id' => $restored['id'],
+        ]);
+    }
 }

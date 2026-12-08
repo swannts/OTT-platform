@@ -53,6 +53,9 @@ export function CmsFaqsPage() {
   const [faqPublicId, setFaqPublicId] = useState(null);
   const [revisionId, setRevisionId] = useState(null);
   const [review, setReview] = useState(null);
+  const [restoreTarget, setRestoreTarget] = useState(null);
+  const [restoreReason, setRestoreReason] = useState('');
+  const [restoring, setRestoring] = useState(false);
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -101,6 +104,20 @@ export function CmsFaqsPage() {
     catch (cause) { setError(getError(cause)); }
   };
 
+  const restoreRevision = async (event) => {
+    event.preventDefault();
+    if (!restoreTarget) return;
+    setRestoring(true); setError('');
+    try {
+      await cmsFaqsApi.restoreAsDraft(restoreTarget.id, { reason: restoreReason.trim() });
+      setRestoreTarget(null); setRestoreReason('');
+      setNotice('A new FAQ draft was created from that published version. The live FAQ is unchanged until independent approval.');
+      if (revisionPage === 0) await load();
+      else setRevisionPage(0);
+    } catch (cause) { setError(getError(cause)); }
+    finally { setRestoring(false); }
+  };
+
   const decide = async (event) => {
     event.preventDefault(); if (!review) return;
     try {
@@ -126,7 +143,7 @@ export function CmsFaqsPage() {
           </Card>
           <Card sx={{ p: 2.5 }}>
             <Typography variant="h6" sx={{ mb: 2 }}>Editorial revisions</Typography>
-            {revisions.length === 0 ? <Alert severity="info">No FAQ revisions are waiting in the editorial history.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Question</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / review note</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{revisions.map((revision) => <TableRow key={revision.id}><TableCell>{revision.question}</TableCell><TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'published' ? 'success' : revision.status === 'rejected' ? 'error' : 'default'} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right">{canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => openRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision)}>Submit</Button></>}{canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => setReview({ id: revision.id, decision: 'reject', note: '' })}>Reject</Button><Button size="small" color="success" onClick={() => setReview({ id: revision.id, decision: 'approve', note: '' })}>Approve</Button></>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {revisions.length === 0 ? <Alert severity="info">No FAQ revisions are waiting in the editorial history.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Question</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / review note</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{revisions.map((revision) => <TableRow key={revision.id}><TableCell>{revision.question}</TableCell><TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'published' ? 'success' : revision.status === 'rejected' ? 'error' : 'default'} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right">{canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => openRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision)}>Submit</Button></>}{canManage && revision.status === 'published' && revision.faq_public_id && <Button size="small" onClick={() => { setRestoreTarget(revision); setRestoreReason(''); }}>Restore as draft</Button>}{canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => setReview({ id: revision.id, decision: 'reject', note: '' })}>Reject</Button><Button size="small" color="success" onClick={() => setReview({ id: revision.id, decision: 'approve', note: '' })}>Approve</Button></>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
             <TablePagination component="div" count={revisionTotal} page={revisionPage} onPageChange={(_, value) => setRevisionPage(value)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
         </>}
@@ -141,6 +158,7 @@ export function CmsFaqsPage() {
         <FormControlLabel control={<Switch checked={form.publish_status} onChange={(event) => setForm({ ...form, publish_status: event.target.checked })} />} label="Active after approval" />
         <TextField required multiline minRows={2} label="Change reason" value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} inputProps={{ maxLength: 1000 }} />
       </Stack></DialogContent><DialogActions><Button onClick={() => setEditorOpen(false)}>Cancel</Button><Button type="submit" variant="contained">Save draft</Button></DialogActions></form></Dialog>
+      <Dialog open={Boolean(restoreTarget)} onClose={() => !restoring && setRestoreTarget(null)} fullWidth maxWidth="sm"><form onSubmit={restoreRevision}><DialogTitle>Restore published FAQ version</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Alert severity="info">This copies the selected historical text into a new draft. The published FAQ stays unchanged until another reviewer approves the draft.</Alert><Typography variant="body2">Restore “{restoreTarget?.question}” as a draft?</Typography><TextField required fullWidth multiline minRows={2} label="Restoration reason" value={restoreReason} onChange={(event) => setRestoreReason(event.target.value)} inputProps={{ minLength: 5, maxLength: 1000 }} /></Stack></DialogContent><DialogActions><Button onClick={() => setRestoreTarget(null)} disabled={restoring}>Cancel</Button><Button type="submit" variant="contained" disabled={restoring || restoreReason.trim().length < 5}>Create draft</Button></DialogActions></form></Dialog>
       <Dialog open={Boolean(review)} onClose={() => setReview(null)} fullWidth maxWidth="sm"><form onSubmit={decide}><DialogTitle>{review?.decision === 'approve' ? 'Approve and publish FAQ' : 'Reject FAQ revision'}</DialogTitle><DialogContent><TextField required={review?.decision === 'reject'} fullWidth multiline minRows={2} sx={{ mt: 1 }} label={review?.decision === 'reject' ? 'Required reviewer feedback' : 'Reviewer note (optional)'} value={review?.note || ''} onChange={(event) => setReview({ ...review, note: event.target.value })} inputProps={{ maxLength: 1000 }} /></DialogContent><DialogActions><Button onClick={() => setReview(null)}>Cancel</Button><Button type="submit" variant="contained">Confirm</Button></DialogActions></form></Dialog>
     </DashboardContent>
   );
