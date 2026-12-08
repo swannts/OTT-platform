@@ -109,37 +109,82 @@ final class AdminCustomerController extends Controller
     public function show(Request $request, int $customer, AdminAuditLogger $audit): JsonResponse
     {
         $this->authorize($request, 'admin.users.view');
+        $actor = $request->user();
         $user = $this->customer($customer);
         $profileColumns = ['id', 'name', 'avatar', 'created_at'];
         if (Schema::hasColumn('user_multi_profiles', 'is_child_profile')) $profileColumns[] = 'is_child_profile';
-        $latestPpvTransactions = DB::table('payperviewstransactions')->select('pay_per_view_id')
-            ->selectRaw('MAX(id) as latest_id')->where('user_id', $customer)->groupBy('pay_per_view_id');
+
+        $canSubscriptions = ExplicitPermission::allows($actor, 'subscriptions.view') || ExplicitPermission::allows($actor, 'subscriptions.subscribers.view');
+        $canPayments = ExplicitPermission::allows($actor, 'finance.payments.view') || ExplicitPermission::allows($actor, 'support.payments.view');
+        $canRentals = $canPayments || ExplicitPermission::allows($actor, 'ppv.operations.view');
+        $canSupport = ExplicitPermission::allows($actor, 'support.tickets.manage');
+        $canSecurity = ExplicitPermission::allows($actor, 'audit.view');
+        $canMarketing = ExplicitPermission::allows($actor, 'marketing.campaigns.manage') || ExplicitPermission::allows($actor, 'admin.users.update');
+
         $data = [
             'customer' => $user->only(['id', 'first_name', 'last_name', 'username', 'email', 'mobile', 'country_code', 'status', 'is_banned', 'is_subscribe', 'email_verified_at', 'created_at', 'updated_at']),
-            'marketing_consents' => DB::table('marketing_consents')->where('user_id', $customer)->orderBy('channel')
-                ->get(['channel', 'consented', 'consented_at', 'source', 'updated_at']),
-            'marketing_consent_events' => Schema::hasTable('marketing_consent_events')
-                ? DB::table('marketing_consent_events')->where('user_id', $customer)->orderByDesc('changed_at')->orderByDesc('id')->limit(20)
-                    ->get(['id', 'channel', 'consented', 'source', 'actor_type', 'changed_at'])
-                : collect(),
             'profiles' => DB::table('user_multi_profiles')->where('user_id', $customer)->whereNull('deleted_at')->orderBy('id')->get($profileColumns),
             'devices' => DB::table('devices')->where('user_id', $customer)->whereNull('deleted_at')->orderByDesc('last_activity')->limit(50)->get(['id', 'device_name', 'platform', 'active_profile', 'last_activity', 'created_at']),
-            'subscriptions' => DB::table('subscriptions')->where('user_id', $customer)->whereNull('deleted_at')->orderByDesc('id')->limit(50)->get(['id', 'plan_id', 'name', 'identifier', 'status', 'is_trial', 'start_date', 'end_date', 'amount', 'total_amount', 'level']),
-            'entitlement_periods' => Schema::hasTable('subscription_entitlement_periods')
-                ? DB::table('subscription_entitlement_periods')->where('user_id', $customer)->orderByDesc('period_start_at')->limit(100)->get(['id', 'verified_payment_id', 'subscription_id', 'duration_seconds', 'period_start_at', 'period_end_at', 'refunded_at']) : collect(),
-            'rentals' => DB::table('pay_per_views')->leftJoin('entertainments', 'entertainments.id', '=', 'pay_per_views.movie_id')
+            'notes' => DB::table('admin_customer_notes')->where('customer_id', $customer)->orderByDesc('id')->limit(100)->get(['id', 'author_id', 'note', 'created_at']),
+        ];
+
+        if ($canMarketing) {
+            $data['marketing_consents'] = DB::table('marketing_consents')->where('user_id', $customer)->orderBy('channel')
+                ->get(['channel', 'consented', 'consented_at', 'source', 'updated_at']);
+            $data['marketing_consent_events'] = Schema::hasTable('marketing_consent_events')
+                ? DB::table('marketing_consent_events')->where('user_id', $customer)->orderByDesc('changed_at')->orderByDesc('id')->limit(20)
+                    ->get(['id', 'channel', 'consented', 'source', 'actor_type', 'changed_at'])
+                : collect();
+        }
+        if ($canSubscriptions) {
+            $data['subscriptions'] = DB::table('subscriptions')->where('user_id', $customer)->whereNull('deleted_at')->orderByDesc('id')->limit(50)->get(['id', 'plan_id', 'name', 'identifier', 'status', 'is_trial', 'start_date', 'end_date', 'amount', 'total_amount', 'level']);
+            $data['entitlement_periods'] = Schema::hasTable('subscription_entitlement_periods')
+                ? DB::table('subscription_entitlement_periods')->where('user_id', $customer)->orderByDesc('period_start_at')->limit(100)->get(['id', 'verified_payment_id', 'subscription_id', 'duration_seconds', 'period_start_at', 'period_end_at', 'refunded_at']) : collect();
+        }
+        if ($canRentals) {
+            $latestPpvTransactions = DB::table('payperviewstransactions')->select('pay_per_view_id')
+                ->selectRaw('MAX(id) as latest_id')->where('user_id', $customer)->groupBy('pay_per_view_id');
+            $data['rentals'] = DB::table('pay_per_views')
+                ->leftJoin('entertainments', function ($join): void {
+                    $join->on('entertainments.id', '=', 'pay_per_views.movie_id')
+                        ->whereIn('pay_per_views.type', ['movie', 'tvshow', 'tv_show']);
+                })
+                ->leftJoin('episodes', function ($join): void {
+                    $join->on('episodes.id', '=', 'pay_per_views.movie_id')
+                        ->where('pay_per_views.type', '=', 'episode');
+                })
+                ->leftJoin('videos', function ($join): void {
+                    $join->on('videos.id', '=', 'pay_per_views.movie_id')
+                        ->where('pay_per_views.type', '=', 'video');
+                })
                 ->leftJoinSub($latestPpvTransactions, 'latest_ppv', 'latest_ppv.pay_per_view_id', '=', 'pay_per_views.id')
                 ->leftJoin('payperviewstransactions as ppv_payment', 'ppv_payment.id', '=', 'latest_ppv.latest_id')
                 ->where('pay_per_views.user_id', $customer)->orderByDesc('pay_per_views.created_at')->limit(50)
-                ->get(['pay_per_views.id', 'pay_per_views.movie_id', 'entertainments.name as content_name', 'pay_per_views.type', 'pay_per_views.price', 'ppv_payment.payment_status', 'pay_per_views.view_expiry_date', 'pay_per_views.created_at']),
-            'transactions' => $this->transactions($customer),
-            'security_events' => DB::table('admin_audit_logs')->where('resource_id', (string) $customer)->whereIn('resource_type', ['customer', User::class])
-                ->orderByDesc('id')->limit(50)->get(['id', 'actor_id', 'action', 'outcome', 'created_at']),
-            'support_tickets' => DB::table('support_tickets')->where('customer_id', $customer)->orderByDesc('created_at')->limit(50)
-                ->get(['id', 'public_id', 'subject', 'category', 'priority', 'status', 'assigned_to', 'created_at', 'resolved_at']),
-            'notes' => DB::table('admin_customer_notes')->where('customer_id', $customer)->orderByDesc('id')->limit(100)->get(['id', 'author_id', 'note', 'created_at']),
-        ];
-        $audit->record($request->user(), 'admin.customer.viewed', 'customer', $customer, null, ['sections' => array_keys($data)]);
+                ->get([
+                    'pay_per_views.id',
+                    'pay_per_views.movie_id',
+                    DB::raw('COALESCE(entertainments.name, episodes.name, videos.name) as content_name'),
+                    'pay_per_views.type',
+                    'pay_per_views.price',
+                    'ppv_payment.payment_status',
+                    'pay_per_views.view_expiry_date',
+                    'pay_per_views.created_at',
+                ]);
+        }
+        if ($canPayments) {
+            $data['transactions'] = $this->transactions($customer);
+        }
+        if ($canSecurity) {
+            $data['security_events'] = DB::table('admin_audit_logs')->where('resource_id', (string) $customer)->whereIn('resource_type', ['customer', User::class])
+                ->orderByDesc('id')->limit(50)->get(['id', 'actor_id', 'action', 'outcome', 'created_at']);
+        }
+        if ($canSupport) {
+            $data['support_tickets'] = DB::table('support_tickets')->where('customer_id', $customer)->orderByDesc('created_at')->limit(50)
+                ->get(['id', 'public_id', 'subject', 'category', 'priority', 'status', 'assigned_to', 'created_at', 'resolved_at']);
+        }
+
+        $data['authorized_sections'] = array_keys($data);
+        $audit->record($request->user(), 'admin.customer.viewed', 'customer', $customer, null, ['sections' => $data['authorized_sections']]);
 
         return response()->json(['data' => $data]);
     }
@@ -174,7 +219,7 @@ final class AdminCustomerController extends Controller
         if ($data['status'] === 'banned') $this->authorize($request, 'admin.users.ban');
         $result = DB::transaction(function () use ($customer, $data, $request, $audit): array {
             $user = User::query()->whereDoesntHave('roles')->lockForUpdate()->findOrFail($customer);
-            if ($data['status'] === 'active' && (bool) $user->is_banned) {
+            if ((bool) $user->is_banned && $data['status'] !== 'banned') {
                 $this->authorize($request, 'admin.users.ban');
             }
             $before = ['status' => (int) $user->status, 'is_banned' => (bool) $user->is_banned];

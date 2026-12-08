@@ -21,6 +21,7 @@ final class AdminApprovalInboxService
         'expenses' => ['permission' => 'finance.expenses.approve', 'table' => 'finance_expense_claims', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/expenses', 'type' => 'Expense claim'],
         'budgets' => ['permission' => 'finance.budgets.approve', 'table' => 'finance_budget_versions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'created_at', 'route' => '/dashboard/finance/budgets', 'type' => 'Budget revision'],
         'partners' => ['permission' => 'partners.directory.approve', 'table' => 'commercial_partners', 'owner' => 'submitted_by', 'status' => 'in_review', 'date' => 'submitted_at', 'route' => '/dashboard/partners', 'type' => 'Partner onboarding'],
+        'pages' => ['permission' => 'cms.pages.approve', 'table' => 'admin_cms_page_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/cms/pages', 'type' => 'Page publication'],
         'faqs' => ['permission' => 'cms.faqs.approve', 'table' => 'admin_cms_faq_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/cms/faqs', 'type' => 'FAQ publication'],
         'blogs' => ['permission' => 'cms.blogs.approve', 'table' => 'admin_cms_blog_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/cms/blogs', 'type' => 'Blog publication'],
         'advertising' => ['permission' => 'advertising.campaigns.approve', 'table' => 'admin_vast_campaign_revisions', 'owner' => 'submitted_by', 'status' => 'pending_approval', 'date' => 'submitted_at', 'route' => '/dashboard/advertising', 'type' => 'VAST campaign'],
@@ -218,6 +219,10 @@ final class AdminApprovalInboxService
             case 'partners':
                 $title = $row->display_name ?: $row->legal_name ?: $title;
                 $summary = ucfirst((string) $row->partner_type).' partner onboarding';
+                break;
+            case 'pages':
+                $title = $row->name ?: $row->slug ?: $title;
+                $summary = ucfirst((string) $row->operation).' page publication';
                 break;
             case 'faqs':
                 $title = $row->question ?: $title;

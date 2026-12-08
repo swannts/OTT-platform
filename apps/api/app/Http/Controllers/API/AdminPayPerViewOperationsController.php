@@ -42,11 +42,11 @@ final class AdminPayPerViewOperationsController extends Controller
 
         $page = $query->orderBy('title')->paginate(min(max((int) ($filters['per_page'] ?? 25), 1), 100));
         $counts = [];
-        foreach (collect($page->items())->groupBy('content_type') as $type => $items) {
+        foreach (collect($page->items())->groupBy('entitlement_type') as $entitlementType => $items) {
             $ids = $items->pluck('id')->all();
-            $entitlementType = $items->first()->entitlement_type;
-            $counts[$type] = DB::table('pay_per_views')->where('type', $entitlementType)->whereIn('movie_id', $ids)
-                ->selectRaw("movie_id, COUNT(*) as total_access, SUM(CASE WHEN (first_play_date IS NULL AND (view_expiry_date IS NULL OR view_expiry_date > ?)) OR (first_play_date IS NOT NULL AND ((access_duration > 0 AND DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?) OR (access_duration IS NULL AND (view_expiry_date IS NULL OR view_expiry_date > ?)))) THEN 1 ELSE 0 END) as active_access", [now('UTC'), now('UTC'), now('UTC')])
+            $typeCandidates = $entitlementType === 'tvshow' ? ['tvshow', 'tv_show'] : [$entitlementType];
+            $counts[$entitlementType] = DB::table('pay_per_views')->whereIn('type', $typeCandidates)->whereIn('movie_id', $ids)
+                ->selectRaw("movie_id, COUNT(*) as total_access, SUM(CASE WHEN (first_play_date IS NULL AND (view_expiry_date IS NULL OR view_expiry_date > ?)) OR (first_play_date IS NOT NULL AND ((COALESCE(access_duration, 0) > 0 AND DATE_ADD(first_play_date, INTERVAL access_duration DAY) > ?) OR (COALESCE(access_duration, 0) <= 0 AND (view_expiry_date IS NULL OR view_expiry_date > ?)))) THEN 1 ELSE 0 END) as active_access", [now('UTC'), now('UTC'), now('UTC')])
                 ->whereNotExists(function ($revoked): void {
                     $revoked->selectRaw('1')->from('payperviewstransactions as ppv_tx')
                         ->join('verified_payments as payment', function ($join): void {
@@ -66,7 +66,7 @@ final class AdminPayPerViewOperationsController extends Controller
                 ->groupBy('movie_id')->get()->keyBy('movie_id');
         }
         $data = collect($page->items())->map(function (object $offer) use ($counts): array {
-            $access = $counts[$offer->content_type][$offer->id] ?? null;
+            $access = $counts[$offer->entitlement_type][$offer->id] ?? null;
             $data = (array) $offer;
             unset($data['entitlement_type']);
             return [...$data, 'total_access' => (int) ($access->total_access ?? 0), 'active_access' => (int) ($access->active_access ?? 0)];

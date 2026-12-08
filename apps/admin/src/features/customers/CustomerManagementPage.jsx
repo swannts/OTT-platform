@@ -172,12 +172,12 @@ export function CustomerManagementPage() {
               </Stack>
               <DataSection title="Profiles" rows={detail.profiles} columns={['name', 'is_child_profile']} />
               <DataSection title="Registered devices" rows={detail.devices} columns={['device_name', 'platform', 'active_profile', 'last_activity']} />
-              <DataSection title="Current marketing consent preferences" rows={detail.marketing_consents} columns={['channel', 'consented', 'source', 'consented_at', 'updated_at']} />
-              <><Typography variant="caption" color="text.secondary">Consent history is recorded from the rollout of event logging; earlier preference changes are not reconstructed.</Typography><DataSection title="Recent marketing consent changes" rows={detail.marketing_consent_events} columns={['channel', 'consented', 'source', 'actor_type', 'changed_at']} /></>
-              <DataSection title="Subscriptions and entitlement periods" rows={detail.subscriptions} columns={['name', 'status', 'start_date', 'end_date', 'total_amount']} />
-              <DataSection title="Payment entitlement periods" rows={detail.entitlement_periods} columns={['verified_payment_id', 'subscription_id', 'duration_seconds', 'period_start_at', 'period_end_at', 'refunded_at']} />
-              <DataSection title="PPV rentals" rows={detail.rentals} columns={['content_name', 'payment_status', 'price', 'view_expiry_date']} />
-              <DataSection title="Transactions" rows={detail.transactions} columns={['source', 'gateway', 'reference', 'purchase_type', 'amount_minor', 'currency', 'status']} />
+              {detail.marketing_consents !== undefined && <DataSection title="Current marketing consent preferences" rows={detail.marketing_consents} columns={['channel', 'consented', 'source', 'consented_at', 'updated_at']} />}
+              {detail.marketing_consent_events !== undefined && <><Typography variant="caption" color="text.secondary">Consent history is recorded from the rollout of event logging; earlier preference changes are not reconstructed.</Typography><DataSection title="Recent marketing consent changes" rows={detail.marketing_consent_events} columns={['channel', 'consented', 'source', 'actor_type', 'changed_at']} /></>}
+              {detail.subscriptions !== undefined && <DataSection title="Subscriptions and entitlement periods" rows={detail.subscriptions} columns={['name', 'status', 'start_date', 'end_date', 'total_amount']} />}
+              {detail.entitlement_periods !== undefined && <DataSection title="Payment entitlement periods" rows={detail.entitlement_periods} columns={['verified_payment_id', 'subscription_id', 'duration_seconds', 'period_start_at', 'period_end_at', 'refunded_at']} />}
+              {detail.rentals !== undefined && <DataSection title="PPV rentals" rows={detail.rentals} columns={['content_name', 'payment_status', 'price', 'view_expiry_date']} />}
+              {detail.transactions !== undefined && <DataSection title="Transactions" rows={detail.transactions} columns={['source', 'gateway', 'reference', 'purchase_type', 'amount_minor', 'currency', 'status']} />}
               {canViewPlayback && playback && <>
                 {playback.unavailable && <Alert severity="warning">Playback diagnostics could not be loaded. Your permission is present; refresh the customer view to retry.</Alert>}
                 {!playback.unavailable && <>
@@ -185,8 +185,8 @@ export function CustomerManagementPage() {
                   <DataSection title="Playback diagnostics · latest 20" rows={playback.events} columns={['event_code', 'content_type', 'content_id', 'session_reference', 'occurred_at']} />
                 </>}
               </>}
-              <DataSection title="Support history" rows={detail.support_tickets} columns={['public_id', 'subject', 'priority', 'status', 'created_at']} />
-              <DataSection title="Account security events" rows={detail.security_events} columns={['action', 'outcome', 'created_at']} />
+              {detail.support_tickets !== undefined && <DataSection title="Support history" rows={detail.support_tickets} columns={['public_id', 'subject', 'priority', 'status', 'created_at']} />}
+              {detail.security_events !== undefined && <DataSection title="Account security events" rows={detail.security_events} columns={['action', 'outcome', 'created_at']} />}
               <Box><Typography variant="subtitle2" sx={{ mb: 1 }}>Internal customer notes</Typography>{notes.map((item) => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, mb: 1 }}><Typography>{item.note}</Typography><Typography variant="caption" color="text.secondary">Staff #{item.author_id} · {formatDate(item.created_at)}</Typography></Paper>)}
                 {canEdit && <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}><TextField fullWidth size="small" multiline minRows={2} label="Add internal note" value={note} onChange={(event) => setNote(event.target.value)} /><Button disabled={!note.trim()} onClick={() => { setAction({ type: 'note' }); setReason(''); }}>Add note</Button></Stack>}
               </Box>

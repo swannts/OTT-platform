@@ -20,9 +20,23 @@ final class EscalateOverdueAdminTasks extends Command
         $limit = max(1, min(1000, (int) $this->option('limit')));
         $now = now('UTC');
         $taskIds = DB::table('admin_tasks as tasks')
+            ->join('users as creators', function ($join): void {
+                $join->on('creators.id', '=', 'tasks.created_by')
+                    ->where('creators.status', '=', 1)
+                    ->where('creators.is_banned', '=', 0);
+            })
             ->whereIn('tasks.status', ['open', 'in_progress'])
             ->whereNotNull('tasks.due_at')->where('tasks.due_at', '<=', $now)
             ->whereNotNull('tasks.assigned_to')->whereColumn('tasks.assigned_to', '<>', 'tasks.created_by')
+            ->whereExists(function ($roleQuery): void {
+                $roleQuery->selectRaw('1')
+                    ->from('model_has_roles')
+                    ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+                    ->whereColumn('model_has_roles.model_id', 'creators.id')
+                    ->where('model_has_roles.model_type', User::class)
+                    ->where('roles.is_admin_role', true)
+                    ->where('roles.is_active', true);
+            })
             ->whereNotExists(function ($query): void {
                 $query->selectRaw('1')->from('admin_task_escalations as escalations')
                     ->whereColumn('escalations.task_id', 'tasks.id')
