@@ -8,7 +8,6 @@ import { iconButtonClasses } from '@mui/material/IconButton';
 
 import { useBoolean } from 'src/hooks/use-boolean';
 
-import { _contacts } from 'src/_mock';
 import { varAlpha, stylesMode } from 'src/theme/styles';
 
 import { bulletColor } from 'src/components/nav-section';
@@ -80,13 +79,13 @@ export function DashboardLayout({ sx, children, data }) {
             data={{
               nav: navData,
               account: _account,
-              contacts: _contacts,
             }}
             slotsDisplay={{
               signIn: false,
               purchase: false,
               helpLink: false,
               workspaces: false,
+              contacts: false,
             }}
             slots={{
               topArea: (
