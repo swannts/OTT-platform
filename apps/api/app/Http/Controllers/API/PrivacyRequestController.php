@@ -22,9 +22,15 @@ final class PrivacyRequestController extends Controller
 
     public function adminIndex(Request $request, PrivacyRequestService $service): JsonResponse
     {
-        $data = $request->validate(['status' => ['sometimes', 'in:received,in_review,approved,rejected,resolved'], 'request_type' => ['sometimes', 'in:access_export,account_deletion'], 'per_page' => ['sometimes', 'integer', 'min:1', 'max:100']]);
+        $data = $request->validate([
+            'status' => ['sometimes', 'in:received,in_review,approved,rejected,resolved'],
+            'request_type' => ['sometimes', 'in:access_export,account_deletion'],
+            'search' => ['sometimes', 'string', 'max:255'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
         $page = $service->queue($data);
-        return response()->json(['data' => $page->items(), 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()]]);
+        return response()->json(['data' => $page->items(), 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]]);
     }
 
     public function show(string $requestId, PrivacyRequestService $service): JsonResponse

@@ -57,4 +57,22 @@ class PrivacyRequestWorkflowTest extends TestCase
         $this->assertDatabaseHas('admin_privacy_request_events', ['request_id' => $requestId, 'action' => 'resolved']);
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'privacy.request.resolved', 'resource_id' => $requestId]);
     }
+
+    public function test_staff_privacy_queue_supports_type_status_exact_search_and_pagination(): void
+    {
+        $customer = User::factory()->create(['email' => 'privacy-search@example.test']);
+        $requestId = $this->actingAs($customer, 'sanctum')->postJson('/api/me/privacy-requests', ['request_type' => 'account_deletion'])
+            ->assertCreated()->json('data.id');
+        $other = User::factory()->create(['email' => 'privacy-other@example.test']);
+        $this->actingAs($other, 'sanctum')->postJson('/api/me/privacy-requests', ['request_type' => 'access_export'])->assertCreated();
+
+        $staff = User::factory()->create();
+        $staff->assignRole('platform_admin');
+        $this->actingAs($staff, 'sanctum')->getJson('/api/admin/privacy/requests?request_type=account_deletion&status=received&search=privacy-search%40example.test&per_page=1&page=1')
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('meta.per_page', 1)
+            ->assertJsonPath('data.0.id', $requestId)->assertJsonPath('data.0.email', 'privacy-search@example.test');
+        $this->getJson('/api/admin/privacy/requests?search='.$requestId)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $requestId);
+        $this->getJson('/api/admin/privacy/requests?search[]=bad')->assertUnprocessable();
+    }
 }

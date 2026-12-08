@@ -50,6 +50,11 @@ final class PrivacyRequestService
             ->select(['requests.*', 'users.first_name', 'users.last_name', 'users.email'])
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('requests.status', $status))
             ->when($filters['request_type'] ?? null, fn ($query, $type) => $query->where('requests.request_type', $type))
+            ->when($filters['search'] ?? null, function ($query, string $search): void {
+                $query->where(function ($match) use ($search): void {
+                    $match->where('requests.id', $search)->orWhere('users.email', $search);
+                });
+            })
             ->orderBy('requests.created_at')->paginate(min(max((int) ($filters['per_page'] ?? 25), 1), 100));
     }
 
