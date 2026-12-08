@@ -52,6 +52,51 @@ class AdminContentWorkflowTest extends TestCase
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'content.published']);
     }
 
+    public function test_publication_readiness_is_advisory_and_publish_rechecks_the_approved_snapshot(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $publisher = User::factory()->create();
+        $publisher->assignRole('content_manager');
+        $contentId = $this->createContent();
+        $submissionId = $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertCreated()->json('data.id');
+
+        $this->approveWithAssessment($reviewer, $submissionId)->assertOk();
+        $this->actingAs($publisher, 'sanctum')->getJson("/api/admin/content/reviews/{$submissionId}/readiness")
+            ->assertOk()->assertJsonPath('data.ready', true)->assertJsonPath('data.final_publish_revalidates', true);
+
+        DB::table('entertainments')->where('id', $contentId)->update(['name' => 'Changed after preflight']);
+        $this->getJson("/api/admin/content/reviews/{$submissionId}/readiness")
+            ->assertOk()->assertJsonPath('data.ready', false)->assertJsonPath('data.checks.1.key', 'approved_snapshot')->assertJsonPath('data.checks.1.passed', false);
+        $this->postJson("/api/admin/content/reviews/{$submissionId}/publish")->assertStatus(409);
+        $this->assertDatabaseHas('entertainments', ['id' => $contentId, 'name' => 'Changed after preflight', 'status' => 0]);
+    }
+
+    public function test_reviewer_can_return_approved_submission_to_editor_and_editor_can_resubmit(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $contentId = $this->createContent();
+        $submissionId = $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertCreated()->json('data.id');
+        $this->approveWithAssessment($reviewer, $submissionId)->assertOk();
+
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/content/review-queue?status=approved')
+            ->assertOk()->assertJsonPath('data.0.id', $submissionId);
+        $this->postJson("/api/admin/content/reviews/{$submissionId}/reject", ['note' => 'Please correct the title before publishing.'])
+            ->assertOk()->assertJsonPath('data.status', 'rejected');
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'content.returned_for_changes', 'resource_id' => (string) $submissionId]);
+
+        DB::table('entertainments')->where('id', $contentId)->update(['name' => 'Corrected title']);
+        $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertCreated()->assertJsonPath('data.revision', 2)->assertJsonPath('data.status', 'in_review');
+    }
+
     public function test_approval_requires_complete_suitability_assessment(): void
     {
         $editor = User::factory()->create();

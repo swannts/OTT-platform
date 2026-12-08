@@ -56,6 +56,9 @@ export function ContentReviewPage() {
   const [assessmentHash, setAssessmentHash] = useState('');
   const [assessmentAnswers, setAssessmentAnswers] = useState({});
   const [assessmentNotes, setAssessmentNotes] = useState('');
+  const [readinessTarget, setReadinessTarget] = useState(null);
+  const [readinessReport, setReadinessReport] = useState(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
   const canSubmit = hasPermission(user, 'content.submit');
   const canUpdate = hasPermission(user, 'content.update');
   const canReview = hasPermission(user, 'content.review');
@@ -63,17 +66,18 @@ export function ContentReviewPage() {
   const canApprove = hasPermission(user, 'content.approve') && canAssess;
   const canReject = hasPermission(user, 'content.reject');
   const canPublish = hasPermission(user, 'content.publish');
-  const activeStatus = canReview ? (status === 'approved' && !canPublish ? 'in_review' : status) : 'approved';
+  const canViewApproved = canPublish || canReject;
+  const activeStatus = canReview ? status : 'approved';
 
   const load = useCallback(async () => {
-    if (!(activeStatus === 'approved' ? canPublish : canReview)) {
+    if (!(activeStatus === 'approved' ? canViewApproved : canReview)) {
       return null;
     }
     return rbacApi.contentReviewQueue({ status: activeStatus, content_type: contentType, per_page: 50 });
-  }, [activeStatus, canPublish, canReview, contentType]);
+  }, [activeStatus, canReview, canViewApproved, contentType]);
 
   useEffect(() => {
-    if (!(activeStatus === 'approved' ? canPublish : canReview)) return undefined;
+    if (!(activeStatus === 'approved' ? canViewApproved : canReview)) return undefined;
 
     let active = true;
     load()
@@ -91,7 +95,7 @@ export function ContentReviewPage() {
     return () => {
       active = false;
     };
-  }, [activeStatus, canPublish, canReview, contentType, load]);
+  }, [activeStatus, canReview, canViewApproved, contentType, load]);
 
   useEffect(() => {
     const query = revisionSearch.trim();
@@ -168,6 +172,23 @@ export function ContentReviewPage() {
       setRows((current) => current.map((row) => row.id === target.id ? { ...row, suitability_assessment: response.data } : row));
       setAssessmentTarget(null);
     }, 'Editorial suitability assessment saved.');
+  };
+
+  const checkPublicationReadiness = async (row) => {
+    setReadinessLoading(true);
+    setReadinessTarget(row);
+    setReadinessReport(null);
+    setError('');
+    try {
+      const response = await rbacApi.contentPublicationReadiness(row.id);
+      setReadinessReport(response.data);
+      setRows((current) => current.map((item) => item.id === row.id ? { ...item, readiness: response.data } : item));
+    } catch (checkError) {
+      setError(checkError.response?.data?.message || 'Publication readiness could not be checked.');
+      setReadinessTarget(null);
+    } finally {
+      setReadinessLoading(false);
+    }
   };
 
   return (
@@ -248,7 +269,7 @@ export function ContentReviewPage() {
             </Stack>
           </Box>
         </Card>}
-        {(canReview || canPublish) && (
+        {(canReview || canViewApproved) && (
           <Card>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ px: 2, pt: 1 }}>
               <Tabs
@@ -262,7 +283,7 @@ export function ContentReviewPage() {
               aria-label="Content review status"
             >
               {canReview && <Tab value="in_review" label="Needs review" />}
-              {canPublish && <Tab value="approved" label="Approved" />}
+              {canViewApproved && <Tab value="approved" label="Approved" />}
               </Tabs>
               <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel>Catalog</InputLabel><Select label="Catalog" value={contentType} onChange={(event) => { setLoading(true); setContentType(event.target.value); }}><MenuItem value="entertainment">Movies and series</MenuItem><MenuItem value="video">Standalone videos</MenuItem><MenuItem value="episode">Episodes</MenuItem></Select></FormControl>
             </Stack>
@@ -292,8 +313,9 @@ export function ContentReviewPage() {
                         <Stack direction="row" spacing={1}>
                           {row.status === 'in_review' && canAssess && <Button size="small" onClick={() => openAssessment(row)}>Suitability</Button>}
                           {row.status === 'in_review' && canApprove && row.suitability_assessment?.criteria_hash && <Button size="small" onClick={() => run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.')}>Approve</Button>}
-                          {row.status === 'in_review' && canReject && <Button size="small" color="error" onClick={() => { setRejectTarget(row); setRejectNote(''); }}>Reject</Button>}
-                          {row.status === 'approved' && canPublish && <Button size="small" variant="contained" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</Button>}
+                          {['in_review', 'approved'].includes(row.status) && canReject && <Button size="small" color="error" onClick={() => { setRejectTarget(row); setRejectNote(''); }}>{row.status === 'approved' ? 'Return to editor' : 'Reject'}</Button>}
+                          {row.status === 'approved' && canPublish && <Button size="small" onClick={() => checkPublicationReadiness(row)} disabled={readinessLoading}>{readinessLoading && readinessTarget?.id === row.id ? 'Checking…' : 'Check readiness'}</Button>}
+                          {row.status === 'approved' && canPublish && row.readiness?.ready && <Button size="small" variant="contained" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</Button>}
                         </Stack>
                       </TableCell>
                     </TableRow>
@@ -317,14 +339,14 @@ export function ContentReviewPage() {
             const note = rejectNote.trim();
             setRejectTarget(null);
             setRejectNote('');
-            await run(() => rbacApi.rejectContent(target.id, { note }), 'Revision rejected with feedback.');
+            await run(() => rbacApi.rejectContent(target.id, { note }), target.status === 'approved' ? 'Submission returned to the editor.' : 'Revision rejected with feedback.');
           }}
         >
-          <DialogTitle>Reject revision</DialogTitle>
+          <DialogTitle>{rejectTarget?.status === 'approved' ? 'Return submission to editor' : 'Reject revision'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
               <Typography variant="body2" color="text.secondary">
-                Provide feedback for <strong>{rejectTarget?.content?.name || `Catalog item ${rejectTarget?.content_id}`}</strong> (Revision #{rejectTarget?.revision}).
+                {rejectTarget?.status === 'approved' ? 'Return' : 'Provide feedback for'} <strong>{rejectTarget?.content?.name || `Catalog item ${rejectTarget?.content_id}`}</strong> (Revision #{rejectTarget?.revision}). {rejectTarget?.status === 'approved' ? 'This approved but unpublished submission will return to the editor for correction.' : 'The submission will be declined and the editor can address your notes.'}
               </Typography>
               <TextField
                 autoFocus
@@ -332,7 +354,7 @@ export function ContentReviewPage() {
                 fullWidth
                 multiline
                 minRows={3}
-                label="Reason for rejection"
+                label={rejectTarget?.status === 'approved' ? 'Changes required' : 'Reason for rejection'}
                 value={rejectNote}
                 onChange={(event) => setRejectNote(event.target.value)}
                 inputProps={{ maxLength: 1000 }}
@@ -342,7 +364,7 @@ export function ContentReviewPage() {
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setRejectTarget(null)} disabled={loading}>Cancel</Button>
             <Button type="submit" color="error" variant="contained" disabled={loading || !rejectNote.trim()}>
-              Reject revision
+              {rejectTarget?.status === 'approved' ? 'Return to editor' : 'Reject revision'}
             </Button>
           </DialogActions>
         </Box>
@@ -369,6 +391,26 @@ export function ContentReviewPage() {
             <Button type="submit" variant="contained" disabled={loading || assessmentCriteria.length === 0 || assessmentCriteria.some((criterion) => !assessmentAnswers[criterion.id]?.level)}>Save assessment</Button>
           </DialogActions>
         </Box>
+      </Dialog>
+      <Dialog open={Boolean(readinessTarget)} onClose={() => setReadinessTarget(null)} fullWidth maxWidth="sm">
+        <DialogTitle>Publication readiness</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ pt: 1 }}>
+            <Typography variant="body2" color="text.secondary">{readinessTarget?.content?.name || `Catalog item ${readinessTarget?.content_id}`}</Typography>
+            {readinessReport && <Alert severity={readinessReport.ready ? 'success' : 'warning'}>{readinessReport.ready ? 'All current publication checks passed.' : 'Resolve the blocked checks before publishing. The final publish action repeats these checks.'}</Alert>}
+            {readinessReport?.checks?.map((check) => <Card variant="outlined" key={check.key} sx={{ p: 1.5 }}>
+              <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center">
+                <Typography variant="subtitle2">{check.label}</Typography>
+                <Chip size="small" color={check.passed ? 'success' : 'error'} label={check.passed ? 'Ready' : 'Blocked'} />
+              </Stack>
+              {!check.passed && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{check.message}</Typography>}
+            </Card>)}
+            {!readinessReport?.ready && readinessReport?.checks?.some((check) => !check.passed) && <Alert severity="info">If content metadata needs correction, return it to the editor with a review note, then submit a fresh revision.</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setReadinessTarget(null)}>Close</Button>
+        </DialogActions>
       </Dialog>
     </DashboardContent>
   );

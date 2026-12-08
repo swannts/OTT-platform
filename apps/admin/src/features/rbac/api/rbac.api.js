@@ -61,6 +61,7 @@ export const rbacApi = {
   approveContent: (id, data) => axios.post(`${base}/content/reviews/${id}/approve`, data).then((response) => response.data),
   rejectContent: (id, data) => axios.post(`${base}/content/reviews/${id}/reject`, data).then((response) => response.data),
   publishContent: (id) => axios.post(`${base}/content/reviews/${id}/publish`).then((response) => response.data),
+  contentPublicationReadiness: (id) => axios.get(`${base}/content/reviews/${id}/readiness`).then((response) => response.data),
   mediaOverview: () => axios.get(`${base}/media/overview`).then((response) => response.data),
   subscriptionsOverview: () => axios.get(`${base}/subscriptions/overview`).then((response) => response.data),
   financeOverview: () => axios.get(`${base}/finance/overview`).then((response) => response.data),

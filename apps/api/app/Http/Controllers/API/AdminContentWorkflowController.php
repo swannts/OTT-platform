@@ -7,6 +7,7 @@ use App\Models\AdminAuditLog;
 use App\Models\AdminContentReviewSubmission;
 use App\Services\Content\AdminContentPublicationService;
 use App\Services\Content\ContentDuplicateDetectionService;
+use App\Services\Content\ContentPublicationReadinessService;
 use App\Services\Content\ContentSuitabilityService;
 use App\Support\Content\AdminContentSnapshot;
 use App\Support\Content\PublishedContentRevisionData;
@@ -67,7 +68,10 @@ class AdminContentWorkflowController extends Controller
         ]);
         $status = $filters['status'] ?? 'in_review';
         $contentType = $filters['content_type'] ?? 'entertainment';
-        abort_unless(ExplicitPermission::allows($request->user(), $status === 'approved' ? 'content.publish' : 'content.review'), 403);
+        $mayViewQueue = $status === 'approved'
+            ? ExplicitPermission::allows($request->user(), 'content.publish') || ExplicitPermission::allows($request->user(), 'content.reject')
+            : ExplicitPermission::allows($request->user(), 'content.review');
+        abort_unless($mayViewQueue, 403);
 
         $query = AdminContentReviewSubmission::query()
             ->where('content_type', $contentType)
@@ -268,15 +272,17 @@ class AdminContentWorkflowController extends Controller
 
         [$record, $item] = DB::transaction(function () use ($request, $submission, $data): array {
             $record = AdminContentReviewSubmission::query()->lockForUpdate()->findOrFail($submission);
-            abort_if($record->status !== 'in_review', 409, 'Only pending submissions can be rejected.');
+            $previousStatus = $record->status;
+            abort_unless(in_array($previousStatus, ['in_review', 'approved'], true), 409, 'Only pending or approved submissions awaiting publication can be returned for changes.');
             abort_if((string) $record->submitted_by === (string) $request->user()->getKey(), 403, 'Reviewers cannot reject their own submission.');
             $model = $this->contentModel($record->content_type);
-            $item = $model::query()->findOrFail($record->content_id);
+            $item = $model::query()->lockForUpdate()->findOrFail($record->content_id);
             $record->forceFill([
                 'status' => 'rejected', 'reviewed_by' => $request->user()->getKey(),
                 'review_note' => $data['note'], 'reviewed_at' => now('UTC'),
             ])->save();
-            $this->audit($request, 'content.rejected', $record, ['status' => 'in_review'], ['status' => 'rejected', 'revision' => $record->revision]);
+            $action = $previousStatus === 'approved' ? 'content.returned_for_changes' : 'content.rejected';
+            $this->audit($request, $action, $record, ['status' => $previousStatus], ['status' => 'rejected', 'revision' => $record->revision, 'note' => $data['note']]);
             return [$record, $item];
         });
 
@@ -292,6 +298,22 @@ class AdminContentWorkflowController extends Controller
         );
 
         return response()->json(['data' => $this->submissionPayload($record, $item, $record->content_type)]);
+    }
+
+    public function publicationReadiness(Request $request, int $submission, ContentPublicationReadinessService $readiness): JsonResponse
+    {
+        abort_unless(ExplicitPermission::allows($request->user(), 'content.publish'), 403);
+        $record = AdminContentReviewSubmission::query()->findOrFail($submission);
+        $model = $this->contentModel($record->content_type);
+        $item = $model::query()->findOrFail($record->content_id);
+
+        return response()->json(['data' => [
+            'submission_id' => $record->id,
+            'content' => $this->contentPayload($item, $record->content_type),
+            ...$readiness->inspect($record, $item),
+            'checked_at' => now('UTC')->toIso8601String(),
+            'final_publish_revalidates' => true,
+        ]]);
     }
 
     private function contentPayload(Model $item, string $contentType): array

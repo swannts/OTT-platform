@@ -165,6 +165,7 @@ Route::prefix('admin')->group(function () {
         Route::post('content/reviews/{submission}/approve', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'approve'])->middleware('explicit.permission:content.approve');
         Route::post('content/reviews/{submission}/reject', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'reject'])->middleware('explicit.permission:content.reject');
         Route::post('content/reviews/{submission}/publish', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'publish'])->middleware('explicit.permission:content.publish');
+        Route::get('content/reviews/{submission}/readiness', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'publicationReadiness'])->middleware('explicit.permission:content.publish');
         Route::get('videos', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'index'])->middleware('explicit.permission:content.view');
         Route::post('videos/artwork', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'uploadArtwork']);
         Route::post('videos', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'store'])->middleware('explicit.permission:content.create');

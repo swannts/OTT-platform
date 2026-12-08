@@ -4,16 +4,12 @@ namespace App\Services\Content;
 
 use App\Models\AdminAuditLog;
 use App\Models\AdminContentReviewSubmission;
-use App\Models\MediaAsset;
 use App\Models\User;
-use App\Services\Media\MediaReadinessService;
-use App\Support\Content\AdminContentSnapshot;
 use App\Support\Content\PublishedContentRevisionData;
 use App\Services\Cache\ApiCacheInvalidationService;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Episode\Models\Episode;
 use Modules\Video\Models\Video;
@@ -49,41 +45,12 @@ final class AdminContentPublicationService
             };
 
             $item = $model::query()->lockForUpdate()->findOrFail($record->content_id);
-            $snapshotData = match ($record->content_type) {
-                'video' => AdminContentSnapshot::forVideo($item),
-                'episode' => AdminContentSnapshot::forEpisode($item),
-                default => AdminContentSnapshot::forEntertainment($item),
-            };
-
-            $snapshot = json_encode($snapshotData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-            abort_unless(hash_equals($record->snapshot_hash, hash('sha256', $snapshot)), 409, 'Content changed after approval; submit a new revision for review.');
+            $readiness = app(ContentPublicationReadinessService::class);
+            $readiness->assertReady($readiness->inspect($record, $item));
 
             $revisionDiff = null;
             if (($record->revision_kind ?? 'initial') === 'published_update') {
                 $revisionDiff = PublishedContentRevisionData::apply($record->content_type, $record, $item, $publisher?->getKey() ?? $record->reviewed_by);
-            }
-
-            $poster = $item->getAttribute('poster_url') ?: $item->getAttribute('thumbnail_url') ?: $item->getAttribute('poster_tv_url');
-            $hasType = $record->content_type === 'episode'
-                ? true
-                : ($record->content_type === 'video' ? $item->getAttribute('type') === 'video' : (bool) $item->getAttribute('type'));
-            abort_unless($item->getAttribute('name') && $hasType && $poster, 422, 'Content requires a title, type, and artwork before publication.');
-
-            if (in_array($record->content_type, ['video', 'episode'], true)) {
-                abort_unless(
-                    $item->getAttribute('media_asset_id') || $item->getAttribute('video_url_input') || $item->getAttribute('bunny_video_url'),
-                    422,
-                    'Attach a processed media asset or configure a playback source before publishing this '.$record->content_type.'.',
-                );
-            }
-            if ($mediaAssetId = $item->getAttribute('media_asset_id')) {
-                $asset = MediaAsset::query()->find($mediaAssetId);
-                abort_unless($asset && app(MediaReadinessService::class)->inspect($asset)['ready'], 409, 'The attached media asset is not fully processed and ready for publication.');
-                if ($asset->quality_status !== 'approved') {
-                    throw ValidationException::withMessages([
-                        'media_asset_id' => ['The attached media asset must be QC-approved before publication.'],
-                    ]);
-                }
             }
 
             if (($record->revision_kind ?? 'initial') !== 'published_update') {
