@@ -54,7 +54,9 @@ class EnterpriseDemoDataSeeder extends Seeder
             'payments_ppv' => fn () => (new DemoPaymentAndPpvSeeder())->run($ctx),
             'playback_analytics' => fn () => (new DemoPlaybackAndAnalyticsSeeder())->run($ctx, $skipAnalytics),
             'livetv_ad_marketing_support' => fn () => (new DemoLiveTvAdMarketingSupportSeeder())->run($ctx),
+            'cms_ads_acquisition' => fn () => (new DemoCmsAdsAcquisitionSeeder())->run($ctx),
             'finance_governance_ops' => fn () => (new DemoFinanceGovernanceOpsSeeder())->run($ctx, $skipAnalytics),
+            'approvals_tasks_partners_finance_marketing' => fn () => (new DemoApprovalsTasksPartnersFinanceMarketingSeeder())->run($ctx),
         ];
 
         try {

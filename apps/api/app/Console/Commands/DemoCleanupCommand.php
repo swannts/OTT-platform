@@ -39,6 +39,23 @@ final class DemoCleanupCommand extends Command
 
         // Delete in child-before-parent order
         $deleteOrder = [
+            'homepage_experiments',
+            'marketing_campaigns',
+            'finance_budget_scopes',
+            'finance_expense_claims',
+            'subscription_adjustments',
+            'commercial_partners',
+            'content_acquisition_opportunities',
+            'admin_cms_page_revisions',
+            'pages',
+            'faqs',
+            'blogs',
+            'custom_ads_setting',
+            'vast_ads_setting',
+            'admin_content_archive_events',
+            'content_suitability_criteria',
+            'admin_recurring_tasks',
+            'admin_tasks',
             'analytics_alert_rules',
             'analytics_dashboard_views',
             'analytics_content_cost_allocations',
@@ -128,13 +145,58 @@ final class DemoCleanupCommand extends Command
                     DB::table('media_processing_jobs')->whereIn('media_asset_id', $chunk)->delete();
                 }
             }
+            if (($oppIds = $ownedIds('content_acquisition_opportunities')) !== []) {
+                foreach (array_chunk($oppIds, 500) as $chunk) {
+                    DB::table('content_acquisition_negotiation_logs')->whereIn('opportunity_id', $chunk)->delete();
+                    DB::table('content_acquisition_contract_versions')->whereIn('opportunity_id', $chunk)->delete();
+                }
+            }
+            if (($partIds = $ownedIds('commercial_partners')) !== []) {
+                foreach (array_chunk($partIds, 500) as $chunk) {
+                    DB::table('commercial_partner_commissions')->whereIn('partner_id', $chunk)->delete();
+                    DB::table('commercial_partner_contacts')->whereIn('partner_id', $chunk)->delete();
+                }
+            }
+            if (($scopeIds = $ownedIds('finance_budget_scopes')) !== []) {
+                foreach (array_chunk($scopeIds, 500) as $chunk) {
+                    DB::table('finance_budget_versions')->whereIn('scope_id', $chunk)->delete();
+                }
+            }
+            if (($mcIds = $ownedIds('marketing_campaigns')) !== []) {
+                foreach (array_chunk($mcIds, 500) as $chunk) {
+                    DB::table('marketing_campaign_deliveries')->whereIn('campaign_id', $chunk)->delete();
+                }
+            }
+            if (($pageIds = $ownedIds('pages')) !== []) {
+                foreach (array_chunk($pageIds, 500) as $chunk) {
+                    DB::table('admin_cms_page_revisions')->whereIn('page_id', $chunk)->delete();
+                }
+            }
+            if (($faqIds = $ownedIds('faqs')) !== []) {
+                foreach (array_chunk($faqIds, 500) as $chunk) {
+                    DB::table('admin_cms_faq_revisions')->whereIn('faq_id', $chunk)->delete();
+                }
+            }
+            if (($blogIds = $ownedIds('blogs')) !== []) {
+                foreach (array_chunk($blogIds, 500) as $chunk) {
+                    DB::table('admin_cms_blog_revisions')->whereIn('blog_id', $chunk)->delete();
+                }
+            }
+            if (($vastIds = $ownedIds('vast_ads_setting')) !== []) {
+                foreach (array_chunk($vastIds, 500) as $chunk) {
+                    DB::table('admin_vast_campaign_revisions')->whereIn('campaign_id', $chunk)->delete();
+                }
+            }
             if (($userIds = $ownedIds('users')) !== []) {
                 foreach (array_chunk($userIds, 500) as $chunk) {
                     DB::table('admin_department_staff')->whereIn('user_id', $chunk)->delete();
                     DB::table('marketing_consents')->whereIn('user_id', $chunk)->delete();
                     DB::table('analytics_events')->whereIn('user_id', $chunk)->delete();
                     DB::table('reviews')->whereIn('user_id', $chunk)->delete();
+                    DB::table('admin_customer_notes')->whereIn('customer_id', $chunk)->orWhereIn('author_id', $chunk)->delete();
+                    DB::table('admin_approval_assignments')->whereIn('assigned_to', $chunk)->orWhereIn('assigned_by', $chunk)->delete();
                     DB::table('admin_content_review_submissions')->whereIn('submitted_by', $chunk)->delete();
+                    DB::table('admin_task_comments')->whereIn('author_id', $chunk)->delete();
                     DB::table('admin_tasks')->whereIn('created_by', $chunk)->orWhereIn('assigned_to', $chunk)->delete();
                     DB::table('analytics_alert_events')->whereIn('acknowledged_by', $chunk)->orWhereIn('resolved_by', $chunk)->update(['acknowledged_by' => null, 'resolved_by' => null]);
                 }
