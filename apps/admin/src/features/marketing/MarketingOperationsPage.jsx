@@ -603,7 +603,7 @@ export function MarketingOperationsPage() {
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>This is the wide image displayed behind the banner title on the website. One image is enough.</Typography>
           <BannerArtworkField kind="background" value={backgroundPreview} onChange={setBackgroundPreview} onUpload={uploadBannerImage} onError={(cause) => setError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} />
         </Box>
-        <Accordion disableGutters variant="outlined" defaultExpanded={Boolean(bannerEdit?.poster_url)} sx={{ borderRadius: '12px !important', '&:before': { display: 'none' } }}>
+        <Accordion key={bannerEdit?.id || 'new'} disableGutters variant="outlined" defaultExpanded={Boolean(bannerEdit?.poster_url)} sx={{ borderRadius: '12px !important', '&:before': { display: 'none' } }}>
           <AccordionSummary expandIcon={<Box component="span" aria-hidden="true" sx={{ fontSize: 22, lineHeight: 1 }}>⌄</Box>}><Box><Typography variant="subtitle2">Optional poster artwork</Typography><Typography variant="caption" color="text.secondary">The homepage hero uses the wide image above. Add this portrait image only when another banner surface needs a poster; it is optional.</Typography></Box></AccordionSummary>
           <AccordionDetails><BannerArtworkField kind="poster" value={posterPreview} onChange={setPosterPreview} onUpload={uploadBannerImage} onError={(cause) => setError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} /></AccordionDetails>
         </Accordion>
