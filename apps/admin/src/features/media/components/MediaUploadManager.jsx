@@ -15,10 +15,10 @@ import LinearProgress from '@mui/material/LinearProgress';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import * as tus from 'tus-js-client';
 
 import { Form, Field } from 'src/components/hook-form';
+import { Iconify } from 'src/components/iconify';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { mediaApi } from '../media.api';
 
@@ -414,7 +414,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
             </Stack>
             <Stack spacing={0.75}>
               {batchHistory.map((batch) => <Accordion key={batch.id} disableGutters variant="outlined" sx={{ '&:before': { display: 'none' } }}>
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <AccordionSummary expandIcon={<Iconify icon="eva:arrow-ios-downward-fill" />}>
                   <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center" sx={{ width: '100%', pr: 1 }}>
                     <Typography variant="body2">{batch.items?.length || batch.item_count} file{(batch.items?.length || batch.item_count) === 1 ? '' : 's'} · {batch.id.slice(0, 8)}</Typography>
                     <Typography variant="caption" sx={{ textTransform: 'capitalize' }}>{batch.status}</Typography>

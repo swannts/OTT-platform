@@ -150,6 +150,23 @@ class AdminContentWorkflowTest extends TestCase
         $this->approveWithAssessment($reviewer, $submissionId)->assertOk();
     }
 
+    public function test_suitability_filter_accepts_boolean_query_strings_and_rejects_other_values(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('content_manager');
+
+        $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/content/suitability/criteria?include_disabled=true')
+            ->assertOk();
+
+        $this->getJson('/api/admin/content/suitability/criteria?include_disabled=false')
+            ->assertOk();
+
+        $this->getJson('/api/admin/content/suitability/criteria?include_disabled=maybe')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('include_disabled');
+    }
+
     public function test_published_metadata_revision_keeps_live_content_unchanged_until_approved_publication(): void
     {
         $editor = User::factory()->create();
