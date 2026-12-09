@@ -43,6 +43,13 @@ final class AdminRoyaltyService implements AdminRoyaltyServiceInterface
         return DB::transaction(function () use ($id, $data, $actor): object {
             $partner = $this->repository->findPartnerForUpdate($data['partner_id']);
             abort_unless((bool) $partner, 422, 'The selected commercial partner no longer exists.');
+            $this->assertAllocationWeightWithinLimit(
+                null,
+                $revenueSource,
+                isset($data['allocation_weight_bps']) ? (int) $data['allocation_weight_bps'] : null,
+                (string) $data['effective_from'],
+                $data['effective_to'] ?? null
+            );
             $latestVersion = $this->repository->getMaxRuleVersionForPartner($data['partner_id']);
 
             $now = now('UTC');
@@ -73,6 +80,40 @@ final class AdminRoyaltyService implements AdminRoyaltyServiceInterface
         }, 3);
     }
 
+    private function assertAllocationWeightWithinLimit(
+        ?string $excludeRuleId,
+        string $revenueSource,
+        ?int $weightBps,
+        string $effectiveFrom,
+        ?string $effectiveTo
+    ): void {
+        if ($weightBps === null || $weightBps <= 0 || ! in_array($revenueSource, ['subscription', 'advertising', 'all'], true)) {
+            return;
+        }
+
+        $overlappingSum = (int) DB::table('royalty_rules')
+            ->where('status', 'approved')
+            ->when($excludeRuleId !== null, fn ($q) => $q->where('id', '<>', $excludeRuleId))
+            ->where('revenue_source', $revenueSource)
+            ->whereNotNull('allocation_weight_bps')
+            ->when($effectiveTo !== null, fn ($q) => $q->where('effective_from', '<=', $effectiveTo))
+            ->where(function ($q) use ($effectiveFrom): void {
+                $q->whereNull('effective_to')->orWhere('effective_to', '>=', $effectiveFrom);
+            })
+            ->lockForUpdate()
+            ->sum('allocation_weight_bps');
+
+        abort_if(
+            ($overlappingSum + $weightBps) > 10000,
+            422,
+            sprintf(
+                'Total [%s] allocation weight (%d bps) would exceed 10000 bps (100%%) across overlapping approved rules.',
+                $revenueSource,
+                $overlappingSum + $weightBps
+            )
+        );
+    }
+
     public function approveRule(User $actor, string $ruleId): object
     {
         return DB::transaction(function () use ($ruleId, $actor): object {
@@ -81,6 +122,14 @@ final class AdminRoyaltyService implements AdminRoyaltyServiceInterface
             abort_if((int) $row->created_by === (int) $actor->getKey(), 403, 'Independent reviewer required.');
             abort_unless($row->status === 'draft', 409, 'Only draft rules can be approved.');
             $this->repository->findPartnerForUpdate($row->partner_id);
+
+            $this->assertAllocationWeightWithinLimit(
+                $ruleId,
+                (string) ($row->revenue_source ?? 'ppv'),
+                $row->allocation_weight_bps !== null ? (int) $row->allocation_weight_bps : null,
+                (string) $row->effective_from,
+                $row->effective_to ? (string) $row->effective_to : null
+            );
 
             $previousRules = $this->repository->findApprovedRulesForScopeForUpdate(
                 $row->partner_id,

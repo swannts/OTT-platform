@@ -95,28 +95,43 @@ final class AdminAdvertisingOpsService implements AdminAdvertisingOpsServiceInte
 
     public function storeInvoice(User $actor, array $data): object
     {
-        $evidence = ['impressions' => 0, 'clicks' => 0, 'completions' => 0];
-        if (! empty($data['campaign_id'])) {
-            $evidence = $this->repository->verifiedDeliveryCountsForCampaign((string) $data['campaign_id']);
-        }
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($actor, $data): object {
+            $id = (string) Str::uuid7();
+            $now = now('UTC');
+            $evidence = ['impressions' => 0, 'clicks' => 0, 'completions' => 0];
+            $campaignId = ! empty($data['campaign_id']) ? (string) $data['campaign_id'] : null;
+            $periodStart = $data['billing_period_start'] ?? null;
+            $periodEnd = $data['billing_period_end'] ?? null;
 
-        $id = (string) Str::uuid7();
-        $now = now('UTC');
-        $this->repository->insertInvoice([
-            ...$data,
-            'id' => $id,
-            'currency' => strtoupper($data['currency'] ?? 'BDT'),
-            'verified_impressions' => $evidence['impressions'],
-            'verified_clicks' => $evidence['clicks'],
-            'verified_completions' => $evidence['completions'],
-            'status' => 'issued',
-            'created_by' => $actor->getKey(),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $this->audit->record($actor, 'advertising.invoice.created', 'ad_invoice', $id, null, $data + ['verified_evidence' => $evidence]);
+            if ($campaignId !== null) {
+                $campaign = $this->repository->findDisplayCampaignById($campaignId, true);
+                abort_unless((bool) $campaign, 404, 'Display campaign not found.');
+                if ($periodStart !== null && $periodEnd !== null) {
+                    abort_if(
+                        $this->repository->hasOverlappingCampaignInvoice($campaignId, (string) $periodStart, (string) $periodEnd),
+                        409,
+                        'An advertisement invoice already exists for this campaign covering an overlapping billing period.'
+                    );
+                }
+                $evidence = $this->repository->claimUnbilledDeliveryEventsForInvoice($campaignId, $id, $periodStart, $periodEnd);
+            }
 
-        return $this->repository->findInvoiceById($id);
+            $this->repository->insertInvoice([
+                ...$data,
+                'id' => $id,
+                'currency' => strtoupper($data['currency'] ?? 'BDT'),
+                'verified_impressions' => $evidence['impressions'],
+                'verified_clicks' => $evidence['clicks'],
+                'verified_completions' => $evidence['completions'],
+                'status' => 'issued',
+                'created_by' => $actor->getKey(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $this->audit->record($actor, 'advertising.invoice.created', 'ad_invoice', $id, null, $data + ['verified_evidence' => $evidence]);
+
+            return $this->repository->findInvoiceById($id);
+        }, 3);
     }
 
     public function markInvoicePaid(User $actor, string $invoiceId, string $paymentReference): object
@@ -125,6 +140,7 @@ final class AdminAdvertisingOpsService implements AdminAdvertisingOpsServiceInte
             $invoice = $this->repository->findInvoiceById($invoiceId, true);
             abort_unless((bool) $invoice, 404, 'Advertising invoice not found.');
             abort_unless($invoice->status === 'issued', 409, 'Only issued invoices can be marked paid.');
+            abort_if((int) $invoice->created_by === (int) $actor->getKey(), 403, 'Independent approver required to confirm invoice payment.');
 
             $now = now('UTC');
             $this->repository->updateInvoice($invoiceId, [

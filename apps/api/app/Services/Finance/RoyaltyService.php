@@ -78,6 +78,8 @@ class RoyaltyService
             $grossRevenue = 0;
             $refundedMinor = 0;
             $paymentIds = [];
+            $subscriptionPaymentIds = [];
+            $advertisingInvoiceIds = [];
             $ppvEligibleMinor = 0;
             $subscriptionPoolMinor = 0;
             $subscriptionAllocatedMinor = 0;
@@ -126,6 +128,7 @@ class RoyaltyService
                     ->pluck('id')
                     ->all();
                 if ($subPaymentIds !== []) {
+                    $subscriptionPaymentIds = $subPaymentIds;
                     $subGross = (int) DB::table('verified_payments')->whereIn('id', $subPaymentIds)->sum('amount_minor');
                     $subRefunded = (int) DB::table('refund_requests')
                         ->whereIn('verified_payment_id', $subPaymentIds)
@@ -140,11 +143,13 @@ class RoyaltyService
                 if ($allocationWeightBps === null || $allocationWeightBps <= 0) {
                     throw new RuntimeException('Advertising revenue allocation requires an explicit allocation_weight_bps on the royalty rule.');
                 }
-                $advertisingPoolMinor = (int) DB::table('ad_invoices')
+                $adInvoices = DB::table('ad_invoices')
                     ->where('currency', $rule->currency)
                     ->where('status', 'paid')
-                    ->whereBetween('updated_at', [$effectiveStart->toDateTimeString(), $effectiveEnd->toDateTimeString()])
-                    ->sum('amount_minor');
+                    ->whereRaw('COALESCE(paid_at, updated_at) BETWEEN ? AND ?', [$effectiveStart->toDateTimeString(), $effectiveEnd->toDateTimeString()])
+                    ->get(['id', 'amount_minor']);
+                $advertisingInvoiceIds = $adInvoices->pluck('id')->all();
+                $advertisingPoolMinor = (int) $adInvoices->sum('amount_minor');
                 $advertisingAllocatedMinor = (int) intdiv($advertisingPoolMinor * $allocationWeightBps, 10000);
             }
 
@@ -173,6 +178,8 @@ class RoyaltyService
                 'revenue_source' => $revenueSource,
                 'allocation_weight_bps' => $allocationWeightBps,
                 'payment_ids' => $paymentIds,
+                'subscription_payment_ids' => $subscriptionPaymentIds,
+                'advertising_invoice_ids' => $advertisingInvoiceIds,
                 'licensing_model' => $rule->licensing_model,
                 'percentage_bps' => $rule->percentage_bps,
                 'fixed_fee_minor' => (int) $rule->fixed_fee_minor,

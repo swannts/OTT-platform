@@ -16,9 +16,13 @@ interface AdvertisingOpsRepositoryInterface
 
     public function insertDisplayCampaign(array $attributes): void;
 
-    public function findDisplayCampaignById(string $id): ?object;
+    public function findDisplayCampaignById(string $id, bool $lock = false): ?object;
 
     public function updateDisplayCampaign(string $id, array $attributes): void;
+
+    public function hasOverlappingCampaignInvoice(string $campaignId, string $periodStart, string $periodEnd): bool;
+
+    public function claimUnbilledDeliveryEventsForInvoice(string $campaignId, string $invoiceId, ?string $periodStart, ?string $periodEnd): array;
 
     public function insertInvoice(array $attributes): void;
 

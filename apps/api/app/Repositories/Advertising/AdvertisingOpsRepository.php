@@ -50,9 +50,55 @@ final class AdvertisingOpsRepository implements AdvertisingOpsRepositoryInterfac
         DB::table('ad_display_campaigns')->insert($attributes);
     }
 
-    public function findDisplayCampaignById(string $id): ?object
+    public function findDisplayCampaignById(string $id, bool $lock = false): ?object
     {
-        return DB::table('ad_display_campaigns')->where('id', $id)->first();
+        $query = DB::table('ad_display_campaigns')->where('id', $id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function hasOverlappingCampaignInvoice(string $campaignId, string $periodStart, string $periodEnd): bool
+    {
+        return DB::table('ad_invoices')
+            ->where('campaign_id', $campaignId)
+            ->where('status', '<>', 'void')
+            ->whereNotNull('billing_period_start')
+            ->whereNotNull('billing_period_end')
+            ->where('billing_period_start', '<=', $periodEnd)
+            ->where('billing_period_end', '>=', $periodStart)
+            ->exists();
+    }
+
+    public function claimUnbilledDeliveryEventsForInvoice(string $campaignId, string $invoiceId, ?string $periodStart, ?string $periodEnd): array
+    {
+        $query = DB::table('ad_delivery_events')
+            ->where('campaign_id', $campaignId)
+            ->where('consent_verified', true)
+            ->whereNull('ad_invoice_id');
+
+        if ($periodStart !== null && $periodEnd !== null) {
+            $query->whereBetween('occurred_at', [$periodStart.' 00:00:00', $periodEnd.' 23:59:59']);
+        }
+
+        $events = $query->lockForUpdate()->get(['id', 'event_type']);
+        if ($events->isEmpty()) {
+            return ['impressions' => 0, 'clicks' => 0, 'completions' => 0];
+        }
+
+        DB::table('ad_delivery_events')
+            ->whereIn('id', $events->pluck('id')->all())
+            ->update(['ad_invoice_id' => $invoiceId, 'updated_at' => now('UTC')]);
+
+        $counts = $events->countBy('event_type');
+
+        return [
+            'impressions' => (int) ($counts['impression'] ?? 0),
+            'clicks' => (int) ($counts['click'] ?? 0),
+            'completions' => (int) ($counts['completion'] ?? 0),
+        ];
     }
 
     public function updateDisplayCampaign(string $id, array $attributes): void
