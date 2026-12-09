@@ -19,6 +19,14 @@ final class AnalyticsIntegrityTest extends TestCase
 {
     use DatabaseTransactions;
 
+    public function test_backfill_rejects_non_positive_chunk_size_before_mutating_data(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('chunk size must be greater than zero');
+
+        app(AnalyticsRollupService::class)->runBackfill('2026-12-01', '2026-12-01', 0);
+    }
+
     public function test_ingestion_rejects_foreign_playback_session_and_public_operational_events(): void
     {
         $owner = User::factory()->create();
@@ -162,12 +170,19 @@ final class AnalyticsIntegrityTest extends TestCase
 
         /** @var AnalyticsRollupService $rollup */
         $rollup = app(AnalyticsRollupService::class);
+        $dhakaDate = $now->copy()->setTimezone('Asia/Dhaka')->toDateString();
+        $backfill = $rollup->runBackfill($dhakaDate, $dhakaDate, 100);
+        $this->assertSame('completed', $backfill['status'], json_encode($backfill));
+        $this->assertSame(4, $backfill['events_processed'], json_encode($backfill));
+
+        // Events included by the rebuild are reconciled to processed, so the
+        // incremental worker cannot count them a second time.
+        $this->assertSame(4, DB::table('analytics_events')->whereNotNull('processed_at')->count());
         $rollupRes = $rollup->runIncremental(500);
         $this->assertSame('completed', $rollupRes['status'], json_encode($rollupRes));
-        $this->assertSame(4, $rollupRes['events_processed'], json_encode($rollupRes));
+        $this->assertSame(0, $rollupRes['events_processed'], json_encode($rollupRes));
         $this->assertNotEmpty($rollupRes['run_id']);
 
-        $dhakaDate = $now->copy()->setTimezone('Asia/Dhaka')->toDateString();
         $daily = DB::table('analytics_content_daily')
             ->where('metric_date', $dhakaDate)
             ->where('content_type', 'movie')
@@ -197,9 +212,8 @@ final class AnalyticsIntegrityTest extends TestCase
         $this->assertSame(1, (int) $bucket1->viewers_reached);
 
         // Task 1: Repeated historical backfill must remain idempotent and never double retention counters
-        $dhakaDateStr = $now->copy()->setTimezone('Asia/Dhaka')->toDateString();
-        $rollup->runBackfill($dhakaDateStr, $dhakaDateStr, 100);
-        $rollup->runBackfill($dhakaDateStr, $dhakaDateStr, 100);
+        $rollup->runBackfill($dhakaDate, $dhakaDate, 100);
+        $rollup->runBackfill($dhakaDate, $dhakaDate, 100);
 
         $bucket0After = DB::table('analytics_content_retention')
             ->where('content_type', 'movie')
@@ -254,7 +268,7 @@ final class AnalyticsIntegrityTest extends TestCase
                 'event_id' => (string) Str::uuid(),
                 'event_category' => 'playback',
                 'event_type' => 'playback_heartbeat',
-                'occurred_at' => $now->copy()->subSeconds(20)->toIso8601String(),
+                'occurred_at' => $now->copy()->subSeconds(35)->toIso8601String(),
                 'viewer_key' => 'v',
                 'playback_session_id' => $sessionId,
                 'content_type' => 'movie',
@@ -263,17 +277,17 @@ final class AnalyticsIntegrityTest extends TestCase
                 'watched_seconds' => 30,
                 'sequence_number' => 3,
             ],
-            // Delayed out-of-order heartbeat (older timestamp & lower sequence)
+            // A delayed lower-sequence heartbeat cannot extend the already observed frontier.
             [
                 'event_id' => (string) Str::uuid(),
                 'event_category' => 'playback',
                 'event_type' => 'playback_heartbeat',
-                'occurred_at' => $now->copy()->subSeconds(35)->toIso8601String(),
+                'occurred_at' => $now->copy()->subSeconds(20)->toIso8601String(),
                 'viewer_key' => 'v',
                 'playback_session_id' => $sessionId,
                 'content_type' => 'movie',
                 'content_id' => $movieUuid,
-                'position_seconds' => 15,
+                'position_seconds' => 100,
                 'watched_seconds' => 15,
                 'sequence_number' => 2,
             ],
@@ -299,9 +313,308 @@ final class AnalyticsIntegrityTest extends TestCase
         $sessionRow = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
         $this->assertNotNull($sessionRow);
         $this->assertSame(30, (int) $sessionRow->last_position_seconds);
+        $this->assertSame(30, (int) $sessionRow->unique_coverage_seconds);
         $this->assertSame(0, (int) $sessionRow->rewatch_seconds);
         $this->assertSame(1, (int) $sessionRow->end_reached);
         $this->assertSame(0, (int) $sessionRow->completed);
+    }
+
+    public function test_accepted_late_heartbeat_repairs_daily_and_retention_buckets(): void
+    {
+        $owner = User::factory()->create();
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'Late Heartbeat Retention Movie',
+            'type' => 'movie',
+            'duration' => '00:10:00',
+            'status' => 1,
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+        $sessionId = (string) Str::uuid();
+        DB::table('playback_sessions')->insert([
+            'session_id' => $sessionId,
+            'user_id' => $owner->getKey(),
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'expires_at' => now('UTC')->addHour(),
+            'created_at' => now('UTC')->subMinute(),
+            'updated_at' => now('UTC'),
+        ]);
+
+        $now = now('UTC');
+        app(AnalyticsIngestionService::class)->ingestBatch($owner, [
+            [
+                'event_id' => (string) Str::uuid(), 'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $now->copy()->subSeconds(30)->toIso8601String(), 'playback_session_id' => $sessionId,
+                'content_type' => 'movie', 'content_id' => $movieUuid, 'position_seconds' => 0, 'sequence_number' => 1,
+            ],
+            [
+                'event_id' => (string) Str::uuid(), 'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $now->copy()->subSeconds(20)->toIso8601String(), 'playback_session_id' => $sessionId,
+                'content_type' => 'movie', 'content_id' => $movieUuid, 'position_seconds' => 120, 'watched_seconds' => 15, 'sequence_number' => 3,
+            ],
+            [
+                'event_id' => (string) Str::uuid(), 'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $now->copy()->subSeconds(10)->toIso8601String(), 'playback_session_id' => $sessionId,
+                'content_type' => 'movie', 'content_id' => $movieUuid, 'position_seconds' => 90, 'watched_seconds' => 15, 'sequence_number' => 2,
+            ],
+        ]);
+
+        app(AnalyticsRollupService::class)->runIncremental(100);
+
+        $session = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
+        $day = $now->copy()->setTimezone('Asia/Dhaka')->toDateString();
+        $daily = DB::table('analytics_content_daily')->where('metric_date', $day)->where('content_id', $movieUuid)->first();
+        $this->assertSame(30, (int) $session->unique_coverage_seconds);
+        $this->assertSame(1, (int) $session->qualified_counted);
+        $this->assertSame(30, (int) $daily->total_watch_seconds);
+        $this->assertSame(1, (int) $daily->qualified_views);
+        $this->assertSame(15, (int) DB::table('analytics_content_retention_daily')->where('metric_date', $day)->where('content_id', $movieUuid)->where('bucket_index', 2)->value('watch_seconds'));
+        $this->assertSame(15, (int) DB::table('analytics_content_retention_daily')->where('metric_date', $day)->where('content_id', $movieUuid)->where('bucket_index', 3)->value('watch_seconds'));
+    }
+
+    public function test_short_video_can_meet_completion_coverage_without_a_thirty_second_floor(): void
+    {
+        $owner = User::factory()->create();
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'Short Video',
+            'type' => 'movie',
+            'duration' => '00:00:10',
+            'status' => 1,
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+        $sessionId = (string) Str::uuid();
+        DB::table('playback_sessions')->insert([
+            'session_id' => $sessionId,
+            'user_id' => $owner->getKey(),
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'expires_at' => now('UTC')->addHour(),
+            'created_at' => now('UTC')->subMinute(),
+            'updated_at' => now('UTC'),
+        ]);
+
+        /** @var AnalyticsIngestionService $ingestion */
+        $ingestion = app(AnalyticsIngestionService::class);
+        $now = now('UTC');
+        $ingestion->ingestBatch($owner, [
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_started',
+                'occurred_at' => $now->copy()->subSeconds(20)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 0,
+                'sequence_number' => 1,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_heartbeat',
+                'occurred_at' => $now->copy()->subSeconds(10)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 9,
+                'watched_seconds' => 9,
+                'sequence_number' => 2,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_completed',
+                'occurred_at' => $now->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 9,
+                'sequence_number' => 3,
+            ],
+        ]);
+
+        app(AnalyticsRollupService::class)->runIncremental(100);
+
+        $session = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
+        $day = $now->copy()->setTimezone('Asia/Dhaka')->toDateString();
+        $daily = DB::table('analytics_content_daily')->where('metric_date', $day)
+            ->where('content_type', 'movie')->where('content_id', $movieUuid)->first();
+
+        $this->assertSame(1, (int) $session->completed);
+        $this->assertSame(1, (int) $daily->completions);
+    }
+
+    public function test_backfill_preserves_and_advances_session_state_across_dhaka_midnight(): void
+    {
+        $owner = User::factory()->create();
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'Midnight Session',
+            'type' => 'movie',
+            'duration' => '00:10:00',
+            'status' => 1,
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+
+        $boundary = now('UTC')->copy()->setTimezone('Asia/Dhaka')->startOfDay()->utc();
+        $sessionId = (string) Str::uuid();
+        DB::table('playback_sessions')->insert([
+            'session_id' => $sessionId,
+            'user_id' => $owner->getKey(),
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'expires_at' => now('UTC')->addHour(),
+            'created_at' => $boundary->copy()->subMinute(),
+            'updated_at' => now('UTC'),
+        ]);
+        DB::table('analytics_session_rollups')->insert([
+            'playback_session_id' => $sessionId,
+            'user_id' => $owner->getKey(),
+            'viewer_key' => 'user:'.$owner->getKey(),
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'media_version' => 'v1',
+            'content_duration_seconds' => 600,
+            'accumulated_watched_seconds' => 15,
+            'unique_coverage_seconds' => 15,
+            'rewatch_seconds' => 0,
+            'qualified_counted' => false,
+            'last_position_seconds' => 15,
+            'last_sequence' => 1,
+            'max_position_seconds' => 15,
+            'watched_intervals' => json_encode([[0, 15]]),
+            'is_paused' => false,
+            'is_buffering' => false,
+            'completed' => false,
+            'end_reached' => false,
+            'abandoned' => false,
+            'last_heartbeat_at' => $boundary->copy()->subSeconds(15),
+            'first_started_at' => $boundary->copy()->subMinute(),
+            'created_at' => $boundary->copy()->subMinute(),
+            'updated_at' => $boundary->copy()->subSeconds(15),
+        ]);
+
+        app(AnalyticsIngestionService::class)->ingestBatch($owner, [[
+            'event_id' => (string) Str::uuid(),
+            'event_category' => 'playback',
+            'event_type' => 'playback_heartbeat',
+            'occurred_at' => $boundary->copy()->addSeconds(15)->toIso8601String(),
+            'playback_session_id' => $sessionId,
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'position_seconds' => 30,
+            'watched_seconds' => 15,
+            'sequence_number' => 2,
+        ]]);
+
+        app(AnalyticsRollupService::class)->runBackfill(
+            $boundary->toDateString(),
+            $boundary->toDateString(),
+            100
+        );
+
+        $session = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
+        $this->assertSame(30, (int) $session->unique_coverage_seconds);
+        $this->assertSame(30, (int) $session->last_position_seconds);
+        $this->assertSame(2, (int) $session->last_sequence);
+        $this->assertSame(
+            $boundary->copy()->subMinute()->toDateTimeString(),
+            \Illuminate\Support\Carbon::parse((string) $session->first_started_at, 'UTC')->toDateTimeString()
+        );
+    }
+
+    public function test_backfill_replays_full_session_history_without_rebuilding_other_dates(): void
+    {
+        $owner = User::factory()->create();
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'Cross Date Session',
+            'type' => 'movie',
+            'duration' => '00:10:00',
+            'status' => 1,
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+
+        $boundary = now('UTC')->copy()->setTimezone('Asia/Dhaka')->startOfDay()->utc();
+        $sessionId = (string) Str::uuid();
+        DB::table('playback_sessions')->insert([
+            'session_id' => $sessionId,
+            'user_id' => $owner->getKey(),
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'expires_at' => now('UTC')->addHour(),
+            'created_at' => $boundary->copy()->subMinute(),
+            'updated_at' => now('UTC'),
+        ]);
+
+        app(AnalyticsIngestionService::class)->ingestBatch($owner, [
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_started',
+                'occurred_at' => $boundary->copy()->subSeconds(45)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 0,
+                'sequence_number' => 1,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_heartbeat',
+                'occurred_at' => $boundary->copy()->subSeconds(15)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 15,
+                'watched_seconds' => 15,
+                'sequence_number' => 2,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_heartbeat',
+                'occurred_at' => $boundary->copy()->addSeconds(15)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 30,
+                'watched_seconds' => 15,
+                'sequence_number' => 3,
+            ],
+        ]);
+
+        $day = $boundary->copy()->setTimezone('Asia/Dhaka')->toDateString();
+        $previousDay = $boundary->copy()->subDay()->setTimezone('Asia/Dhaka')->toDateString();
+        $result = app(AnalyticsRollupService::class)->runBackfill($day, $day, 100);
+
+        $this->assertSame(3, $result['events_processed']);
+        $session = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
+        $this->assertSame(30, (int) $session->unique_coverage_seconds);
+        $this->assertSame(30, (int) $session->last_position_seconds);
+        $previousDayMetrics = DB::table('analytics_content_daily')->where('metric_date', $previousDay)->where('content_id', $movieUuid)->first();
+        $this->assertSame(1, (int) $previousDayMetrics->playback_starts);
+        $this->assertSame(15, (int) $previousDayMetrics->total_watch_seconds);
+        $this->assertSame(15, (int) DB::table('analytics_content_daily')->where('metric_date', $day)->where('content_id', $movieUuid)->value('total_watch_seconds'));
+
+        // Events replayed during the backfill must not be picked up a second time.
+        $incremental = app(AnalyticsRollupService::class)->runIncremental(100);
+        $this->assertSame(0, $incremental['events_processed']);
+        $sessionAfterIncremental = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
+        $this->assertSame(30, (int) $sessionAfterIncremental->unique_coverage_seconds);
+        $this->assertSame(1, (int) $previousDayMetrics->playback_starts);
+        $this->assertSame(15, (int) $previousDayMetrics->total_watch_seconds);
     }
 
     public function test_subscription_profitability_alerts_and_department_dashboard_auth(): void

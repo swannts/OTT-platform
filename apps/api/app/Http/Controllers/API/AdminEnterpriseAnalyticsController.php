@@ -72,7 +72,11 @@ final class AdminEnterpriseAnalyticsController extends Controller
     public function seriesProgression(EnterpriseAnalyticsQueryRequest $request, string $entertainment): JsonResponse
     {
         return response()->json([
-            'data' => $this->hub->seriesProgression($entertainment),
+            'data' => $this->hub->seriesProgression(
+                $entertainment,
+                $request->string('from')->toString() ?: null,
+                $request->string('to')->toString() ?: null
+            ),
         ]);
     }
 

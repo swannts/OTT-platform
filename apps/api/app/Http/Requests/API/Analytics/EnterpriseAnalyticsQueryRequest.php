@@ -41,9 +41,9 @@ final class EnterpriseAnalyticsQueryRequest extends ApiFormRequest
             'period' => ['sometimes', 'regex:/^\d{4}-\d{2}$/'],
             'granularity' => ['sometimes', 'in:daily,weekly,monthly'],
             'content_type' => ['sometimes', 'nullable', 'in:movie,tvshow,season,episode,video,livetv,trailer,clip'],
-            'content_id' => ['sometimes', 'integer', 'min:1'],
+            'content_id' => ['sometimes', 'string', 'max:64'],
             'media_version' => ['sometimes', 'string', 'max:64'],
-            'entertainment_id' => ['sometimes', 'integer', 'min:1'],
+            'entertainment_id' => ['sometimes', 'string', 'max:64'],
             'hours' => ['sometimes', 'integer', 'min:1', 'max:168'],
             'status' => ['sometimes', 'nullable', 'in:open,acknowledged,resolved'],
         ];

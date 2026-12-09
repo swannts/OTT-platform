@@ -118,7 +118,7 @@ export function ContentIntelligencePage() {
     }
     setError('');
     try {
-      setSeriesData(await analyticsHubApi.seriesProgression(String(seriesSelected.content_id)));
+      setSeriesData(await analyticsHubApi.seriesProgression(String(seriesSelected.content_id), { from, to }));
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load series progression.');
     }

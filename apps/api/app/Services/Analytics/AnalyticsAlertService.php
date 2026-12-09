@@ -211,7 +211,7 @@ final class AnalyticsAlertService
     private function measureRefundRate(Carbon $since, Carbon $now): ?array
     {
         $gross = (int) DB::table('verified_payments')->whereNotNull('fulfilled_at')->whereBetween('fulfilled_at', [$since, $now])->where('currency', 'BDT')->sum('amount_minor');
-        $refunded = (int) DB::table('refund_requests')->where('status', 'executed')->whereBetween('executed_at', [$since, $now])->where('currency', 'BDT')->sum('amount_minor');
+        $refunded = (int) DB::table('refund_requests')->where('status', 'succeeded')->whereBetween('executed_at', [$since, $now])->where('currency', 'BDT')->sum('amount_minor');
         if ($gross <= 0) {
             return null;
         }

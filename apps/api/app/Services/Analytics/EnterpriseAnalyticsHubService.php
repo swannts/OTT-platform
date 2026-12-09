@@ -357,63 +357,67 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         return $map;
     }
 
-    public function seriesProgression(string $entertainmentId): array
+    public function seriesProgression(string $entertainmentId, ?string $from = null, ?string $to = null): array
     {
+        $fromUtc = $from !== null && $to !== null
+            ? Carbon::parse($from, 'Asia/Dhaka')->startOfDay()->utc()->toDateTimeString()
+            : null;
+        $toUtc = $from !== null && $to !== null
+            ? Carbon::parse($to, 'Asia/Dhaka')->endOfDay()->utc()->toDateTimeString()
+            : null;
         $episodes = DB::table('episodes')
-            ->where('entertainment_id', $entertainmentId)
-            ->whereNull('deleted_at')
-            ->orderBy('season_id')
-            ->orderBy('episode_number')
-            ->orderBy('id')
-            ->get(['id', 'name', 'season_id', 'episode_number']);
+            ->leftJoin('seasons as series_seasons', 'series_seasons.id', '=', 'episodes.season_id')
+            ->where('episodes.entertainment_id', $entertainmentId)
+            ->whereNull('episodes.deleted_at')
+            ->orderByRaw('COALESCE(CAST(series_seasons.season_index AS UNSIGNED), 0)')
+            ->orderByRaw('COALESCE(CAST(episodes.episode_number AS UNSIGNED), 0)')
+            ->orderBy('episodes.id')
+            ->get(['episodes.id', 'episodes.name', 'episodes.season_id', 'episodes.episode_number']);
 
         if ($episodes->isEmpty()) {
-            return ['entertainment_id' => $entertainmentId, 'episodes' => []];
+            return ['entertainment_id' => $entertainmentId, 'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'], 'episodes' => []];
         }
 
         $epIds = $episodes->pluck('id')->map(fn ($v) => (string) $v)->all();
         $firstEpisodeId = (string) $episodes->first()->id;
-
-        $firstEpStarts = DB::table('analytics_events')
+        $cohortStarts = DB::table('analytics_events')
             ->where('content_type', 'episode')
             ->where('content_id', $firstEpisodeId)
             ->where('event_type', 'playback_started')
+            ->when($fromUtc !== null && $toUtc !== null, fn ($q) => $q->whereBetween('occurred_at', [$fromUtc, $toUtc]))
             ->selectRaw('viewer_key, MIN(occurred_at) as baseline_started_at')
-            ->groupBy('viewer_key')
-            ->pluck('baseline_started_at', 'viewer_key')
-            ->all();
-
-        $cohortSize = count($firstEpStarts);
+            ->groupBy('viewer_key');
+        $cohortSize = (int) DB::query()->fromSub(clone $cohortStarts, 'series_cohort')->count();
 
         $stats = DB::table('analytics_content_daily')
             ->where('content_type', 'episode')
             ->whereIn('content_id', $epIds)
+            ->when($from !== null && $to !== null, fn ($q) => $q->whereBetween('metric_date', [$from, $to]))
             ->selectRaw('content_id, SUM(playback_starts) as starts, SUM(completions) as completions, SUM(total_watch_seconds) as watch_seconds')
             ->groupBy('content_id')
             ->get()
             ->keyBy('content_id');
 
-        $retainedCounts = [];
-        if ($cohortSize > 0) {
-            $epViewerTimes = DB::table('analytics_events')
-                ->where('content_type', 'episode')
-                ->whereIn('content_id', $epIds)
-                ->where('event_type', 'playback_started')
-                ->whereIn('viewer_key', array_keys($firstEpStarts))
-                ->selectRaw('content_id, viewer_key, MAX(occurred_at) as latest_started_at')
-                ->groupBy('content_id', 'viewer_key')
-                ->get();
-
-            foreach ($epViewerTimes as $row) {
-                $baselineAt = $firstEpStarts[$row->viewer_key] ?? null;
-                if ($baselineAt !== null && ($row->content_id === $firstEpisodeId || $row->latest_started_at >= $baselineAt)) {
-                    $retainedCounts[$row->content_id] = ($retainedCounts[$row->content_id] ?? 0) + 1;
-                }
-            }
-        }
+        $retainedCounts = $cohortSize > 0
+            ? DB::table('analytics_events as episode_events')
+                ->joinSub($cohortStarts, 'series_cohort', function ($join): void {
+                    $join->on('episode_events.viewer_key', '=', 'series_cohort.viewer_key')
+                        ->whereColumn('episode_events.occurred_at', '>=', 'series_cohort.baseline_started_at');
+                })
+                ->where('episode_events.content_type', 'episode')
+                ->where('episode_events.event_type', 'playback_started')
+                ->whereIn('episode_events.content_id', $epIds)
+                ->when($fromUtc !== null && $toUtc !== null, fn ($q) => $q->whereBetween('episode_events.occurred_at', [$fromUtc, $toUtc]))
+                ->selectRaw('episode_events.content_id, COUNT(DISTINCT episode_events.viewer_key) as retained_viewers')
+                ->groupBy('episode_events.content_id')
+                ->pluck('retained_viewers', 'content_id')
+                ->map(fn ($count): int => (int) $count)
+                ->all()
+            : [];
 
         return [
             'entertainment_id' => $entertainmentId,
+            'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'cohort_baseline_episode_id' => $firstEpisodeId,
             'cohort_size' => $cohortSize,
             'episodes' => $episodes->map(function (object $ep) use ($stats, $retainedCounts, $cohortSize): array {
@@ -456,7 +460,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->get();
 
         $refundTotalMinor = (int) DB::table('refund_requests')
-            ->where('status', 'executed')
+            ->where('status', 'succeeded')
             ->whereBetween('executed_at', [$startUtc, $endUtc])
             ->where('currency', 'BDT')
             ->sum('amount_minor');
@@ -472,12 +476,12 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->where('currency', 'BDT')
             ->sum('amount_minor');
         $prevRefundMinor = (int) DB::table('refund_requests')
-            ->where('status', 'executed')
+            ->where('status', 'succeeded')
             ->whereBetween('executed_at', [$prevFromUtc, $prevToUtc])
             ->where('currency', 'BDT')
             ->sum('amount_minor');
-        $currNetMinor = max(0, $currGrossMinor - $refundTotalMinor);
-        $prevNetMinor = max(0, $prevGrossMinor - $prevRefundMinor);
+        $currNetMinor = $currGrossMinor - $refundTotalMinor;
+        $prevNetMinor = $prevGrossMinor - $prevRefundMinor;
         $growthPct = $prevNetMinor > 0 ? round((($currNetMinor - $prevNetMinor) / $prevNetMinor) * 100, 2) : null;
 
         $byPlan = DB::table('verified_payments as vp')
@@ -485,15 +489,15 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->where('vp.purchase_type', 'subscription')
             ->whereNotNull('vp.fulfilled_at')
             ->whereBetween('vp.fulfilled_at', [$startUtc, $endUtc])
-            ->selectRaw('vp.purchase_id as plan_id, COALESCE(p.name, CONCAT("Plan #", vp.purchase_id)) as plan_name, COUNT(*) as purchases, COALESCE(SUM(vp.amount_minor), 0) as gross_minor')
-            ->groupBy('vp.purchase_id', 'p.name')
+            ->selectRaw('vp.purchase_id as plan_id, COALESCE(p.name, CONCAT("Plan #", vp.purchase_id)) as plan_name, vp.currency, COUNT(*) as purchases, COALESCE(SUM(vp.amount_minor), 0) as gross_minor')
+            ->groupBy('vp.purchase_id', 'p.name', 'vp.currency')
             ->orderByDesc('gross_minor')
             ->get();
 
         $paymentStatusBreakdown = DB::table('verified_payments')
             ->whereBetween('created_at', [$startUtc, $endUtc])
-            ->selectRaw("gateway, CASE WHEN fulfilled_at IS NOT NULL THEN 'fulfilled' ELSE 'unfulfilled' END as state, COUNT(*) as total, COALESCE(SUM(amount_minor), 0) as amount_minor")
-            ->groupBy('gateway', 'state')
+            ->selectRaw("gateway, currency, CASE WHEN fulfilled_at IS NOT NULL THEN 'fulfilled' ELSE 'unfulfilled' END as state, COUNT(*) as total, COALESCE(SUM(amount_minor), 0) as amount_minor")
+            ->groupBy('gateway', 'currency', 'state')
             ->get();
 
         $apArAging = DB::table('finance_ap_ar_documents')
@@ -502,9 +506,15 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->groupBy('doc_type', 'currency')
             ->get();
 
-        $gatewayFeesMinor = (int) DB::table('finance_settlement_batches')
-            ->whereBetween('created_at', [$startUtc, $endUtc])
-            ->sum('total_fee_minor');
+        $settlement = DB::table('finance_settlement_lines as line')
+            ->join('finance_settlement_batches as batch', 'batch.id', '=', 'line.batch_id')
+            ->whereNotNull('line.settled_at')
+            ->whereBetween('line.settled_at', [$startUtc, $endUtc])
+            ->where('line.currency', 'BDT')
+            ->where('line.match_status', 'matched')
+            ->selectRaw('COALESCE(SUM(line.gross_minor), 0) as gross_minor, COALESCE(SUM(line.net_minor), 0) as net_minor, COALESCE(SUM(line.gateway_fee_minor), 0) as fee_minor')
+            ->first();
+        $gatewayFeesMinor = (int) ($settlement->fee_minor ?? 0);
 
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka', 'granularity' => $granularity],
@@ -517,6 +527,10 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             'series' => $series,
             'refund_total_minor' => $refundTotalMinor,
             'gateway_fees_minor' => $gatewayFeesMinor,
+            'settled_gross_minor' => (int) ($settlement->gross_minor ?? 0),
+            'settled_net_minor' => (int) ($settlement->net_minor ?? 0),
+            'recognized_revenue_minor' => null,
+            'recognized_revenue_status' => 'recognition_policy_not_configured',
             'by_plan' => $byPlan,
             'payment_status_breakdown' => $paymentStatusBreakdown,
             'ap_ar_aging' => $apArAging,
@@ -545,7 +559,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         $directRefunds = DB::table('refund_requests as rr')
             ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
-            ->where('rr.status', 'executed')
+            ->where('rr.status', 'succeeded')
             ->whereBetween('rr.executed_at', [$startUtc, $endUtc])
             ->where('vp.currency', 'BDT')
             ->where(function ($q): void {
@@ -565,7 +579,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         foreach ($directRefunds as $dr) {
             $cType = $dr->purchase_type === 'ppv' ? 'movie' : (string) $dr->purchase_type;
             $key = "{$cType}:{$dr->purchase_id}";
-            $directMap[$key] = max(0, ($directMap[$key] ?? 0) - (int) $dr->refunded_minor);
+            $directMap[$key] = ($directMap[$key] ?? 0) - (int) $dr->refunded_minor;
         }
 
         // 2. Subscription & Advertising revenue pools + active approved attribution policy (with pool caps)
@@ -578,7 +592,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         $subRefunds = (int) DB::table('refund_requests as rr')
             ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
-            ->where('rr.status', 'executed')
+            ->where('rr.status', 'succeeded')
             ->whereBetween('rr.executed_at', [$startUtc, $endUtc])
             ->where('vp.currency', 'BDT')
             ->where('vp.purchase_type', 'subscription')
@@ -808,7 +822,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         $refundedSubIds = DB::table('refund_requests as rr')
             ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
-            ->where('rr.status', 'executed')
+            ->where('rr.status', 'succeeded')
             ->where('rr.revoke_entitlement', 1)
             ->where('vp.fulfillment_type', 'subscription')
             ->pluck('vp.fulfillment_id')
@@ -919,13 +933,13 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         $subRefundMinor = (int) DB::table('refund_requests as rr')
             ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
-            ->where('rr.status', 'executed')
+            ->where('rr.status', 'succeeded')
             ->whereBetween('rr.executed_at', [$startUtc, $endUtc])
             ->where('vp.currency', 'BDT')
             ->where('vp.purchase_type', 'subscription')
             ->sum('rr.amount_minor');
 
-        $netSubRevenueMinor = max(0, $subGrossMinor - $subRefundMinor);
+        $netSubRevenueMinor = $subGrossMinor - $subRefundMinor;
         $payingUsersInWindow = (int) DB::table('verified_payments')
             ->whereNotNull('fulfilled_at')
             ->whereBetween('fulfilled_at', [$startUtc, $endUtc])

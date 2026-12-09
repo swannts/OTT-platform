@@ -8,8 +8,8 @@ export const analyticsHubApi = {
   contentSearch: (params) => axios.get(`${HUB}/content/search`, { params }).then((r) => r.data.data),
   previewPosition: (params) => axios.get(`${HUB}/content/preview-position`, { params }).then((r) => r.data.data),
   retention: (params) => axios.get(`${HUB}/content/retention`, { params }).then((r) => r.data.data),
-  seriesProgression: (entertainmentId) =>
-    axios.get(`${HUB}/content/series/${entertainmentId}/progression`).then((r) => r.data.data),
+  seriesProgression: (entertainmentId, params) =>
+    axios.get(`${HUB}/content/series/${encodeURIComponent(entertainmentId)}/progression`, { params }).then((r) => r.data.data),
   profitability: (params) => axios.get(`${HUB}/content/profitability`, { params }).then((r) => r.data.data),
   storeCost: (data) => axios.post(`${HUB}/content/costs`, data).then((r) => r.data),
   attributionPolicies: () => axios.get(`${HUB}/attribution-policies`).then((r) => r.data.data),
