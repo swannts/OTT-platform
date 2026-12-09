@@ -64,9 +64,11 @@ export default function PricingSection({ initialPlans }: PricingSectionProps) {
                   </span>
                 </div>
 
-                <p className="text-xs text-gray-400 mb-8 leading-relaxed">
-                  {plan.description || 'Access sacred Islamic features, TV series, and live streaming channels.'}
-                </p>
+                {plan.description && (
+                  <p className="text-xs text-gray-400 mb-8 leading-relaxed">
+                    {plan.description}
+                  </p>
+                )}
 
                 {/* Features List */}
                 <ul className="space-y-3.5 mb-8">

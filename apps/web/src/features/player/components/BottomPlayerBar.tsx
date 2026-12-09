@@ -52,7 +52,7 @@ export default function BottomPlayerBar() {
     (activeItem.thumbnail_image && activeItem.thumbnail_image.trim()) ||
     (activeItem.poster_image && activeItem.poster_image.trim()) ||
     (activeItem.banner_image && activeItem.banner_image.trim()) ||
-    'https://images.unsplash.com/photo-1591604129939-f1efa4d9f7fa?w=200&auto=format&fit=crop&q=80';
+    '';
 
   const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
     if (progressBarRef.current) {
@@ -74,14 +74,16 @@ export default function BottomPlayerBar() {
           onClick={() => setIsMinimized(false)}
           className="group flex items-center space-x-3.5 bg-[#0a1017]/95 hover:bg-[#111a26] border border-[#E5B869]/40 hover:border-[#E5B869] rounded-full p-2 pr-4 shadow-[0_12px_36px_rgba(0,0,0,0.8)] backdrop-blur-2xl cursor-pointer transition-all hover:scale-105"
         >
-          <div className="relative w-11 h-11 rounded-full overflow-hidden border border-[#E5B869]/40 flex-shrink-0 shadow-md">
-            <Image
-              src={thumbnail}
-              alt={activeItem.name || 'Mini player'}
-              fill
-              sizes="44px"
-              className="w-full h-full object-cover"
-            />
+          <div className="relative w-11 h-11 rounded-full overflow-hidden border border-[#E5B869]/40 flex-shrink-0 shadow-md bg-[#0b1017]">
+            {thumbnail && (
+              <Image
+                src={thumbnail}
+                alt={activeItem.name || 'Mini player'}
+                fill
+                sizes="44px"
+                className="w-full h-full object-cover"
+              />
+            )}
             {isPlaying && (
               <span className="absolute inset-0 bg-black/40 flex items-center justify-center">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#E5B869] animate-ping" />
@@ -144,14 +146,16 @@ export default function BottomPlayerBar() {
         <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-3 sm:gap-6">
           {/* Left: Track Thumbnail, Title & Live Equalizer */}
           <div className="flex items-center space-x-3.5 min-w-0 flex-1 sm:flex-initial sm:max-w-xs md:max-w-sm">
-            <div className="relative w-12 h-12 rounded-xl overflow-hidden flex-shrink-0 border border-[#E5B869]/30 shadow-md group">
-              <Image
-                src={thumbnail}
-                alt={activeItem.name || 'Currently Playing'}
-                fill
-                sizes="48px"
-                className="w-full h-full object-cover"
-              />
+            <div className="relative w-12 h-12 rounded-xl overflow-hidden flex-shrink-0 border border-[#E5B869]/30 shadow-md group bg-[#0b1017]">
+              {thumbnail && (
+                <Image
+                  src={thumbnail}
+                  alt={activeItem.name || 'Currently Playing'}
+                  fill
+                  sizes="48px"
+                  className="w-full h-full object-cover"
+                />
+              )}
               <Link
                 href={watchUrl}
                 className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-[#E5B869] cursor-pointer"

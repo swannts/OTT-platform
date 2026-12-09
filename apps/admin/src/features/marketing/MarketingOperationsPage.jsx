@@ -46,11 +46,8 @@ import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/im
 const message = (error) => error?.response?.data?.message || 'The marketing request could not be completed.';
 const isBannerEnabled = (banner) => banner?.status === true || banner?.status === 1 || banner?.status === '1';
 const DEFAULT_HOMEPAGE = {
-  sections: [
-    ['latest-movies', 'Trending Now'], ['live-now', 'Live Now'], ['top-10', 'Top 10 Today'],
-    ['popular-tvshows', 'Popular TV Shows & Series'], ['popular-movies', 'Popular Movies'], ['pay-per-view', 'Pay-Per-View Exclusives'],
-  ].map(([key, title]) => ({ key, title, title_bn: '', enabled: true, target_languages: [], content_ids: null })),
-  premium_card: { enabled: true, title: 'Go Premium', description: 'Unlock exclusive content, ad-free experience and more.', image_url: '', cta: 'Upgrade Now', url: '/pricing' },
+  sections: [],
+  premium_card: { enabled: false, title: '', description: '', image_url: '', cta: '', url: '' },
   latest_movies: [],
 };
 const CURATED_HOMEPAGE_SECTIONS = {

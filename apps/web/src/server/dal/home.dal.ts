@@ -25,7 +25,7 @@ async function loadHomeInitialData(locale: 'en' | 'bn'): Promise<{ data: HomeIni
     payPerView: [],
     tvShows: [],
     liveChannels: [],
-    homepageConfig: { sections: [], premium_card: { enabled: true, title: 'Go Premium', description: 'Unlock exclusive content, ad-free experience and more.', image_url: '', cta: 'Upgrade Now', url: '/pricing' }, latest_movies: [] },
+    homepageConfig: { sections: [], premium_card: { enabled: false, title: '', description: '', image_url: '', cta: '', url: '' }, latest_movies: [] },
   };
 
   try {

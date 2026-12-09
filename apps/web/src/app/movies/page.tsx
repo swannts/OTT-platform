@@ -25,21 +25,12 @@ export const metadata: Metadata = {
     url: 'https://noorcinema.com/movies',
     siteName: 'NOOR Islamic Cinema',
     type: 'website',
-    images: [
-      {
-        url: 'https://images.unsplash.com/photo-1591604129939-f1efa4d9f7fa?w=1200&auto=format&fit=crop&q=80',
-        width: 1200,
-        height: 630,
-        alt: 'Islamic Cinema - NOOR',
-      },
-    ],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Islamic Movies & Sacred Cinema | NOOR',
     description:
       'Explore our curated collection of inspirational Islamic movies, halal family cinema, and sacred documentaries.',
-    images: ['https://images.unsplash.com/photo-1591604129939-f1efa4d9f7fa?w=1200&auto=format&fit=crop&q=80'],
   },
   alternates: {
     canonical: '/movies',

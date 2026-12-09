@@ -40,10 +40,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const title = `${cast.name} - Islamic Scholar & Speaker | NOOR`;
   const description =
     cast.bio || `Watch lectures, historical docuseries, and prophetic discourses featuring ${cast.name} on NOOR.`;
-  const image: string =
+  const image: string | undefined =
     (typeof cast.image === 'string' && cast.image) ||
     (typeof cast.profile_image === 'string' && cast.profile_image) ||
-    'https://images.unsplash.com/photo-1564769625905-50e93615e769?w=500&auto=format&fit=crop&q=80';
+    undefined;
 
   return {
     title,
@@ -55,20 +55,24 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       url: `https://noorcinema.com/cast/${id}`,
       siteName: 'NOOR Islamic Cinema',
       type: 'profile',
-      images: [
-        {
-          url: image,
-          width: 800,
-          height: 800,
-          alt: cast.name,
-        },
-      ],
+      ...(image
+        ? {
+            images: [
+              {
+                url: image,
+                width: 800,
+                height: 800,
+                alt: cast.name,
+              },
+            ],
+          }
+        : {}),
     },
     twitter: {
       card: 'summary',
       title,
       description,
-      images: [image],
+      ...(image ? { images: [image] } : {}),
     },
     alternates: {
       canonical: `/cast/${id}`,
@@ -86,6 +90,10 @@ export default async function CastDetailPage({ params }: PageProps) {
 
   const rawWorks = cast.entertainments || cast.movies || cast.works || [];
   const filmography = Array.isArray(rawWorks) ? rawWorks.map(normalizeMediaItem) : [];
+  const castImage =
+    (typeof cast.image === 'string' && cast.image) ||
+    (typeof cast.profile_image === 'string' && cast.profile_image) ||
+    '';
 
   // Schema.org Person JSON-LD
   const jsonLd = {
@@ -120,18 +128,20 @@ export default async function CastDetailPage({ params }: PageProps) {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-12">
         {/* Photo */}
         <div className="flex justify-center md:justify-start">
-          <div className="relative w-48 h-64 sm:w-56 sm:h-72 rounded-2xl overflow-hidden shadow-2xl border border-white/10 bg-neutral-900">
-            <Image
-              src={
-                (typeof cast.image === 'string' && cast.image) ||
-                (typeof cast.profile_image === 'string' && cast.profile_image) ||
-                'https://images.unsplash.com/photo-1564769625905-50e93615e769?w=500&auto=format&fit=crop&q=80'
-              }
-              alt={cast.name}
-              fill
-              sizes="(max-width: 640px) 192px, 224px"
-              className="w-full h-full object-cover"
-            />
+          <div className="relative w-48 h-64 sm:w-56 sm:h-72 rounded-2xl overflow-hidden shadow-2xl border border-white/10 bg-gradient-to-br from-[#0b1017] via-[#141b24] to-[#070b10]">
+            {castImage ? (
+              <Image
+                src={castImage}
+                alt={cast.name}
+                fill
+                sizes="(max-width: 640px) 192px, 224px"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-3xl font-serif-title text-[#E5B869]/60">
+                {cast.name?.slice(0, 1) || ''}
+              </div>
+            )}
           </div>
         </div>
 

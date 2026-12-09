@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setInitialMovies, selectMoviesState } from '@/store/slices/moviesSlice';
 import { MediaGrid } from '@/components/shared';
 import { Film, Sparkles, Filter } from 'lucide-react';
 import { MediaItem } from '@/types';
 import { SectionHeader, EmptyState } from '@/components/ui';
-import { MOVIE_CATEGORIES } from '@/constants';
 import { useLocaleText } from '@/providers';
 
 interface MoviesSectionProps {
@@ -26,14 +25,33 @@ export default function MoviesSection({ initialMovies }: MoviesSectionProps) {
     }
   }, [dispatch, initialMovies]);
 
-  const movies = reduxMovies.length > 0 ? reduxMovies : initialMovies;
+  const movies = useMemo(() => (reduxMovies.length > 0 ? reduxMovies : initialMovies), [reduxMovies, initialMovies]);
+
+  const categories = useMemo(() => {
+    const genreMap = new Map<string, string>();
+    movies.forEach((m) => {
+      const genreItems = (m as MediaItem & { genre_items?: Array<{ id?: string | number; name?: string; name_en?: string; name_bn?: string }> }).genre_items;
+      (genreItems || []).forEach((g) => {
+        const key = String(g.id ?? g.name ?? '').trim();
+        const label = String(g.name || g.name_en || g.name_bn || key).trim();
+        if (key && label && !genreMap.has(key)) genreMap.set(key, label);
+      });
+      if ((!genreItems || genreItems.length === 0) && Array.isArray(m.genre_data)) {
+        m.genre_data.forEach((g) => {
+          const label = String(g || '').trim();
+          if (label && !genreMap.has(label)) genreMap.set(label, label);
+        });
+      }
+    });
+    return [{ id: 'all', label: tr('All Movies') }, ...Array.from(genreMap.entries()).map(([id, label]) => ({ id, label }))];
+  }, [movies, tr]);
 
   const filteredMovies = movies.filter((movie) => {
     if (selectedCategory === 'all') return true;
-    const cat = MOVIE_CATEGORIES.find((c) => c.id === selectedCategory);
-    if (!cat?.keywords) return true;
-    const text = `${movie.name || ''} ${movie.description || ''}`.toLowerCase();
-    return cat.keywords.some((kw) => text.includes(kw));
+    const genreItems = (movie as MediaItem & { genre_items?: Array<{ id?: string | number; name?: string }> }).genre_items;
+    const itemMatch = (genreItems || []).some((g) => String(g.id ?? g.name ?? '') === selectedCategory || g.name === selectedCategory);
+    const dataMatch = Array.isArray(movie.genre_data) && movie.genre_data.some((g) => String(g) === selectedCategory);
+    return itemMatch || dataMatch;
   });
 
   return (
@@ -53,7 +71,7 @@ export default function MoviesSection({ initialMovies }: MoviesSectionProps) {
         {/* Category Filter Pills */}
         <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar pt-6 pb-1">
           <Filter className="w-4 h-4 text-gray-400 flex-shrink-0 mr-1" />
-          {MOVIE_CATEGORIES.map((cat) => {
+          {categories.map((cat) => {
             const isSelected = selectedCategory === cat.id;
             return (
               <button

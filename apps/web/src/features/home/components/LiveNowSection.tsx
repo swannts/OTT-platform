@@ -153,37 +153,40 @@ export default function LiveNowSection({ channels = [], premiumCard, title }: Li
           ))}
         </div>
 
-        {/* 3. Go Premium Promo Card (Luxury Golden Islamic Card) */}
-        {premiumCard?.enabled !== false && <div className="group lg:col-span-4 relative rounded-2xl overflow-hidden border border-[#E5B869]/40 p-5 sm:p-6 flex flex-col justify-between shadow-2xl transition-all duration-300 hover:border-[#E5B869]/70 bg-gradient-to-br from-[#071c18] via-[#051411] to-[#040d0b] min-h-[160px] sm:min-h-[190px] cursor-pointer">
-          <Link href={premiumCard?.url || '/pricing'} className="absolute inset-0 z-0 cursor-pointer" aria-label={premiumCard?.title || tr("Go Premium")} />
-          {/* Mosque Minarets Silhouette Overlay positioned to the right */}
-          <div
-            className="absolute inset-y-0 right-0 w-3/5 opacity-40 pointer-events-none bg-cover bg-center mix-blend-screen"
-            style={{
-              backgroundImage: `url(${premiumCard?.image_url || 'https://images.unsplash.com/photo-1518684079-3c830dcef090?w=600&auto=format&fit=crop&q=80'})`,
-            }}
-          />
+        {/* 3. Go Premium Promo Card (only when enabled & configured by backend) */}
+        {premiumCard?.enabled === true && Boolean(premiumCard?.title) && <div className="group lg:col-span-4 relative rounded-2xl overflow-hidden border border-[#E5B869]/40 p-5 sm:p-6 flex flex-col justify-between shadow-2xl transition-all duration-300 hover:border-[#E5B869]/70 bg-gradient-to-br from-[#071c18] via-[#051411] to-[#040d0b] min-h-[160px] sm:min-h-[190px] cursor-pointer">
+          <Link href={premiumCard?.url || '/pricing'} className="absolute inset-0 z-0 cursor-pointer" aria-label={premiumCard.title} />
+          {premiumCard?.image_url && (
+            <div
+              className="absolute inset-y-0 right-0 w-3/5 opacity-40 pointer-events-none bg-cover bg-center mix-blend-screen"
+              style={{ backgroundImage: `url(${premiumCard.image_url})` }}
+            />
+          )}
           <div className="absolute inset-0 bg-gradient-to-r from-[#071c18] via-[#071c18]/80 to-transparent pointer-events-none" />
 
           <div className="relative z-10">
             <div className="flex items-center space-x-2 text-[#E5B869] mb-2">
               <Crown className="w-5 h-5 fill-[#E5B869]/30 text-[#E5B869]" />
               <h3 className="font-serif-title text-lg sm:text-xl font-bold tracking-tight text-white">
-                {premiumCard?.title || tr("Go Premium")}</h3>
+                {premiumCard.title}</h3>
             </div>
-            <p className="text-xs text-gray-300 leading-relaxed max-w-[220px]">
-              {premiumCard?.description || tr("Unlock exclusive content, ad-free experience and more.")}</p>
+            {premiumCard?.description && (
+              <p className="text-xs text-gray-300 leading-relaxed max-w-[220px]">
+                {premiumCard.description}</p>
+            )}
           </div>
 
-          <div className="pt-3 relative z-10">
-            <Link
-              href={premiumCard?.url || '/pricing'}
-              className="inline-flex items-center space-x-1.5 bg-[#E5B869] hover:bg-[#f3cf8a] text-black font-bold text-xs px-5 py-2.5 rounded-full shadow-lg shadow-[#E5B869]/25 transition-transform active:scale-95"
-            >
-              <span>{premiumCard?.cta || tr("Upgrade Now")}</span>
-              <ArrowRight className="w-3.5 h-3.5 ml-0.5" />
-            </Link>
-          </div>
+          {premiumCard?.cta && (
+            <div className="pt-3 relative z-10">
+              <Link
+                href={premiumCard?.url || '/pricing'}
+                className="inline-flex items-center space-x-1.5 bg-[#E5B869] hover:bg-[#f3cf8a] text-black font-bold text-xs px-5 py-2.5 rounded-full shadow-lg shadow-[#E5B869]/25 transition-transform active:scale-95"
+              >
+                <span>{premiumCard.cta}</span>
+                <ArrowRight className="w-3.5 h-3.5 ml-0.5" />
+              </Link>
+            </div>
+          )}
         </div>}
       </div>
     </div>
