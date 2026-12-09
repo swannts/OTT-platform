@@ -5,6 +5,7 @@ namespace Modules\Entertainment\Models;
 use App\Models\BaseModel;
 use App\Models\Clip;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
@@ -17,7 +18,10 @@ use Illuminate\Support\Facades\DB;
 
 class Entertainment extends BaseModel
 {
-    use SoftDeletes;
+    use HasUuids, SoftDeletes;
+
+    protected $keyType = 'string';
+    public $incrementing = false;
 
     protected $table = 'entertainments';
     protected $genres;

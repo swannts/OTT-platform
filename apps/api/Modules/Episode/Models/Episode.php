@@ -3,6 +3,7 @@
 namespace Modules\Episode\Models;
 
 use App\Models\BaseModel;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 use Modules\Entertainment\Models\Entertainment;
@@ -17,7 +18,10 @@ use Modules\Entertainment\Models\Review;
 
 class Episode extends BaseModel
 {
-    use SoftDeletes;
+    use HasUuids, SoftDeletes;
+
+    protected $keyType = 'string';
+    public $incrementing = false;
 
     protected static function booted(): void
     {
