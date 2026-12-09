@@ -24,6 +24,8 @@ final class StoreRoyaltyRuleRequest extends FormRequest
             'minimum_guarantee_minor' => ['sometimes', 'integer', 'min:0'],
             'currency' => ['sometimes', 'string', 'size:3'],
             'allocation_rule' => ['sometimes', 'string', 'max:64'],
+            'revenue_source' => ['sometimes', 'in:ppv,subscription,advertising,all'],
+            'allocation_weight_bps' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:10000'],
             'effective_from' => ['required', 'date'],
             'effective_to' => ['sometimes', 'nullable', 'date', 'after_or_equal:effective_from'],
         ];

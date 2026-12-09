@@ -72,10 +72,19 @@ class RoyaltyService
                 }
             }
 
+            $revenueSource = (string) ($rule->revenue_source ?? 'ppv');
+            $allocationWeightBps = $rule->allocation_weight_bps !== null ? (int) $rule->allocation_weight_bps : null;
+
             $grossRevenue = 0;
             $refundedMinor = 0;
             $paymentIds = [];
-            if ($rule->content_type && $rule->content_id) {
+            $ppvEligibleMinor = 0;
+            $subscriptionPoolMinor = 0;
+            $subscriptionAllocatedMinor = 0;
+            $advertisingPoolMinor = 0;
+            $advertisingAllocatedMinor = 0;
+
+            if (in_array($revenueSource, ['ppv', 'all'], true) && $rule->content_type && $rule->content_id) {
                 $typeCandidates = $rule->content_type === 'tvshow' ? ['tvshow', 'tv_show'] : [$rule->content_type];
                 $paymentQuery = DB::table('verified_payments as vp')
                     ->leftJoin('pay_per_views as ppv', function ($join): void {
@@ -94,15 +103,52 @@ class RoyaltyService
 
                 $paymentIds = (clone $paymentQuery)->pluck('vp.id')->all();
                 if ($paymentIds !== []) {
-                    $grossRevenue = (int) DB::table('verified_payments')->whereIn('id', $paymentIds)->sum('amount_minor');
-                    $refundedMinor = (int) DB::table('refund_requests')
+                    $ppvGross = (int) DB::table('verified_payments')->whereIn('id', $paymentIds)->sum('amount_minor');
+                    $ppvRefunded = (int) DB::table('refund_requests')
                         ->whereIn('verified_payment_id', $paymentIds)
                         ->where('status', 'succeeded')
                         ->sum('amount_minor');
+                    $grossRevenue += $ppvGross;
+                    $refundedMinor += $ppvRefunded;
+                    $ppvEligibleMinor = max(0, $ppvGross - $ppvRefunded);
                 }
             }
 
-            $eligibleRevenue = max(0, $grossRevenue - $refundedMinor);
+            if (in_array($revenueSource, ['subscription', 'all'], true)) {
+                if ($allocationWeightBps === null || $allocationWeightBps <= 0) {
+                    throw new RuntimeException('Subscription revenue allocation requires an explicit allocation_weight_bps on the royalty rule.');
+                }
+                $subPaymentIds = DB::table('verified_payments')
+                    ->where('purchase_type', 'subscription')
+                    ->where('currency', $rule->currency)
+                    ->whereNotNull('fulfilled_at')
+                    ->whereBetween('fulfilled_at', [$effectiveStart->toDateTimeString(), $effectiveEnd->toDateTimeString()])
+                    ->pluck('id')
+                    ->all();
+                if ($subPaymentIds !== []) {
+                    $subGross = (int) DB::table('verified_payments')->whereIn('id', $subPaymentIds)->sum('amount_minor');
+                    $subRefunded = (int) DB::table('refund_requests')
+                        ->whereIn('verified_payment_id', $subPaymentIds)
+                        ->where('status', 'succeeded')
+                        ->sum('amount_minor');
+                    $subscriptionPoolMinor = max(0, $subGross - $subRefunded);
+                    $subscriptionAllocatedMinor = (int) intdiv($subscriptionPoolMinor * $allocationWeightBps, 10000);
+                }
+            }
+
+            if (in_array($revenueSource, ['advertising', 'all'], true)) {
+                if ($allocationWeightBps === null || $allocationWeightBps <= 0) {
+                    throw new RuntimeException('Advertising revenue allocation requires an explicit allocation_weight_bps on the royalty rule.');
+                }
+                $advertisingPoolMinor = (int) DB::table('ad_invoices')
+                    ->where('currency', $rule->currency)
+                    ->where('status', 'paid')
+                    ->whereBetween('updated_at', [$effectiveStart->toDateTimeString(), $effectiveEnd->toDateTimeString()])
+                    ->sum('amount_minor');
+                $advertisingAllocatedMinor = (int) intdiv($advertisingPoolMinor * $allocationWeightBps, 10000);
+            }
+
+            $eligibleRevenue = $ppvEligibleMinor + $subscriptionAllocatedMinor + $advertisingAllocatedMinor;
             $netEligible = max(0, $eligibleRevenue - max(0, $deductionsMinor));
             $calculated = 0;
             if ($rule->licensing_model === 'fixed_fee') {
@@ -124,6 +170,8 @@ class RoyaltyService
                 'rule_version' => (int) $rule->rule_version,
                 'content_type' => $rule->content_type,
                 'content_id' => $rule->content_id ? (int) $rule->content_id : null,
+                'revenue_source' => $revenueSource,
+                'allocation_weight_bps' => $allocationWeightBps,
                 'payment_ids' => $paymentIds,
                 'licensing_model' => $rule->licensing_model,
                 'percentage_bps' => $rule->percentage_bps,
@@ -131,6 +179,11 @@ class RoyaltyService
                 'minimum_guarantee_minor' => (int) $rule->minimum_guarantee_minor,
                 'gross_revenue_minor' => $grossRevenue,
                 'refunded_minor' => $refundedMinor,
+                'ppv_eligible_minor' => $ppvEligibleMinor,
+                'subscription_pool_minor' => $subscriptionPoolMinor,
+                'subscription_allocated_minor' => $subscriptionAllocatedMinor,
+                'advertising_pool_minor' => $advertisingPoolMinor,
+                'advertising_allocated_minor' => $advertisingAllocatedMinor,
                 'eligible_revenue_minor' => $eligibleRevenue,
                 'deductions_minor' => max(0, $deductionsMinor),
                 'captured_at' => now('UTC')->toIso8601String(),

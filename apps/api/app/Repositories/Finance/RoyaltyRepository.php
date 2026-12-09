@@ -100,9 +100,19 @@ final class RoyaltyRepository implements RoyaltyRepositoryInterface
         DB::table('royalty_disputes')->insert($attributes);
     }
 
-    public function findDisputeById(string $id): ?object
+    public function findDisputeById(string $id, bool $lock = false): ?object
     {
-        return DB::table('royalty_disputes')->where('id', $id)->first();
+        $query = DB::table('royalty_disputes')->where('id', $id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updateDispute(string $id, array $attributes): void
+    {
+        DB::table('royalty_disputes')->where('id', $id)->update($attributes);
     }
 
     public function findCommercialsByOpportunity(string $opportunityId, bool $lock = false): ?object
@@ -128,5 +138,129 @@ final class RoyaltyRepository implements RoyaltyRepositoryInterface
     public function updateCommercials(string $id, array $attributes): void
     {
         DB::table('content_acquisition_commercials')->where('id', $id)->update($attributes);
+    }
+
+    public function acquisitionOpportunityExists(string $opportunityId): bool
+    {
+        return DB::table('content_acquisition_opportunities')->where('id', $opportunityId)->exists();
+    }
+
+    public function signedContractExists(int $contractId): bool
+    {
+        return DB::table('content_rights_contracts')->where('id', $contractId)->exists();
+    }
+
+    public function findSignedContract(int $contractId): ?object
+    {
+        return DB::table('content_rights_contracts')->where('id', $contractId)->first();
+    }
+
+    public function insertCommercialVersion(array $attributes): void
+    {
+        DB::table('content_acquisition_contract_versions')->insert($attributes);
+    }
+
+    public function listCommercialVersions(string $opportunityId): Collection
+    {
+        return DB::table('content_acquisition_contract_versions')
+            ->where('opportunity_id', $opportunityId)
+            ->orderByDesc('contract_version')
+            ->get();
+    }
+
+    public function updateLatestCommercialVersion(string $commercialId, int $version, array $attributes): void
+    {
+        DB::table('content_acquisition_contract_versions')
+            ->where('commercial_id', $commercialId)
+            ->where('contract_version', $version)
+            ->update($attributes);
+    }
+
+    public function insertObligation(array $attributes): void
+    {
+        DB::table('content_acquisition_obligations')->insert($attributes);
+    }
+
+    public function listObligations(string $opportunityId): Collection
+    {
+        return DB::table('content_acquisition_obligations')
+            ->where('opportunity_id', $opportunityId)
+            ->orderBy('created_at')
+            ->get();
+    }
+
+    public function findObligation(string $obligationId, string $opportunityId, bool $lock = false): ?object
+    {
+        $query = DB::table('content_acquisition_obligations')
+            ->where('id', $obligationId)
+            ->where('opportunity_id', $opportunityId);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updateObligation(string $obligationId, array $attributes): void
+    {
+        DB::table('content_acquisition_obligations')->where('id', $obligationId)->update($attributes);
+    }
+
+    public function listPartnerCommissions(string $partnerId): Collection
+    {
+        return DB::table('commercial_partner_commissions')
+            ->where('partner_id', $partnerId)
+            ->orderByDesc('created_at')
+            ->get();
+    }
+
+    public function insertPartnerCommission(array $attributes): void
+    {
+        DB::table('commercial_partner_commissions')->insert($attributes);
+    }
+
+    public function findPartnerCommission(string $commissionId, bool $lock = false): ?object
+    {
+        $query = DB::table('commercial_partner_commissions')->where('id', $commissionId);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updatePartnerCommission(string $commissionId, array $attributes): void
+    {
+        DB::table('commercial_partner_commissions')->where('id', $commissionId)->update($attributes);
+    }
+
+    public function supersedeApprovedPartnerCommissions(string $partnerId, string $exceptCommissionId, string $endDate): void
+    {
+        DB::table('commercial_partner_commissions')
+            ->where('partner_id', $partnerId)
+            ->where('id', '<>', $exceptCommissionId)
+            ->where('status', 'approved')
+            ->update([
+                'status' => 'superseded',
+                'effective_to' => $endDate,
+                'updated_at' => now('UTC'),
+            ]);
+    }
+
+    public function partnerStatements(string $partnerId): Collection
+    {
+        return DB::table('royalty_statements')
+            ->where('partner_id', $partnerId)
+            ->orderByDesc('period')
+            ->orderByDesc('created_at')
+            ->get();
+    }
+
+    public function partnerDisputes(string $partnerId): Collection
+    {
+        return DB::table('royalty_disputes')
+            ->where('partner_id', $partnerId)
+            ->orderByDesc('created_at')
+            ->get();
     }
 }

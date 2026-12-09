@@ -6,10 +6,14 @@ use App\Contracts\Services\AdminRoyaltyServiceInterface;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Finance\AddRoyaltyAdjustmentRequest;
 use App\Http\Requests\API\Finance\ApproveAcquisitionCommercialsRequest;
+use App\Http\Requests\API\Finance\ApprovePartnerCommissionRequest;
 use App\Http\Requests\API\Finance\ApproveRoyaltyRuleRequest;
+use App\Http\Requests\API\Finance\FulfillAcquisitionObligationRequest;
 use App\Http\Requests\API\Finance\GenerateRoyaltyStatementRequest;
+use App\Http\Requests\API\Finance\ResolveRoyaltyDisputeRequest;
 use App\Http\Requests\API\Finance\SaveAcquisitionCommercialsRequest;
 use App\Http\Requests\API\Finance\SettleRoyaltyStatementRequest;
+use App\Http\Requests\API\Finance\StorePartnerCommissionRequest;
 use App\Http\Requests\API\Finance\StoreRoyaltyDisputeRequest;
 use App\Http\Requests\API\Finance\StoreRoyaltyRuleRequest;
 use App\Http\Requests\API\Finance\ViewRoyaltiesRequest;
@@ -78,6 +82,20 @@ final class AdminRoyaltyController extends Controller
         ], 201);
     }
 
+    public function resolveDispute(ResolveRoyaltyDisputeRequest $request, string $dispute): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->royalties->resolveDispute($request->user(), $dispute, $request->validated()),
+        ]);
+    }
+
+    public function getAcquisitionCommercials(ViewRoyaltiesRequest $request, string $opportunity): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->royalties->getAcquisitionCommercials($opportunity),
+        ]);
+    }
+
     public function saveAcquisitionCommercials(SaveAcquisitionCommercialsRequest $request, string $opportunity): JsonResponse
     {
         return response()->json([
@@ -89,6 +107,39 @@ final class AdminRoyaltyController extends Controller
     {
         return response()->json([
             'data' => $this->royalties->approveAcquisitionCommercials($request->user(), $opportunity),
+        ]);
+    }
+
+    public function fulfillAcquisitionObligation(FulfillAcquisitionObligationRequest $request, string $opportunity, string $obligation): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->royalties->fulfillAcquisitionObligation($request->user(), $opportunity, $obligation, $request->validated()),
+        ]);
+    }
+
+    public function listPartnerCommissions(ViewRoyaltiesRequest $request, string $partner): JsonResponse
+    {
+        return response()->json($this->royalties->listPartnerCommissions($partner));
+    }
+
+    public function storePartnerCommission(StorePartnerCommissionRequest $request, string $partner): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->royalties->storePartnerCommission($request->user(), $partner, $request->validated()),
+        ], 201);
+    }
+
+    public function approvePartnerCommission(ApprovePartnerCommissionRequest $request, string $commission): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->royalties->approvePartnerCommission($request->user(), $commission),
+        ]);
+    }
+
+    public function partnerFinancialSummary(ViewRoyaltiesRequest $request, string $partner): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->royalties->partnerFinancialSummary($partner),
         ]);
     }
 }
