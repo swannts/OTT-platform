@@ -26,6 +26,7 @@ use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\PayPerViewOperationsRepositoryInterface;
 use App\Contracts\Repositories\RoyaltyRepositoryInterface;
 use App\Contracts\Repositories\SubscriptionOpsRepositoryInterface;
+use App\Contracts\Repositories\SubscriptionRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
 use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
 use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
@@ -53,6 +54,7 @@ use App\Contracts\Services\AdminOperationsSummaryServiceInterface;
 use App\Contracts\Services\AdminPayPerViewOperationsServiceInterface;
 use App\Contracts\Services\AdminRoyaltyServiceInterface;
 use App\Contracts\Services\AdminSubscriptionOpsServiceInterface;
+use App\Contracts\Services\AdminSubscriptionServiceInterface;
 use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
@@ -89,6 +91,7 @@ use App\Repositories\Operations\OperationsSummaryRepository;
 use App\Repositories\Operations\TechnicalOperationsRepository;
 use App\Repositories\Ppv\PayPerViewOperationsRepository;
 use App\Repositories\Subscriptions\SubscriptionOpsRepository;
+use App\Repositories\Subscriptions\SubscriptionRepository;
 use App\Repositories\Support\SupportRepository;
 use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
@@ -122,6 +125,7 @@ use App\Services\Operations\AdminOperationsSummaryService;
 use App\Services\Operations\AdminTechnicalOperationsService;
 use App\Services\Ppv\AdminPayPerViewOperationsService;
 use App\Services\Subscriptions\AdminSubscriptionOpsService;
+use App\Services\Subscriptions\AdminSubscriptionService;
 use App\Services\Support\AdminSupportResponseTemplateService;
 use App\Services\Support\AdminSupportService;
 use Illuminate\Support\ServiceProvider;
@@ -183,6 +187,8 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminRoyaltyServiceInterface::class => AdminRoyaltyService::class,
         SubscriptionOpsRepositoryInterface::class => SubscriptionOpsRepository::class,
         AdminSubscriptionOpsServiceInterface::class => AdminSubscriptionOpsService::class,
+        SubscriptionRepositoryInterface::class => SubscriptionRepository::class,
+        AdminSubscriptionServiceInterface::class => AdminSubscriptionService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
