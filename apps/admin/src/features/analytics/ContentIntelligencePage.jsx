@@ -24,7 +24,6 @@ import {
   Typography,
 } from '@mui/material';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
   AnalyticsDateFilterBar,
@@ -40,7 +39,9 @@ const TABS = ['overview', 'retention', 'series', 'profitability'];
 
 export function ContentIntelligencePage() {
   const searchParams = useSearchParams();
-  const [tab, handleTabChange] = useUrlTabs(TABS, 'overview');
+  const initialTab = TABS.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview';
+  const [tab, setTab] = useState(initialTab);
+  const handleTabChange = (_, next) => setTab(next);
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [contentType, setContentType] = useState('');
