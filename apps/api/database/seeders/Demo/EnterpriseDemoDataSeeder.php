@@ -57,6 +57,9 @@ class EnterpriseDemoDataSeeder extends Seeder
             'cms_ads_acquisition' => fn () => (new DemoCmsAdsAcquisitionSeeder())->run($ctx),
             'finance_governance_ops' => fn () => (new DemoFinanceGovernanceOpsSeeder())->run($ctx, $skipAnalytics),
             'approvals_tasks_partners_finance_marketing' => fn () => (new DemoApprovalsTasksPartnersFinanceMarketingSeeder())->run($ctx),
+            'web_engagement_mappings' => fn () => (new DemoWebEngagementAndMappingsSeeder())->run($ctx),
+            'finance_commercial_extended' => fn () => (new DemoFinanceCommercialExtendedSeeder())->run($ctx),
+            'governance_qoe_platform' => fn () => (new DemoGovernanceQoePlatformSeeder())->run($ctx),
         ];
 
         try {
