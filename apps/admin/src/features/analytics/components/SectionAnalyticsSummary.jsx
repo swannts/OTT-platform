@@ -144,7 +144,7 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
     if (domain === 'ppv' || domain === 'finance' || domain === 'expenses') {
       const bdtRows = (data?.series || []).filter((r) => r.currency === 'BDT');
       const buckets = [...new Set(bdtRows.map((r) => r.bucket))].sort();
-      const sumBucket = (b, t) => bdtRows.filter((r) => r.bucket === b && (!t || r.purchase_type === t)).reduce((s, r) => s + Number(r.gross_minor || 0), 0) / 100;
+      const sumBucket = (b, t) => bdtRows.filter((r) => r.bucket === b && (!t || (t === 'ppv' ? (r.purchase_type === 'ppv' || r.purchase_type === 'pay_per_view') : r.purchase_type === t))).reduce((s, r) => s + Number(r.gross_minor || 0), 0) / 100;
       const expenses = data?.expense_by_category || [];
       return (
         <Grid container spacing={2}>
@@ -159,7 +159,7 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
               valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
               series={[
                 { name: 'Subscription', data: buckets.map((b) => sumBucket(b, 'subscription')) },
-                { name: 'PPV', data: buckets.map((b) => sumBucket(b, 'pay_per_view')) },
+                { name: 'PPV', data: buckets.map((b) => sumBucket(b, 'ppv')) },
               ]}
             />
           </Grid>

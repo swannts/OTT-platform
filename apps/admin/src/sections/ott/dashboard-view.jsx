@@ -66,6 +66,20 @@ export function OttDashboardView() {
       if (coreRes.status === 'fulfilled') setCoreData(coreRes.value);
       else setError(coreRes.reason?.message || 'Unable to load core platform metrics.');
 
+      const hubFailures = [
+        ['Revenue', revRes],
+        ['Content', contRes],
+        ['Subscribers', subRes],
+        ['Audience', audRes],
+        ['Streaming', streamRes],
+        ['Executive', execRes],
+      ]
+        .filter(([, r]) => r.status === 'rejected' && r.reason?.response?.status !== 403)
+        .map(([label, r]) => `${label}: ${r.reason?.response?.data?.message || r.reason?.message || 'request failed'}`);
+      if (hubFailures.length > 0 && coreRes.status === 'fulfilled') {
+        setError(hubFailures.join(' | '));
+      }
+
       setRevenueData(revRes.status === 'fulfilled' ? revRes.value : null);
       setContentData(contRes.status === 'fulfilled' ? contRes.value : null);
       setSubscriberData(subRes.status === 'fulfilled' ? subRes.value : null);
@@ -94,7 +108,7 @@ export function OttDashboardView() {
   );
   const sumRevBucket = (bucket, type) =>
     revBdtRows
-      .filter((r) => r.bucket === bucket && (!type || r.purchase_type === type))
+      .filter((r) => r.bucket === bucket && (!type || (type === 'ppv' ? (r.purchase_type === 'ppv' || r.purchase_type === 'pay_per_view') : r.purchase_type === type)))
       .reduce((sum, r) => sum + Number(r.gross_minor || 0), 0) / 100;
 
   const grossBdtMinor = revBdtRows.reduce((sum, r) => sum + Number(r.gross_minor || 0), 0);
@@ -298,7 +312,7 @@ export function OttDashboardView() {
               valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
               series={[
                 { name: 'Subscription (BDT)', data: revBuckets.map((b) => sumRevBucket(b, 'subscription')) },
-                { name: 'Pay-Per-View (BDT)', data: revBuckets.map((b) => sumRevBucket(b, 'pay_per_view')) },
+                { name: 'Pay-Per-View (BDT)', data: revBuckets.map((b) => sumRevBucket(b, 'ppv')) },
               ]}
             />
           </Grid>

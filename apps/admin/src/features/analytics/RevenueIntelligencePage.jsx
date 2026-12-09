@@ -84,7 +84,7 @@ export function RevenueIntelligencePage() {
   const grossBdtMinor = bdtSeriesRows.reduce((total, row) => total + Number(row.gross_minor || 0), 0);
   const netBdtMinor = grossBdtMinor - Number(data?.refund_total_minor || 0);
   const sumBucket = (bucket, type) => bdtSeriesRows
-    .filter((row) => row.bucket === bucket && (!type || row.purchase_type === type))
+    .filter((row) => row.bucket === bucket && (!type || (type === 'ppv' ? (row.purchase_type === 'ppv' || row.purchase_type === 'pay_per_view') : row.purchase_type === type)))
     .reduce((total, row) => total + Number(row.gross_minor || 0), 0) / 100;
 
   return (
@@ -144,7 +144,7 @@ export function RevenueIntelligencePage() {
           valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
           series={[
             { name: 'Subscription (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'subscription')) },
-            { name: 'Pay-Per-View (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'pay_per_view')) },
+            { name: 'Pay-Per-View (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'ppv')) },
           ]}
         />
 
