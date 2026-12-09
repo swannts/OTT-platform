@@ -19,6 +19,8 @@ final class StoreAdDisplayCampaignRequest extends FormRequest
             'name' => ['required', 'string', 'max:191'],
             'format' => ['required', 'in:display_banner,custom_sponsor,companion'],
             'budget_minor' => ['required', 'integer', 'min:0'],
+            'daily_budget_minor' => ['sometimes', 'integer', 'min:0'],
+            'cpm_minor' => ['sometimes', 'integer', 'min:0'],
             'currency' => ['sometimes', 'string', 'size:3'],
             'pacing_mode' => ['required', 'in:even,accelerated'],
             'frequency_cap_per_day' => ['required', 'integer', 'min:0', 'max:100'],

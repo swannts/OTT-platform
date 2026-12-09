@@ -18,5 +18,11 @@ interface AdminAdvertisingOpsServiceInterface
 
     public function storeInvoice(User $actor, array $data): object;
 
+    public function markInvoicePaid(User $actor, string $invoiceId, string $paymentReference): object;
+
+    public function campaignMetrics(string $campaignId): array;
+
     public function storeExperiment(User $actor, array $data): object;
+
+    public function approveExperiment(User $actor, string $experimentId): object;
 }

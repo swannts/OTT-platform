@@ -60,6 +60,18 @@ class PublicExperienceService implements PublicExperienceServiceInterface
         $deliveries = [];
 
         foreach ($campaigns as $campaign) {
+            if ((int) ($campaign->daily_budget_minor ?? 0) > 0 && (int) ($campaign->cpm_minor ?? 0) > 0) {
+                $campaignImpressionsToday = DB::table('ad_delivery_events')
+                    ->where('campaign_id', $campaign->id)
+                    ->where('event_type', 'impression')
+                    ->where('occurred_at', '>=', $todayStart)
+                    ->count();
+                $estimatedSpendMinor = (int) intdiv($campaignImpressionsToday * (int) $campaign->cpm_minor, 1000);
+                if ($estimatedSpendMinor >= (int) $campaign->daily_budget_minor) {
+                    continue;
+                }
+            }
+
             if ((int) $campaign->frequency_cap_per_day > 0) {
                 $todayImpressions = $this->repository->countTodayImpressions(
                     $campaign->id,

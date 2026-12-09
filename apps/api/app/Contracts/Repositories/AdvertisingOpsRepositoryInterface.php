@@ -22,9 +22,15 @@ interface AdvertisingOpsRepositoryInterface
 
     public function insertInvoice(array $attributes): void;
 
-    public function findInvoiceById(string $id): ?object;
+    public function findInvoiceById(string $id, bool $lock = false): ?object;
+
+    public function updateInvoice(string $id, array $attributes): void;
+
+    public function verifiedDeliveryCountsForCampaign(string $campaignId): array;
 
     public function insertHomepageExperiment(array $attributes): void;
 
-    public function findHomepageExperimentById(string $id): ?object;
+    public function findHomepageExperimentById(string $id, bool $lock = false): ?object;
+
+    public function updateHomepageExperiment(string $id, array $attributes): void;
 }

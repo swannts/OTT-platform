@@ -412,7 +412,10 @@ Route::prefix('admin')->group(function () {
         Route::post('advertising/ops/advertisers', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAdvertiser'])->middleware('explicit.permission:advertising.campaigns.manage');
         Route::post('advertising/ops/display-campaigns', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeDisplayCampaign'])->middleware('explicit.permission:advertising.campaigns.manage');
         Route::post('advertising/ops/display-campaigns/{campaign}/approve', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'approveDisplayCampaign'])->middleware('explicit.permission:advertising.campaigns.approve');
+        Route::get('advertising/ops/display-campaigns/{campaign}/metrics', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'campaignMetrics'])->middleware('explicit.permission:advertising.campaigns.view');
         Route::post('advertising/ops/invoices', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeInvoice'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/invoices/{invoice}/mark-paid', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'markInvoicePaid'])->middleware('explicit.permission:advertising.campaigns.approve');
+        Route::post('advertising/ops/experiments/{experiment}/approve', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'approveExperiment'])->middleware('explicit.permission:advertising.campaigns.approve');
         Route::post('marketing/experiments', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeExperiment'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('executive/overview', [\App\Http\Controllers\API\AdminExecutiveController::class, 'overview'])->middleware('explicit.permission:analytics.revenue.view');
         Route::post('executive/targets', [\App\Http\Controllers\API\AdminExecutiveController::class, 'saveTarget'])->middleware('explicit.permission:finance.budgets.manage');

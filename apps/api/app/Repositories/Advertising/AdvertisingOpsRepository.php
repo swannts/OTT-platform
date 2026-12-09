@@ -65,9 +65,35 @@ final class AdvertisingOpsRepository implements AdvertisingOpsRepositoryInterfac
         DB::table('ad_invoices')->insert($attributes);
     }
 
-    public function findInvoiceById(string $id): ?object
+    public function findInvoiceById(string $id, bool $lock = false): ?object
     {
-        return DB::table('ad_invoices')->where('id', $id)->first();
+        $query = DB::table('ad_invoices')->where('id', $id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updateInvoice(string $id, array $attributes): void
+    {
+        DB::table('ad_invoices')->where('id', $id)->update($attributes);
+    }
+
+    public function verifiedDeliveryCountsForCampaign(string $campaignId): array
+    {
+        $rows = DB::table('ad_delivery_events')
+            ->where('campaign_id', $campaignId)
+            ->where('consent_verified', true)
+            ->selectRaw('event_type, COUNT(*) as total')
+            ->groupBy('event_type')
+            ->pluck('total', 'event_type');
+
+        return [
+            'impressions' => (int) ($rows['impression'] ?? 0),
+            'clicks' => (int) ($rows['click'] ?? 0),
+            'completions' => (int) ($rows['completion'] ?? 0),
+        ];
     }
 
     public function insertHomepageExperiment(array $attributes): void
@@ -75,8 +101,18 @@ final class AdvertisingOpsRepository implements AdvertisingOpsRepositoryInterfac
         DB::table('homepage_experiments')->insert($attributes);
     }
 
-    public function findHomepageExperimentById(string $id): ?object
+    public function findHomepageExperimentById(string $id, bool $lock = false): ?object
     {
-        return DB::table('homepage_experiments')->where('id', $id)->first();
+        $query = DB::table('homepage_experiments')->where('id', $id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updateHomepageExperiment(string $id, array $attributes): void
+    {
+        DB::table('homepage_experiments')->where('id', $id)->update($attributes);
     }
 }

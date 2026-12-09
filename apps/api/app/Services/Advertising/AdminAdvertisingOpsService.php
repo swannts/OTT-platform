@@ -95,20 +95,68 @@ final class AdminAdvertisingOpsService implements AdminAdvertisingOpsServiceInte
 
     public function storeInvoice(User $actor, array $data): object
     {
+        $evidence = ['impressions' => 0, 'clicks' => 0, 'completions' => 0];
+        if (! empty($data['campaign_id'])) {
+            $evidence = $this->repository->verifiedDeliveryCountsForCampaign((string) $data['campaign_id']);
+        }
+
         $id = (string) Str::uuid7();
         $now = now('UTC');
         $this->repository->insertInvoice([
             ...$data,
             'id' => $id,
             'currency' => strtoupper($data['currency'] ?? 'BDT'),
+            'verified_impressions' => $evidence['impressions'],
+            'verified_clicks' => $evidence['clicks'],
+            'verified_completions' => $evidence['completions'],
             'status' => 'issued',
             'created_by' => $actor->getKey(),
             'created_at' => $now,
             'updated_at' => $now,
         ]);
-        $this->audit->record($actor, 'advertising.invoice.created', 'ad_invoice', $id, null, $data);
+        $this->audit->record($actor, 'advertising.invoice.created', 'ad_invoice', $id, null, $data + ['verified_evidence' => $evidence]);
 
         return $this->repository->findInvoiceById($id);
+    }
+
+    public function markInvoicePaid(User $actor, string $invoiceId, string $paymentReference): object
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($actor, $invoiceId, $paymentReference): object {
+            $invoice = $this->repository->findInvoiceById($invoiceId, true);
+            abort_unless((bool) $invoice, 404, 'Advertising invoice not found.');
+            abort_unless($invoice->status === 'issued', 409, 'Only issued invoices can be marked paid.');
+
+            $now = now('UTC');
+            $this->repository->updateInvoice($invoiceId, [
+                'status' => 'paid',
+                'paid_at' => $now,
+                'paid_by' => $actor->getKey(),
+                'payment_reference' => trim($paymentReference),
+                'updated_at' => $now,
+            ]);
+            $this->audit->record($actor, 'advertising.invoice.paid', 'ad_invoice', $invoiceId, ['status' => 'issued'], [
+                'status' => 'paid',
+                'payment_reference' => trim($paymentReference),
+            ]);
+
+            return $this->repository->findInvoiceById($invoiceId);
+        }, 3);
+    }
+
+    public function campaignMetrics(string $campaignId): array
+    {
+        $campaign = $this->repository->findDisplayCampaignById($campaignId);
+        abort_unless((bool) $campaign, 404, 'Display campaign not found.');
+        $counts = $this->repository->verifiedDeliveryCountsForCampaign($campaignId);
+        $impressions = $counts['impressions'];
+        $clicks = $counts['clicks'];
+
+        return [
+            'campaign' => $campaign,
+            'verified_events' => $counts,
+            'ctr_pct' => $impressions > 0 ? round(($clicks / $impressions) * 100, 4) : 0.0,
+            'completion_rate_pct' => $impressions > 0 ? round(($counts['completions'] / $impressions) * 100, 4) : 0.0,
+        ];
     }
 
     public function storeExperiment(User $actor, array $data): object
@@ -131,5 +179,26 @@ final class AdminAdvertisingOpsService implements AdminAdvertisingOpsServiceInte
         $this->audit->record($actor, 'marketing.experiment.created', 'homepage_experiment', $id, null, $data);
 
         return $this->repository->findHomepageExperimentById($id);
+    }
+
+    public function approveExperiment(User $actor, string $experimentId): object
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($actor, $experimentId): object {
+            $row = $this->repository->findHomepageExperimentById($experimentId, true);
+            abort_unless((bool) $row, 404, 'Homepage experiment not found.');
+            abort_if((int) $row->created_by === (int) $actor->getKey(), 403, 'Independent approver required.');
+            abort_unless($row->status === 'draft', 409, 'Only draft experiments can be approved.');
+
+            $now = now('UTC');
+            $this->repository->updateHomepageExperiment($experimentId, [
+                'status' => 'active',
+                'approved_by' => $actor->getKey(),
+                'approved_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $this->audit->record($actor, 'marketing.experiment.approved', 'homepage_experiment', $experimentId, ['status' => 'draft'], ['status' => 'active']);
+
+            return $this->repository->findHomepageExperimentById($experimentId);
+        }, 3);
     }
 }

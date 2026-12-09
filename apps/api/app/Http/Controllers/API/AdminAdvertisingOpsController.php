@@ -6,6 +6,8 @@ use App\Contracts\Services\AdminAdvertisingOpsServiceInterface;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Advertising\AdvertisingOverviewRequest;
 use App\Http\Requests\API\Advertising\ApproveAdDisplayCampaignRequest;
+use App\Http\Requests\API\Advertising\ApproveHomepageExperimentRequest;
+use App\Http\Requests\API\Advertising\MarkAdInvoicePaidRequest;
 use App\Http\Requests\API\Advertising\StoreAdAdvertiserRequest;
 use App\Http\Requests\API\Advertising\StoreAdAgencyRequest;
 use App\Http\Requests\API\Advertising\StoreAdDisplayCampaignRequest;
@@ -59,10 +61,31 @@ final class AdminAdvertisingOpsController extends Controller
         ], 201);
     }
 
+    public function markInvoicePaid(MarkAdInvoicePaidRequest $request, string $invoice): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->advertising->markInvoicePaid($request->user(), $invoice, (string) $request->validated('payment_reference')),
+        ]);
+    }
+
+    public function campaignMetrics(AdvertisingOverviewRequest $request, string $campaign): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->advertising->campaignMetrics($campaign),
+        ]);
+    }
+
     public function storeExperiment(StoreHomepageExperimentRequest $request): JsonResponse
     {
         return response()->json([
             'data' => $this->advertising->storeExperiment($request->user(), $request->validated()),
         ], 201);
+    }
+
+    public function approveExperiment(ApproveHomepageExperimentRequest $request, string $experiment): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->advertising->approveExperiment($request->user(), $experiment),
+        ]);
     }
 }

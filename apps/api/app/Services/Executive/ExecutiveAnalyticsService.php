@@ -30,6 +30,8 @@ final class ExecutiveAnalyticsService implements ExecutiveAnalyticsServiceInterf
         $cacMinor = ($marketingSpendMinor > 0 && $newPaidSubscribers > 0)
             ? (int) intdiv($marketingSpendMinor, $newPaidSubscribers)
             : null;
+        $clv = $this->repository->clvEstimate();
+        $forecast = $this->repository->revenueForecast($period);
 
         return [
             'period' => $period,
@@ -49,11 +51,15 @@ final class ExecutiveAnalyticsService implements ExecutiveAnalyticsServiceInterf
                 'recognized_revenue_status' => 'requires_accounting_schedule',
                 'currency' => 'BDT',
             ],
+            'advertising_revenue' => $this->repository->advertisingRevenueSummary($period),
+            'content_profitability' => $this->repository->contentProfitability($period),
+            'revenue_forecast' => $forecast,
             'unit_economics' => [
                 'marketing_paid_spend_minor' => $marketingSpendMinor,
                 'new_paid_subscribers' => $newPaidSubscribers,
                 'cac_estimate_minor' => $cacMinor,
-                'clv_estimate_status' => 'insufficient_cohort_horizon',
+                'clv_estimate_minor' => $clv['clv_estimate_minor'],
+                'clv_estimate_status' => $clv['status'],
             ],
             'cohorts' => $this->repository->subscriberCohorts(),
             'targets' => $this->repository->targetsForPeriod($period),

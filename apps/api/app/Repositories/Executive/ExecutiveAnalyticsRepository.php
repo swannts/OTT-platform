@@ -164,4 +164,125 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
             ]
         );
     }
+
+    public function contentProfitability(string $period): array
+    {
+        $start = Carbon::createFromFormat('!Y-m', $period, 'UTC')->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        $royalties = DB::table('royalty_statements as s')
+            ->join('royalty_rules as r', 'r.id', '=', 's.rule_id')
+            ->where('s.period', $period)
+            ->whereIn('s.status', ['approved', 'settled'])
+            ->selectRaw('r.content_type, r.content_id, COALESCE(SUM(s.eligible_revenue_minor), 0) as revenue_minor, COALESCE(SUM(s.net_payable_minor), 0) as royalty_cost_minor')
+            ->groupBy('r.content_type', 'r.content_id')
+            ->orderByDesc('revenue_minor')
+            ->limit(25)
+            ->get();
+
+        return $royalties->map(fn (object $row): array => [
+            'content_type' => $row->content_type,
+            'content_id' => $row->content_id ? (int) $row->content_id : null,
+            'eligible_revenue_minor' => (int) $row->revenue_minor,
+            'royalty_cost_minor' => (int) $row->royalty_cost_minor,
+            'gross_margin_minor' => (int) $row->revenue_minor - (int) $row->royalty_cost_minor,
+            'period_window' => [$start->toDateString(), $end->toDateString()],
+        ])->all();
+    }
+
+    public function advertisingRevenueSummary(string $period): array
+    {
+        $start = Carbon::createFromFormat('!Y-m', $period, 'UTC')->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        $issuedMinor = (int) DB::table('ad_invoices')
+            ->whereBetween('created_at', [$start->toDateTimeString(), $end->toDateTimeString()])
+            ->sum('amount_minor');
+
+        $paidMinor = (int) DB::table('ad_invoices')
+            ->where('status', 'paid')
+            ->whereBetween('updated_at', [$start->toDateTimeString(), $end->toDateTimeString()])
+            ->sum('amount_minor');
+
+        $events = DB::table('ad_delivery_events')
+            ->where('consent_verified', true)
+            ->whereBetween('occurred_at', [$start->toDateTimeString(), $end->toDateTimeString()])
+            ->selectRaw('event_type, COUNT(*) as total')
+            ->groupBy('event_type')
+            ->pluck('total', 'event_type');
+
+        return [
+            'issued_minor' => $issuedMinor,
+            'paid_minor' => $paidMinor,
+            'verified_impressions' => (int) ($events['impression'] ?? 0),
+            'verified_clicks' => (int) ($events['click'] ?? 0),
+            'verified_completions' => (int) ($events['completion'] ?? 0),
+            'currency' => 'BDT',
+        ];
+    }
+
+    public function clvEstimate(): array
+    {
+        $paidSubscribers = (int) DB::table('verified_payments')
+            ->where('purchase_type', 'subscription')
+            ->whereNotNull('fulfilled_at')
+            ->distinct()
+            ->count('user_id');
+
+        if ($paidSubscribers === 0) {
+            return [
+                'clv_estimate_minor' => null,
+                'paid_subscriber_count' => 0,
+                'total_subscription_net_minor' => 0,
+                'status' => 'insufficient_cohort_horizon',
+            ];
+        }
+
+        $gross = (int) DB::table('verified_payments')
+            ->where('purchase_type', 'subscription')
+            ->whereNotNull('fulfilled_at')
+            ->sum('amount_minor');
+
+        $refunded = (int) DB::table('refund_requests as rr')
+            ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
+            ->where('vp.purchase_type', 'subscription')
+            ->where('rr.status', 'succeeded')
+            ->sum('rr.amount_minor');
+
+        $net = max(0, $gross - $refunded);
+
+        return [
+            'clv_estimate_minor' => (int) intdiv($net, $paidSubscribers),
+            'paid_subscriber_count' => $paidSubscribers,
+            'total_subscription_net_minor' => $net,
+            'status' => 'historical_average_estimate',
+        ];
+    }
+
+    public function revenueForecast(string $period): array
+    {
+        $anchor = Carbon::createFromFormat('!Y-m', $period, 'UTC')->startOfMonth();
+        $monthlyNets = [];
+        for ($i = 1; $i <= 3; $i++) {
+            $m = $anchor->copy()->subMonths($i)->format('Y-m');
+            $net = max(0, $this->collectedGrossMinor($m) - $this->confirmedRefundsMinor($m));
+            if ($net > 0) {
+                $monthlyNets[] = $net;
+            }
+        }
+
+        if (count($monthlyNets) < 2) {
+            return [
+                'next_period_estimate_minor' => null,
+                'historical_months' => count($monthlyNets),
+                'status' => 'insufficient_history',
+            ];
+        }
+
+        return [
+            'next_period_estimate_minor' => (int) intdiv(array_sum($monthlyNets), count($monthlyNets)),
+            'historical_months' => count($monthlyNets),
+            'status' => 'trailing_average_estimate',
+        ];
+    }
 }
