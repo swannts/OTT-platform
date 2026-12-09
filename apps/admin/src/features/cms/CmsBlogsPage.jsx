@@ -1,0 +1,217 @@
+'use client';
+
+import { z as zod } from 'zod';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
+import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
+import TableRow from '@mui/material/TableRow';
+import Typography from '@mui/material/Typography';
+
+import { Form, Field } from 'src/components/hook-form';
+
+import { DashboardContent } from 'src/layouts/dashboard';
+import { useAuthContext } from 'src/auth/hooks';
+import { hasPermission } from 'src/features/rbac/permissions';
+import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { cmsBlogsApi } from './cmsBlogs.api';
+
+const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', seo_title: '', seo_title_bn: '', seo_description: '', seo_description_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'NOOR Editorial', author_avatar: '', reading_time: 5, is_featured: false, publish_status: true, reason: '' };
+const BlogDraftSchema = zod.object({
+  title: zod.string().trim().min(1, 'Title (English) is required.').max(255),
+  title_bn: zod.string().max(255).optional().default(''),
+  slug: zod.string().trim().min(1, 'URL slug is required.').max(255),
+  summary: zod.string().optional().default(''),
+  summary_bn: zod.string().optional().default(''),
+  seo_title: zod.string().max(255).optional().default(''),
+  seo_title_bn: zod.string().max(255).optional().default(''),
+  seo_description: zod.string().max(500).optional().default(''),
+  seo_description_bn: zod.string().max(500).optional().default(''),
+  content: zod.string().trim().min(1, 'Article content (English) is required.'),
+  content_bn: zod.string().optional().default(''),
+  image_url: zod.string().optional().default(''),
+  category: zod.string().optional().default('General'),
+  category_bn: zod.string().optional().default(''),
+  tags: zod.string().optional().default(''),
+  tags_bn: zod.string().optional().default(''),
+  author_name: zod.string().trim().min(1, 'Author name is required.'),
+  author_avatar: zod.string().optional().default(''),
+  reading_time: zod.coerce.number().int().min(1, 'Reading time must be at least 1 minute.').max(600, 'Reading time cannot exceed 600 minutes.'),
+  is_featured: zod.boolean().default(false),
+  publish_status: zod.boolean().default(true),
+  reason: zod.string().trim().min(5, 'Change reason must be at least 5 characters.').max(1000),
+});
+const ReviewSchema = zod.object({
+  note: zod.string().max(1000).optional().default(''),
+});
+const errorText = (error) => error.response?.data?.message || 'The blog workflow could not be completed.';
+const tagsText = (tags) => Array.isArray(tags) ? tags.join(', ') : '';
+const toForm = (record) => ({
+  title: record.title || '', title_bn: record.title_bn || '', slug: record.slug || '',
+  summary: record.summary || '', summary_bn: record.summary_bn || '', content: record.content || '', content_bn: record.content_bn || '',
+  seo_title: record.seo_title || '', seo_title_bn: record.seo_title_bn || '',
+  seo_description: record.seo_description || '', seo_description_bn: record.seo_description_bn || '',
+  image_url: record.image_url || '', category: record.category || 'General', category_bn: record.category_bn || '',
+  tags: tagsText(record.tags), tags_bn: tagsText(record.tags_bn), author_name: record.author_name || 'NOOR Editorial',
+  author_avatar: record.author_avatar || '', reading_time: Number(record.reading_time || 5),
+  is_featured: Boolean(record.is_featured), publish_status: Boolean(record.publish_status ?? record.status), reason: '',
+});
+
+export function CmsBlogsPage() {
+  const { user } = useAuthContext();
+  const canView = hasPermission(user, 'cms.blogs.view') || hasPermission(user, 'cms.blogs.manage') || hasPermission(user, 'cms.blogs.approve');
+  const canManage = hasPermission(user, 'cms.blogs.manage');
+  const canApprove = hasPermission(user, 'cms.blogs.approve');
+  const [blogs, setBlogs] = useState([]);
+  const [revisions, setRevisions] = useState([]);
+  const [blogTotal, setBlogTotal] = useState(0);
+  const [revisionTotal, setRevisionTotal] = useState(0);
+  const [blogPage, setBlogPage] = useState(0);
+  const [revisionPage, setRevisionPage] = useState(0);
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [blogSlug, setBlogSlug] = useState(null);
+  const [revisionId, setRevisionId] = useState(null);
+  const [review, setReview] = useState(null);
+
+  const searchMethods = useForm({ defaultValues: { search: '' } });
+  const editorMethods = useForm({ resolver: zodResolver(BlogDraftSchema), defaultValues: emptyForm });
+  const reviewMethods = useForm({ resolver: zodResolver(ReviewSchema), defaultValues: { note: '' } });
+
+  const load = useCallback(async () => {
+    if (!canView) return;
+    setLoading(true); setError('');
+    try {
+      const [blogResult, revisionResult] = await Promise.all([
+        cmsBlogsApi.blogs({ page: blogPage + 1, per_page: 10, search: appliedSearch || undefined }),
+        cmsBlogsApi.revisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined }),
+      ]);
+      setBlogs(blogResult.data || []); setBlogTotal(blogResult.total || 0);
+      setRevisions(revisionResult.data || []); setRevisionTotal(revisionResult.total || 0);
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setLoading(false); }
+  }, [appliedSearch, blogPage, canView, revisionPage]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const openCreate = () => { setBlogSlug(null); setRevisionId(null); editorMethods.reset(emptyForm); setEditorOpen(true); setError(''); };
+  const openBlog = async (blog) => {
+    try {
+      const record = await cmsBlogsApi.blog(blog.slug);
+      setBlogSlug(record.slug); setRevisionId(null); editorMethods.reset(toForm(record)); setEditorOpen(true); setError('');
+    } catch (cause) { setError(errorText(cause)); }
+  };
+  const openRevision = async (revision) => {
+    try {
+      const record = await cmsBlogsApi.revision(revision.id);
+      setBlogSlug(record.blog_slug || null); setRevisionId(record.id); editorMethods.reset(toForm(record)); setEditorOpen(true); setError('');
+    } catch (cause) { setError(errorText(cause)); }
+  };
+
+  const saveDraft = editorMethods.handleSubmit(async (data) => {
+    setSaving(true); setError(''); setNotice('');
+    try {
+      const payload = {
+        ...data,
+        reading_time: Number(data.reading_time),
+        tags: (data.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean),
+        tags_bn: (data.tags_bn || '').split(',').map((tag) => tag.trim()).filter(Boolean),
+        reason: data.reason.trim(),
+      };
+      if (revisionId) await cmsBlogsApi.updateRevision(revisionId, payload);
+      else await cmsBlogsApi.createRevision({ ...payload, operation: blogSlug ? 'update' : 'create', ...(blogSlug ? { blog_slug: blogSlug } : {}) });
+      setEditorOpen(false); setNotice('Blog draft saved. Submit it for independent publication review.'); await load();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setSaving(false); }
+  });
+  const submitRevision = async (revision) => {
+    try { await cmsBlogsApi.submit(revision.id); setNotice('Blog revision submitted for independent review.'); await load(); }
+    catch (cause) { setError(errorText(cause)); }
+  };
+  const decide = reviewMethods.handleSubmit(async (data) => {
+    if (!review) return;
+    const trimmedNote = (data.note || '').trim();
+    if (review.decision === 'reject' && !trimmedNote) {
+      reviewMethods.setError('note', { message: 'Reviewer feedback is required when rejecting.' });
+      return;
+    }
+    try {
+      if (review.decision === 'approve') await cmsBlogsApi.approve(review.id, { review_note: trimmedNote || undefined });
+      else await cmsBlogsApi.reject(review.id, { review_note: trimmedNote });
+      setReview(null); reviewMethods.reset({ note: '' }); setNotice(review.decision === 'approve' ? 'Blog revision published.' : 'Blog revision rejected with reviewer feedback.'); await load();
+    } catch (cause) { setError(errorText(cause)); }
+  });
+  const handleSearch = searchMethods.handleSubmit((data) => {
+    setBlogPage(0); setRevisionPage(0); setAppliedSearch((data.search || '').trim());
+  });
+
+  return (
+    <DashboardContent>
+      <RbacPageHeader title="Blog and article CMS" description="Manage English and Bangla articles through audited drafts and independent publication review." />
+      <Stack spacing={2}>
+        {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
+        {!canView ? <Alert severity="warning">You do not have permission to view blog content.</Alert> : <>
+          <Card sx={{ p: 2.5 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2} sx={{ mb: 2 }}>
+              <div><Typography variant="h6">Articles</Typography><Typography variant="body2" color="text.secondary">Only approved active articles appear on the customer website.</Typography></div>
+              <Form methods={searchMethods} onSubmit={handleSearch}>
+                <Stack direction="row" spacing={1}>
+                  <Field.Text name="search" size="small" label="Search title or slug" fullWidth={false} />
+                  <Button type="submit" variant="outlined">Search</Button>
+                  {canManage && <Button variant="contained" onClick={openCreate}>Create article</Button>}
+                </Stack>
+              </Form>
+            </Stack>
+            {loading ? <Typography color="text.secondary">Loading articles…</Typography> : blogs.length === 0 ? <Alert severity="info">No articles match this search.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Article</TableCell><TableCell>Category</TableCell><TableCell>Author</TableCell><TableCell>State</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{blogs.map((blog) => <TableRow key={blog.slug} hover><TableCell><Typography variant="subtitle2">{blog.title}</Typography>{blog.title_bn && <Typography variant="caption" color="text.secondary" display="block">{blog.title_bn}</Typography>}<Typography variant="caption" color="text.secondary">/{blog.slug}</Typography></TableCell><TableCell>{blog.category}</TableCell><TableCell>{blog.author_name}</TableCell><TableCell><Chip size="small" label={blog.status ? 'Published' : 'Inactive'} color={blog.status ? 'success' : 'default'} /></TableCell><TableCell>{blog.updated_at ? new Date(blog.updated_at).toLocaleString() : '—'}</TableCell><TableCell align="right">{canManage && <Button size="small" onClick={() => openBlog(blog)}>Propose edit</Button>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            <TablePagination component="div" count={blogTotal} page={blogPage} onPageChange={(_, page) => setBlogPage(page)} rowsPerPage={10} rowsPerPageOptions={[10]} />
+          </Card>
+          <Card sx={{ p: 2.5 }}>
+            <Typography variant="h6" sx={{ mb: 2 }}>Editorial revisions</Typography>
+            {revisions.length === 0 ? <Alert severity="info">No blog revisions found.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Article</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / feedback</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{revisions.map((revision) => <TableRow key={revision.id} hover><TableCell>{revision.title}<Typography variant="caption" color="text.secondary" display="block">/{revision.blog_slug || revision.slug}</Typography></TableCell><TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'published' ? 'success' : revision.status === 'rejected' ? 'error' : 'default'} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right">{canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => openRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision)}>Submit</Button></>}{canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</Button><Button size="small" color="success" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</Button></>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            <TablePagination component="div" count={revisionTotal} page={revisionPage} onPageChange={(_, page) => setRevisionPage(page)} rowsPerPage={10} rowsPerPageOptions={[10]} />
+          </Card>
+        </>}
+      </Stack>
+      <Dialog open={editorOpen} onClose={() => !saving && setEditorOpen(false)} fullWidth maxWidth="lg"><Form methods={editorMethods} onSubmit={saveDraft}><DialogTitle>{revisionId ? 'Edit blog draft' : blogSlug ? 'Propose article edit' : 'Create article'}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+        <Alert severity="info">Saving creates an editorial draft. A different authorized reviewer must approve it before publication. Rich text is sanitized on save.</Alert>
+        <Field.Text name="title" label="Title · English *" inputProps={{ maxLength: 255 }} />
+        <Field.Text name="title_bn" label="Title · Bangla" inputProps={{ maxLength: 255 }} />
+        <Field.Text name="slug" label="URL slug *" inputProps={{ maxLength: 255 }} />
+        <Field.Text name="summary" label="Summary · English" multiline minRows={2} />
+        <Field.Text name="summary_bn" label="Summary · Bangla" multiline minRows={2} />
+        <Typography variant="subtitle2">Search and social metadata · optional</Typography>
+        <Field.Text name="seo_title" label="SEO title · English" inputProps={{ maxLength: 255 }} />
+        <Field.Text name="seo_title_bn" label="SEO title · Bangla" inputProps={{ maxLength: 255 }} />
+        <Field.Text name="seo_description" label="SEO description · English" multiline minRows={2} inputProps={{ maxLength: 500 }} />
+        <Field.Text name="seo_description_bn" label="SEO description · Bangla" multiline minRows={2} inputProps={{ maxLength: 500 }} />
+        <Field.Text name="content" label="Article content · English (HTML supported) *" multiline minRows={8} />
+        <Field.Text name="content_bn" label="Article content · Bangla (HTML supported)" multiline minRows={8} />
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}><Field.Text name="image_url" label="Article image URL" /><Field.Text name="category" label="Category · English" /><Field.Text name="category_bn" label="Category · Bangla" /></Stack>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}><Field.Text name="tags" label="Tags · English (comma separated)" /><Field.Text name="tags_bn" label="Tags · Bangla (comma separated)" /></Stack>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}><Field.Text name="author_name" label="Author name *" /><Field.Text name="author_avatar" label="Author avatar URL" /><Field.Text name="reading_time" label="Reading time · minutes" type="number" inputProps={{ min: 1, max: 600 }} /></Stack>
+        <Field.Switch name="is_featured" label="Feature this article" />
+        <Field.Switch name="publish_status" label="Active after approval" />
+        <Field.Text name="reason" label="Change reason *" multiline minRows={2} inputProps={{ minLength: 5, maxLength: 1000 }} />
+      </Stack></DialogContent><DialogActions><Button onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button><Button type="submit" variant="contained" disabled={saving}>Save draft</Button></DialogActions></Form></Dialog>
+      <Dialog open={Boolean(review)} onClose={() => setReview(null)} fullWidth maxWidth="sm"><Form methods={reviewMethods} onSubmit={decide}><DialogTitle>{review?.decision === 'approve' ? 'Approve and publish article' : 'Reject article revision'}</DialogTitle><DialogContent><Field.Text name="note" multiline minRows={2} sx={{ mt: 1 }} label={review?.decision === 'reject' ? 'Required reviewer feedback *' : 'Reviewer note (optional)'} inputProps={{ maxLength: 1000 }} /></DialogContent><DialogActions><Button onClick={() => setReview(null)}>Cancel</Button><Button type="submit" variant="contained">Confirm</Button></DialogActions></Form></Dialog>
+    </DashboardContent>
+  );
+}

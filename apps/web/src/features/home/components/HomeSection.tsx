@@ -5,6 +5,7 @@ import { MediaRow } from '@/components/shared';
 import HeroBanner from './HeroBanner';
 import LiveNowSection from './LiveNowSection';
 import ContinueWatchingRow from './ContinueWatchingRow';
+import { RuntimeExperienceBanner } from '@/components/shared/RuntimeExperienceBanner';
 
 interface HomeSectionProps {
   initialContent: HomeInitialData;
@@ -45,6 +46,7 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
   return (
     <div className="min-h-screen pb-16">
       <HeroBanner items={initialContent.banners} />
+      <RuntimeExperienceBanner locale={locale} />
       <div className="relative z-20 mx-auto max-w-[1360px] space-y-14 px-8 pt-10 sm:space-y-16 sm:px-12 sm:pt-14 md:px-16 lg:px-20 xl:px-24">
         <ContinueWatchingRow />
         {sections.map((section) => {

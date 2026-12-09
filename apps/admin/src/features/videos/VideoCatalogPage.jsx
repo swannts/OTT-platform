@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 
 import Alert from '@mui/material/Alert';
@@ -14,17 +17,12 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControl from '@mui/material/FormControl';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
-import InputLabel from '@mui/material/InputLabel';
 import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
 import Skeleton from '@mui/material/Skeleton';
 import Slider from '@mui/material/Slider';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -32,9 +30,9 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { Iconify } from 'src/components/iconify';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
@@ -52,6 +50,49 @@ const emptyForm = {
   purchase_type: 'rental', access_duration: '', discount: '',
 };
 
+const emptyFilters = {
+  search: '', status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '',
+};
+
+const VideoDraftSchema = zod.object({
+  name: zod.string().trim().min(1, 'Title is required.').max(255),
+  name_bn: zod.string().max(255).optional().default(''),
+  short_desc: zod.string().max(1000).optional().default(''),
+  description: zod.string().optional().default(''),
+  description_bn: zod.string().optional().default(''),
+  poster_url: zod.string().optional().default(''),
+  poster_tv_url: zod.string().optional().default(''),
+  thumbnail_url: zod.string().optional().default(''),
+  duration: zod.string().optional().default(''),
+  release_date: zod.string().optional().default(''),
+  access: zod.enum(['free', 'paid', 'pay-per-view']).default('free'),
+  plan_id: zod.union([zod.string(), zod.number()]).optional().default(''),
+  media_asset_id: zod.union([zod.string(), zod.number()]).optional().default(''),
+  IMDb_rating: zod.union([zod.string(), zod.number()]).optional().default(''),
+  content_rating: zod.string().optional().default(''),
+  is_restricted: zod.boolean().default(false),
+  price: zod.union([zod.string(), zod.number()]).optional().default(''),
+  available_for: zod.union([zod.string(), zod.number()]).optional().default(''),
+  purchase_type: zod.enum(['rental', 'onetime']).optional().default('rental'),
+  access_duration: zod.union([zod.string(), zod.number()]).optional().default(''),
+  discount: zod.union([zod.string(), zod.number()]).optional().default(''),
+}).superRefine((data, ctx) => {
+  if (data.access === 'paid' && !data.plan_id) {
+    ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['plan_id'], message: 'Subscription plan is required.' });
+  }
+  if (data.access === 'pay-per-view') {
+    if (data.price === '' || data.price === null || data.price === undefined) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['price'], message: 'Price is required.' });
+    }
+    if (data.available_for === '' || data.available_for === null || data.available_for === undefined) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['available_for'], message: 'Availability window is required.' });
+    }
+    if (data.purchase_type === 'rental' && (data.access_duration === '' || data.access_duration === null || data.access_duration === undefined)) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['access_duration'], message: 'Rental access duration is required.' });
+    }
+  }
+});
+
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 const artworkRatios = [
@@ -67,14 +108,20 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
   const pendingLocalUpload = useRef(false);
   const previousValue = useRef(value);
   const [cropOpen, setCropOpen] = useState(false);
-  const [cropRatio, setCropRatio] = useState('16:10');
   const [zoom, setZoom] = useState(1);
   const [focus, setFocus] = useState([50, 50]);
   const [cropBusy, setCropBusy] = useState(false);
   const [cropError, setCropError] = useState('');
   const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const cropMethods = useForm({ defaultValues: { cropRatio: '16:10' } });
+  const cropRatio = cropMethods.watch('cropRatio');
   const imageFailed = Boolean(value && failedUrl === value);
   const selectedRatio = artworkRatios.find((ratio) => ratio.value === cropRatio) || artworkRatios[0];
+
+  useEffect(() => {
+    setZoom(1);
+    setFocus([50, 50]);
+  }, [cropRatio]);
 
   useEffect(() => () => {
     if (localCropSource) URL.revokeObjectURL(localCropSource);
@@ -157,28 +204,27 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
       </Card>
 
       <Dialog open={cropOpen} onClose={() => !cropBusy && setCropOpen(false)} fullWidth maxWidth="sm">
-        <DialogTitle>Adjust {label.toLowerCase()} for visitor cards</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <Typography variant="body2" color="text.secondary">Choose a real website placement, then position and zoom the image. Applying uploads a new cropped image to this draft.</Typography>
-            <FormControl fullWidth size="small">
-              <InputLabel>Visitor placement</InputLabel>
-              <Select label="Visitor placement" value={cropRatio} onChange={(event) => { setCropRatio(event.target.value); setZoom(1); setFocus([50, 50]); }}>
+        <Form methods={cropMethods} onSubmit={(event) => event.preventDefault()}>
+          <DialogTitle>Adjust {label.toLowerCase()} for visitor cards</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Typography variant="body2" color="text.secondary">Choose a real website placement, then position and zoom the image. Applying uploads a new cropped image to this draft.</Typography>
+              <Field.Select name="cropRatio" size="small" label="Visitor placement">
                 {artworkRatios.map((ratio) => <MenuItem key={ratio.value} value={ratio.value}>{ratio.label}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <ImageCropViewport source={localCropSource || value} aspectRatio={selectedRatio.ratio} zoom={zoom} focus={focus} onFocusChange={setFocus} disabled={cropBusy || uploading} />
-            <Box>
-              <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="caption">Zoom · {zoom.toFixed(1)}×</Typography><Button size="small" onClick={() => { setZoom(1); setFocus([50, 50]); }} disabled={cropBusy || uploading}>Reset</Button></Stack>
-              <Slider size="small" min={1} max={3} step={0.1} value={zoom} onChange={(_, next) => setZoom(next)} aria-label="Crop zoom" />
-            </Box>
-            {cropError && <Alert severity="error">{cropError}</Alert>}
-          </Stack>
-        </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
-          <Button onClick={() => setCropOpen(false)} disabled={cropBusy}>Cancel</Button>
-          <Button variant="contained" onClick={applyCrop} disabled={cropBusy || uploading}>{cropBusy ? 'Applying crop…' : 'Apply crop'}</Button>
-        </DialogActions>
+              </Field.Select>
+              <ImageCropViewport source={localCropSource || value} aspectRatio={selectedRatio.ratio} zoom={zoom} focus={focus} onFocusChange={setFocus} disabled={cropBusy || uploading} />
+              <Box>
+                <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="caption">Zoom · {zoom.toFixed(1)}×</Typography><Button size="small" onClick={() => { setZoom(1); setFocus([50, 50]); }} disabled={cropBusy || uploading}>Reset</Button></Stack>
+                <Slider size="small" min={1} max={3} step={0.1} value={zoom} onChange={(_, next) => setZoom(next)} aria-label="Crop zoom" />
+              </Box>
+              {cropError && <Alert severity="error">{cropError}</Alert>}
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ p: 2 }}>
+            <Button onClick={() => setCropOpen(false)} disabled={cropBusy}>Cancel</Button>
+            <Button variant="contained" onClick={applyCrop} disabled={cropBusy || uploading}>{cropBusy ? 'Applying crop…' : 'Apply crop'}</Button>
+          </DialogActions>
+        </Form>
       </Dialog>
       <AddFilesDialog open={filePickerOpen} onClose={() => setFilePickerOpen(false)} onUpload={(files) => {
         const file = files[0];
@@ -209,7 +255,6 @@ export function VideoCatalogPage() {
   const [mediaAssets, setMediaAssets] = useState([]);
   const [plans, setPlans] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
-  const [filters, setFilters] = useState({ search: '', status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' });
   const [applied, setApplied] = useState({});
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -223,7 +268,21 @@ export function VideoCatalogPage() {
   const [deleting, setDeleting] = useState(false);
   const [artworkUploading, setArtworkUploading] = useState({});
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm);
+  const [duplicateMatches, setDuplicateMatches] = useState([]);
+  const [duplicateCheckError, setDuplicateCheckError] = useState('');
+
+  const searchMethods = useForm({ defaultValues: { search: '' } });
+  const filterMethods = useForm({ defaultValues: { status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' } });
+  const editorMethods = useForm({ resolver: zodResolver(VideoDraftSchema), defaultValues: emptyForm });
+
+  const watchedName = editorMethods.watch('name');
+  const watchedNameBn = editorMethods.watch('name_bn');
+  const watchedAccess = editorMethods.watch('access');
+  const watchedPurchaseType = editorMethods.watch('purchase_type');
+  const watchedMediaAssetId = editorMethods.watch('media_asset_id');
+  const watchedPosterUrl = editorMethods.watch('poster_url');
+  const watchedThumbnailUrl = editorMethods.watch('thumbnail_url');
+  const watchedPosterTvUrl = editorMethods.watch('poster_tv_url');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -257,7 +316,34 @@ export function VideoCatalogPage() {
     return () => { active = false; };
   }, [canAttachMedia]);
 
-  const openCreate = () => { setEditing(null); setForm(emptyForm); setEditorOpen(true); };
+  useEffect(() => {
+    if (!editorOpen) return undefined;
+    const title = (watchedName || '').trim();
+    const titleBn = (watchedNameBn || '').trim();
+    if (title.length < 3 && titleBn.length < 3) {
+      setDuplicateMatches([]);
+      setDuplicateCheckError('');
+      return undefined;
+    }
+    setDuplicateMatches([]);
+    setDuplicateCheckError('');
+    let active = true;
+    const timer = window.setTimeout(() => {
+      rbacApi.contentDuplicates({
+        content_type: 'video',
+        title: title.length >= 3 ? title : undefined,
+        title_bn: titleBn.length >= 3 ? titleBn : undefined,
+        exclude_id: editing?.id,
+      }).then((response) => {
+        if (active) { setDuplicateMatches(response.data || []); setDuplicateCheckError(''); }
+      }).catch((cause) => {
+        if (active) { setDuplicateMatches([]); setDuplicateCheckError(cause.response?.data?.message || 'Possible duplicate titles could not be checked.'); }
+      });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [editorOpen, watchedName, watchedNameBn, editing]);
+
+  const openCreate = () => { setEditing(null); editorMethods.reset(emptyForm); setEditorOpen(true); };
   const openEdit = (video) => {
     if (video.status !== 'draft') return;
     setEditing(video);
@@ -266,18 +352,18 @@ export function VideoCatalogPage() {
       if (typeof emptyForm[field] === 'string') nextForm[field] = video[field] == null ? emptyForm[field] : String(video[field]);
     });
     nextForm.access ||= 'free';
+    nextForm.purchase_type ||= 'rental';
     nextForm.is_restricted = Boolean(video.is_restricted);
-    setForm(nextForm);
+    editorMethods.reset(nextForm);
     setEditorOpen(true);
   };
 
-  const save = async (event) => {
-    event.preventDefault();
+  const save = editorMethods.handleSubmit(async (data) => {
     setSaving(true);
     setError('');
     setNotice('');
-    const { media_asset_id: selectedAsset, ...editableFields } = form;
-    const payload = { ...editableFields, ...(canAttachMedia ? { media_asset_id: selectedAsset ? Number(selectedAsset) : null } : {}), plan_id: form.plan_id || null, price: form.price || null, available_for: form.available_for || null, access_duration: form.access_duration || null, discount: form.discount || null, purchase_type: form.access === 'pay-per-view' ? form.purchase_type : null, IMDb_rating: form.IMDb_rating || null };
+    const { media_asset_id: selectedAsset, ...editableFields } = data;
+    const payload = { ...editableFields, ...(canAttachMedia ? { media_asset_id: selectedAsset ? Number(selectedAsset) : null } : {}), plan_id: data.plan_id || null, price: data.price || null, available_for: data.available_for || null, access_duration: data.access_duration || null, discount: data.discount || null, purchase_type: data.access === 'pay-per-view' ? data.purchase_type : null, IMDb_rating: data.IMDb_rating || null };
     try {
       if (editing) await videoCatalogApi.update(editing.id, payload);
       else await videoCatalogApi.create(payload);
@@ -290,7 +376,7 @@ export function VideoCatalogPage() {
     } finally {
       setSaving(false);
     }
-  };
+  });
 
   const submitForReview = async (video) => {
     setError('');
@@ -322,15 +408,13 @@ export function VideoCatalogPage() {
     }
   };
 
-  const updateForm = (name) => (event) => setForm((current) => ({ ...current, [name]: event.target.value }));
-  const updateFilter = (name) => (event) => setFilters((current) => ({ ...current, [name]: event.target.value }));
   const uploadArtwork = async (field, file) => {
     setError('');
     setNotice('');
     setArtworkUploading((current) => ({ ...current, [field]: true }));
     try {
       const response = await videoCatalogApi.uploadArtwork(file);
-      setForm((current) => ({ ...current, [field]: response.data.url }));
+      editorMethods.setValue(field, response.data.url, { shouldDirty: true });
       setNotice(`${humanize(field)} uploaded. Save the draft to keep this image.`);
       return true;
     } catch (cause) {
@@ -340,17 +424,14 @@ export function VideoCatalogPage() {
       setArtworkUploading((current) => ({ ...current, [field]: false }));
     }
   };
-  const updateAccess = (event) => setForm((current) => ({
-    ...current,
-    access: event.target.value,
-    ...(event.target.value === 'paid' ? {} : { plan_id: '' }),
-    ...(event.target.value === 'pay-per-view' ? {} : { price: '', available_for: '', purchase_type: 'rental', access_duration: '', discount: '' }),
-  }));
-  const applyFilters = () => {
+  const applyCombinedFilters = (searchData, dialogData) => {
+    const merged = { ...dialogData, search: (searchData.search || '').trim() };
     setPage(0);
-    setApplied(Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '')));
+    setApplied(Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== '')));
     setFilterDialogOpen(false);
   };
+  const handleSearch = searchMethods.handleSubmit((data) => applyCombinedFilters(data, filterMethods.getValues()));
+  const applyFilters = filterMethods.handleSubmit((data) => applyCombinedFilters(searchMethods.getValues(), data));
   const artworkBusy = Object.values(artworkUploading).some(Boolean);
   const activeFilterEntries = Object.entries(applied).filter(([, value]) => Boolean(value));
   const activeFilters = activeFilterEntries.filter(([key]) => key !== 'search').length;
@@ -360,12 +441,20 @@ export function VideoCatalogPage() {
       delete next[name];
       return next;
     });
-    setFilters((current) => ({ ...current, [name]: '' }));
+    if (name === 'search') searchMethods.setValue('search', '');
+    else filterMethods.setValue(name, '');
     setPage(0);
   };
+  const clearAllFilters = () => {
+    searchMethods.reset({ search: '' });
+    filterMethods.reset({ status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' });
+    setApplied({});
+    setPage(0);
+    setFilterDialogOpen(false);
+  };
   const discardFilterChanges = () => {
-    setFilters({
-      search: applied.search || '', status: applied.status || '', access: applied.access || '',
+    filterMethods.reset({
+      status: applied.status || '', access: applied.access || '',
       media_source: applied.media_source || '', artwork: applied.artwork || '',
       review_status: applied.review_status || '', sort_by: applied.sort_by || '',
     });
@@ -414,52 +503,53 @@ export function VideoCatalogPage() {
         <Card sx={{ borderRadius: 2.5 }}>
           <CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}>
             <Stack spacing={activeFilterEntries.length ? 1.5 : 0}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="Search videos by title or slug"
-                  value={filters.search}
-                  onChange={updateFilter('search')}
-                  onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyFilters(); } }}
-                  InputProps={{ startAdornment: <InputAdornment position="start"><Iconify icon="solar:magnifer-linear" width={19} /></InputAdornment> }}
-                />
-                <Stack direction="row" spacing={1} flexShrink={0}>
-                  <Button variant="outlined" onClick={() => setFilterDialogOpen(true)} startIcon={<Iconify icon="solar:filter-bold" />}>
-                    Filters{activeFilters ? ` (${activeFilters})` : ''}
-                  </Button>
-                  <Button variant="contained" onClick={applyFilters} startIcon={<Iconify icon="solar:magnifer-bold" />}>Search</Button>
+              <Form methods={searchMethods} onSubmit={handleSearch}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
+                  <Field.Text
+                    name="search"
+                    size="small"
+                    placeholder="Search videos by title or slug"
+                    InputProps={{ startAdornment: <InputAdornment position="start"><Iconify icon="solar:magnifer-linear" width={19} /></InputAdornment> }}
+                  />
+                  <Stack direction="row" spacing={1} flexShrink={0}>
+                    <Button variant="outlined" onClick={() => setFilterDialogOpen(true)} startIcon={<Iconify icon="solar:filter-bold" />}>
+                      Filters{activeFilters ? ` (${activeFilters})` : ''}
+                    </Button>
+                    <Button type="submit" variant="contained" startIcon={<Iconify icon="solar:magnifer-bold" />}>Search</Button>
+                  </Stack>
                 </Stack>
-              </Stack>
+              </Form>
 
               {activeFilterEntries.length > 0 && <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center">
                 <Typography variant="caption" color="text.secondary" sx={{ mr: 0.25 }}>Applied</Typography>
                 {activeFilterEntries.map(([key, value]) => <Chip key={key} size="small" variant="outlined" label={`${filterLabels[key]}: ${filterValueLabels[value] || value}`} onDelete={() => clearAppliedFilter(key)} />)}
-                <Button size="small" onClick={() => { setFilters({ search: '', status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' }); setApplied({}); setPage(0); }}>Clear all</Button>
+                <Button size="small" onClick={clearAllFilters}>Clear all</Button>
               </Stack>}
             </Stack>
           </CardContent>
         </Card>
 
         <Dialog open={filterDialogOpen} onClose={discardFilterChanges} fullWidth maxWidth="sm">
-          <DialogTitle sx={{ pb: 0.5 }}>Filter videos</DialogTitle>
-          <DialogContent>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Choose the catalog details you want to narrow down.</Typography>
-            <Grid container spacing={1.5}>
-              <Grid item xs={12} sm={6}><FormControl fullWidth size="small"><InputLabel>Status</InputLabel><Select label="Status" value={filters.status} onChange={updateFilter('status')}><MenuItem value="">All statuses</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="published">Published</MenuItem></Select></FormControl></Grid>
-              <Grid item xs={12} sm={6}><FormControl fullWidth size="small"><InputLabel>Access</InputLabel><Select label="Access" value={filters.access} onChange={updateFilter('access')}><MenuItem value="">All access types</MenuItem><MenuItem value="free">Free</MenuItem><MenuItem value="paid">Subscription</MenuItem><MenuItem value="pay-per-view">Pay per view</MenuItem></Select></FormControl></Grid>
-              <Grid item xs={12} sm={6}><FormControl fullWidth size="small"><InputLabel>Review status</InputLabel><Select label="Review status" value={filters.review_status} onChange={updateFilter('review_status')}><MenuItem value="">Any review state</MenuItem><MenuItem value="not_submitted">Not submitted</MenuItem><MenuItem value="in_review">In review</MenuItem><MenuItem value="approved">Approved</MenuItem><MenuItem value="rejected">Rejected</MenuItem></Select></FormControl></Grid>
-              <Grid item xs={12} sm={6}><FormControl fullWidth size="small"><InputLabel>Media source</InputLabel><Select label="Media source" value={filters.media_source} onChange={updateFilter('media_source')}><MenuItem value="">Any source</MenuItem><MenuItem value="linked">Linked asset</MenuItem><MenuItem value="missing">No asset linked</MenuItem></Select></FormControl></Grid>
-              <Grid item xs={12} sm={6}><FormControl fullWidth size="small"><InputLabel>Artwork</InputLabel><Select label="Artwork" value={filters.artwork} onChange={updateFilter('artwork')}><MenuItem value="">Any artwork</MenuItem><MenuItem value="complete">Has artwork</MenuItem><MenuItem value="missing">Missing artwork</MenuItem></Select></FormControl></Grid>
-              <Grid item xs={12} sm={6}><FormControl fullWidth size="small"><InputLabel>Sort by</InputLabel><Select label="Sort by" value={filters.sort_by} onChange={updateFilter('sort_by')}><MenuItem value="">Recently updated</MenuItem><MenuItem value="oldest_updated">Oldest updated</MenuItem><MenuItem value="title_asc">Title: A to Z</MenuItem><MenuItem value="title_desc">Title: Z to A</MenuItem><MenuItem value="release_newest">Release date: newest</MenuItem><MenuItem value="release_oldest">Release date: oldest</MenuItem></Select></FormControl></Grid>
-            </Grid>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2.5 }}>
-            <Button onClick={() => { setFilters({ search: '', status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' }); setApplied({}); setPage(0); setFilterDialogOpen(false); }}>Clear filters</Button>
-            <Box sx={{ flex: 1 }} />
-            <Button onClick={discardFilterChanges}>Cancel</Button>
-            <Button variant="contained" onClick={applyFilters}>Apply filters</Button>
-          </DialogActions>
+          <Form methods={filterMethods} onSubmit={applyFilters}>
+            <DialogTitle sx={{ pb: 0.5 }}>Filter videos</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Choose the catalog details you want to narrow down.</Typography>
+              <Grid container spacing={1.5}>
+                <Grid item xs={12} sm={6}><Field.Select name="status" size="small" label="Status"><MenuItem value="">All statuses</MenuItem><MenuItem value="draft">Draft</MenuItem><MenuItem value="published">Published</MenuItem></Field.Select></Grid>
+                <Grid item xs={12} sm={6}><Field.Select name="access" size="small" label="Access"><MenuItem value="">All access types</MenuItem><MenuItem value="free">Free</MenuItem><MenuItem value="paid">Subscription</MenuItem><MenuItem value="pay-per-view">Pay per view</MenuItem></Field.Select></Grid>
+                <Grid item xs={12} sm={6}><Field.Select name="review_status" size="small" label="Review status"><MenuItem value="">Any review state</MenuItem><MenuItem value="not_submitted">Not submitted</MenuItem><MenuItem value="in_review">In review</MenuItem><MenuItem value="approved">Approved</MenuItem><MenuItem value="rejected">Rejected</MenuItem></Field.Select></Grid>
+                <Grid item xs={12} sm={6}><Field.Select name="media_source" size="small" label="Media source"><MenuItem value="">Any source</MenuItem><MenuItem value="linked">Linked asset</MenuItem><MenuItem value="missing">No asset linked</MenuItem></Field.Select></Grid>
+                <Grid item xs={12} sm={6}><Field.Select name="artwork" size="small" label="Artwork"><MenuItem value="">Any artwork</MenuItem><MenuItem value="complete">Has artwork</MenuItem><MenuItem value="missing">Missing artwork</MenuItem></Field.Select></Grid>
+                <Grid item xs={12} sm={6}><Field.Select name="sort_by" size="small" label="Sort by"><MenuItem value="">Recently updated</MenuItem><MenuItem value="oldest_updated">Oldest updated</MenuItem><MenuItem value="title_asc">Title: A to Z</MenuItem><MenuItem value="title_desc">Title: Z to A</MenuItem><MenuItem value="release_newest">Release date: newest</MenuItem><MenuItem value="release_oldest">Release date: oldest</MenuItem></Field.Select></Grid>
+              </Grid>
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button onClick={clearAllFilters}>Clear filters</Button>
+              <Box sx={{ flex: 1 }} />
+              <Button onClick={discardFilterChanges}>Cancel</Button>
+              <Button type="submit" variant="contained">Apply filters</Button>
+            </DialogActions>
+          </Form>
         </Dialog>
 
         {loading ? <Stack spacing={1}>{[0, 1, 2, 3].map((row) => <Skeleton key={row} height={68} variant="rounded" />)}</Stack> : (
@@ -492,41 +582,43 @@ export function VideoCatalogPage() {
       </Stack>
 
       <Dialog open={editorOpen} onClose={() => !saving && !artworkBusy && setEditorOpen(false)} fullWidth maxWidth="md">
-        <Box component="form" onSubmit={save}>
+        <Form methods={editorMethods} onSubmit={save}>
           <DialogTitle>{editing ? 'Edit video draft' : 'Create video draft'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
               <Alert severity="info">This editor saves drafts only. Reviewers approve submissions and publishers control release; the form cannot publish a video directly.</Alert>
               <Grid container spacing={1.5}>
-                <Grid item xs={12} md={6}><TextField required fullWidth label="Title" value={form.name} onChange={updateForm('name')} inputProps={{ maxLength: 255 }} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth label="Title in Bangla" value={form.name_bn} onChange={updateForm('name_bn')} inputProps={{ maxLength: 255 }} /></Grid>
-                <Grid item xs={12}><TextField fullWidth label="Short description" value={form.short_desc} onChange={updateForm('short_desc')} multiline minRows={2} inputProps={{ maxLength: 1000 }} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth label="Description" value={form.description} onChange={updateForm('description')} multiline minRows={4} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth label="Description in Bangla" value={form.description_bn} onChange={updateForm('description_bn')} multiline minRows={4} /></Grid>
-                {canAttachMedia && <Grid item xs={12}><FormControl fullWidth><InputLabel>Ready source asset</InputLabel><Select label="Ready source asset" value={form.media_asset_id} onChange={updateForm('media_asset_id')}><MenuItem value="">No source asset linked</MenuItem>{form.media_asset_id && !mediaAssets.some((asset) => String(asset.id) === String(form.media_asset_id)) && <MenuItem value={String(form.media_asset_id)}>Currently linked asset #{form.media_asset_id}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · {asset.processing_provider || 'local'} · {asset.id}</MenuItem>)}</Select></FormControl><Typography variant="caption" color="text.secondary">Only ready video source assets are available. Linking a source does not publish the catalog draft.</Typography></Grid>}
-                <ArtworkField label="Poster" value={form.poster_url} onChange={updateForm('poster_url')} onUpload={(file) => uploadArtwork('poster_url', file)} uploading={artworkUploading.poster_url} disabled={editing ? !canUpdate : !canCreate} />
-                <ArtworkField label="Thumbnail" value={form.thumbnail_url} onChange={updateForm('thumbnail_url')} onUpload={(file) => uploadArtwork('thumbnail_url', file)} uploading={artworkUploading.thumbnail_url} disabled={editing ? !canUpdate : !canCreate} />
-                <ArtworkField label="TV poster" value={form.poster_tv_url} onChange={updateForm('poster_tv_url')} onUpload={(file) => uploadArtwork('poster_tv_url', file)} uploading={artworkUploading.poster_tv_url} disabled={editing ? !canUpdate : !canCreate} />
-                <Grid item xs={6} md={3}><TextField fullWidth label="Duration" placeholder="00:42:00" value={form.duration} onChange={updateForm('duration')} /></Grid>
-                <Grid item xs={6} md={3}><TextField fullWidth type="date" label="Release date" InputLabelProps={{ shrink: true }} value={form.release_date} onChange={updateForm('release_date')} /></Grid>
-                <Grid item xs={12} md={4}><FormControl fullWidth><InputLabel>Access</InputLabel><Select label="Access" value={form.access} onChange={updateAccess}><MenuItem value="free">Free</MenuItem><MenuItem value="paid">Subscription plan</MenuItem><MenuItem value="pay-per-view">Pay per view</MenuItem></Select></FormControl></Grid>
-                {form.access === 'paid' && <Grid item xs={12} md={4}><FormControl fullWidth required><InputLabel>Subscription plan</InputLabel><Select label="Subscription plan" value={form.plan_id} onChange={updateForm('plan_id')}><MenuItem value="">Choose plan</MenuItem>{plans.map((plan) => <MenuItem key={plan.id} value={plan.id}>{plan.name} · Level {plan.level}</MenuItem>)}</Select></FormControl></Grid>}
-                {form.access === 'pay-per-view' && <>
-                  <Grid item xs={12} md={4}><FormControl fullWidth required><InputLabel>Purchase type</InputLabel><Select label="Purchase type" value={form.purchase_type} onChange={updateForm('purchase_type')}><MenuItem value="rental">Rental</MenuItem><MenuItem value="onetime">One-time purchase</MenuItem></Select></FormControl></Grid>
-                  <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Price" value={form.price} onChange={updateForm('price')} inputProps={{ min: 0, step: '0.01' }} /></Grid>
-                  <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Availability window (days)" value={form.available_for} onChange={updateForm('available_for')} inputProps={{ min: 1, max: 3650 }} /></Grid>
-                  {form.purchase_type === 'rental' && <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Rental access (days)" value={form.access_duration} onChange={updateForm('access_duration')} inputProps={{ min: 1, max: 3650 }} /></Grid>}
-                  <Grid item xs={6} md={4}><TextField fullWidth type="number" label="Discount (%)" value={form.discount} onChange={updateForm('discount')} inputProps={{ min: 0, max: 99, step: '0.01' }} /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="name" label="Title *" inputProps={{ maxLength: 255 }} /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="name_bn" label="Title in Bangla" inputProps={{ maxLength: 255 }} /></Grid>
+                {duplicateCheckError && <Grid item xs={12}><Alert severity="info">{duplicateCheckError}</Alert></Grid>}
+                {duplicateMatches.length > 0 && <Grid item xs={12}><Alert severity="warning"><Stack spacing={0.5}><Typography variant="subtitle2">Possible matching catalog titles</Typography>{duplicateMatches.map((match) => <Typography key={`${match.content_type}:${match.id}`} variant="body2">{match.name}{match.name_bn ? ` · ${match.name_bn}` : ''} — {humanize(match.type || match.content_type)} · {match.status ? 'Published' : 'Draft'} · {match.content_type} #{match.id}</Typography>)}<Typography variant="caption">Review these matches before saving. Similar titles are advisory and do not block distinct content.</Typography></Stack></Alert></Grid>}
+                <Grid item xs={12}><Field.Text name="short_desc" label="Short description" multiline minRows={2} inputProps={{ maxLength: 1000 }} /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="description" label="Description" multiline minRows={4} /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description in Bangla" multiline minRows={4} /></Grid>
+                {canAttachMedia && <Grid item xs={12}><Field.Select name="media_asset_id" label="Ready source asset"><MenuItem value="">No source asset linked</MenuItem>{watchedMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedMediaAssetId)) && <MenuItem value={String(watchedMediaAssetId)}>Currently linked asset #{watchedMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · {asset.processing_provider || 'local'} · {asset.id}</MenuItem>)}</Field.Select><Typography variant="caption" color="text.secondary">Only ready video source assets are available. Linking a source does not publish the catalog draft.</Typography></Grid>}
+                <ArtworkField label="Poster" value={watchedPosterUrl} onChange={(event) => editorMethods.setValue('poster_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_url', file)} uploading={artworkUploading.poster_url} disabled={editing ? !canUpdate : !canCreate} />
+                <ArtworkField label="Thumbnail" value={watchedThumbnailUrl} onChange={(event) => editorMethods.setValue('thumbnail_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('thumbnail_url', file)} uploading={artworkUploading.thumbnail_url} disabled={editing ? !canUpdate : !canCreate} />
+                <ArtworkField label="TV poster" value={watchedPosterTvUrl} onChange={(event) => editorMethods.setValue('poster_tv_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_tv_url', file)} uploading={artworkUploading.poster_tv_url} disabled={editing ? !canUpdate : !canCreate} />
+                <Grid item xs={6} md={3}><Field.Text name="duration" label="Duration" placeholder="00:42:00" /></Grid>
+                <Grid item xs={6} md={3}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12} md={4}><Field.Select name="access" label="Access"><MenuItem value="free">Free</MenuItem><MenuItem value="paid">Subscription plan</MenuItem><MenuItem value="pay-per-view">Pay per view</MenuItem></Field.Select></Grid>
+                {watchedAccess === 'paid' && <Grid item xs={12} md={4}><Field.Select name="plan_id" label="Subscription plan *"><MenuItem value="">Choose plan</MenuItem>{plans.map((plan) => <MenuItem key={plan.id} value={plan.id}>{plan.name} · Level {plan.level}</MenuItem>)}</Field.Select></Grid>}
+                {watchedAccess === 'pay-per-view' && <>
+                  <Grid item xs={12} md={4}><Field.Select name="purchase_type" label="Purchase type *"><MenuItem value="rental">Rental</MenuItem><MenuItem value="onetime">One-time purchase</MenuItem></Field.Select></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="price" type="number" label="Price *" inputProps={{ min: 0, step: '0.01' }} /></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="available_for" type="number" label="Availability window (days) *" inputProps={{ min: 1, max: 3650 }} /></Grid>
+                  {watchedPurchaseType === 'rental' && <Grid item xs={6} md={4}><Field.Text name="access_duration" type="number" label="Rental access (days) *" inputProps={{ min: 1, max: 3650 }} /></Grid>}
+                  <Grid item xs={6} md={4}><Field.Text name="discount" type="number" label="Discount (%)" inputProps={{ min: 0, max: 99, step: '0.01' }} /></Grid>
                 </>}
-                <Grid item xs={6} md={3}><TextField fullWidth type="number" label="IMDb rating" value={form.IMDb_rating} onChange={updateForm('IMDb_rating')} inputProps={{ min: 0, max: 10, step: '0.1' }} /></Grid>
-                <Grid item xs={6} md={3}><TextField fullWidth label="Content rating" value={form.content_rating} onChange={updateForm('content_rating')} /></Grid>
-                <Grid item xs={12}><FormControlLabel control={<Switch checked={Boolean(form.is_restricted)} onChange={(event) => setForm((current) => ({ ...current, is_restricted: event.target.checked }))} />} label="Restrict this video from child profiles" /></Grid>
+                <Grid item xs={6} md={3}><Field.Text name="IMDb_rating" type="number" label="IMDb rating" inputProps={{ min: 0, max: 10, step: '0.1' }} /></Grid>
+                <Grid item xs={6} md={3}><Field.Text name="content_rating" label="Content rating" /></Grid>
+                <Grid item xs={12}><Field.Switch name="is_restricted" label="Restrict this video from child profiles" /></Grid>
               </Grid>
-              {form.access === 'paid' && <Typography variant="caption" color="text.secondary">If you need the plan ID, open Subscriptions in another tab and use the plan level shown there.</Typography>}
+              {watchedAccess === 'paid' && <Typography variant="caption" color="text.secondary">If you need the plan ID, open Subscriptions in another tab and use the plan level shown there.</Typography>}
             </Stack>
           </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setEditorOpen(false)} disabled={saving || artworkBusy}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || artworkBusy || !canCreate && !editing}>{saving ? 'Saving…' : editing ? 'Save draft' : 'Create draft'}</Button></DialogActions>
-        </Box>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setEditorOpen(false)} disabled={saving || artworkBusy}>Cancel</Button><Button type="submit" variant="contained" disabled={saving || artworkBusy || (!canCreate && !editing)}>{saving ? 'Saving…' : editing ? 'Save draft' : 'Create draft'}</Button></DialogActions>
+        </Form>
       </Dialog>
 
       <Dialog open={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} fullWidth maxWidth="xs">

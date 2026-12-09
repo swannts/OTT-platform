@@ -37,6 +37,7 @@ class SupportOperationsTest extends TestCase
 
         $this->postJson('/api/admin/support/tickets/'.$ticket['id'].'/notes', ['note' => 'Verified the device and asked for a retry.'])
             ->assertCreated()->assertJsonPath('data.is_internal', 1);
+        $this->assertDatabaseHas('support_tickets', ['id' => $ticket['id'], 'first_response_at' => null]);
         $this->postJson('/api/admin/support/tickets/'.$ticket['id'].'/escalate', ['target' => 'technical_operations', 'reason' => 'Repeated manifest failures.'])
             ->assertOk()->assertJsonPath('data.status', 'escalated');
         $this->patchJson('/api/admin/support/tickets/'.$ticket['id'], ['status' => 'resolved'])
@@ -47,6 +48,73 @@ class SupportOperationsTest extends TestCase
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'support.ticket.note_added']);
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'support.ticket.escalated']);
         $this->assertDatabaseHas('support_tickets', ['id' => $ticket['id'], 'status' => 'resolved', 'escalation_target' => 'technical_operations']);
+    }
+
+    public function test_configured_sla_is_audited_snapshotted_and_does_not_rewrite_existing_ticket_targets(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('super-admin');
+        $customer = User::factory()->create();
+
+        $this->actingAs($manager, 'sanctum')->putJson('/api/admin/support/sla-policies/playback/high', [
+            'first_response_minutes' => 30, 'resolution_minutes' => 240, 'is_active' => true, 'reason' => 'Initial playback targets',
+        ])->assertOk()->assertJsonPath('data.first_response_minutes', 30);
+
+        $ticket = $this->postJson('/api/admin/support/tickets', [
+            'customer_id' => $customer->id, 'subject' => 'Playback issue', 'description' => 'Unable to start.',
+            'category' => 'playback', 'priority' => 'high',
+        ])->assertCreated()->json('data');
+        $originalResponseDue = DB::table('support_tickets')->where('id', $ticket['id'])->value('first_response_due_at');
+        $this->assertNotNull($originalResponseDue);
+
+        $this->putJson('/api/admin/support/sla-policies/playback/high', [
+            'first_response_minutes' => 15, 'resolution_minutes' => 120, 'is_active' => true, 'reason' => 'Tighter playback targets',
+        ])->assertOk();
+        $this->assertSame($originalResponseDue, DB::table('support_tickets')->where('id', $ticket['id'])->value('first_response_due_at'));
+
+        $this->getJson('/api/admin/support/tickets/'.$ticket['id'])->assertOk()
+            ->assertJsonPath('data.sla.response', 'on_track')->assertJsonPath('data.sla.resolution', 'on_track');
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'support.sla_policy.created']);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'support.sla_policy.updated']);
+    }
+
+    public function test_support_agent_cannot_manage_sla_policies_without_separate_permission(): void
+    {
+        $support = User::factory()->create();
+        $support->assignRole('customer_support');
+        $this->actingAs($support, 'sanctum')->getJson('/api/admin/support/sla-policies')->assertForbidden();
+        $this->putJson('/api/admin/support/sla-policies/general/normal', [
+            'first_response_minutes' => 60, 'resolution_minutes' => 1440, 'is_active' => true, 'reason' => 'Unauthorized change attempt',
+        ])->assertForbidden();
+        $this->assertDatabaseCount('support_sla_policies', 0);
+    }
+
+    public function test_first_response_requires_an_explicit_record_of_an_external_message(): void
+    {
+        $manager = User::factory()->create();
+        $manager->assignRole('super-admin');
+        $customer = User::factory()->create();
+        $this->actingAs($manager, 'sanctum')->putJson('/api/admin/support/sla-policies/general/normal', [
+            'first_response_minutes' => 60, 'resolution_minutes' => 1440, 'is_active' => true, 'reason' => 'Initial support targets',
+        ])->assertOk();
+        $ticket = $this->postJson('/api/admin/support/tickets', [
+            'customer_id' => $customer->id, 'subject' => 'Question', 'description' => 'Need help.',
+        ])->assertCreated()->json('data');
+
+        $this->postJson('/api/admin/support/tickets/'.$ticket['id'].'/notes', ['note' => 'Investigating internally.'])->assertCreated();
+        $this->assertDatabaseHas('support_tickets', ['id' => $ticket['id'], 'first_response_at' => null]);
+        DB::table('support_tickets')->where('id', $ticket['id'])->update(['first_response_at' => now()->subMinutes(10)]);
+        $this->getJson('/api/admin/support/tickets/'.$ticket['id'])->assertOk()->assertJsonPath('data.sla.response', 'unverified_history');
+        $this->getJson('/api/admin/support/tickets?sla=unverified')->assertOk()->assertJsonPath('total', 1);
+        $this->postJson('/api/admin/support/tickets/'.$ticket['id'].'/first-response', [
+            'channel' => 'email', 'summary' => 'Sent troubleshooting steps to the customer.',
+        ])->assertOk();
+        $this->getJson('/api/admin/support/tickets/'.$ticket['id'])->assertOk()->assertJsonPath('data.sla.response', 'met');
+        $this->getJson('/api/admin/support/tickets?sla=unverified')->assertOk()->assertJsonPath('total', 0);
+        $this->postJson('/api/admin/support/tickets/'.$ticket['id'].'/first-response', [
+            'channel' => 'email', 'summary' => 'Duplicate response record.',
+        ])->assertStatus(409);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'support.ticket.response_logged']);
     }
 
     public function test_support_customer_views_are_explicit_and_never_return_sensitive_credentials(): void

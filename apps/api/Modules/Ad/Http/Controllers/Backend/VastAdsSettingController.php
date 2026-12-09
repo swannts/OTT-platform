@@ -40,6 +40,7 @@ class VastAdsSettingController extends Controller
 
     public function index(Request $request)
     {
+        abort(410, 'VAST campaign administration has moved to the Next.js advertising workspace.');
         $filter = [
             'status' => $request->status,
         ];
@@ -222,6 +223,7 @@ class VastAdsSettingController extends Controller
 
     public function store(VastAdsSettingRequest $request)
     {
+        abort(410, 'VAST campaign changes must use the reviewed administration workflow.');
         try {
             $data = $request->all();
 
@@ -251,6 +253,7 @@ class VastAdsSettingController extends Controller
      */
     public function edit($id)
     {
+        abort(410, 'VAST campaign administration has moved to the Next.js advertising workspace.');
         $module_title = __('messages.edit_vastads');
         $page_type='ads';
         $data = VastAdsSetting::findOrFail($id);
@@ -280,6 +283,7 @@ class VastAdsSettingController extends Controller
      */
     public function update(VastAdsSettingRequest $request, $id)
     {
+        abort(410, 'VAST campaign changes must use the reviewed administration workflow.');
         $vastAd = VastAdsSetting::findOrFail($id);
         $data = $request->all();
 
@@ -306,6 +310,7 @@ class VastAdsSettingController extends Controller
      */
     public function destroy($id)
     {
+        abort(410, 'VAST campaign deletion is unavailable until a reviewed retention workflow is provided.');
         $data = VastAdsSetting::findOrFail($id);
         $data->delete();
         $message = trans('messages.delete_form');
@@ -314,6 +319,7 @@ class VastAdsSettingController extends Controller
 
     public function restore($id)
     {
+        abort(410, 'VAST campaign restoration must use an approved administration workflow.');
         $data = VastAdsSetting::withTrashed()->findOrFail($id);
         $data->restore();
         $message = trans('messages.restore_form');
@@ -323,6 +329,7 @@ class VastAdsSettingController extends Controller
 
     public function forceDelete($id)
     {
+        abort(410, 'Permanent VAST campaign deletion is unavailable until a reviewed retention workflow is provided.');
         $category = VastAdsSetting::withTrashed()->findOrFail($id);
         $category->forceDelete();
         $message = trans('messages.permanent_delete_form');
@@ -331,12 +338,14 @@ class VastAdsSettingController extends Controller
 
     public function update_status(Request $request, VastAdsSetting $id)
     {
+        abort(410, 'VAST campaign state changes must use the reviewed administration workflow.');
         $id->update(['status' => $request->status]);
         return response()->json(['status' => true, 'message' => __('messages.status_updated')]);
     }
 
     public function bulk_action(Request $request)
     {
+        abort(410, 'Bulk VAST campaign changes are not available without a reviewed safeguard workflow.');
         $ids = explode(',', $request->rowIds);
         $actionType = $request->action_type;
         $moduleName = __('messages.vastads');
@@ -383,6 +392,7 @@ class VastAdsSettingController extends Controller
 
     public function reactivate(Request $request, $id)
     {
+        abort(410, 'VAST campaign activation must use the reviewed administration workflow.');
         $request->validate([
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',

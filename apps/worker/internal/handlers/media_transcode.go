@@ -21,9 +21,17 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+type transcodeProfilePayload struct {
+	Name             string `json:"name"`
+	Heights          []int  `json:"heights"`
+	VideoCodec       string `json:"video_codec"`
+	AudioBitrateKbps int    `json:"audio_bitrate_kbps"`
+}
+
 type transcodeRequest struct {
-	AssetID int64 `json:"media_asset_id"`
-	JobID   int64 `json:"job_id"`
+	AssetID          int64                    `json:"media_asset_id"`
+	JobID            int64                    `json:"job_id"`
+	TranscodeProfile *transcodeProfilePayload `json:"transcode_profile,omitempty"`
 }
 
 type mediaTrack struct {
@@ -288,7 +296,11 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 		_ = os.RemoveAll(outputDir)
 		return nil
 	}
-	if err := transcodeHLS(ctx, source, outputDir, metadata, tracks, h.transcodeHeights, h.transcodeBitrates, h.h264Preset, keyInfoPath); err != nil {
+	targetHeights := h.transcodeHeights
+	if request.TranscodeProfile != nil && len(request.TranscodeProfile.Heights) > 0 {
+		targetHeights = request.TranscodeProfile.Heights
+	}
+	if err := transcodeHLS(ctx, source, outputDir, metadata, tracks, targetHeights, h.transcodeBitrates, h.h264Preset, keyInfoPath); err != nil {
 		return failure("hls_packaging_failed", err)
 	}
 	if !h.reportProgress(request.JobID, processingToken, "packaging_dash", 65) {
@@ -311,7 +323,7 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 			_ = os.RemoveAll(outputDir)
 			return nil
 		}
-		drmMeta, drmErr := packageCommercialDRM(ctx, source, outputDir, tracks, h.transcodeHeights, request.AssetID, request.JobID)
+		drmMeta, drmErr := packageCommercialDRM(ctx, source, outputDir, tracks, targetHeights, request.AssetID, request.JobID)
 		if drmErr != nil {
 			return failure("drm_packager_unavailable", drmErr)
 		}

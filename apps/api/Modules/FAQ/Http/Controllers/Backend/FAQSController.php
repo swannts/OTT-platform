@@ -34,6 +34,7 @@ class FAQSController extends Controller
      */
     public function index(Request $request)
     {
+        abort(410, 'FAQ administration has moved to the Next.js CMS workspace.');
         $filter = [
             'status' => $request->status,
         ];
@@ -54,6 +55,7 @@ class FAQSController extends Controller
 
     public function bulk_action(Request $request)
     {
+        abort(410, 'FAQ mutations must use the reviewed Next.js CMS workflow.');
         $ids = explode(',', $request->rowIds);
         $actionType = $request->action_type;
         $moduleName = 'FAQ'; // Adjust as necessary for dynamic use
@@ -64,6 +66,7 @@ class FAQSController extends Controller
 
     public function update_status(Request $request, FAQ $id)
     {
+        abort(410, 'FAQ status changes must use the reviewed Next.js CMS workflow.');
         $id->update(['status' => $request->status]);
 
         return response()->json(['status' => true, 'message' => __('messages.status_updated_faq')]);
@@ -122,6 +125,7 @@ class FAQSController extends Controller
 
      public function create()
     {
+        abort(410, 'FAQ administration has moved to the Next.js CMS workspace.');
         $module_title = __('faq.add_title');
          $assets = ['textarea'];
         return view('faq::backend.faq.create',compact('module_title','assets'));
@@ -135,6 +139,7 @@ class FAQSController extends Controller
      */
     public function store(FAQRequest $request)
     {
+        abort(410, 'FAQ mutations must use the reviewed Next.js CMS workflow.');
         $data = $request->all();
         $faq = FAQ::create($data);
 
@@ -151,6 +156,7 @@ class FAQSController extends Controller
      */
     public function edit(int $id)
     {
+        abort(410, 'FAQ administration has moved to the Next.js CMS workspace.');
         $data = FAQ::findOrFail($id);
          $assets = ['textarea'];
         $module_title = __('faq.edit_title');
@@ -166,6 +172,7 @@ class FAQSController extends Controller
      */
     public function update(FAQRequest $request, FAQ $faq)
     {
+        abort(410, 'FAQ mutations must use the reviewed Next.js CMS workflow.');
         $requestData = $request->all();
         $faq->update($requestData);
 
@@ -181,6 +188,7 @@ class FAQSController extends Controller
      */
     public function destroy(int $id)
     {
+        abort(410, 'FAQ mutations must use the reviewed Next.js CMS workflow.');
         $data = FAQ::findOrFail($id);
         $data->delete();
 
@@ -196,6 +204,7 @@ class FAQSController extends Controller
      */
     public function restore($id)
     {
+        abort(410, 'FAQ mutations must use the reviewed Next.js CMS workflow.');
         $data = FAQ::withTrashed()->findOrFail($id);
         $data->restore();
 
@@ -211,6 +220,7 @@ class FAQSController extends Controller
      */
     public function forceDelete(int $id)
     {
+        abort(410, 'FAQ mutations must use the reviewed Next.js CMS workflow.');
         $data = FAQ::withTrashed()->findOrFail($id);
         $data->forceDelete();
 

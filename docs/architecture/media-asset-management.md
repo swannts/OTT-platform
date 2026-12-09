@@ -11,6 +11,13 @@ mobile playback contracts remain unchanged.
 `is_active_version` records the selected source version. Processing attempts
 are stored in `media_processing_jobs`, tracks in `media_asset_tracks`, and
 resumable upload ownership and chunk checksums in `media_upload_sessions`.
+Batch selection now creates owner-scoped UUIDv7 manifests in
+`media_upload_batches` and per-file records in `media_upload_batch_items`.
+The admin queue binds each manifest item to one existing local or Bunny upload
+session; completion, duplicate detection and cancellation update its durable
+outcome. The upload manager shows recent batches. Recovering a batch after a
+browser restart still requires selecting the original file again; automatic
+manifest reattachment and richer batch-level recovery remain pending.
 Entertainment, episode, and video records can reference an asset through
 `media_asset_id`. The migration backfills active-version state for records
 already referenced by content.
@@ -39,6 +46,7 @@ Authorization is checked on the server.
 | `GET media/content-options`, `PUT media/assets/{asset}/content` | Search and attach supported draft content | `content.view`, `media.update` + `content.update` |
 | `GET media/storage`, `GET media/archived`, `POST media/assets/{asset}/restore` | Storage estimates and archive recovery | `media.storage.view`, `media.view`, `media.archive.restore` |
 | `POST/PUT/DELETE media/uploads...` | Owner-scoped resumable upload lifecycle | `media.upload` |
+| `GET/POST media/upload-batches...` | Owner-scoped manifests with per-file upload outcomes and cancellation for queued items | `media.view`, `media.upload` |
 | `POST media/assets/{asset}/retry`, `DELETE media/assets/{asset}` | Retry and safe archive | `media.transcode.retry`, `media.delete` |
 | `POST/DELETE media/assets/{asset}/tracks...` | Track changes, checked per track type | `media.audio.manage`, `media.subtitles.manage` |
 

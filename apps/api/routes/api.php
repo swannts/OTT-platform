@@ -58,10 +58,9 @@ Route::get('v3/seo-settings', [\Modules\SEO\Http\Controllers\SEOController::clas
 Route::post('v3/analytics/events', [\App\Http\Controllers\API\VisitorAnalyticsController::class, 'store'])->middleware('throttle:120,1');
 
 // Provider-signed callbacks are verified by their dedicated controller handlers.
-Route::post('webhooks/stripe', [WebPaymentApiController::class, 'stripeWebhook'])->middleware('throttle:300,1');
-Route::post('webhooks/razorpay', [WebPaymentApiController::class, 'razorpayWebhook'])->middleware('throttle:300,1');
-Route::post('webhooks/paystack', [WebPaymentApiController::class, 'paystackWebhook'])->middleware('throttle:300,1');
-Route::post('webhooks/revenuecat', [WebPaymentApiController::class, 'revenueCatWebhook'])->middleware('throttle:300,1');
+// SSLCOMMERZ is the only active payment provider. Historical provider ledger
+// entries remain readable through finance APIs, but no legacy webhook may
+// create or mutate new purchase entitlements.
 Route::post('webhooks/bunny-stream', \App\Http\Controllers\API\BunnyStreamWebhookController::class)->middleware('throttle:120,1');
 
 
@@ -76,6 +75,9 @@ Route::middleware(['auth:sanctum', 'checkApiDevice'])->get('/user', function (Re
 Route::middleware('auth:sanctum')->group(function (): void {
     Route::get('me/marketing-consents', [\App\Http\Controllers\API\MarketingConsentController::class, 'show']);
     Route::put('me/marketing-consents', [\App\Http\Controllers\API\MarketingConsentController::class, 'update']);
+    Route::get('me/privacy-requests', [\App\Http\Controllers\API\PrivacyRequestController::class, 'index']);
+    Route::post('me/privacy-requests', [\App\Http\Controllers\API\PrivacyRequestController::class, 'store'])->middleware('throttle:5,60');
+    Route::get('me/privacy-requests/{requestId}/export', [\App\Http\Controllers\API\PrivacyRequestController::class, 'customerExport'])->whereUuid('requestId');
 });
 
 Route::controller(AuthController::class)->group(function () {
@@ -92,9 +94,74 @@ Route::prefix('admin')->group(function () {
     Route::post('login', [\App\Http\Controllers\API\AdminApiController::class, 'login'])->middleware('throttle:5,1');
     Route::post('invitations/accept', [\App\Http\Controllers\API\AdminInvitationController::class, 'accept'])->middleware('throttle:5,1');
     Route::middleware(['auth:sanctum', 'explicit.permission:admin.access'])->group(function () {
+        Route::get('approvals/inbox', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'index']);
+        Route::get('approvals/reviewers', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'reviewers']);
+        Route::get('approvals/{domain}/{subject}/assignment-history', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'assignmentHistory'])->where('subject', '[A-Za-z0-9-]+');
+        Route::put('approvals/{domain}/{subject}/assignment', [\App\Http\Controllers\API\AdminApprovalInboxController::class, 'assign'])->where('subject', '[A-Za-z0-9-]+');
+        Route::get('cms/faqs', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'faqs'])->middleware('explicit.permission:cms.faqs.view');
+        Route::get('cms/faqs/revisions', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'revisions'])->middleware('explicit.permission:cms.faqs.view');
+        Route::post('cms/faqs/revisions', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'createRevision'])->middleware('explicit.permission:cms.faqs.manage');
+        Route::patch('cms/faqs/revisions/{revision}', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'updateRevision'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
+        Route::post('cms/faqs/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
+        Route::post('cms/faqs/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
+        Route::post('cms/faqs/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.approve');
+        Route::post('cms/faqs/revisions/{revision}/restore', [\App\Http\Controllers\API\AdminCmsFaqController::class, 'restoreAsDraft'])->whereUuid('revision')->middleware('explicit.permission:cms.faqs.manage');
+        Route::get('cms/blogs', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'index'])->middleware('explicit.permission:cms.blogs.view');
+        Route::get('cms/blogs/by-slug/{slug}', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'show'])->middleware('explicit.permission:cms.blogs.view');
+        Route::get('cms/blogs/revisions', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'revisions'])->middleware('explicit.permission:cms.blogs.view');
+        Route::get('cms/blogs/revisions/{revision}', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'showRevision'])->whereUuid('revision')->middleware('explicit.permission:cms.blogs.view');
+        Route::post('cms/blogs/revisions', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'createRevision'])->middleware('explicit.permission:cms.blogs.manage');
+        Route::patch('cms/blogs/revisions/{revision}', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'updateRevision'])->whereUuid('revision')->middleware('explicit.permission:cms.blogs.manage');
+        Route::post('cms/blogs/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:cms.blogs.manage');
+        Route::post('cms/blogs/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:cms.blogs.approve');
+        Route::post('cms/blogs/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsBlogController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:cms.blogs.approve');
+        Route::prefix('advertising/campaigns')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'campaigns'])->middleware('explicit.permission:advertising.campaigns.view');
+            Route::get('/revisions', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'revisions'])->middleware('explicit.permission:advertising.campaigns.view');
+            Route::get('/targets', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'targets'])->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::post('/revisions', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'createRevision'])->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::patch('/revisions/{revision}', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'updateRevision'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::post('/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'submit'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.manage');
+            Route::post('/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'approve'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.approve');
+            Route::post('/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'reject'])->whereUuid('revision')->middleware('explicit.permission:advertising.campaigns.approve');
+            Route::post('/{campaign}/pause', [\App\Http\Controllers\API\AdminVastCampaignController::class, 'pause'])->whereUuid('campaign')->middleware('explicit.permission:advertising.campaigns.manage');
+        });
+        Route::get('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'index'])->middleware('explicit.permission:operations.automation.view');
+        Route::post('automation/rules', [\App\Http\Controllers\API\AdminAutomationController::class, 'store'])->middleware('explicit.permission:operations.automation.manage');
+        Route::get('automation/rules/{rule}/versions', [\App\Http\Controllers\API\AdminAutomationController::class, 'versions'])->whereUuid('rule')->middleware('explicit.permission:operations.automation.view');
+        Route::patch('automation/rules/{rule}/status', [\App\Http\Controllers\API\AdminAutomationController::class, 'setStatus'])->whereUuid('rule')->middleware('explicit.permission:operations.automation.manage');
+        Route::get('automation/executions', [\App\Http\Controllers\API\AdminAutomationController::class, 'executions'])->middleware('explicit.permission:operations.automation.view');
+        Route::post('automation/executions/{execution}/retry', [\App\Http\Controllers\API\AdminAutomationController::class, 'retryExecution'])->whereUuid('execution')->middleware('explicit.permission:operations.automation.manage');
+        Route::get('tasks/assignees', [\App\Http\Controllers\API\AdminTaskController::class, 'assignees'])->middleware('explicit.permission:admin.tasks.assign');
+        Route::get('tasks/departments', [\App\Http\Controllers\API\AdminTaskController::class, 'departments']);
+        Route::get('tasks/recurring', [\App\Http\Controllers\API\AdminTaskController::class, 'recurringIndex']);
+        Route::post('tasks/recurring', [\App\Http\Controllers\API\AdminTaskController::class, 'storeRecurring'])->middleware('explicit.permission:admin.tasks.create');
+        Route::patch('tasks/recurring/{schedule}', [\App\Http\Controllers\API\AdminTaskController::class, 'setRecurringActive'])->middleware('explicit.permission:admin.tasks.create')->whereUuid('schedule');
+        Route::get('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'index']);
+        Route::post('tasks', [\App\Http\Controllers\API\AdminTaskController::class, 'store'])->middleware('explicit.permission:admin.tasks.create');
+        Route::post('tasks/bulk', [\App\Http\Controllers\API\AdminTaskController::class, 'bulkUpdate']);
+        Route::get('tasks/{task}', [\App\Http\Controllers\API\AdminTaskController::class, 'show'])->whereUuid('task');
+        Route::patch('tasks/{task}', [\App\Http\Controllers\API\AdminTaskController::class, 'update'])->whereUuid('task');
+        Route::post('tasks/{task}/comments', [\App\Http\Controllers\API\AdminTaskController::class, 'comment'])->whereUuid('task');
         Route::get('me', [\App\Http\Controllers\API\AdminApiController::class, 'me']);
         Route::post('logout', [\App\Http\Controllers\API\AdminApiController::class, 'logout']);
         Route::get('dashboard', [\App\Http\Controllers\API\AdminApiController::class, 'dashboard'])->middleware('explicit.permission:admin.dashboard.view');
+
+        Route::prefix('settings/general')->middleware('explicit.permission:settings.general.manage')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminGeneralSettingsController::class, 'show']);
+            Route::put('/', [\App\Http\Controllers\API\AdminGeneralSettingsController::class, 'update']);
+        });
+
+        Route::prefix('cms/pages')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminCmsPageController::class, 'pages'])->middleware('explicit.permission:cms.pages.view');
+            Route::get('/revisions', [\App\Http\Controllers\API\AdminCmsPageController::class, 'revisions'])->middleware('explicit.permission:cms.pages.view');
+            Route::get('/by-slug/{slug}', [\App\Http\Controllers\API\AdminCmsPageController::class, 'showPage'])->middleware('explicit.permission:cms.pages.view');
+            Route::post('/revisions', [\App\Http\Controllers\API\AdminCmsPageController::class, 'createRevision'])->middleware('explicit.permission:cms.pages.manage');
+            Route::patch('/revisions/{revision}', [\App\Http\Controllers\API\AdminCmsPageController::class, 'updateRevision'])->middleware('explicit.permission:cms.pages.manage');
+            Route::post('/revisions/{revision}/submit', [\App\Http\Controllers\API\AdminCmsPageController::class, 'submit'])->middleware('explicit.permission:cms.pages.manage');
+            Route::post('/revisions/{revision}/approve', [\App\Http\Controllers\API\AdminCmsPageController::class, 'approve'])->middleware('explicit.permission:cms.pages.approve');
+            Route::post('/revisions/{revision}/reject', [\App\Http\Controllers\API\AdminCmsPageController::class, 'reject'])->middleware('explicit.permission:cms.pages.approve');
+        });
 
         Route::prefix('customers')->middleware('explicit.permission:admin.users.view')->group(function (): void {
             Route::get('/', [\App\Http\Controllers\API\AdminCustomerController::class, 'index']);
@@ -126,6 +193,11 @@ Route::prefix('admin')->group(function () {
         Route::get('permissions', [\App\Http\Controllers\API\AdminPermissionController::class, 'index'])->middleware('explicit.permission:admin.permissions.view');
 
         Route::get('staff', [\App\Http\Controllers\API\AdminStaffController::class, 'index'])->middleware('explicit.permission:admin.staff.view');
+        Route::get('departments', [\App\Http\Controllers\API\AdminDepartmentController::class, 'index']);
+        Route::get('departments/staff-options', [\App\Http\Controllers\API\AdminDepartmentController::class, 'staffOptions'])->middleware('explicit.permission:admin.departments.manage');
+        Route::post('departments', [\App\Http\Controllers\API\AdminDepartmentController::class, 'store'])->middleware('explicit.permission:admin.departments.manage');
+        Route::get('departments/{department}', [\App\Http\Controllers\API\AdminDepartmentController::class, 'show'])->whereUuid('department');
+        Route::put('departments/{department}', [\App\Http\Controllers\API\AdminDepartmentController::class, 'update'])->whereUuid('department')->middleware('explicit.permission:admin.departments.manage');
         Route::post('staff/invitations', [\App\Http\Controllers\API\AdminInvitationController::class, 'store'])->middleware('explicit.permission:admin.staff.invite');
         Route::put('staff/{user}/roles', [\App\Http\Controllers\API\AdminStaffController::class, 'updateRoles'])->middleware('explicit.permission:admin.staff.roles.update');
         Route::patch('staff/{user}/status', [\App\Http\Controllers\API\AdminStaffController::class, 'updateStatus'])->middleware('explicit.permission:admin.staff.status.update');
@@ -134,12 +206,37 @@ Route::prefix('admin')->group(function () {
 
         Route::get('audit-logs', [\App\Http\Controllers\API\AdminAuditController::class, 'index'])->middleware('explicit.permission:audit.view');
         Route::get('audit-logs/export', [\App\Http\Controllers\API\AdminAuditController::class, 'export'])->middleware('explicit.permission:audit.export');
+        Route::get('ppv/operations', [\App\Http\Controllers\API\AdminPayPerViewOperationsController::class, 'index'])->middleware('explicit.permission:ppv.operations.view');
+        Route::prefix('privacy/requests')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\PrivacyRequestController::class, 'adminIndex'])->middleware('explicit.permission:privacy.requests.view');
+            Route::get('/{requestId}', [\App\Http\Controllers\API\PrivacyRequestController::class, 'show'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.view');
+            Route::post('/{requestId}/start-review', [\App\Http\Controllers\API\PrivacyRequestController::class, 'startReview'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+            Route::post('/{requestId}/decision', [\App\Http\Controllers\API\PrivacyRequestController::class, 'decide'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.approve');
+            Route::post('/{requestId}/resolve', [\App\Http\Controllers\API\PrivacyRequestController::class, 'resolve'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+            Route::post('/{requestId}/retry-execution', [\App\Http\Controllers\API\PrivacyRequestController::class, 'retryExecution'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+            Route::get('/{requestId}/export', [\App\Http\Controllers\API\PrivacyRequestController::class, 'adminExport'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.view');
+        });
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
+        Route::get('content/archives/search', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'search'])->middleware('explicit.permission:content.view');
+        Route::get('content/archives', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'index'])->middleware('explicit.permission:content.view');
+        Route::post('content/archives/{archiveId}/restore', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'restore'])->whereUuid('archiveId')->middleware('explicit.permission:content.archive.restore');
+        Route::post('content/archives/{contentType}/bulk', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'archiveMany'])->middleware('explicit.permission:content.archive');
+        Route::post('content/archives/{contentType}/{contentId}', [\App\Http\Controllers\API\AdminContentArchiveController::class, 'archive'])->middleware('explicit.permission:content.archive');
+        Route::get('content/duplicates', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'findDuplicates'])->middleware('explicit.permission:content.view');
+        Route::get('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'criteria']);
+        Route::post('content/suitability/criteria', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'storeCriterion'])->middleware('explicit.permission:content.suitability.manage');
+        Route::put('content/suitability/criteria/{criterion}', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'updateCriterion'])->middleware('explicit.permission:content.suitability.manage');
+        Route::get('content/reviews/{submission}/suitability', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'showAssessment'])->middleware('explicit.permission:content.suitability.review');
+        Route::put('content/reviews/{submission}/suitability', [\App\Http\Controllers\API\AdminContentSuitabilityController::class, 'saveAssessment'])->middleware('explicit.permission:content.suitability.review');
+        Route::get('content/release-calendar', [\App\Http\Controllers\API\AdminContentReleaseCalendarController::class, 'index'])->middleware('explicit.permission:content.view');
+        Route::get('content/published-search', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'searchPublishedContent'])->middleware('explicit.permission:content.submit');
         Route::post('content/{content}/submit', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'submit'])->middleware('explicit.permission:content.submit');
+        Route::post('content/{contentType}/{content}/revisions', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'submitPublishedRevision'])->middleware('explicit.permission:content.submit');
         Route::post('content/reviews/{submission}/approve', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'approve'])->middleware('explicit.permission:content.approve');
         Route::post('content/reviews/{submission}/reject', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'reject'])->middleware('explicit.permission:content.reject');
         Route::post('content/reviews/{submission}/publish', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'publish'])->middleware('explicit.permission:content.publish');
+        Route::get('content/reviews/{submission}/readiness', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'publicationReadiness'])->middleware('explicit.permission:content.publish');
         Route::get('videos', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'index'])->middleware('explicit.permission:content.view');
         Route::post('videos/artwork', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'uploadArtwork']);
         Route::post('videos', [\App\Http\Controllers\API\AdminVideoCatalogController::class, 'store'])->middleware('explicit.permission:content.create');
@@ -151,23 +248,25 @@ Route::prefix('admin')->group(function () {
         Route::get('entertainments/{entertainment}', [\App\Http\Controllers\API\AdminCatalogController::class, 'showEntertainment'])->middleware('explicit.permission:content.view');
         Route::patch('entertainments/{entertainment}', [\App\Http\Controllers\API\AdminCatalogController::class, 'updateEntertainment'])->middleware('explicit.permission:content.update');
         Route::delete('entertainments/{entertainment}', [\App\Http\Controllers\API\AdminCatalogController::class, 'destroyEntertainment'])->middleware('explicit.permission:content.delete');
-        Route::get('seasons', [\App\Http\Controllers\API\AdminCatalogController::class, 'seasons'])->middleware('explicit.permission:content.view');
-        Route::post('seasons', [\App\Http\Controllers\API\AdminCatalogController::class, 'storeSeason'])->middleware('explicit.permission:content.create');
-        Route::patch('seasons/{season}', [\App\Http\Controllers\API\AdminCatalogController::class, 'updateSeason'])->middleware('explicit.permission:content.update');
-        Route::delete('seasons/{season}', [\App\Http\Controllers\API\AdminCatalogController::class, 'destroySeason'])->middleware('explicit.permission:content.delete');
-        Route::get('episodes', [\App\Http\Controllers\API\AdminCatalogController::class, 'episodes'])->middleware('explicit.permission:content.view');
-        Route::post('episodes', [\App\Http\Controllers\API\AdminCatalogController::class, 'storeEpisode'])->middleware('explicit.permission:content.create');
-        Route::patch('episodes/{episode}', [\App\Http\Controllers\API\AdminCatalogController::class, 'updateEpisode'])->middleware('explicit.permission:content.update');
-        Route::delete('episodes/{episode}', [\App\Http\Controllers\API\AdminCatalogController::class, 'destroyEpisode'])->middleware('explicit.permission:content.delete');
-        Route::get('genres', [\App\Http\Controllers\API\AdminCatalogController::class, 'genres'])->middleware('explicit.permission:content.view');
-        Route::post('genres', [\App\Http\Controllers\API\AdminCatalogController::class, 'storeGenre'])->middleware('explicit.permission:content.create');
-        Route::patch('genres/{genre}', [\App\Http\Controllers\API\AdminCatalogController::class, 'updateGenre'])->middleware('explicit.permission:content.update');
-        Route::delete('genres/{genre}', [\App\Http\Controllers\API\AdminCatalogController::class, 'destroyGenre'])->middleware('explicit.permission:content.delete');
-        Route::get('cast-crew', [\App\Http\Controllers\API\AdminCatalogController::class, 'castCrew'])->middleware('explicit.permission:content.view');
-        Route::post('cast-crew', [\App\Http\Controllers\API\AdminCatalogController::class, 'storeCastCrew'])->middleware('explicit.permission:content.create');
-        Route::patch('cast-crew/{castCrew}', [\App\Http\Controllers\API\AdminCatalogController::class, 'updateCastCrew'])->middleware('explicit.permission:content.update');
-        Route::delete('cast-crew/{castCrew}', [\App\Http\Controllers\API\AdminCatalogController::class, 'destroyCastCrew'])->middleware('explicit.permission:content.delete');
+        Route::get('seasons', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'seasons'])->middleware('explicit.permission:content.view');
+        Route::post('seasons', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'storeSeason'])->middleware('explicit.permission:content.create');
+        Route::patch('seasons/{season}', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'updateSeason'])->middleware('explicit.permission:content.update');
+        Route::delete('seasons/{season}', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'destroySeason'])->middleware('explicit.permission:content.delete');
+        Route::get('episodes', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'episodes'])->middleware('explicit.permission:content.view');
+        Route::post('episodes', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'storeEpisode'])->middleware('explicit.permission:content.create');
+        Route::patch('episodes/{episode}', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'updateEpisode'])->middleware('explicit.permission:content.update');
+        Route::delete('episodes/{episode}', [\App\Http\Controllers\API\AdminCatalogSeasonEpisodeController::class, 'destroyEpisode'])->middleware('explicit.permission:content.delete');
+        Route::get('genres', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'genres'])->middleware('explicit.permission:content.view');
+        Route::post('genres', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'storeGenre'])->middleware('explicit.permission:content.create');
+        Route::patch('genres/{genre}', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'updateGenre'])->middleware('explicit.permission:content.update');
+        Route::delete('genres/{genre}', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'destroyGenre'])->middleware('explicit.permission:content.delete');
+        Route::get('cast-crew', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'castCrew'])->middleware('explicit.permission:content.view');
+        Route::post('cast-crew', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'storeCastCrew'])->middleware('explicit.permission:content.create');
+        Route::patch('cast-crew/{castCrew}', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'updateCastCrew'])->middleware('explicit.permission:content.update');
+        Route::delete('cast-crew/{castCrew}', [\App\Http\Controllers\API\AdminCatalogTaxonomyController::class, 'destroyCastCrew'])->middleware('explicit.permission:content.delete');
         Route::post('catalog/import', [\App\Http\Controllers\API\AdminCatalogController::class, 'bulkImport'])->middleware('explicit.permission:content.create');
+        Route::get('catalog/import-runs', [\App\Http\Controllers\API\AdminCatalogImportRunController::class, 'index'])->middleware('explicit.permission:content.view');
+        Route::post('catalog/import-runs/{runId}/retry', [\App\Http\Controllers\API\AdminCatalogImportRunController::class, 'retry'])->whereUuid('runId')->middleware('explicit.permission:content.create');
         Route::get('content/{contentType}/{contentId}/license-window', [\App\Http\Controllers\API\AdminContentLicensingController::class, 'show']);
         Route::put('content/{contentType}/{contentId}/license-window', [\App\Http\Controllers\API\AdminContentLicensingController::class, 'update'])->middleware('explicit.permission:content.schedule');
         Route::get('content-rights/contracts', [\App\Http\Controllers\API\AdminContentRightsController::class, 'index'])->middleware('explicit.permission:content.view');
@@ -177,8 +276,30 @@ Route::prefix('admin')->group(function () {
         Route::post('content-rights/contracts/{contract}/replace', [\App\Http\Controllers\API\AdminContentRightsController::class, 'replace'])->whereNumber('contract')->middleware('explicit.permission:content.schedule');
         Route::post('content-rights/contracts/{contract}/document', [\App\Http\Controllers\API\AdminContentRightsController::class, 'uploadDocument'])->whereNumber('contract')->middleware('explicit.permission:content.schedule');
         Route::get('content-rights/contracts/{contract}/document', [\App\Http\Controllers\API\AdminContentRightsController::class, 'downloadDocument'])->whereNumber('contract')->middleware('explicit.permission:content.view');
+        Route::prefix('content-acquisitions')->group(function (): void {
+            Route::get('licensors', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'licensors'])->middleware('explicit.permission:licensing.acquisition.view');
+            Route::post('licensors', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'storeLicensor'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::put('licensors/{licensor}', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'updateLicensor'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::get('opportunities', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'opportunities'])->middleware('explicit.permission:licensing.acquisition.view');
+            Route::post('opportunities', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'storeOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::put('opportunities/{opportunity}', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'updateOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::post('opportunities/{opportunity}/submit', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'submitOpportunity'])->middleware('explicit.permission:licensing.acquisition.manage');
+            Route::post('opportunities/{opportunity}/decision', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'decideOpportunity'])->middleware('explicit.permission:licensing.acquisition.approve');
+            Route::get('opportunities/{opportunity}/negotiations', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'negotiationHistory'])->middleware('explicit.permission:licensing.acquisition.view');
+            Route::post('opportunities/{opportunity}/negotiations', [\App\Http\Controllers\API\AdminContentAcquisitionController::class, 'recordNegotiation'])->middleware('explicit.permission:licensing.acquisition.manage');
+        });
+
+        Route::prefix('partners')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\API\AdminPartnerController::class, 'index']);
+            Route::get('/{partner}', [\App\Http\Controllers\API\AdminPartnerController::class, 'show'])->whereUuid('partner');
+            Route::post('/', [\App\Http\Controllers\API\AdminPartnerController::class, 'store'])->middleware('explicit.permission:partners.directory.manage');
+            Route::put('/{partner}', [\App\Http\Controllers\API\AdminPartnerController::class, 'update'])->whereUuid('partner')->middleware('explicit.permission:partners.directory.manage');
+            Route::post('/{partner}/submit', [\App\Http\Controllers\API\AdminPartnerController::class, 'submit'])->whereUuid('partner')->middleware('explicit.permission:partners.directory.manage');
+            Route::post('/{partner}/decision', [\App\Http\Controllers\API\AdminPartnerController::class, 'decide'])->whereUuid('partner')->middleware('explicit.permission:partners.directory.approve');
+        });
         Route::get('live-tv/operations/categories', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'categories'])->middleware('explicit.permission:operations.livetv.view');
         Route::get('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'channels'])->middleware('explicit.permission:operations.livetv.view');
+        Route::get('live-tv/operations/channels/{channel}/probe-history', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'probeHistory'])->whereUuid('channel')->middleware('explicit.permission:operations.livetv.view');
         Route::post('live-tv/operations/channels', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'storeChannel']);
         Route::put('live-tv/operations/channels/{channel}', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'updateChannel']);
         Route::delete('live-tv/operations/channels/{channel}', [\App\Http\Controllers\API\AdminLiveTvOperationsController::class, 'destroyChannel']);
@@ -191,45 +312,54 @@ Route::prefix('admin')->group(function () {
 
         Route::get('media/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'media'])->middleware('explicit.permission:media.view');
         Route::get('media/storage', [\App\Http\Controllers\API\AdminMediaController::class, 'storage'])->middleware('explicit.permission:media.storage.view');
+        Route::get('media/saved-searches', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'index'])->middleware('explicit.permission:media.view');
+        Route::post('media/saved-searches', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'store'])->middleware('explicit.permission:media.view');
+        Route::put('media/saved-searches/{savedSearchId}/sharing', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'updateSharing'])->whereUuid('savedSearchId')->middleware('explicit.permission:media.saved_searches.share');
+        Route::delete('media/saved-searches/{savedSearchId}', [\App\Http\Controllers\API\AdminMediaSavedSearchController::class, 'destroy'])->whereUuid('savedSearchId')->middleware('explicit.permission:media.view');
         Route::get('media/assets', [\App\Http\Controllers\API\AdminMediaController::class, 'index'])->middleware('explicit.permission:media.view');
         Route::get('media/archived', [\App\Http\Controllers\API\AdminMediaController::class, 'archived'])->middleware('explicit.permission:media.view');
         Route::get('media/content-options', [\App\Http\Controllers\API\AdminMediaController::class, 'contentOptions'])->middleware('explicit.permission:content.view');
-        Route::get('media/assets/{asset}/preview', [\App\Http\Controllers\API\AdminMediaController::class, 'preview'])->middleware('explicit.permission:media.preview');
+        Route::get('media/assets/{asset}/preview', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'preview'])->middleware('explicit.permission:media.preview');
         Route::get('media/assets/{asset}', [\App\Http\Controllers\API\AdminMediaController::class, 'show']);
         Route::patch('media/assets/{asset}', [\App\Http\Controllers\API\AdminMediaController::class, 'update'])->middleware('explicit.permission:media.update');
-        Route::get('media/assets/{asset}/versions', [\App\Http\Controllers\API\AdminMediaController::class, 'versions'])->middleware('explicit.permission:media.view');
-        Route::post('media/assets/{asset}/versions/activate', [\App\Http\Controllers\API\AdminMediaController::class, 'activateVersion'])->middleware('explicit.permission:media.version.activate');
-        Route::post('media/assets/{asset}/versions/{version}/rollback', [\App\Http\Controllers\API\AdminMediaController::class, 'rollbackVersion'])->middleware('explicit.permission:media.version.rollback');
-        Route::get('media/assets/{asset}/quality', [\App\Http\Controllers\API\AdminMediaController::class, 'quality'])->middleware('explicit.permission:media.view');
-        Route::post('media/assets/{asset}/refresh-provider', [\App\Http\Controllers\API\AdminMediaController::class, 'refreshProvider'])->middleware('explicit.permission:media.processing.manage');
-        Route::get('media/provider-status', [\App\Http\Controllers\API\AdminMediaController::class, 'providerStatus'])->middleware('explicit.permission:media.view');
-        Route::post('media/assets/{asset}/quality/review', [\App\Http\Controllers\API\AdminMediaController::class, 'reviewQuality'])->middleware('explicit.permission:media.quality.review');
-        Route::get('media/processing-jobs', [\App\Http\Controllers\API\AdminMediaController::class, 'processingJobs'])->middleware('explicit.permission:media.view');
-        Route::post('media/processing-jobs/{job}/cancel', [\App\Http\Controllers\API\AdminMediaController::class, 'cancelProcessingJob'])->middleware('explicit.permission:media.processing.manage');
+        Route::get('media/assets/{asset}/versions', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'versions'])->middleware('explicit.permission:media.view');
+        Route::post('media/assets/{asset}/versions/activate', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'activateVersion'])->middleware('explicit.permission:media.version.activate');
+        Route::post('media/assets/{asset}/versions/{version}/rollback', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'rollbackVersion'])->middleware('explicit.permission:media.version.rollback');
+        Route::get('media/assets/{asset}/quality', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'quality'])->middleware('explicit.permission:media.view');
+        Route::post('media/assets/{asset}/refresh-provider', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'refreshProvider'])->middleware('explicit.permission:media.processing.manage');
+        Route::get('media/provider-status', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'providerStatus'])->middleware('explicit.permission:media.view');
+        Route::post('media/assets/{asset}/quality/review', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'reviewQuality'])->middleware('explicit.permission:media.quality.review');
+        Route::get('media/processing-jobs', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'processingJobs'])->middleware('explicit.permission:media.view');
+        Route::post('media/processing-jobs/{job}/cancel', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'cancelProcessingJob'])->middleware('explicit.permission:media.processing.manage');
         Route::post('media/assets/{asset}/restore', [\App\Http\Controllers\API\AdminMediaController::class, 'restore'])->middleware('explicit.permission:media.archive.restore');
         Route::put('media/assets/{asset}/content', [\App\Http\Controllers\API\AdminMediaController::class, 'attachToContent']);
-        Route::post('media/uploads', [\App\Http\Controllers\API\AdminMediaController::class, 'beginUpload'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
-        Route::delete('media/uploads/{session}', [\App\Http\Controllers\API\AdminMediaController::class, 'cancelUpload'])->middleware('explicit.permission:media.upload');
-        Route::put('media/uploads/{session}/chunks/{index}', [\App\Http\Controllers\API\AdminMediaController::class, 'uploadChunk'])->whereNumber('index')->middleware(['explicit.permission:media.upload', 'throttle:120,1']);
-        Route::post('media/uploads/{session}/complete', [\App\Http\Controllers\API\AdminMediaController::class, 'completeUpload'])->middleware(['explicit.permission:media.upload', 'throttle:5,1']);
-        Route::post('media/assets/{asset}/retry', [\App\Http\Controllers\API\AdminMediaController::class, 'retry'])->middleware(['explicit.permission:media.transcode.retry', 'throttle:5,1']);
+        Route::get('media/upload-batches', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'index']);
+        Route::post('media/upload-batches', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'store'])->middleware(['explicit.permission:media.upload', 'throttle:10,1']);
+        Route::get('media/upload-batches/{batch}', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'show'])->whereUuid('batch');
+        Route::post('media/upload-batches/{batch}/items/{item}/cancel', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'cancelItem'])->whereUuid('batch')->whereUuid('item')->middleware('explicit.permission:media.upload');
+        Route::post('media/upload-batches/{batch}/items/{item}/fail', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'failItem'])->whereUuid('batch')->whereUuid('item')->middleware('explicit.permission:media.upload');
+        Route::post('media/uploads', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'beginUpload'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
+        Route::delete('media/uploads/{session}', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'cancelUpload'])->middleware('explicit.permission:media.upload');
+        Route::put('media/uploads/{session}/chunks/{index}', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'uploadChunk'])->whereNumber('index')->middleware(['explicit.permission:media.upload', 'throttle:120,1']);
+        Route::post('media/uploads/{session}/complete', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'completeUpload'])->middleware(['explicit.permission:media.upload', 'throttle:5,1']);
+        Route::post('media/assets/{asset}/retry', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'retry'])->middleware(['explicit.permission:media.transcode.retry', 'throttle:5,1']);
         Route::delete('media/assets/{asset}', [\App\Http\Controllers\API\AdminMediaController::class, 'destroy'])->middleware('explicit.permission:media.delete');
-        Route::post('media/assets/{asset}/tracks', [\App\Http\Controllers\API\AdminMediaController::class, 'addTrack'])->middleware('throttle:20,1');
-        Route::delete('media/assets/{asset}/tracks/{track}', [\App\Http\Controllers\API\AdminMediaController::class, 'deleteTrack'])->whereNumber('track');
+        Route::post('media/assets/{asset}/tracks', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'addTrack'])->middleware('throttle:20,1');
+        Route::delete('media/assets/{asset}/tracks/{track}', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'deleteTrack'])->whereNumber('track');
         Route::get('media/drm', [\App\Http\Controllers\API\AdminMediaController::class, 'drmConfiguration'])->middleware('explicit.permission:media.drm.configure');
         Route::put('media/drm/configuration', [\App\Http\Controllers\API\AdminDrmController::class, 'updateConfiguration'])->middleware('explicit.permission:media.drm.configure');
         Route::get('media/assets/{asset}/history', [\App\Http\Controllers\API\AdminMediaController::class, 'history'])->middleware('explicit.permission:media.view');
         Route::get('media/assets/{asset}/renditions', [\App\Http\Controllers\API\AdminMediaController::class, 'renditions'])->middleware('explicit.permission:media.view');
-        Route::post('media/assets/{asset}/propose-replacement', [\App\Http\Controllers\API\AdminMediaController::class, 'proposeReplacement'])->middleware('explicit.permission:media.version.activate');
-        Route::get('media/replacement-requests', [\App\Http\Controllers\API\AdminMediaController::class, 'replacementRequests'])->middleware('explicit.permission:content.review');
-        Route::post('media/replacement-requests/{replacement}/approve', [\App\Http\Controllers\API\AdminMediaController::class, 'approveReplacement'])->whereNumber('replacement')->middleware('explicit.permission:content.approve');
-        Route::post('media/replacement-requests/{replacement}/reject', [\App\Http\Controllers\API\AdminMediaController::class, 'rejectReplacement'])->whereNumber('replacement')->middleware('explicit.permission:content.reject');
-        Route::get('media/artwork', [\App\Http\Controllers\API\AdminMediaController::class, 'artworkIndex'])->middleware('explicit.permission:media.view');
-        Route::post('media/artwork', [\App\Http\Controllers\API\AdminMediaController::class, 'uploadArtwork'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
-        Route::patch('media/processing-jobs/{job}/priority', [\App\Http\Controllers\API\AdminMediaController::class, 'updateJobPriority'])->middleware('explicit.permission:media.processing.manage');
-        Route::get('media/analytics', [\App\Http\Controllers\API\AdminMediaController::class, 'analytics'])->middleware('explicit.permission:media.view');
-        Route::get('media/orphans', [\App\Http\Controllers\API\AdminMediaController::class, 'orphans'])->middleware('explicit.permission:media.storage.view');
-        Route::post('media/orphans/clean', [\App\Http\Controllers\API\AdminMediaController::class, 'cleanOrphans'])->middleware('explicit.permission:media.delete');
+        Route::post('media/assets/{asset}/propose-replacement', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'proposeReplacement'])->middleware('explicit.permission:media.version.activate');
+        Route::get('media/replacement-requests', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'replacementRequests'])->middleware('explicit.permission:media.quality.review');
+        Route::post('media/replacement-requests/{replacement}/approve', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'approveReplacement'])->whereNumber('replacement')->middleware('explicit.permission:media.quality.review');
+        Route::post('media/replacement-requests/{replacement}/reject', [\App\Http\Controllers\API\AdminMediaQualityController::class, 'rejectReplacement'])->whereNumber('replacement')->middleware('explicit.permission:media.quality.review');
+        Route::get('media/artwork', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'artworkIndex'])->middleware('explicit.permission:media.view');
+        Route::post('media/artwork', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'uploadArtwork'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
+        Route::patch('media/processing-jobs/{job}/priority', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'updateJobPriority'])->middleware('explicit.permission:media.processing.manage');
+        Route::get('media/analytics', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'analytics'])->middleware('explicit.permission:media.view');
+        Route::get('media/orphans', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'orphans'])->middleware('explicit.permission:media.storage.view');
+        Route::post('media/orphans/clean', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'cleanOrphans'])->middleware('explicit.permission:media.delete');
         Route::post('media/assets/{asset}/multipart/complete', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'completeMultipartUpload'])->middleware('explicit.permission:media.upload');
         Route::post('media/multipart/begin', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'beginMultipartUpload'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
         Route::post('media/assets/{asset}/multipart/abort', [\App\Http\Controllers\API\AdminMediaStorageController::class, 'abortMultipartUpload'])->middleware('explicit.permission:media.upload');
@@ -243,6 +373,60 @@ Route::prefix('admin')->group(function () {
         Route::get('subscriptions/subscribers', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'subscribers'])->middleware('explicit.permission:subscriptions.subscribers.view');
         Route::get('subscriptions/subscribers/{subscription}', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'subscriberDetail'])->whereNumber('subscription')->middleware('explicit.permission:subscriptions.subscribers.view');
         Route::post('subscriptions/subscribers/{subscription}/cancel-at-period-end', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'cancelAtPeriodEnd'])->whereNumber('subscription')->middleware('explicit.permission:subscriptions.plans.update');
+        Route::get('subscriptions/adjustments', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'adjustments'])->middleware('explicit.permission:subscriptions.adjustments.view');
+        Route::post('subscriptions/adjustments', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'requestAdjustment'])->middleware('explicit.permission:subscriptions.adjustments.manage');
+        Route::post('subscriptions/adjustments/{adjustment}/review', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'reviewAdjustment'])->middleware('explicit.permission:subscriptions.adjustments.approve');
+        Route::post('subscriptions/adjustments/{adjustment}/revoke', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'revokeAdjustment'])->middleware('explicit.permission:subscriptions.adjustments.approve');
+        Route::post('subscriptions/reconcile/{customer}', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'reconcileCustomer'])->whereNumber('customer')->middleware('explicit.permission:subscriptions.adjustments.manage');
+        Route::post('ppv/rentals/{ppvId}/extend', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'extendPpvRental'])->whereNumber('ppvId')->middleware('explicit.permission:ppv.operations.view');
+        Route::get('ppv/revenue-report', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'ppvRevenueReport'])->middleware('explicit.permission:ppv.operations.view');
+        Route::get('security/governance/overview', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'overview'])->middleware('explicit.permission:security.governance.view');
+        Route::post('security/mfa/enroll', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'enrollMfa'])->middleware('throttle:10,1');
+        Route::post('security/mfa/confirm', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'confirmMfa'])->middleware('throttle:10,1');
+        Route::post('security/mfa/verify', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'verifyMfaSession'])->middleware('throttle:10,1');
+        Route::post('security/governance/mfa/{staffId}/reset', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'resetStaffMfa'])->whereNumber('staffId')->middleware('explicit.permission:security.governance.approve');
+        Route::put('security/governance/mfa-policy', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'updateMfaPolicy'])->middleware('explicit.permission:security.governance.manage');
+        Route::delete('security/governance/sessions/{tokenId}', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeStaffSession'])->whereNumber('tokenId')->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/temporary-permissions', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'requestTemporaryPermission'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/temporary-permissions/{grant}/approve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'approveTemporaryPermission'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/temporary-permissions/{grant}/revoke', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeTemporaryPermission'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/delegations', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeDelegation'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/delegations/{delegation}/revoke', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'revokeDelegation'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/access-reviews', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'recordAccessReview'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/access-reviews/{review}/verify-remediation', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'verifyAccessReviewRemediation'])->middleware('explicit.permission:security.governance.approve');
+        Route::get('security/governance/access-review-subjects', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewSubjects']);
+        Route::get('security/governance/access-review-campaigns', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewCampaigns']);
+        Route::get('security/governance/access-review-assignments', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'assignedAccessReviewItems'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/access-review-campaigns', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'createAccessReviewCampaign'])->middleware('explicit.permission:security.governance.manage');
+        Route::get('security/governance/access-review-campaigns/{campaignId}/items', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'accessReviewCampaignItems'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/access-review-campaigns/{campaignId}/items/{itemId}/reassign', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'reassignAccessReviewCampaignItem'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/access-review-campaigns/{campaignId}/items/{itemId}/waive', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'waiveAccessReviewCampaignItem'])->middleware('explicit.permission:security.governance.manage');
+        Route::post('security/governance/access-review-campaigns/{campaignId}/items/{itemId}/waive/approve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'approveAccessReviewCampaignItemWaiver'])->middleware('explicit.permission:security.governance.approve');
+        Route::post('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'storeSecurityCase'])->middleware('explicit.permission:security.governance.manage');
+        Route::get('security/governance/cases', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'securityCases'])->middleware('explicit.permission:security.governance.view');
+        Route::post('security/governance/cases/{caseId}/resolve', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'resolveSecurityCase'])->middleware('explicit.permission:security.governance.approve');
+        Route::get('security/governance/cases/{caseId}/events', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'securityCaseEvents'])->middleware('explicit.permission:security.governance.view');
+        Route::post('security/governance/cases/{caseId}/events', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'addSecurityCaseNote'])->middleware('explicit.permission:security.governance.manage');
+        Route::get('advertising/ops/overview', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'overview'])->middleware('explicit.permission:advertising.campaigns.view');
+        Route::post('advertising/ops/agencies', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAgency'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/advertisers', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeAdvertiser'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/display-campaigns', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeDisplayCampaign'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/display-campaigns/{campaign}/approve', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'approveDisplayCampaign'])->middleware('explicit.permission:advertising.campaigns.approve');
+        Route::get('advertising/ops/display-campaigns/{campaign}/metrics', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'campaignMetrics'])->middleware('explicit.permission:advertising.campaigns.view');
+        Route::post('advertising/ops/invoices', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeInvoice'])->middleware('explicit.permission:advertising.campaigns.manage');
+        Route::post('advertising/ops/invoices/{invoice}/mark-paid', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'markInvoicePaid'])->middleware('explicit.permission:advertising.campaigns.approve');
+        Route::post('advertising/ops/experiments/{experiment}/approve', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'approveExperiment'])->middleware('explicit.permission:advertising.campaigns.approve');
+        Route::post('marketing/experiments', [\App\Http\Controllers\API\AdminAdvertisingOpsController::class, 'storeExperiment'])->middleware('explicit.permission:marketing.campaigns.manage');
+        Route::get('executive/overview', [\App\Http\Controllers\API\AdminExecutiveController::class, 'overview'])->middleware('explicit.permission:analytics.revenue.view');
+        Route::post('executive/targets', [\App\Http\Controllers\API\AdminExecutiveController::class, 'saveTarget'])->middleware('explicit.permission:finance.budgets.manage');
+        Route::get('enterprise/ops/overview', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'overview'])->middleware('explicit.permission:settings.general.manage');
+        Route::post('enterprise/ops/transcode-profiles', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveTranscodeProfile'])->middleware('explicit.permission:media.processing.manage');
+        Route::post('enterprise/ops/alert-thresholds', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveAlertThreshold'])->middleware('explicit.permission:operations.health.view');
+        Route::post('enterprise/ops/feature-flags', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveFeatureFlag'])->middleware('explicit.permission:settings.general.manage');
+        Route::put('enterprise/ops/platform-settings', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'savePlatformSettings'])->middleware('explicit.permission:settings.general.manage');
+        Route::post('enterprise/ops/translations', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveTranslation'])->middleware('explicit.permission:settings.general.manage');
+        Route::post('enterprise/ops/approval-policies', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'saveApprovalPolicy'])->middleware('explicit.permission:admin.roles.manage');
+        Route::post('enterprise/ops/recurring-tasks', [\App\Http\Controllers\API\AdminEnterpriseOpsController::class, 'storeRecurringTask'])->middleware('explicit.permission:admin.tasks.create');
         Route::get('subscriptions/trial-policies', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'trialPolicies'])->middleware('explicit.permission:subscriptions.view');
         Route::post('subscriptions/trial-policies', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'storeTrialPolicy'])->middleware('explicit.permission:subscriptions.trials.manage');
         Route::put('subscriptions/trial-policies/{policy}', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'updateTrialPolicy'])->whereNumber('policy')->middleware('explicit.permission:subscriptions.trials.manage');
@@ -253,27 +437,73 @@ Route::prefix('admin')->group(function () {
         Route::put('subscriptions/coupons/{coupon}', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'updateCoupon'])->middleware('explicit.permission:subscriptions.coupons.manage');
         Route::post('subscriptions/coupons/{coupon}/archive', [\App\Http\Controllers\API\AdminSubscriptionController::class, 'archiveCoupon'])->middleware('explicit.permission:subscriptions.coupons.manage');
         Route::get('finance/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'finance'])->middleware('explicit.permission:finance.payments.view');
+        Route::get('finance/expenses/summary', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'summary'])->middleware('explicit.permission:finance.expenses.view');
+        Route::get('finance/expenses', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'index'])->middleware('explicit.permission:finance.expenses.view');
+        Route::post('finance/expenses', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'store'])->middleware('explicit.permission:finance.expenses.manage');
+        Route::post('finance/expenses/{claim}/review', [\App\Http\Controllers\API\AdminFinanceExpenseController::class, 'review'])->middleware('explicit.permission:finance.expenses.approve');
+        Route::post('finance/expenses/{claim}/mark-paid', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'markExpensePaid'])->middleware('explicit.permission:finance.expenses.approve');
+        Route::get('finance/accounting/overview', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'overview'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/periods', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'transitionPeriod'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/accounting/tax-rules', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'taxRules'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/tax-rules', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'saveTaxRule'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::get('finance/accounting/settlements', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'settlements'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/settlements/import', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'importSettlement'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::post('finance/accounting/settlements/{batch}/post-gl', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'postSettlement'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/accounting/gl', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'glEntries'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/gl', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'postGlJournal'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::get('finance/accounting/documents', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'documents'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/documents', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'storeDocument'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::post('finance/accounting/documents/{doc}/review', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reviewDocument'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::post('finance/accounting/documents/{doc}/settle', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'settleDocument'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/accounting/adjustments', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'adjustments'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/adjustments', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'storeAdjustment'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::post('finance/accounting/adjustments/{adjustment}/review', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reviewAdjustment'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/accounting/policies', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'policies'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/policies', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'savePolicy'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::get('finance/accounting/reconciliation-report', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reconciliationReport'])->middleware('explicit.permission:finance.accounting.view');
+        Route::get('finance/accounting/export', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'exportGl'])->middleware('explicit.permission:finance.accounting.view');
+        Route::get('finance/royalties/rules', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'rules'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/rules', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'storeRule'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('finance/royalties/rules/{rule}/approve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveRule'])->middleware('explicit.permission:finance.royalties.approve');
+        Route::get('finance/royalties/statements', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'statements'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/statements', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'generateStatement'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('finance/royalties/statements/{statement}/decision', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveAndSettleStatement'])->middleware('explicit.permission:finance.royalties.approve');
+        Route::post('finance/royalties/statements/{statement}/adjustments', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'addAdjustment'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::get('finance/royalties/disputes', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'disputes'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/disputes', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'storeDispute'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('finance/royalties/disputes/{dispute}/resolve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'resolveDispute'])->middleware('explicit.permission:finance.royalties.approve');
+        Route::get('finance/royalties/acquisitions/{opportunity}/commercials', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'getAcquisitionCommercials'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/acquisitions/{opportunity}/obligations/{obligation}/fulfill', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'fulfillAcquisitionObligation'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::get('finance/royalties/partners/{partner}/commissions', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'listPartnerCommissions'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('finance/royalties/partners/{partner}/commissions', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'storePartnerCommission'])->middleware('explicit.permission:finance.royalties.manage');
+        Route::post('finance/royalties/commissions/{commission}/approve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approvePartnerCommission'])->middleware('explicit.permission:finance.royalties.approve');
+        Route::get('finance/royalties/partners/{partner}/financial-summary', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'partnerFinancialSummary'])->middleware('explicit.permission:finance.royalties.view');
+        Route::post('content/acquisition/opportunities/{opportunity}/commercials', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'saveAcquisitionCommercials'])->middleware('explicit.permission:licensing.acquisition.manage');
+        Route::post('content/acquisition/opportunities/{opportunity}/commercials/approve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveAcquisitionCommercials'])->middleware('explicit.permission:licensing.acquisition.approve');
+        Route::get('finance/budgets', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'index'])->middleware('explicit.permission:finance.budgets.view');
+        Route::post('finance/budgets', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'store'])->middleware('explicit.permission:finance.budgets.manage');
+        Route::post('finance/budgets/{version}/review', [\App\Http\Controllers\API\AdminFinanceBudgetController::class, 'review'])->middleware('explicit.permission:finance.budgets.approve');
         Route::get('finance/dashboard', [\App\Http\Controllers\API\AdminFinanceController::class, 'overview'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/payments', [\App\Http\Controllers\API\AdminFinanceController::class, 'payments'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/payments/export', [\App\Http\Controllers\API\AdminFinanceController::class, 'export'])->middleware('explicit.permission:finance.reports.export');
         Route::get('finance/payments/{payment}/invoice', [\App\Http\Controllers\API\AdminFinanceController::class, 'invoice'])->middleware('explicit.permission:finance.invoices.view');
         Route::post('finance/payments/{payment}/reconcile', [\App\Http\Controllers\API\AdminFinanceController::class, 'reconcilePayment'])->middleware('explicit.permission:finance.reconciliation.view');
-        Route::post('finance/payments/{payment}/recover', [\App\Http\Controllers\API\AdminFinanceController::class, 'recoverPayment'])->middleware('explicit.permission:finance.reconciliation.view');
-        Route::post('finance/payments/{payment}/risk-review', [\App\Http\Controllers\API\AdminFinanceController::class, 'riskReview'])->middleware('explicit.permission:finance.refunds.approve');
+        Route::post('finance/payments/{payment}/recover', [\App\Http\Controllers\API\AdminFinanceGatewayController::class, 'recoverPayment'])->middleware('explicit.permission:finance.reconciliation.view');
+        Route::post('finance/payments/{payment}/risk-review', [\App\Http\Controllers\API\AdminFinanceGatewayController::class, 'riskReview'])->middleware('explicit.permission:finance.refunds.approve');
         Route::get('finance/payments/{payment}', [\App\Http\Controllers\API\AdminFinanceController::class, 'paymentDetail'])->middleware('explicit.permission:finance.payments.view');
-        Route::get('finance/refunds', [\App\Http\Controllers\API\AdminFinanceController::class, 'refunds'])->middleware('explicit.permission:finance.payments.view');
-        Route::post('finance/refunds', [\App\Http\Controllers\API\AdminFinanceController::class, 'requestRefund'])->middleware('explicit.permission:finance.refunds.request');
-        Route::post('finance/refunds/{refund}/review', [\App\Http\Controllers\API\AdminFinanceController::class, 'reviewRefund'])->middleware('explicit.permission:finance.refunds.approve');
-        Route::post('finance/refunds/{refund}/execute', [\App\Http\Controllers\API\AdminFinanceController::class, 'executeRefund'])->middleware('explicit.permission:finance.refunds.approve');
+        Route::get('finance/refunds', [\App\Http\Controllers\API\AdminFinanceRefundController::class, 'refunds'])->middleware('explicit.permission:finance.payments.view');
+        Route::post('finance/refunds', [\App\Http\Controllers\API\AdminFinanceRefundController::class, 'requestRefund'])->middleware('explicit.permission:finance.refunds.request');
+        Route::post('finance/refunds/{refund}/review', [\App\Http\Controllers\API\AdminFinanceRefundController::class, 'reviewRefund'])->middleware('explicit.permission:finance.refunds.approve');
+        Route::post('finance/refunds/{refund}/execute', [\App\Http\Controllers\API\AdminFinanceRefundController::class, 'executeRefund'])->middleware('explicit.permission:finance.refunds.approve');
         Route::get('finance/disputes', [\App\Http\Controllers\API\AdminFinanceController::class, 'disputes'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/failed-events', [\App\Http\Controllers\API\AdminFinanceController::class, 'failedProviderEvents'])->middleware('explicit.permission:finance.payments.view');
         Route::get('finance/reconciliation', [\App\Http\Controllers\API\AdminFinanceController::class, 'reconciliation'])->middleware('explicit.permission:finance.reconciliation.view');
         Route::post('finance/reconciliation/batch', [\App\Http\Controllers\API\AdminFinanceController::class, 'batchReconcile'])->middleware('explicit.permission:finance.reconciliation.view');
         Route::get('finance/reconciliation/history', [\App\Http\Controllers\API\AdminFinanceController::class, 'reconciliationHistory'])->middleware('explicit.permission:finance.reconciliation.view');
         Route::get('finance/reports', [\App\Http\Controllers\API\AdminFinanceController::class, 'report'])->middleware('explicit.permission:finance.reconciliation.view');
-        Route::get('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceController::class, 'sslcommerzSettings'])->middleware('explicit.permission:finance.payments.view');
-        Route::put('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceController::class, 'updateSslcommerzSettings'])->middleware('explicit.permission:settings.integrations.manage');
-        Route::get('finance/refunds/{refund}/status', [\App\Http\Controllers\API\AdminFinanceController::class, 'refundStatus'])->whereNumber('refund')->middleware('explicit.permission:finance.payments.view');
+        Route::get('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceGatewayController::class, 'sslcommerzSettings'])->middleware('explicit.permission:finance.payments.view');
+        Route::put('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceGatewayController::class, 'updateSslcommerzSettings'])->middleware('explicit.permission:settings.integrations.manage');
+        Route::get('finance/refunds/{refund}/status', [\App\Http\Controllers\API\AdminFinanceRefundController::class, 'refundStatus'])->whereNumber('refund')->middleware('explicit.permission:finance.payments.view');
         Route::get('marketing/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'marketing'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/dashboard', [\App\Http\Controllers\API\AdminMarketingController::class, 'overview'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/campaigns', [\App\Http\Controllers\API\AdminMarketingController::class, 'campaigns'])->middleware('explicit.permission:marketing.campaigns.manage');
@@ -296,7 +526,7 @@ Route::prefix('admin')->group(function () {
         Route::post('marketing/homepage/preview', [\App\Http\Controllers\API\AdminMarketingController::class, 'previewHomepage'])->middleware('explicit.permission:marketing.banners.manage');
         Route::post('marketing/homepage/schedule', [\App\Http\Controllers\API\AdminMarketingController::class, 'scheduleHomepage'])->middleware('explicit.permission:marketing.banners.manage');
         Route::get('marketing/homepage/revisions', [\App\Http\Controllers\API\AdminMarketingController::class, 'homepageRevisions'])->middleware('explicit.permission:marketing.banners.manage');
-        Route::post('marketing/homepage/revisions/{revision}/rollback', [\App\Http\Controllers\API\AdminMarketingController::class, 'rollbackHomepageRevision'])->whereNumber('revision')->middleware('explicit.permission:marketing.banners.manage');
+        Route::post('marketing/homepage/revisions/{revision}/rollback', [\App\Http\Controllers\API\AdminMarketingController::class, 'rollbackHomepageRevision'])->whereUuid('revision')->middleware('explicit.permission:marketing.banners.manage');
         Route::post('marketing/banners', [\App\Http\Controllers\API\AdminMarketingController::class, 'saveBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::put('marketing/banners/{banner}', [\App\Http\Controllers\API\AdminMarketingController::class, 'saveBanner'])->middleware('explicit.permission:marketing.banners.manage');
         Route::delete('marketing/banners/{banner}', [\App\Http\Controllers\API\AdminMarketingController::class, 'deleteBanner'])->middleware('explicit.permission:marketing.banners.manage');
@@ -305,6 +535,7 @@ Route::prefix('admin')->group(function () {
         Route::get('analytics/export', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'exportCsv'])->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'reports'])->middleware('explicit.permission:analytics.export');
         Route::post('analytics/reports', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'scheduleReport'])->middleware('explicit.permission:analytics.export');
+        Route::post('analytics/reports/{report}/cancel', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'cancelReport'])->whereNumber('report')->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports/{report}', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'report'])->whereNumber('report')->middleware('explicit.permission:analytics.export');
         Route::get('analytics/reports/{run}/download', [\App\Http\Controllers\API\AdminAnalyticsController::class, 'downloadReportRun'])->whereNumber('run')->middleware('explicit.permission:analytics.export');
         Route::get('operations/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'operations'])->middleware('explicit.permission:operations.health.view');
@@ -321,6 +552,11 @@ Route::prefix('admin')->group(function () {
 
         Route::prefix('support')->group(function (): void {
             Route::get('overview', [\App\Http\Controllers\API\AdminSupportController::class, 'overview'])->middleware('explicit.permission:support.tickets.manage');
+            Route::get('response-templates', [\App\Http\Controllers\API\AdminSupportResponseTemplateController::class, 'index'])->middleware('explicit.permission:support.templates.view');
+            Route::post('response-templates', [\App\Http\Controllers\API\AdminSupportResponseTemplateController::class, 'store'])->middleware('explicit.permission:support.templates.manage');
+            Route::put('response-templates/{template}', [\App\Http\Controllers\API\AdminSupportResponseTemplateController::class, 'update'])->middleware('explicit.permission:support.templates.manage');
+            Route::get('sla-policies', [\App\Http\Controllers\API\AdminSupportController::class, 'slaPolicies'])->middleware('explicit.permission:support.sla.manage');
+            Route::put('sla-policies/{category}/{priority}', [\App\Http\Controllers\API\AdminSupportController::class, 'saveSlaPolicy'])->middleware('explicit.permission:support.sla.manage');
             Route::get('customers', [\App\Http\Controllers\API\AdminSupportController::class, 'customers'])->middleware('explicit.permission:support.accounts.view');
             Route::get('customers/{customer}', [\App\Http\Controllers\API\AdminSupportController::class, 'customer'])->whereNumber('customer')->middleware('explicit.permission:support.accounts.view');
             Route::get('customers/{customer}/payments', [\App\Http\Controllers\API\AdminSupportController::class, 'payments'])->whereNumber('customer')->middleware('explicit.permission:support.payments.view');
@@ -334,12 +570,21 @@ Route::prefix('admin')->group(function () {
             Route::get('tickets/{ticket}', [\App\Http\Controllers\API\AdminSupportController::class, 'showTicket'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::patch('tickets/{ticket}', [\App\Http\Controllers\API\AdminSupportController::class, 'updateTicket'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::post('tickets/{ticket}/notes', [\App\Http\Controllers\API\AdminSupportController::class, 'addNote'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/first-response', [\App\Http\Controllers\API\AdminSupportController::class, 'logFirstResponse'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::post('tickets/{ticket}/escalate', [\App\Http\Controllers\API\AdminSupportController::class, 'escalate'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/reply', [\App\Http\Controllers\API\AdminSupportController::class, 'reply'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::get('tickets/{ticket}/attachments', [\App\Http\Controllers\API\AdminSupportController::class, 'attachments'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/attachments', [\App\Http\Controllers\API\AdminSupportController::class, 'uploadAttachment'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::get('tickets/{ticket}/attachments/{attachment}/download', [\App\Http\Controllers\API\AdminSupportController::class, 'downloadAttachment'])->whereNumber('ticket')->whereUuid('attachment')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/attachments/{attachment}/quarantine', [\App\Http\Controllers\API\AdminSupportController::class, 'quarantineAttachment'])->whereNumber('ticket')->whereUuid('attachment')->middleware('explicit.permission:support.tickets.manage');
+            Route::get('tickets/{ticket}/survey', [\App\Http\Controllers\API\AdminSupportController::class, 'survey'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/survey', [\App\Http\Controllers\API\AdminSupportController::class, 'submitSurvey'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('sla/escalate-breached', [\App\Http\Controllers\API\AdminSupportController::class, 'escalateBreachedSla'])->middleware('explicit.permission:support.sla.manage');
         });
     });
 });
 
-Route::get('admin/media/assets/{asset}/preview/{file}', [\App\Http\Controllers\API\AdminMediaController::class, 'previewFile'])
+Route::get('admin/media/assets/{asset}/preview/{file}', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'previewFile'])
     ->where('file', '.*')->middleware('signed')->name('admin.media.preview.file');
 
 Route::post('/store-access-token', [SettingController::class, 'storeToken']);
@@ -418,6 +663,10 @@ Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
     Route::match(['get', 'post'], 'payments/sslcommerz/cancel', [\App\Http\Controllers\API\SslcommerzCallbackController::class, 'cancel']);
     Route::get('/payment-methods', [APISettingController::class, 'getPaymentMethods'])->name('payment.methods');
     Route::get('app-configuration', [APISettingController::class, 'appConfiguratonV3']);
+    Route::get('platform-runtime', [\App\Http\Controllers\API\PublicExperienceController::class, 'runtimeConfig']);
+    Route::get('ads/display', [\App\Http\Controllers\API\PublicExperienceController::class, 'activeDisplayAds']);
+    Route::post('ads/events', [\App\Http\Controllers\API\PublicExperienceController::class, 'trackAdEvent'])->middleware('throttle:120,1');
+    Route::get('homepage/experiment', [\App\Http\Controllers\API\PublicExperienceController::class, 'homepageExperiment']);
     Route::get('content-details', [EntertainmentsController::class, 'contentDetailsV3']);
     Route::get('dashboard-detail', [DashboardController::class, 'DashboardDetailV3']);
     Route::get('dashboard-detail-data', [DashboardController::class, 'DashboardDetailDataV3']);
@@ -435,6 +684,7 @@ Route::prefix('v3')->middleware(['throttle:api'])->group(function () {
     Route::post('pay-per-view/calculate-price', [WebPaymentApiController::class, 'calculatePayPerViewPrice']);
 
     // Pages & Policies (Terms, Privacy, About)
+    Route::get('faqs', [\App\Http\Controllers\API\PublicFaqController::class, 'index']);
     Route::get('pages/{slug}', [PageApiController::class, 'getPageDetails']);
 });
 Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(function () {
@@ -445,7 +695,6 @@ Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
     // Authenticated User Subscription Management & Checkout
     Route::get('user/subscription', [WebPaymentApiController::class, 'getUserSubscription']);
     Route::get('user/billing-history', [WebPaymentApiController::class, 'getBillingHistory']);
-    Route::post('user/subscription/sync-in-app-purchase', [WebPaymentApiController::class, 'syncInAppPurchaseSubscription']);
     Route::post('subscription/cancel', [WebPaymentApiController::class, 'cancelSubscription']);
     Route::post('subscription/process-payment', [WebPaymentApiController::class, 'processSubscriptionPayment']);
     Route::get('subscription/trial-eligibility', [WebPaymentApiController::class, 'getTrialEligibility']);

@@ -1,11 +1,13 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -15,20 +17,18 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { useAuthContext } from 'src/auth/hooks';
@@ -37,6 +37,26 @@ import { mediaApi } from './media.api';
 
 const TRACK_ROLES = ['main', 'dub', 'commentary', 'description', 'captions', 'forced', 'other'];
 const CATEGORIES = ['movie', 'episode', 'trailer', 'teaser', 'standalone_video', 'promotional_video', 'video', 'audio', 'subtitle', 'poster', 'backdrop', 'thumbnail', 'artwork', 'other'];
+const AssetMetadataSchema = zod.object({
+  display_name: zod.string().trim().min(1, 'Display name is required.').max(255),
+  category: zod.string().min(1),
+  description: zod.string().max(5000).optional().default(''),
+});
+const TrackSchema = zod.object({
+  kind: zod.string().min(1),
+  language: zod.string().trim().min(1, 'Language code is required.').max(16).regex(/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?$/, 'Enter a valid language code (for example, en or bn).'),
+  display_name: zod.string().optional().default(''),
+  role: zod.string().min(1),
+  is_default: zod.boolean().default(false),
+  is_forced: zod.boolean().default(false),
+  is_accessibility: zod.boolean().default(false),
+  is_original: zod.boolean().default(false),
+  is_dubbed: zod.boolean().default(false),
+});
+const ReplacementSchema = zod.object({
+  version_id: zod.string().optional().default(''),
+  reason: zod.string().trim().min(1, 'Reason for replacement is required.').max(2000),
+});
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 const formatBytes = (value) => {
   const bytes = Number(value || 0);
@@ -52,7 +72,6 @@ export function MediaAssetDetailsPage() {
   const { user } = useAuthContext();
   const permissions = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
   const [asset, setAsset] = useState(null);
-  const [assetForm, setAssetForm] = useState({ display_name: '', description: '', category: 'video' });
   const [versions, setVersions] = useState([]);
   const [renditions, setRenditions] = useState([]);
   const [history, setHistory] = useState([]);
@@ -60,21 +79,49 @@ export function MediaAssetDetailsPage() {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const [qualityLevels, setQualityLevels] = useState([]);
-  const [selectedQuality, setSelectedQuality] = useState(-1);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
-  const [selectedSubtitle, setSelectedSubtitle] = useState(-1);
   const [replacementDialogOpen, setReplacementDialogOpen] = useState(false);
-  const [replacementForm, setReplacementForm] = useState({ version_id: '', reason: '' });
   const [contentOptions, setContentOptions] = useState([]);
   const [contentSearch, setContentSearch] = useState('');
-  const [selectedContent, setSelectedContent] = useState(null);
   const [trackToRemove, setTrackToRemove] = useState(null);
   const [trackPickerOpen, setTrackPickerOpen] = useState(false);
-  const [track, setTrack] = useState({ kind: 'subtitle', language: 'en', display_name: '', role: 'main', is_default: false, is_forced: false, is_accessibility: false, is_original: false, is_dubbed: false, file: null });
+  const [trackFile, setTrackFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const previewMethods = useForm({ defaultValues: { quality: -1, subtitle: -1 } });
+  const assetMethods = useForm({
+    resolver: zodResolver(AssetMetadataSchema),
+    defaultValues: { display_name: '', description: '', category: 'video' },
+  });
+  const attachMethods = useForm({ defaultValues: { content: null } });
+  const trackMethods = useForm({
+    resolver: zodResolver(TrackSchema),
+    defaultValues: {
+      kind: 'subtitle',
+      language: 'en',
+      display_name: '',
+      role: 'main',
+      is_default: false,
+      is_forced: false,
+      is_accessibility: false,
+      is_original: false,
+      is_dubbed: false,
+    },
+  });
+  const replacementMethods = useForm({
+    resolver: zodResolver(ReplacementSchema),
+    defaultValues: { version_id: '', reason: '' },
+  });
+
+  const { reset: resetAssetForm } = assetMethods;
+  const { setValue: setPreviewValue } = previewMethods;
+
+  const selectedContent = attachMethods.watch('content');
+  const trackKind = trackMethods.watch('kind');
+  const replacementReason = replacementMethods.watch('reason');
 
   const load = useCallback(async (showLoading = true) => {
     if (!assetId) return;
@@ -88,7 +135,11 @@ export function MediaAssetDetailsPage() {
         permissions.has('media.view') ? mediaApi.fetchAssetHistory(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
       ]);
       setAsset(assetResponse.data);
-      setAssetForm({ display_name: assetResponse.data?.display_name || '', description: assetResponse.data?.description || '', category: assetResponse.data?.category || 'video' });
+      resetAssetForm({
+        display_name: assetResponse.data?.display_name || '',
+        description: assetResponse.data?.description || '',
+        category: assetResponse.data?.category || 'video',
+      });
       setVersions(versionsResponse.data || []);
       setRenditions(renditionsResponse.data || []);
       setHistory(historyResponse.data || []);
@@ -97,7 +148,7 @@ export function MediaAssetDetailsPage() {
     } finally {
       setLoading(false);
     }
-  }, [assetId, permissions]);
+  }, [assetId, permissions, resetAssetForm]);
 
   const refreshAfterUpload = useCallback(async () => {
     try {
@@ -179,14 +230,14 @@ export function MediaAssetDetailsPage() {
                 bitrate: level.bitrate,
               }))
             );
-            setSelectedQuality(-1);
+            setPreviewValue('quality', -1);
             setSubtitleTracks(
               (hls.subtitleTracks || []).map((sub, index) => ({
                 index,
                 label: sub.name || sub.lang || `Subtitle ${index + 1}`,
               }))
             );
-            setSelectedSubtitle(-1);
+            setPreviewValue('subtitle', -1);
             restorePlayback();
           });
           hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
@@ -223,7 +274,7 @@ export function MediaAssetDetailsPage() {
       cancelled = true;
       cleanupHls();
     };
-  }, [preview?.manifest_url]);
+  }, [preview?.manifest_url, setPreviewValue]);
 
   useEffect(() => {
     if (!permissions.has('content.view') || contentSearch.trim().length < 2) {
@@ -254,49 +305,44 @@ export function MediaAssetDetailsPage() {
     }
   };
 
-  const attach = () => {
-    if (!selectedContent) return;
-    perform(() => mediaApi.attachToContent(asset.id, selectedContent.id, selectedContent.type), 'Asset attached to the selected draft content.');
-  };
+  const attach = attachMethods.handleSubmit((formData) => {
+    if (!formData.content) return;
+    perform(() => mediaApi.attachToContent(asset.id, formData.content.id, formData.content.type), 'Asset attached to the selected draft content.');
+  });
 
-  const saveAssetDetails = (event) => {
-    event.preventDefault();
-    perform(() => mediaApi.update(asset.id, assetForm), 'Asset details updated.');
-  };
+  const saveAssetDetails = assetMethods.handleSubmit((formData) => {
+    perform(() => mediaApi.update(asset.id, formData), 'Asset details updated.');
+  });
 
-  const addTrack = async (event) => {
-    event.preventDefault();
-    if (!track.file) { setError('Choose a track file before submitting.'); return; }
-    const form = event.currentTarget;
+  const addTrack = trackMethods.handleSubmit(async (formData) => {
+    if (!trackFile) { setError('Choose a track file before submitting.'); return; }
     const body = new FormData();
-    Object.entries(track).forEach(([key, value]) => {
-      if (key === 'file') body.append('file', value, value.name);
-      else if (typeof value === 'boolean') body.append(key, value ? '1' : '0');
+    body.append('file', trackFile, trackFile.name);
+    Object.entries(formData).forEach(([key, value]) => {
+      if (typeof value === 'boolean') body.append(key, value ? '1' : '0');
       else if (value !== '' && value != null) body.append(key, String(value));
     });
     await perform(() => mediaApi.addTrack(asset.id, body), 'Track uploaded. Existing playback remains available while its new rendition is processed.');
-    setTrack((current) => ({ ...current, display_name: '', file: null }));
-    form.reset();
-  };
+    trackMethods.reset({ ...formData, display_name: '' });
+    setTrackFile(null);
+  });
 
   const removeTrack = (trackAsset) => {
     perform(() => mediaApi.deleteTrack(asset.id, trackAsset.id), 'Track removal was queued for processing.');
     setTrackToRemove(null);
   };
 
-  const submitReplacementProposal = async (event) => {
-    event.preventDefault();
-    if (!replacementForm.reason.trim()) return;
+  const submitReplacementProposal = replacementMethods.handleSubmit(async (formData) => {
     await perform(
       () => mediaApi.proposeReplacement(asset.id, {
-        version_id: replacementForm.version_id ? Number(replacementForm.version_id) : undefined,
-        reason: replacementForm.reason.trim(),
+        version_id: formData.version_id ? Number(formData.version_id) : undefined,
+        reason: formData.reason.trim(),
       }),
       'Replacement request submitted for approval.'
     );
     setReplacementDialogOpen(false);
-    setReplacementForm({ version_id: '', reason: '' });
-  };
+    replacementMethods.reset({ version_id: '', reason: '' });
+  });
 
   const replacementSource = [...versions]
     .filter((version) => !version.archived)
@@ -360,51 +406,49 @@ export function MediaAssetDetailsPage() {
                 <Stack spacing={1.25}>
                   <Box component="video" ref={videoRef} controls preload="metadata" poster={preview.poster_url} sx={{ display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, bgcolor: 'common.black', borderRadius: 1.5, aspectRatio: '16 / 9' }} />
                   {(qualityLevels.length > 0 || subtitleTracks.length > 0) && (
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                      {qualityLevels.length > 0 && (
-                        <TextField
-                          select
-                          size="small"
-                          fullWidth
-                          label="Quality"
-                          value={selectedQuality}
-                          onChange={(event) => {
-                            const next = Number(event.target.value);
-                            setSelectedQuality(next);
-                            if (hlsRef.current) hlsRef.current.currentLevel = next;
-                          }}
-                        >
-                          <MenuItem value={-1}>Auto</MenuItem>
-                          {qualityLevels.map((level) => (
-                            <MenuItem key={level.index} value={level.index}>
-                              {level.label}{level.bitrate ? ` (${Math.round(level.bitrate / 1000)} kbps)` : ''}
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                      )}
-                      {subtitleTracks.length > 0 && (
-                        <TextField
-                          select
-                          size="small"
-                          fullWidth
-                          label="Subtitles"
-                          value={selectedSubtitle}
-                          onChange={(event) => {
-                            const next = Number(event.target.value);
-                            setSelectedSubtitle(next);
-                            if (hlsRef.current) {
-                              hlsRef.current.subtitleTrack = next;
-                              hlsRef.current.subtitleDisplay = next >= 0;
-                            }
-                          }}
-                        >
-                          <MenuItem value={-1}>Off</MenuItem>
-                          {subtitleTracks.map((sub) => (
-                            <MenuItem key={sub.index} value={sub.index}>{sub.label}</MenuItem>
-                          ))}
-                        </TextField>
-                      )}
-                    </Stack>
+                    <Form methods={previewMethods}>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                        {qualityLevels.length > 0 && (
+                          <Field.Select
+                            name="quality"
+                            size="small"
+                            label="Quality"
+                            onChange={(event) => {
+                              const next = Number(event.target.value);
+                              previewMethods.setValue('quality', next);
+                              if (hlsRef.current) hlsRef.current.currentLevel = next;
+                            }}
+                          >
+                            <MenuItem value={-1}>Auto</MenuItem>
+                            {qualityLevels.map((level) => (
+                              <MenuItem key={level.index} value={level.index}>
+                                {level.label}{level.bitrate ? ` (${Math.round(level.bitrate / 1000)} kbps)` : ''}
+                              </MenuItem>
+                            ))}
+                          </Field.Select>
+                        )}
+                        {subtitleTracks.length > 0 && (
+                          <Field.Select
+                            name="subtitle"
+                            size="small"
+                            label="Subtitles"
+                            onChange={(event) => {
+                              const next = Number(event.target.value);
+                              previewMethods.setValue('subtitle', next);
+                              if (hlsRef.current) {
+                                hlsRef.current.subtitleTrack = next;
+                                hlsRef.current.subtitleDisplay = next >= 0;
+                              }
+                            }}
+                          >
+                            <MenuItem value={-1}>Off</MenuItem>
+                            {subtitleTracks.map((sub) => (
+                              <MenuItem key={sub.index} value={sub.index}>{sub.label}</MenuItem>
+                            ))}
+                          </Field.Select>
+                        )}
+                      </Stack>
+                    </Form>
                   )}
                   {preview?.dash_url && (
                     <Box sx={{ p: 1, bgcolor: 'background.neutral', borderRadius: 1 }}>
@@ -421,23 +465,25 @@ export function MediaAssetDetailsPage() {
           </Grid>
         </Grid>
 
-        {permissions.has('media.update') && <Card component="form" onSubmit={saveAssetDetails}><CardContent><Stack spacing={1.5}>
+        {permissions.has('media.update') && <Card><Form methods={assetMethods} onSubmit={saveAssetDetails}><CardContent><Stack spacing={1.5}>
           <Box><Typography variant="h6">Catalog metadata</Typography><Typography variant="body2" color="text.secondary">This changes the media-library record; it does not publish or rename the original source file.</Typography></Box>
           <Grid container spacing={1.5}>
-            <Grid item xs={12} md={5}><TextField fullWidth required label="Display name" value={assetForm.display_name} onChange={(event) => setAssetForm({ ...assetForm, display_name: event.target.value })} inputProps={{ maxLength: 255 }} /></Grid>
-            <Grid item xs={12} md={3}><TextField select fullWidth label="Category" value={assetForm.category} onChange={(event) => setAssetForm({ ...assetForm, category: event.target.value })}>{CATEGORIES.map((category) => <MenuItem key={category} value={category}>{humanize(category)}</MenuItem>)}</TextField></Grid>
-            <Grid item xs={12} md={12}><TextField fullWidth multiline minRows={2} label="Description" value={assetForm.description} onChange={(event) => setAssetForm({ ...assetForm, description: event.target.value })} inputProps={{ maxLength: 5000 }} /></Grid>
+            <Grid item xs={12} md={5}><Field.Text name="display_name" label="Display name *" inputProps={{ maxLength: 255 }} /></Grid>
+            <Grid item xs={12} md={3}><Field.Select name="category" label="Category">{CATEGORIES.map((category) => <MenuItem key={category} value={category}>{humanize(category)}</MenuItem>)}</Field.Select></Grid>
+            <Grid item xs={12} md={12}><Field.Text name="description" multiline minRows={2} label="Description" inputProps={{ maxLength: 5000 }} /></Grid>
           </Grid>
           <Box><Button type="submit" variant="contained" disabled={busy}>Save metadata</Button></Box>
-        </Stack></CardContent></Card>}
+        </Stack></CardContent></Form></Card>}
 
         {permissions.has('media.update') && permissions.has('content.update') && <Card><CardContent>
           <Stack spacing={1.5}>
             <Box><Typography variant="h6">Attach to draft content</Typography><Typography variant="body2" color="text.secondary">Published content is protected; use the review and publishing workflow for live titles.</Typography></Box>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'flex-start' }}>
-              <Autocomplete fullWidth options={contentOptions} value={selectedContent} inputValue={contentSearch} onInputChange={(_, value) => setContentSearch(value)} onChange={(_, value) => setSelectedContent(value)} getOptionLabel={(option) => `${option.title} · ${humanize(option.type)} · ${option.status}`} isOptionEqualToValue={(option, value) => option.type === value.type && option.id === value.id} renderInput={(inputParams) => <TextField {...inputParams} label="Search draft titles" helperText="Type at least two characters." />} />
-              <Button variant="contained" disabled={!selectedContent || busy} onClick={attach}>Attach asset</Button>
-            </Stack>
+            <Form methods={attachMethods} onSubmit={attach}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'flex-start' }}>
+                <Field.Autocomplete name="content" fullWidth options={contentOptions} label="Search draft titles" helperText="Type at least two characters." inputValue={contentSearch} onInputChange={(_, value) => setContentSearch(value)} getOptionLabel={(option) => `${option.title} · ${humanize(option.type)} · ${option.status}`} isOptionEqualToValue={(option, value) => option.type === value.type && option.id === value.id} />
+                <Button type="submit" variant="contained" disabled={!selectedContent || busy}>Attach asset</Button>
+              </Stack>
+            </Form>
             {(asset?.content_attachments || []).length > 0 && <Stack direction="row" flexWrap="wrap" gap={1}>{asset.content_attachments.map((item) => <Chip key={`${item.type}:${item.id}`} label={`${item.title} · ${humanize(item.type)} · ${item.status}`} />)}</Stack>}
           </Stack>
         </CardContent></Card>}
@@ -448,7 +494,7 @@ export function MediaAssetDetailsPage() {
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
             <Box><Typography variant="h6">Source versions</Typography><Typography variant="body2" color="text.secondary">Activation requires a ready, quality-approved source. Published titles require the publishing workflow.</Typography></Box>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {permissions.has('media.update') && <Button variant="outlined" color="warning" disabled={busy} onClick={() => { setReplacementForm({ version_id: String(replacementSource?.id || ''), reason: '' }); setReplacementDialogOpen(true); }}>Propose replacement for published content</Button>}
+              {permissions.has('media.update') && <Button variant="outlined" color="warning" disabled={busy} onClick={() => { replacementMethods.reset({ version_id: String(replacementSource?.id || ''), reason: '' }); setReplacementDialogOpen(true); }}>Propose replacement for published content</Button>}
               {permissions.has('media.version.activate') && !asset?.is_active_version && <Button variant="outlined" disabled={busy || asset?.status !== 'ready' || asset?.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.activateVersion(asset.id), 'Version activated for draft content.')}>Activate this version</Button>}
             </Stack>
           </Stack>
@@ -495,43 +541,57 @@ export function MediaAssetDetailsPage() {
             </Box>}
           </Stack>
 
-          {(permissions.has('media.subtitles.manage') || permissions.has('media.audio.manage')) && <Box component="form" onSubmit={addTrack} sx={{ mt: 2.5, p: { xs: 1.5, sm: 2 }, bgcolor: 'background.neutral', borderRadius: 2 }}>
-            <Stack spacing={1.75}>
-              <Box>
-                <Typography variant="subtitle1" fontWeight={600}>Add a track</Typography>
-                <Typography variant="caption" color="text.secondary">Choose the language, format, and accessibility options before uploading.</Typography>
-              </Box>
-              <Grid container spacing={1.5}>
-                <Grid item xs={12} sm={6} md={3}><TextField select fullWidth size="small" label="Track type" value={track.kind} onChange={(event) => setTrack({ ...track, kind: event.target.value, file: null })}>{['subtitle', 'audio'].filter((kind) => kind === 'subtitle' ? permissions.has('media.subtitles.manage') : permissions.has('media.audio.manage')).map((kind) => <MenuItem key={kind} value={kind}>{humanize(kind)}</MenuItem>)}</TextField></Grid>
-                <Grid item xs={12} sm={6} md={2}><TextField fullWidth size="small" required label="Language code" value={track.language} onChange={(event) => setTrack({ ...track, language: event.target.value })} inputProps={{ pattern: '[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?', maxLength: 16 }} helperText="For example, en or bn" /></Grid>
-                <Grid item xs={12} sm={6} md={3}><TextField fullWidth size="small" label="Display name" placeholder={track.kind === 'subtitle' ? 'English subtitles' : 'Bangla audio'} value={track.display_name} onChange={(event) => setTrack({ ...track, display_name: event.target.value })} /></Grid>
-                <Grid item xs={12} sm={6} md={2}><TextField select fullWidth size="small" label="Track role" value={track.role} onChange={(event) => setTrack({ ...track, role: event.target.value })}>{TRACK_ROLES.map((role) => <MenuItem key={role} value={role}>{humanize(role)}</MenuItem>)}</TextField></Grid>
-                <Grid item xs={12} md={2}><Button fullWidth variant="outlined" onClick={() => setTrackPickerOpen(true)} sx={{ minHeight: 40, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.file?.name || 'Choose file'}</Button></Grid>
-                <Grid item xs={12}>
-                  <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
-                    <Stack direction="row" flexWrap="wrap" useFlexGap gap={{ xs: 0.5, sm: 1 }}>
-                      {[
-                        ['is_default', 'Default'], ['is_forced', 'Forced'], ['is_accessibility', 'Accessibility'],
-                        ...(track.kind === 'audio' ? [['is_original', 'Original'], ['is_dubbed', 'Dubbed']] : []),
-                      ].map(([key, label]) => <FormControlLabel key={key} sx={{ mr: 1 }} control={<Switch size="small" checked={track[key]} onChange={(event) => setTrack({ ...track, [key]: event.target.checked })} />} label={<Typography variant="body2">{label}</Typography>} />)}
+          {(permissions.has('media.subtitles.manage') || permissions.has('media.audio.manage')) && <Box sx={{ mt: 2.5, p: { xs: 1.5, sm: 2 }, bgcolor: 'background.neutral', borderRadius: 2 }}>
+            <Form methods={trackMethods} onSubmit={addTrack}>
+              <Stack spacing={1.75}>
+                <Box>
+                  <Typography variant="subtitle1" fontWeight={600}>Add a track</Typography>
+                  <Typography variant="caption" color="text.secondary">Choose the language, format, and accessibility options before uploading.</Typography>
+                </Box>
+                <Grid container spacing={1.5}>
+                  <Grid item xs={12} sm={6} md={3}>
+                    <Field.Select
+                      name="kind"
+                      size="small"
+                      label="Track type"
+                      onChange={(event) => {
+                        trackMethods.setValue('kind', event.target.value);
+                        setTrackFile(null);
+                      }}
+                    >
+                      {['subtitle', 'audio'].filter((kind) => kind === 'subtitle' ? permissions.has('media.subtitles.manage') : permissions.has('media.audio.manage')).map((kind) => <MenuItem key={kind} value={kind}>{humanize(kind)}</MenuItem>)}
+                    </Field.Select>
+                  </Grid>
+                  <Grid item xs={12} sm={6} md={2}><Field.Text name="language" size="small" label="Language code *" inputProps={{ maxLength: 16 }} helperText="For example, en or bn" /></Grid>
+                  <Grid item xs={12} sm={6} md={3}><Field.Text name="display_name" size="small" label="Display name" placeholder={trackKind === 'subtitle' ? 'English subtitles' : 'Bangla audio'} /></Grid>
+                  <Grid item xs={12} sm={6} md={2}><Field.Select name="role" size="small" label="Track role">{TRACK_ROLES.map((role) => <MenuItem key={role} value={role}>{humanize(role)}</MenuItem>)}</Field.Select></Grid>
+                  <Grid item xs={12} md={2}><Button fullWidth variant="outlined" onClick={() => setTrackPickerOpen(true)} sx={{ minHeight: 40, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{trackFile?.name || 'Choose file'}</Button></Grid>
+                  <Grid item xs={12}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
+                      <Stack direction="row" flexWrap="wrap" useFlexGap gap={{ xs: 0.5, sm: 1 }}>
+                        {[
+                          ['is_default', 'Default'], ['is_forced', 'Forced'], ['is_accessibility', 'Accessibility'],
+                          ...(trackKind === 'audio' ? [['is_original', 'Original'], ['is_dubbed', 'Dubbed']] : []),
+                        ].map(([key, label]) => <Field.Switch key={key} name={key} sx={{ mr: 1 }} slotProps={{ switch: { size: 'small' } }} label={<Typography variant="body2">{label}</Typography>} />)}
+                      </Stack>
+                      <Button type="submit" variant="contained" disabled={busy || !trackFile || (trackKind === 'subtitle' ? !permissions.has('media.subtitles.manage') : !permissions.has('media.audio.manage'))} sx={{ flexShrink: 0 }}>
+                        {busy ? 'Uploading…' : 'Upload track'}
+                      </Button>
                     </Stack>
-                    <Button type="submit" variant="contained" disabled={busy || !track.file || (track.kind === 'subtitle' ? !permissions.has('media.subtitles.manage') : !permissions.has('media.audio.manage'))} sx={{ flexShrink: 0 }}>
-                      {busy ? 'Uploading…' : 'Upload track'}
-                    </Button>
-                  </Stack>
+                  </Grid>
                 </Grid>
-              </Grid>
-            </Stack>
+              </Stack>
+            </Form>
           </Box>}
         </CardContent></Card>
 
         <AddFilesDialog
           open={trackPickerOpen}
           onClose={() => setTrackPickerOpen(false)}
-          onUpload={(files) => setTrack((current) => ({ ...current, file: files[0] }))}
-          accept={track.kind === 'subtitle' ? { 'text/vtt': ['.vtt'], 'application/x-subrip': ['.srt'] } : { 'audio/*': [], 'audio/mp4': ['.m4a', '.aac'], 'audio/mpeg': ['.mp3'], 'audio/wav': ['.wav'], 'audio/ogg': ['.ogg'] }}
-          title={`Add ${track.kind} track`}
-          description={track.kind === 'subtitle' ? 'Choose a WebVTT or SubRip subtitle file.' : 'Choose an audio track to add to this media asset.'}
+          onUpload={(files) => setTrackFile(files[0])}
+          accept={trackKind === 'subtitle' ? { 'text/vtt': ['.vtt'], 'application/x-subrip': ['.srt'] } : { 'audio/*': [], 'audio/mp4': ['.m4a', '.aac'], 'audio/mpeg': ['.mp3'], 'audio/wav': ['.wav'], 'audio/ogg': ['.ogg'] }}
+          title={`Add ${trackKind} track`}
+          description={trackKind === 'subtitle' ? 'Choose a WebVTT or SubRip subtitle file.' : 'Choose an audio track to add to this media asset.'}
           uploadLabel="Use this file"
         />
 
@@ -587,43 +647,34 @@ export function MediaAssetDetailsPage() {
         </CardContent></Card>
 
         <Dialog open={replacementDialogOpen} onClose={() => !busy && setReplacementDialogOpen(false)} fullWidth maxWidth="sm">
-          <DialogTitle>Propose replacement for published content</DialogTitle>
-          <form onSubmit={submitReplacementProposal}>
+          <Form methods={replacementMethods} onSubmit={submitReplacementProposal}>
+            <DialogTitle>Propose replacement for published content</DialogTitle>
             <DialogContent>
               <Stack spacing={2} sx={{ pt: 1 }}>
                 <Typography variant="body2" color="text.secondary">
                   Submitting a replacement request queues an approval workflow before live published content is updated.
                 </Typography>
-                <TextField
-                  select
-                  fullWidth
-                  label="Candidate version"
-                  value={replacementForm.version_id}
-                  onChange={(event) => setReplacementForm((current) => ({ ...current, version_id: event.target.value }))}
-                >
+                <Field.Select name="version_id" label="Candidate version">
                   {versions.filter((v) => !v.archived).map((version) => (
                     <MenuItem key={version.id} value={String(version.id)}>
                       v{version.version} · {version.original_name} ({humanize(version.status)} / {humanize(version.quality_status)})
                     </MenuItem>
                   ))}
-                </TextField>
-                <TextField
-                  fullWidth
-                  required
+                </Field.Select>
+                <Field.Text
+                  name="reason"
                   multiline
                   minRows={3}
-                  label="Reason for replacement"
-                  value={replacementForm.reason}
-                  onChange={(event) => setReplacementForm((current) => ({ ...current, reason: event.target.value }))}
+                  label="Reason for replacement *"
                   inputProps={{ maxLength: 2000 }}
                 />
               </Stack>
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setReplacementDialogOpen(false)} disabled={busy}>Cancel</Button>
-              <Button type="submit" variant="contained" disabled={busy || !replacementForm.reason.trim()}>Submit proposal</Button>
+              <Button type="submit" variant="contained" disabled={busy || !(replacementReason || '').trim()}>Submit proposal</Button>
             </DialogActions>
-          </form>
+          </Form>
         </Dialog>
 
         <Dialog open={Boolean(trackToRemove)} onClose={() => setTrackToRemove(null)}>

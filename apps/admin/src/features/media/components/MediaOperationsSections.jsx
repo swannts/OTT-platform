@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 
 import Alert from '@mui/material/Alert';
@@ -13,9 +16,7 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
-import InputLabel from '@mui/material/InputLabel';
 import LinearProgress from '@mui/material/LinearProgress';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
@@ -27,10 +28,21 @@ import TableCell from '@mui/material/TableCell';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import TableHead from '@mui/material/TableHead';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { mediaApi } from '../media.api';
+
+const QualityReviewSchema = zod.object({
+  notes: zod.string().trim().min(3, 'Review notes must be at least 3 characters.').max(2000),
+});
+const RejectReplacementSchema = zod.object({
+  reason: zod.string().trim().min(1, 'Rejection reason is required.').max(1000),
+});
+const ArtworkUploadSchema = zod.object({
+  title: zod.string().optional().default(''),
+  category: zod.string().min(1),
+});
 
 function humanize(value) { return String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase()); }
 function formatBytes(value) {
@@ -45,9 +57,10 @@ export function MediaProcessingQueue({ canManage }) {
   const [jobs, setJobs] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [page, setPage] = useState(0);
-  const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const filterMethods = useForm({ defaultValues: { status: '' } });
+  const status = filterMethods.watch('status');
 
   const load = useCallback(async (nextPage = page, nextStatus = status) => {
     try {
@@ -86,7 +99,19 @@ export function MediaProcessingQueue({ canManage }) {
     {!canManage && <Alert severity="info">You can inspect queue state. The media processing permission is required to cancel jobs.</Alert>}
     <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
       <Box><Typography variant="h6">Processing queue</Typography><Typography variant="body2" color="text.secondary">Refreshes every 10 seconds only while active jobs exist and this page is visible.</Typography></Box>
-      <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Status</InputLabel><Select label="Status" value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); setPage(0); }}><MenuItem value="">All jobs</MenuItem>{['queued', 'processing', 'completed', 'failed', 'cancelled'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Select></FormControl>
+      <Form methods={filterMethods}>
+        <Field.Select
+          name="status"
+          size="small"
+          label="Status"
+          fullWidth={false}
+          onChange={(event) => { setLoading(true); filterMethods.setValue('status', event.target.value); setPage(0); }}
+          sx={{ minWidth: 180 }}
+        >
+          <MenuItem value="">All jobs</MenuItem>
+          {['queued', 'processing', 'completed', 'failed', 'cancelled'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}
+        </Field.Select>
+      </Form>
     </Stack></CardContent></Card>
     {loading ? <Stack spacing={1}>{[0, 1, 2].map((item) => <Skeleton key={item} height={72} variant="rounded" />)}</Stack> : <Card><Table size="small">
       <TableHead><TableRow><TableCell>Asset / job</TableCell><TableCell>Status</TableCell><TableCell>Priority</TableCell><TableCell>Stage</TableCell><TableCell>Progress</TableCell><TableCell>Worker</TableCell><TableCell>Attempts</TableCell><TableCell>Failure</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
@@ -124,12 +149,17 @@ export function MediaQualityQueue({ onChanged }) {
   const [assets, setAssets] = useState([]);
   const [meta, setMeta] = useState({ total: 0 });
   const [page, setPage] = useState(0);
-  const [status, setStatus] = useState('awaiting_manual_review');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [target, setTarget] = useState(null);
-  const [notes, setNotes] = useState('');
+  const filterMethods = useForm({ defaultValues: { status: 'awaiting_manual_review' } });
+  const reviewMethods = useForm({
+    resolver: zodResolver(QualityReviewSchema),
+    defaultValues: { notes: '' },
+  });
+  const status = filterMethods.watch('status');
+  const notes = reviewMethods.watch('notes');
 
   const load = useCallback(async () => {
     try {
@@ -150,34 +180,36 @@ export function MediaQualityQueue({ onChanged }) {
     try {
       const response = await mediaApi.quality(asset.id);
       setTarget({ ...asset, technical: response.data });
-      setNotes(asset.quality_notes || '');
+      reviewMethods.reset({ notes: asset.quality_notes || '' });
     } catch (cause) { setError(cause.response?.data?.message || 'Technical checks could not be loaded.'); }
   };
-  const decide = async (decision) => {
-    if (!target || notes.trim().length < 3) return;
+  const decide = (decision) => reviewMethods.handleSubmit(async (formData) => {
+    if (!target) return;
     try {
-      await mediaApi.reviewQuality(target.id, { decision, notes: notes.trim() });
+      await mediaApi.reviewQuality(target.id, { decision, notes: formData.notes.trim() });
       setNotice(`Quality decision recorded: ${humanize(decision)}.`);
       setTarget(null);
       await load();
       onChanged?.();
     } catch (cause) { setError(cause.response?.data?.message || 'Quality decision could not be saved.'); }
-  };
+  });
 
   return <Stack spacing={2}>
     {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}{notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
-    <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}><Box><Typography variant="h6">Quality control</Typography><Typography variant="body2" color="text.secondary">Technical checks and manual decisions are kept separate from processing status.</Typography></Box><FormControl size="small" sx={{ minWidth: 220 }}><InputLabel>Review state</InputLabel><Select label="Review state" value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); setPage(0); }}>{['pending_inspection', 'technical_failed', 'awaiting_manual_review', 'approved', 'rejected', 'reprocessing_required'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Select></FormControl></Stack></CardContent></Card>
+    <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}><Box><Typography variant="h6">Quality control</Typography><Typography variant="body2" color="text.secondary">Technical checks and manual decisions are kept separate from processing status.</Typography></Box><Form methods={filterMethods}><Field.Select name="status" size="small" label="Review state" fullWidth={false} onChange={(event) => { setLoading(true); filterMethods.setValue('status', event.target.value); setPage(0); }} sx={{ minWidth: 220 }}>{['pending_inspection', 'technical_failed', 'awaiting_manual_review', 'approved', 'rejected', 'reprocessing_required'].map((value) => <MenuItem value={value} key={value}>{humanize(value)}</MenuItem>)}</Field.Select></Form></Stack></CardContent></Card>
     {loading ? <Stack spacing={1}>{[0, 1].map((item) => <Skeleton key={item} height={82} variant="rounded" />)}</Stack> : <Card>{assets.map((asset) => <Card key={asset.id} variant="outlined" sx={{ m: 1 }}><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}><Box><Typography variant="subtitle1">{asset.display_name || asset.original_name}</Typography><Typography variant="body2" color="text.secondary">{humanize(asset.status)} · {humanize(asset.quality_status)} · Version {asset.version}</Typography></Box><Button variant="outlined" onClick={() => inspect(asset)}>Inspect</Button></Stack></CardContent></Card>)}<TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => { setLoading(true); setPage(next); }} /></Card>}
     {!loading && !assets.length && <Alert severity="success">No assets are currently in this review state.</Alert>}
     <Dialog open={Boolean(target)} onClose={() => setTarget(null)} fullWidth maxWidth="md">
-      <DialogTitle>Review {target?.display_name || target?.original_name}</DialogTitle>
-      <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Typography variant="subtitle2">Automated technical checks</Typography>
-        <Stack direction="row" flexWrap="wrap" gap={1}>{Object.entries(target?.technical?.checks || {}).map(([key, passed]) => <Chip key={key} color={passed ? 'success' : 'error'} variant="outlined" label={`${humanize(key)}: ${passed ? 'Passed' : 'Failed'}`} />)}</Stack>
-        {!target?.technical?.ready && <Alert severity="warning">Technical readiness has not passed. Approve is unavailable until every readiness check passes.</Alert>}
-        <TextField multiline minRows={3} label="Review notes" value={notes} onChange={(event) => setNotes(event.target.value)} inputProps={{ maxLength: 2000 }} helperText="Required for audit. Approval requires a different administrator from the uploader." />
-      </Stack></DialogContent>
-      <DialogActions><Button onClick={() => setTarget(null)}>Close</Button><Button color="warning" disabled={notes.trim().length < 3} onClick={() => decide('reprocess')}>Request reprocessing</Button><Button color="error" disabled={notes.trim().length < 3} onClick={() => decide('reject')}>Reject</Button><Button variant="contained" disabled={!target?.technical?.ready || notes.trim().length < 3} onClick={() => decide('approve')}>Approve quality</Button></DialogActions>
+      <Form methods={reviewMethods} onSubmit={(event) => event.preventDefault()}>
+        <DialogTitle>Review {target?.display_name || target?.original_name}</DialogTitle>
+        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+          <Typography variant="subtitle2">Automated technical checks</Typography>
+          <Stack direction="row" flexWrap="wrap" gap={1}>{Object.entries(target?.technical?.checks || {}).map(([key, passed]) => <Chip key={key} color={passed ? 'success' : 'error'} variant="outlined" label={`${humanize(key)}: ${passed ? 'Passed' : 'Failed'}`} />)}</Stack>
+          {!target?.technical?.ready && <Alert severity="warning">Technical readiness has not passed. Approve is unavailable until every readiness check passes.</Alert>}
+          <Field.Text name="notes" multiline minRows={3} label="Review notes" inputProps={{ maxLength: 2000 }} helperText="Required for audit. Approval requires a different administrator from the uploader." />
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setTarget(null)}>Close</Button><Button color="warning" disabled={(notes || '').trim().length < 3} onClick={decide('reprocess')}>Request reprocessing</Button><Button color="error" disabled={(notes || '').trim().length < 3} onClick={decide('reject')}>Reject</Button><Button variant="contained" disabled={!target?.technical?.ready || (notes || '').trim().length < 3} onClick={decide('approve')}>Approve quality</Button></DialogActions>
+      </Form>
     </Dialog>
   </Stack>;
 }
@@ -202,7 +234,6 @@ export function MediaStoragePage() {
 }
 
 export function MediaArchivePage({ canRestore }) {
-  const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
@@ -210,6 +241,7 @@ export function MediaArchivePage({ canRestore }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const searchMethods = useForm({ defaultValues: { search: '' } });
   const load = useCallback(async (nextPage = page) => {
     setLoading(true);
     try { const response = await mediaApi.archived({ page: nextPage + 1, per_page: 25, ...(appliedSearch ? { search: appliedSearch } : {}) }); setItems(response.data || []); if (response.meta) setMeta(response.meta); setError(''); }
@@ -225,8 +257,12 @@ export function MediaArchivePage({ canRestore }) {
     try { await mediaApi.restore(asset.id); setNotice(`${asset.display_name || asset.original_name} restored to the library. It was not published.`); await load(); }
     catch (cause) { setError(cause.response?.data?.message || 'This asset could not be restored.'); }
   };
+  const handleSearch = searchMethods.handleSubmit((formData) => {
+    setPage(0);
+    setAppliedSearch(formData.search);
+  });
   return <Stack spacing={2}>{error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
-    <Card><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}><TextField fullWidth label="Search archived assets" size="small" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); setPage(0); setAppliedSearch(search); } }} /><Button variant="contained" onClick={() => { setPage(0); setAppliedSearch(search); }}>Search</Button></Stack></CardContent></Card>
+    <Card><CardContent><Form methods={searchMethods} onSubmit={handleSearch}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}><Field.Text name="search" label="Search archived assets" size="small" /><Button type="submit" variant="contained">Search</Button></Stack></Form></CardContent></Card>
     {loading ? <Skeleton height={180} variant="rounded" /> : <Card><Table size="small"><TableHead><TableRow><TableCell>Asset</TableCell><TableCell>Archived at</TableCell><TableCell>Reason</TableCell><TableCell>Uploader</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{items.map((asset) => <TableRow key={asset.id}><TableCell><Typography variant="subtitle2">{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary">{humanize(asset.category)} · {formatBytes(asset.size_bytes)}</Typography></TableCell><TableCell>{asset.archived_at || 'Date unavailable'}</TableCell><TableCell>{asset.archive_reason || 'No reason recorded'}</TableCell><TableCell>{asset.archived_by?.name || 'Unknown'}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end"><Button component={Link} href={`/dashboard/media/assets/${asset.id}`} size="small">Details</Button>{canRestore && <Button size="small" onClick={() => restore(asset)}>Restore</Button>}</Stack></TableCell></TableRow>)}{!items.length && <TableRow><TableCell colSpan={5}><Typography align="center" color="text.secondary" sx={{ py: 4 }}>No archived assets match this search.</Typography></TableCell></TableRow>}</TableBody></Table><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} /></Card>}
   </Stack>;
 }
@@ -253,7 +289,11 @@ export function MediaReplacementApprovals({ canApprove = false }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [rejectTarget, setRejectTarget] = useState(null);
-  const [rejectReason, setRejectReason] = useState('');
+  const rejectMethods = useForm({
+    resolver: zodResolver(RejectReplacementSchema),
+    defaultValues: { reason: '' },
+  });
+  const rejectReason = rejectMethods.watch('reason');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -287,22 +327,21 @@ export function MediaReplacementApprovals({ canApprove = false }) {
     }
   };
 
-  const reject = async (event) => {
-    event.preventDefault();
-    if (!rejectTarget || !rejectReason.trim()) return;
+  const reject = rejectMethods.handleSubmit(async (formData) => {
+    if (!rejectTarget) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      await mediaApi.rejectReplacement(rejectTarget.id, rejectReason.trim());
+      await mediaApi.rejectReplacement(rejectTarget.id, formData.reason.trim());
       setNotice('Replacement request rejected.');
       setRejectTarget(null);
-      setRejectReason('');
+      rejectMethods.reset({ reason: '' });
       await load();
     } catch (cause) {
       setError(cause.response?.data?.message || 'Replacement request could not be rejected.');
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   return (
     <Stack spacing={2}>
@@ -346,7 +385,7 @@ export function MediaReplacementApprovals({ canApprove = false }) {
                       {canApprove && (item.status === 'pending' || !item.status) && (
                         <>
                           <Button size="small" color="success" variant="contained" disabled={busy} onClick={() => approve(item)}>Approve</Button>
-                          <Button size="small" color="error" variant="outlined" disabled={busy} onClick={() => { setRejectTarget(item); setRejectReason(''); }}>Reject</Button>
+                          <Button size="small" color="error" variant="outlined" disabled={busy} onClick={() => { setRejectTarget(item); rejectMethods.reset({ reason: '' }); }}>Reject</Button>
                         </>
                       )}
                     </Stack>
@@ -361,26 +400,23 @@ export function MediaReplacementApprovals({ canApprove = false }) {
         )}
       </Card>
       <Dialog open={Boolean(rejectTarget)} onClose={() => !busy && setRejectTarget(null)} fullWidth maxWidth="sm">
-        <DialogTitle>Reject replacement request</DialogTitle>
-        <form onSubmit={reject}>
+        <Form methods={rejectMethods} onSubmit={reject}>
+          <DialogTitle>Reject replacement request</DialogTitle>
           <DialogContent>
-            <TextField
-              fullWidth
-              required
+            <Field.Text
+              name="reason"
               multiline
               minRows={3}
-              label="Rejection reason"
-              value={rejectReason}
-              onChange={(event) => setRejectReason(event.target.value)}
+              label="Rejection reason *"
               inputProps={{ maxLength: 1000 }}
               sx={{ mt: 1 }}
             />
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setRejectTarget(null)} disabled={busy}>Cancel</Button>
-            <Button type="submit" color="error" variant="contained" disabled={busy || !rejectReason.trim()}>Reject</Button>
+            <Button type="submit" color="error" variant="contained" disabled={busy || !(rejectReason || '').trim()}>Reject</Button>
           </DialogActions>
-        </form>
+        </Form>
       </Dialog>
     </Stack>
   );
@@ -388,14 +424,18 @@ export function MediaReplacementApprovals({ canApprove = false }) {
 
 export function MediaArtworkPanel({ canUpload = false }) {
   const [items, setItems] = useState([]);
-  const [category, setCategory] = useState('');
-  const [title, setTitle] = useState('');
-  const [uploadCategory, setUploadCategory] = useState('poster');
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const uploadMethods = useForm({
+    resolver: zodResolver(ArtworkUploadSchema),
+    defaultValues: { title: '', category: 'poster' },
+  });
+  const filterMethods = useForm({ defaultValues: { category: '' } });
+  const category = filterMethods.watch('category');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -416,18 +456,17 @@ export function MediaArtworkPanel({ canUpload = false }) {
     return () => { active = false; };
   }, [load]);
 
-  const handleUpload = async (event) => {
-    event.preventDefault();
+  const handleUpload = uploadMethods.handleSubmit(async (formData) => {
     if (!file) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const formData = new FormData();
-      formData.append('file', file, file.name);
-      formData.append('category', uploadCategory);
-      if (title.trim()) formData.append('title', title.trim());
-      await mediaApi.uploadArtwork(formData);
+      const body = new FormData();
+      body.append('file', file, file.name);
+      body.append('category', formData.category);
+      if ((formData.title || '').trim()) body.append('title', formData.title.trim());
+      await mediaApi.uploadArtwork(body);
       setNotice('Artwork uploaded to centralized gallery.');
-      setTitle('');
+      uploadMethods.reset({ title: '', category: formData.category });
       setFile(null);
       await load();
     } catch (cause) {
@@ -435,40 +474,42 @@ export function MediaArtworkPanel({ canUpload = false }) {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   return (
     <Stack spacing={2}>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       {canUpload && (
-        <Card component="form" onSubmit={handleUpload}>
-          <CardContent>
-            <Typography variant="h6" sx={{ mb: 1.5 }}>Upload centralized artwork</Typography>
-            <Grid container spacing={1.5} alignItems="center">
-              <Grid item xs={12} sm={4}>
-                <TextField fullWidth size="small" label="Title / Label" value={title} onChange={(event) => setTitle(event.target.value)} />
+        <Card>
+          <Form methods={uploadMethods} onSubmit={handleUpload}>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 1.5 }}>Upload centralized artwork</Typography>
+              <Grid container spacing={1.5} alignItems="center">
+                <Grid item xs={12} sm={4}>
+                  <Field.Text name="title" size="small" label="Title / Label" />
+                </Grid>
+                <Grid item xs={12} sm={3}>
+                  <Field.Select name="category" size="small" label="Artwork type">
+                    {['poster', 'backdrop', 'thumbnail', 'artwork'].map((option) => (
+                      <MenuItem key={option} value={option}>{humanize(option)}</MenuItem>
+                    ))}
+                  </Field.Select>
+                </Grid>
+                <Grid item xs={12} sm={3}>
+                  <Button component="label" variant="outlined" fullWidth sx={{ height: 40 }}>
+                    {file ? file.name : 'Choose image'}
+                    <input type="file" hidden accept="image/*" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+                  </Button>
+                </Grid>
+                <Grid item xs={12} sm={2}>
+                  <Button type="submit" variant="contained" fullWidth disabled={busy || !file} sx={{ height: 40 }}>
+                    {busy ? 'Uploading…' : 'Upload'}
+                  </Button>
+                </Grid>
               </Grid>
-              <Grid item xs={12} sm={3}>
-                <TextField select fullWidth size="small" label="Artwork type" value={uploadCategory} onChange={(event) => setUploadCategory(event.target.value)}>
-                  {['poster', 'backdrop', 'thumbnail', 'artwork'].map((option) => (
-                    <MenuItem key={option} value={option}>{humanize(option)}</MenuItem>
-                  ))}
-                </TextField>
-              </Grid>
-              <Grid item xs={12} sm={3}>
-                <Button component="label" variant="outlined" fullWidth sx={{ height: 40 }}>
-                  {file ? file.name : 'Choose image'}
-                  <input type="file" hidden accept="image/*" onChange={(event) => setFile(event.target.files?.[0] || null)} />
-                </Button>
-              </Grid>
-              <Grid item xs={12} sm={2}>
-                <Button type="submit" variant="contained" fullWidth disabled={busy || !file} sx={{ height: 40 }}>
-                  {busy ? 'Uploading…' : 'Upload'}
-                </Button>
-              </Grid>
-            </Grid>
-          </CardContent>
+            </CardContent>
+          </Form>
         </Card>
       )}
       <Card>
@@ -478,12 +519,14 @@ export function MediaArtworkPanel({ canUpload = false }) {
               <Typography variant="h6">Centralized artwork gallery</Typography>
               <Typography variant="body2" color="text.secondary">Shared posters, backdrops, and thumbnails available across catalog titles.</Typography>
             </Box>
-            <TextField select size="small" label="Filter type" value={category} onChange={(event) => setCategory(event.target.value)} sx={{ minWidth: 180 }}>
-              <MenuItem value="">All types</MenuItem>
-              {['poster', 'backdrop', 'thumbnail', 'artwork'].map((option) => (
-                <MenuItem key={option} value={option}>{humanize(option)}</MenuItem>
-              ))}
-            </TextField>
+            <Form methods={filterMethods}>
+              <Field.Select name="category" size="small" label="Filter type" fullWidth={false} sx={{ minWidth: 180 }}>
+                <MenuItem value="">All types</MenuItem>
+                {['poster', 'backdrop', 'thumbnail', 'artwork'].map((option) => (
+                  <MenuItem key={option} value={option}>{humanize(option)}</MenuItem>
+                ))}
+              </Field.Select>
+            </Form>
           </Stack>
           {loading ? (
             <Skeleton height={220} variant="rounded" />

@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\API\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\Admin\UninstallShortDramaRequest;
 use App\Http\Requests\ShortDramaPluginInstallerRequest;
 use App\Http\Responses\ApiResponse;
 use App\Services\ShortDrama\ShortDramaPluginInstaller;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use RuntimeException;
 
 class ShortDramaPluginInstallerController extends Controller
@@ -49,7 +49,7 @@ class ShortDramaPluginInstallerController extends Controller
         return ApiResponse::success($result->toArray(), $result->message, 200);
     }
 
-    public function uninstall(Request $request): JsonResponse
+    public function uninstall(UninstallShortDramaRequest $request): JsonResponse
     {
         $this->authorize('manage-short-drama-admin');
 

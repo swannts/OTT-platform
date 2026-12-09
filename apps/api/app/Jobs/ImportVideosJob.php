@@ -14,22 +14,25 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\LazyCollection;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Traits\CsvImportHelper;
+use App\Jobs\Concerns\ReportsCatalogImportOutcomes;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 class ImportVideosJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper;
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper, ReportsCatalogImportOutcomes;
 
     protected $filePath;
     protected $userId;
     protected $batchSize = 100;
 
-    public function __construct($filePath, $userId)
+    public function __construct($filePath, $userId, ?string $catalogImportRunId = null, ?string $catalogImportClaimToken = null)
     {
         $this->filePath = $filePath;
         $this->userId = $userId;
+        $this->catalogImportRunId = $catalogImportRunId;
+        $this->catalogImportClaimToken = $catalogImportClaimToken;
     }
 
     /**
@@ -77,13 +80,8 @@ class ImportVideosJob implements ShouldQueue
                 $rows = collect();
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     if (($headers = fgetcsv($handle)) !== false) {
-                        $rowLimit = 0;
-                        while (($dataRow = fgetcsv($handle)) !== false && $rowLimit < 100) {
-                            $minLength = min(count($headers), count($dataRow));
-                            $headersSlice = array_slice($headers, 0, $minLength);
-                            $rowSlice = array_slice($dataRow, 0, $minLength);
-                            $rows->push(array_combine($headersSlice, $rowSlice));
-                            $rowLimit++;
+                        while (($dataRow = fgetcsv($handle)) !== false) {
+                            $rows->push(self::mapImportRow($headers, $dataRow));
                         }
                     }
                     fclose($handle);
@@ -91,13 +89,7 @@ class ImportVideosJob implements ShouldQueue
             } else {
                 $rows = collect(Excel::toArray(new \stdClass(), $fullPath)[0]);
                 $headers = $rows->shift();
-                $rows = $rows->map(function ($row) use ($headers) {
-                    // Ensure both arrays have the same length
-                    $minLength = min(count($headers), count($row));
-                    $headersSlice = array_slice($headers, 0, $minLength);
-                    $rowSlice = array_slice($row, 0, $minLength);
-                    return array_combine($headersSlice, $rowSlice);
-                });
+                $rows = $rows->map(fn ($row) => self::mapImportRow($headers, $row));
             }
             
             // Check if required headers exist
@@ -120,12 +112,12 @@ class ImportVideosJob implements ShouldQueue
                 ];
             }
             
-            // Validate first 10 rows
-            $rowsToValidate = $rows->take(10);
+            $rowsToValidate = $rows;
             $errorCount = 0;
             $displayRow = 2; // header row is 1
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
+                if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
                 
                 // Check required fields
                 if (!isset($row['Name']) || trim((string)$row['Name']) === '') {
@@ -205,26 +197,22 @@ class ImportVideosJob implements ShouldQueue
                 }
                 
                 if (!empty($rowErrors)) {
-                    $errors[] = "Row " . ($displayRow) . ": " . implode('; ', $rowErrors);
+                    if ($errorCount < 20) $errors[] = "Row " . ($displayRow) . ": " . implode('; ', $rowErrors);
                     $errorCount++;
                 }
                 $displayRow++;
-                
-                // Stop after 5 errors to avoid overwhelming the user
-                if ($errorCount >= 5) {
-                    $errors[] = __('messages.more_errors_showing_first');
-                    break;
-                }
             }
             
             if (!empty($errors)) {
+                if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
                 return [
                     'success' => false,
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_count' => $errorCount,
                 ];
             }
             
-            return ['success' => true];
+            return ['success' => true, 'error_count' => 0];
             
         } catch (\Exception $e) {
             return [
@@ -356,6 +344,7 @@ class ImportVideosJob implements ShouldQueue
 
                 // If there are any validation errors for this row, record and skip
                 if (!empty($rowErrors)) {
+                    $failed++;
                     \Log::error('Import diagnostic details redacted');
                     $errorRows[] = array_merge($data, ['Errors' => implode('; ', $rowErrors)]);
                     continue;
@@ -462,6 +451,7 @@ class ImportVideosJob implements ShouldQueue
         }
 
         \Log::info("Success: {$success}, Failed: {$failed}, Total: {$totalRecords}");
+        $this->reportCatalogImportOutcomes($totalRecords, $success, $failed);
         
         // 🟢 Final cleanup of any remaining temp files
         $this->cleanupTempDirectory();

@@ -12,6 +12,8 @@ The admin portal is a Next.js client of the Laravel admin API. Authorization is 
 
 The broader platform already provides catalog video drafts and content review; playback date/territory licensing; customer support lookup, account/subscription/payment summaries, device and playback-session actions; regional subscription pricing, coupons and performance reports; campaign approvals and homepage banners/layout; private media ingestion, processing, quality review, audio/subtitle tracks and provider status; audit-log export; and approval controls for campaigns, content publication, and refunds.
 
+Media-library filters can be saved privately by any media viewer. Staff with `media.saved_searches.share` can share their own saved filters with other staff authorized to view media, then revoke that sharing. Shared searches contain only validated asset-list filters; their owner remains the only person who can change sharing or delete them.
+
 The added Live TV page reports whether stream configuration exists. It does not probe arbitrary channel URLs or claim provider playback health. Live-TV transport health needs an allowlisted provider/monitor integration. The catalog admin still needs richer season/episode, cast/crew, genre, and bulk-import workflows; rights contracts currently have create/upload/read flows, with no replace/deactivate UI; homepage layout publishes on save and has a summary preview rather than a full customer-site rendering sandbox. Those items remain follow-up work.
 
 ## Schema and access

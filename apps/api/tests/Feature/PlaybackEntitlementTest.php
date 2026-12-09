@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Device;
 use App\Models\User;
 use App\Models\UserMultiProfile;
+use Carbon\Carbon;
+use App\Services\Payments\PaymentFulfillmentService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -279,6 +281,63 @@ class PlaybackEntitlementTest extends TestCase
         $this->assertSame($contentId, $result['content']->id);
     }
 
+    public function test_due_scheduled_governed_subscription_grants_paid_playback_with_its_plan_quality_limit(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $user = User::factory()->create();
+            $profile = $this->createProfile($user, false);
+            $this->activateProfile($user, $profile);
+            $planId = DB::table('plan')->insertGetId([
+                'name' => 'Governed playback plan',
+                'identifier' => 'governed-playback-'.Str::uuid(),
+                'level' => 2,
+                'status' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('subscriptions')->insert([
+                'user_id' => $user->id,
+                'plan_id' => $planId,
+                'status' => 'scheduled',
+                'start_date' => now()->subMinute(),
+                'end_date' => now()->addDays(30),
+                'plan_type' => json_encode([['slug' => 'max-video-quality', 'limitation_value' => 1, 'limit' => ['value' => '720']]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $contentId = $this->createContent('paid', 0, $planId);
+            $request = request()->duplicate();
+            $request->setUserResolver(fn () => $user);
+
+            $result = app(PlaybackEntitlementService::class)->authorize($user, $contentId, 'movie', $profile->id, $request);
+            $this->assertSame($contentId, $result['content']->id);
+            $this->assertSame(720, app(PlaybackEntitlementService::class)->maximumVideoQuality($user));
+
+            $futureUser = User::factory()->create();
+            $futureProfile = $this->createProfile($futureUser, false);
+            $this->activateProfile($futureUser, $futureProfile);
+            DB::table('subscriptions')->insert([
+                'user_id' => $futureUser->id,
+                'plan_id' => $planId,
+                'status' => 'scheduled',
+                'start_date' => now()->addHour(),
+                'end_date' => now()->addDays(31),
+                'plan_type' => json_encode([['slug' => 'max-video-quality', 'limitation_value' => 1, 'limit' => ['value' => '720']]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $futureContent = $this->createContent('paid', 0, $planId);
+            $futureRequest = request()->duplicate();
+            $futureRequest->setUserResolver(fn () => $futureUser);
+
+            $this->expectException(AuthorizationException::class);
+            app(PlaybackEntitlementService::class)->authorize($futureUser, $futureContent, 'movie', $futureProfile->id, $futureRequest);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_paid_ppv_requires_a_provider_verified_receipt_and_valid_access_window(): void
     {
         $user = User::factory()->create();
@@ -336,6 +395,61 @@ class PlaybackEntitlementTest extends TestCase
         DB::table('pay_per_views')->where('id', $purchaseId)->update(['view_expiry_date' => now()->subSecond()]);
         $this->expectException(AuthorizationException::class);
         app(PlaybackEntitlementService::class)->authorize($user, $contentId, 'movie', $profile->id, $request);
+    }
+
+    public function test_rental_keeps_availability_window_separate_and_enforces_first_play_duration(): void
+    {
+        Carbon::setTestNow('2026-12-08 12:00:00 UTC');
+        try {
+            $user = User::factory()->create();
+            $profile = $this->createProfile($user, false);
+            $this->activateProfile($user, $profile);
+            $contentId = $this->createContent('pay-per-view');
+            $purchase = app(PaymentFulfillmentService::class)->activatePayPerViewAccess(
+                $user->id,
+                (object) ['id' => $contentId, 'price' => 5, 'discount_percentage' => 0, 'purchase_type' => 'rental', 'available_for' => 30, 'access_duration' => 7],
+                'movie', 5, 'sslcommerz', 'ppv-rental-duration-test'
+            );
+            $this->assertSame(30, (int) $purchase->available_for);
+            $this->assertSame(7, (int) $purchase->access_duration);
+            $this->assertTrue(Carbon::parse($purchase->view_expiry_date)->greaterThan(now()->addDays(29)));
+
+            DB::table('verified_payments')->insert([
+                'gateway' => 'sslcommerz', 'provider_reference' => 'ppv-rental-duration-test',
+                'user_id' => $user->id, 'purchase_type' => 'pay_per_view', 'purchase_id' => $contentId,
+                'amount_minor' => 500, 'currency' => 'BDT', 'fulfillment_type' => 'pay_per_view',
+                'fulfillment_id' => $purchase->id, 'fulfilled_at' => now(),
+                'gateway_metadata' => json_encode(['status' => 'fulfilled']), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+
+            $request = request()->duplicate();
+            $request->setUserResolver(fn () => $user);
+            $entitlements = app(PlaybackEntitlementService::class);
+            $authorized = $entitlements->authorize($user, $contentId, 'movie', $profile->id, $request);
+            $this->assertSame($purchase->id, $authorized['pay_per_view_id']);
+            $this->assertTrue($entitlements->startPpvPlayback($user, $contentId, 'movie', $purchase->id));
+            $purchase->refresh();
+            $this->assertNotNull($purchase->first_play_date);
+            $this->assertNull($purchase->view_expiry_date);
+
+            Carbon::setTestNow(now()->addDay());
+            DB::table('verified_payments')->where('provider_reference', 'ppv-rental-duration-test')
+                ->update(['gateway_metadata' => json_encode(['status' => 'fulfilled', 'entitlement_revoked_at' => now()->toIso8601String()])]);
+            try {
+                $entitlements->authorize($user, $contentId, 'movie', $profile->id, $request);
+                $this->fail('A fully refunded rental must not retain access after first play.');
+            } catch (AuthorizationException) {
+                $this->assertTrue(true);
+            }
+
+            DB::table('verified_payments')->where('provider_reference', 'ppv-rental-duration-test')
+                ->update(['gateway_metadata' => json_encode(['status' => 'fulfilled'])]);
+            Carbon::setTestNow(now()->addDays(7));
+            $this->expectException(AuthorizationException::class);
+            $entitlements->authorize($user, $contentId, 'movie', $profile->id, $request);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_legacy_decrypt_endpoint_is_not_registered(): void

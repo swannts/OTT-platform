@@ -343,14 +343,7 @@ class LiveTVsController extends Controller
                 $userPlanId = $userLevel->plan_id ?? 0;
                 
                  $purchasedItems = PayPerView::where('user_id', $user_id)
-                    ->where(function($q) {
-                        $q->whereNull('view_expiry_date')
-                          ->orWhere('view_expiry_date', '>', now());
-                    })
-                    ->where(function($q) {
-                        $q->whereNull('first_play_date')
-                          ->orWhereRaw('DATE_ADD(first_play_date, INTERVAL available_for DAY) > ?', [now()]);
-                    })
+                    ->availableForPlayback()
                     ->select('movie_id', 'type')
                     ->get();
                 

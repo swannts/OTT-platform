@@ -13,7 +13,8 @@ import { DashboardContent } from 'src/layouts/dashboard';
 
 const metrics = [
   ['Viewers', 'viewers', 'Registered viewer accounts'],
-  ['Subscribers', 'subscribers', 'Viewer accounts marked subscribed'],
+  ['Active subscribers', 'subscribers', 'Distinct accounts with a current non-trial subscription'],
+  ['Active trials', 'trialSubscribers', 'Distinct accounts with a current trial subscription'],
   ['Movies', 'movies', 'Published movies'],
   ['Series', 'series', 'Published TV series'],
   ['Videos', 'videos', 'Active video records'],

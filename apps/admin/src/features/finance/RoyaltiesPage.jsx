@@ -1,0 +1,385 @@
+'use client';
+
+import { z as zod } from 'zod';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  MenuItem,
+  Stack,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tabs,
+  Typography,
+} from '@mui/material';
+import { Form, Field } from 'src/components/hook-form';
+import { DashboardContent } from 'src/layouts/dashboard';
+import { royaltiesApi } from './royalties.api';
+
+function formatMinor(minor, currency = 'BDT') {
+  return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
+}
+
+function GenerateStatementForm({ rule, onGenerate }) {
+  const methods = useForm({ defaultValues: { period: new Date().toISOString().slice(0, 7) } });
+  const handleSubmit = methods.handleSubmit((data) => onGenerate(rule, data.period));
+
+  return (
+    <Form methods={methods} onSubmit={handleSubmit}>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <Field.Text name="period" size="small" type="month" label="Statement period" fullWidth={false} InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
+        <Button type="submit" size="small">{rule.status === 'superseded' ? 'Generate historical' : 'Generate statement'}</Button>
+      </Stack>
+    </Form>
+  );
+}
+
+const ROYALTY_TABS = ['rules', 'statements', 'disputes'];
+
+const RuleSchema = zod.object({
+  partner_id: zod.string().trim().min(1, 'Partner UUID is required.'),
+  licensing_model: zod.string().min(1),
+  percentage_bps: zod.union([zod.string(), zod.number()]).optional().default(''),
+  fixed_fee_minor: zod.coerce.number().min(0),
+  minimum_guarantee_minor: zod.coerce.number().min(0).default(0),
+  effective_from: zod.string().min(1),
+});
+
+export function RoyaltiesPage() {
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/finance/royalties', ROYALTY_TABS, 'rules');
+  const [rules, setRules] = useState([]);
+  const [statements, setStatements] = useState([]);
+  const [disputes, setDisputes] = useState([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const ruleMethods = useForm({
+    resolver: zodResolver(RuleSchema),
+    defaultValues: {
+      partner_id: '',
+      licensing_model: 'revenue_share',
+      percentage_bps: '',
+      fixed_fee_minor: 0,
+      minimum_guarantee_minor: 0,
+      effective_from: new Date().toISOString().slice(0, 10),
+    },
+  });
+  const watchedPartnerId = ruleMethods.watch('partner_id');
+
+  const loadAll = useCallback(async () => {
+    setError('');
+    try {
+      const [r, s, d] = await Promise.all([
+        royaltiesApi.rules({ page: 1 }),
+        royaltiesApi.statements({ page: 1 }),
+        royaltiesApi.disputes({ page: 1 }),
+      ]);
+      setRules(r?.data || []);
+      setStatements(s?.data || []);
+      setDisputes(d?.data || []);
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Unable to load royalty workspace.');
+    }
+  }, []);
+
+  useEffect(() => { loadAll(); }, [loadAll]);
+
+  const handleCreateRule = ruleMethods.handleSubmit(async (data) => {
+    setError('');
+    try {
+      await royaltiesApi.storeRule({
+        ...data,
+        partner_id: data.partner_id.trim(),
+        percentage_bps: data.percentage_bps === '' ? null : Number(data.percentage_bps),
+        fixed_fee_minor: Number(data.fixed_fee_minor || 0),
+        minimum_guarantee_minor: Number(data.minimum_guarantee_minor || 0),
+        currency: 'BDT',
+      });
+      setNotice('Contractual royalty rule draft created.');
+      await loadAll();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Failed to create royalty rule.');
+    }
+  });
+
+  return (
+    <DashboardContent maxWidth="xl">
+      <Stack spacing={3}>
+        <Box>
+          <Typography variant="h4">Royalties & Partner Revenue Sharing</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Contractual rule versioning, immutable calculation snapshots, adjustments, independent settlement approvals, and partner disputes.
+          </Typography>
+        </Box>
+
+        {error && <Alert severity="error">{error}</Alert>}
+        {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+
+        <Tabs value={tab} onChange={handleTabChange}>
+          <Tab value="rules" label="Royalty Rules" />
+          <Tab value="statements" label="Royalty Statements" />
+          <Tab value="disputes" label="Partner Disputes" />
+          <Tab value="partner-commercials" label="Partner Commissions & Acquisition" />
+        </Tabs>
+
+        {tab === 'rules' && (
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 2 }}>New Contractual Royalty Rule</Typography>
+                <Form methods={ruleMethods} onSubmit={handleCreateRule}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <Field.Text name="partner_id" size="small" label="Partner UUID" fullWidth={false} />
+                    <Field.Select name="licensing_model" size="small" label="Model" fullWidth={false} sx={{ minWidth: 160 }}>
+                      <MenuItem value="fixed_fee">Fixed Fee</MenuItem>
+                      <MenuItem value="revenue_share">Revenue Share</MenuItem>
+                      <MenuItem value="minimum_guarantee">Minimum Guarantee</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="percentage_bps" size="small" label="Share (bps)" type="number" fullWidth={false} />
+                    <Field.Text name="fixed_fee_minor" size="small" label="Fixed / MG (minor)" type="number" fullWidth={false} />
+                    <Field.Select name="revenue_source" size="small" label="Revenue Source" fullWidth={false} sx={{ minWidth: 140 }} defaultValue="ppv">
+                      <MenuItem value="ppv">PPV</MenuItem>
+                      <MenuItem value="subscription">Subscription</MenuItem>
+                      <MenuItem value="advertising">Advertising</MenuItem>
+                      <MenuItem value="all">All</MenuItem>
+                    </Field.Select>
+                    <Field.Text name="allocation_weight_bps" size="small" label="Alloc Weight (bps)" type="number" fullWidth={false} />
+                    <Field.DatePicker name="effective_from" size="small" label="Effective From" fullWidth={false} valueFormat="YYYY-MM-DD" />
+                    <Button type="submit" variant="contained" disabled={!watchedPartnerId}>Create Rule</Button>
+                  </Stack>
+                </Form>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Partner</TableCell><TableCell>Version</TableCell><TableCell>Model</TableCell><TableCell>Share</TableCell><TableCell>Effective</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {rules.map((r) => (
+                        <TableRow key={r.id}>
+                          <TableCell>{r.partner_name || r.partner_id}</TableCell>
+                          <TableCell>v{r.rule_version}</TableCell>
+                          <TableCell>{r.licensing_model}</TableCell>
+                          <TableCell>{r.percentage_bps !== null ? `${(r.percentage_bps / 100).toFixed(2)}%` : '—'}</TableCell>
+                          <TableCell>{r.effective_from} – {r.effective_to || 'open'}</TableCell>
+                          <TableCell><Chip size="small" label={r.status} /></TableCell>
+                          <TableCell>
+                            {r.status === 'draft' && <Button size="small" onClick={async () => { await royaltiesApi.approveRule(r.id); await loadAll(); }}>Approve</Button>}
+                            {['approved', 'superseded'].includes(r.status) && (
+                              <GenerateStatementForm
+                                rule={r}
+                                onGenerate={async (rule, selectedPeriod) => {
+                                  setError('');
+                                  try {
+                                    await royaltiesApi.generateStatement({ rule_id: rule.id, period: selectedPeriod || new Date().toISOString().slice(0, 7) });
+                                    setNotice(rule.status === 'superseded' ? 'Historical royalty statement generated.' : 'Royalty statement generated.');
+                                    await loadAll();
+                                  } catch (e) {
+                                    setError(e?.response?.data?.message || e?.message || 'Unable to generate the statement for this period.');
+                                  }
+                                }}
+                              />
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {rules.length === 0 && <TableRow><TableCell colSpan={7} align="center">No royalty rules configured.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Stack>
+        )}
+
+        {tab === 'statements' && (
+          <Card>
+            <CardContent>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead><TableRow><TableCell>Partner</TableCell><TableCell>Period</TableCell><TableCell>Eligible Revenue</TableCell><TableCell>Calculated</TableCell><TableCell>Adjustments</TableCell><TableCell>Net Payable</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {statements.map((s) => (
+                      <TableRow key={s.id}>
+                        <TableCell>{s.partner_name || s.partner_id}</TableCell>
+                        <TableCell>{s.period}</TableCell>
+                        <TableCell>{formatMinor(s.eligible_revenue_minor, s.currency)}</TableCell>
+                        <TableCell>{formatMinor(s.calculated_royalty_minor, s.currency)}</TableCell>
+                        <TableCell>{formatMinor(s.adjustments_minor, s.currency)}</TableCell>
+                        <TableCell>{formatMinor(s.net_payable_minor, s.currency)}</TableCell>
+                        <TableCell><Chip size="small" label={s.status} /></TableCell>
+                        <TableCell>
+                          {s.status === 'pending_approval' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</Button>}
+                          {s.status === 'approved' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</Button>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {statements.length === 0 && <TableRow><TableCell colSpan={8} align="center">No royalty statements generated.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === 'disputes' && (
+          <Card>
+            <CardContent>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead><TableRow><TableCell>Partner</TableCell><TableCell>Summary</TableCell><TableCell>Status</TableCell><TableCell>Created</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {disputes.map((d) => (
+                      <TableRow key={d.id}>
+                        <TableCell>{d.partner_id}</TableCell>
+                        <TableCell>{d.summary}</TableCell>
+                        <TableCell><Chip size="small" label={d.status} color={d.status === 'resolved' ? 'success' : d.status === 'rejected' ? 'error' : 'warning'} /></TableCell>
+                        <TableCell>{d.created_at}</TableCell>
+                        <TableCell>
+                          {d.status === 'open' && (
+                            <Stack direction="row" spacing={1}>
+                              <Button
+                                size="small"
+                                variant="contained"
+                                onClick={async () => {
+                                  const note = window.prompt('Resolution note (min 5 chars):', 'Dispute resolved and reconciled');
+                                  if (!note || note.trim().length < 5) return;
+                                  try {
+                                    await royaltiesApi.resolveDispute(d.id, { status: 'resolved', resolution_note: note.trim() });
+                                    setNotice('Dispute resolved.');
+                                    await loadAll();
+                                  } catch (err) {
+                                    setError(err?.response?.data?.message || err?.message || 'Failed to resolve dispute.');
+                                  }
+                                }}
+                              >
+                                Resolve
+                              </Button>
+                              <Button
+                                size="small"
+                                color="error"
+                                onClick={async () => {
+                                  const note = window.prompt('Rejection note (min 5 chars):', 'Dispute rejected after audit');
+                                  if (!note || note.trim().length < 5) return;
+                                  try {
+                                    await royaltiesApi.resolveDispute(d.id, { status: 'rejected', resolution_note: note.trim() });
+                                    setNotice('Dispute rejected.');
+                                    await loadAll();
+                                  } catch (err) {
+                                    setError(err?.response?.data?.message || err?.message || 'Failed to reject dispute.');
+                                  }
+                                }}
+                              >
+                                Reject
+                              </Button>
+                            </Stack>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {disputes.length === 0 && <TableRow><TableCell colSpan={5} align="center">No partner disputes.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === 'partner-commercials' && (
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Partner Commissions & Financial Summary</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Inspect partner financial summaries, create/approve commission rules, and track acquisition contract versions and obligations.
+                </Typography>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <Button
+                    variant="outlined"
+                    onClick={async () => {
+                      const pid = window.prompt('Enter Partner UUID:');
+                      if (!pid) return;
+                      try {
+                        const summary = await royaltiesApi.partnerFinancialSummary(pid.trim());
+                        setNotice(`Partner ${summary.partner?.name || pid}: ${summary.statements?.length || 0} statements, ${summary.commissions?.length || 0} commission rules, ${summary.disputes?.length || 0} disputes.`);
+                      } catch (err) {
+                        setError(err?.response?.data?.message || err?.message || 'Failed to load partner financial summary.');
+                      }
+                    }}
+                  >
+                    Lookup Partner Financial Summary
+                  </Button>
+                  <Button
+                    variant="contained"
+                    onClick={async () => {
+                      const pid = window.prompt('Partner UUID for new commission:');
+                      if (!pid) return;
+                      const rate = window.prompt('Commission rate in bps (e.g. 1500 = 15%):', '1500');
+                      if (!rate) return;
+                      try {
+                        const created = await royaltiesApi.storePartnerCommission(pid.trim(), {
+                          commission_type: 'percentage_bps',
+                          rate_bps: Number(rate),
+                          currency: 'BDT',
+                          effective_from: new Date().toISOString().slice(0, 10),
+                        });
+                        setNotice(`Draft partner commission ${created.id} created.`);
+                      } catch (err) {
+                        setError(err?.response?.data?.message || err?.message || 'Failed to create partner commission.');
+                      }
+                    }}
+                  >
+                    New Partner Commission
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    onClick={async () => {
+                      const cid = window.prompt('Commission UUID to approve:');
+                      if (!cid) return;
+                      try {
+                        await royaltiesApi.approvePartnerCommission(cid.trim());
+                        setNotice(`Partner commission ${cid} approved.`);
+                      } catch (err) {
+                        setError(err?.response?.data?.message || err?.message || 'Failed to approve partner commission.');
+                      }
+                    }}
+                  >
+                    Approve Commission
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    onClick={async () => {
+                      const oid = window.prompt('Acquisition Opportunity UUID:');
+                      if (!oid) return;
+                      try {
+                        const comm = await royaltiesApi.getAcquisitionCommercials(oid.trim());
+                        setNotice(`Opportunity ${oid}: ${comm.versions?.length || 0} contract versions, ${comm.obligations?.length || 0} obligations.`);
+                      } catch (err) {
+                        setError(err?.response?.data?.message || err?.message || 'Failed to load acquisition commercials.');
+                      }
+                    }}
+                  >
+                    Inspect Acquisition Contract & Obligations
+                  </Button>
+                </Stack>
+              </CardContent>
+            </Card>
+          </Stack>
+        )}
+      </Stack>
+    </DashboardContent>
+  );
+}

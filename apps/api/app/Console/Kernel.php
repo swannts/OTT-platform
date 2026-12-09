@@ -20,6 +20,9 @@ class Kernel extends ConsoleKernel
         \App\Console\Commands\PurgeArchivedMedia::class,
         \App\Console\Commands\PruneAnalyticsEvents::class,
         \App\Console\Commands\PublishCdnSessionRevocations::class,
+        \App\Console\Commands\SendAdminTaskReminders::class,
+        \App\Console\Commands\EscalateOverdueAdminTasks::class,
+        \App\Console\Commands\NotifyFailedMediaJobs::class,
     ];
 
     /**
@@ -48,6 +51,12 @@ class Kernel extends ConsoleKernel
         $schedule->command('marketing:publish-homepage')->name('marketing:publish-homepage')->everyMinute()->withoutOverlapping()->description('Publish scheduled homepage configurations');
         $schedule->command('content:publish-scheduled')->name('content:publish-scheduled')->everyFiveMinutes()->withoutOverlapping()->description('Publish approved scheduled catalog content');
         $schedule->command('analytics:generate-scheduled-reports')->name('analytics:generate-scheduled-reports')->everyMinute()->withoutOverlapping()->description('Generate due privacy-preserving analytics reports');
+        $schedule->command('admin:automation-run')->name('admin-automation-run')->everyMinute()->withoutOverlapping()->description('Run allowlisted administrative automation rules');
+        $schedule->command('admin:approvals-escalate-overdue --limit=100')->name('admin-approval-sla-escalations')->everyFiveMinutes()->withoutOverlapping()->description('Notify configured roles about overdue pending approval items');
+        $schedule->command('admin:tasks-send-reminders --limit=200')->name('admin-task-reminders')->everyMinute()->withoutOverlapping()->description('Deliver due administrative task reminders');
+        $schedule->command('admin:tasks-escalate-overdue --limit=200')->name('admin-task-escalations')->everyFiveMinutes()->withoutOverlapping()->description('Escalate overdue tasks to their active creators');
+        $schedule->command('admin:tasks-spawn-recurring --limit=50')->name('admin-recurring-tasks')->hourly()->withoutOverlapping()->description('Spawn due administrative tasks from recurring schedules');
+        $schedule->command('admin:media-failure-alerts --limit=200')->name('admin-media-failure-alerts')->everyMinute()->withoutOverlapping()->description('Notify authorized media operators about failed processing jobs');
         $schedule->command('operations:prune-events')->name('operations:prune-events')->dailyAt('03:15')->withoutOverlapping();
         $schedule->command('content:expire-rights')->name('content:expire-rights')->dailyAt('00:15')->withoutOverlapping()->description('Expire past-due content rights contracts');
         $schedule->command('finance:reconcile-payments')->name('finance:reconcile-payments')->hourly()->withoutOverlapping()->description('Check stale pending verified payments');

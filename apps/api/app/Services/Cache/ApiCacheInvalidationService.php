@@ -4,11 +4,40 @@ namespace App\Services\Cache;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class ApiCacheInvalidationService
 {
     private const VERSION_TTL_SECONDS = 86400;
+
+    public function contentDetailCacheKey(string $contentType, string|int $contentId, string|int|null $profileId): string
+    {
+        $version = Cache::get($this->contentDetailVersionKey($contentType, $contentId), 'initial');
+
+        return 'published_content_detail_v1_'.$contentType.'_'.$contentId.'_'.($profileId ?? '0').'_'.$version;
+    }
+
+    public function invalidateContentDetails(string $contentType, string|int $contentId): void
+    {
+        try {
+            Cache::put($this->contentDetailVersionKey($contentType, $contentId), (string) Str::uuid7(), self::VERSION_TTL_SECONDS);
+            $this->clearDashboard();
+            $this->clearPayPerView();
+            $this->clearBannerData();
+        } catch (Throwable $exception) {
+            Log::error('Failed to invalidate content detail caches after publication.', [
+                'content_type' => $contentType,
+                'content_id' => (string) $contentId,
+                'exception' => $exception::class,
+            ]);
+        }
+    }
+
+    private function contentDetailVersionKey(string $contentType, string|int $contentId): string
+    {
+        return 'published_content_detail_version_v1_'.$contentType.'_'.$contentId;
+    }
 
     /**
      * @param  string|array<int, string>  $keys

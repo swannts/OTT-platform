@@ -3,76 +3,48 @@
 namespace Modules\Subscriptions\Console\Commands;
 
 use App\Models\User;
+use App\Services\Subscriptions\SubscriptionEntitlementLifecycleService;
 use Illuminate\Console\Command;
 use Modules\Subscriptions\Models\Subscription;
 
 class CheckSubscription extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
     protected $signature = 'subscriptions:check';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Deactivate expired subscriptions and sync user subscription flags.';
+    protected $description = 'Transactionally activate due scheduled subscriptions, deactivate expired subscriptions, and sync user flags.';
 
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
+    public function handle(SubscriptionEntitlementLifecycleService $lifecycle): int
     {
-        parent::__construct();
-    }
+        $now = now('UTC');
+        $activeStatus = config('constant.SUBSCRIPTION_STATUS.ACTIVE', 'active');
 
-    /**
-     * Execute the console command.
-     *
-     * @return mixed
-     */
-    public function handle(): int
-    {
-        $now = now();
-        $activeStatus = config('constant.SUBSCRIPTION_STATUS.ACTIVE');
-        $inactiveStatus = config('constant.SUBSCRIPTION_STATUS.INACTIVE');
+        $dueUserIds = Subscription::query()
+            ->where('status', 'scheduled')
+            ->whereNotNull('start_date')
+            ->where('start_date', '<=', $now)
+            ->pluck('user_id');
 
-        Subscription::query()
-            ->where('status', $activeStatus)
+        $expiredUserIds = Subscription::query()
+            ->whereIn('status', [$activeStatus, 'scheduled'])
             ->whereNotNull('end_date')
-            ->where('end_date', '<', $now)
-            ->chunkById(200, function ($expiredSubscriptions) use ($inactiveStatus): void {
-                foreach ($expiredSubscriptions as $subscription) {
-                    $subscription->status = $inactiveStatus;
-                    $subscription->save();
-                }
-            });
+            ->where('end_date', '<=', $now)
+            ->pluck('user_id');
 
-        User::query()
+        $subscribedUserIds = User::query()
             ->where('is_subscribe', 1)
-            ->chunkById(200, function ($users) use ($activeStatus, $now): void {
-                foreach ($users as $user) {
-                    $hasActiveUnexpired = Subscription::query()
-                        ->where('user_id', $user->id)
-                        ->where('status', $activeStatus)
-                        ->where(function ($query) use ($now): void {
-                            $query->whereNull('end_date')
-                                ->orWhere('end_date', '>=', $now);
-                        })
-                        ->exists();
+            ->pluck('id');
 
-                    if (! $hasActiveUnexpired) {
-                        $user->is_subscribe = 0;
-                        $user->save();
-                    }
-                }
-            });
+        $candidateUserIds = $dueUserIds
+            ->merge($expiredUserIds)
+            ->merge($subscribedUserIds)
+            ->map(static fn ($id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values();
+
+        foreach ($candidateUserIds as $userId) {
+            $lifecycle->reconcileUserEntitlements($userId);
+        }
 
         return self::SUCCESS;
     }

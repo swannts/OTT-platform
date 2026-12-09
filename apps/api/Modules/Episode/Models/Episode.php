@@ -1,10 +1,10 @@
 <?php
 
 namespace Modules\Episode\Models;
-use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 use App\Models\BaseModel;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Season\Models\Season;
 use Modules\Subscriptions\Models\Plan;
@@ -17,12 +17,14 @@ use Modules\Entertainment\Models\Review;
 
 class Episode extends BaseModel
 {
-    use HasUuids;
-
-    protected $keyType = 'string';
-    public $incrementing = false;
-
     use SoftDeletes;
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $record): void {
+            if (empty($record->public_id)) $record->public_id = (string) Str::uuid7();
+        });
+    }
 
     protected $table = 'episodes';
     protected $fillable=[ 'name',

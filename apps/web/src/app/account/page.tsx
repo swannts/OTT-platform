@@ -13,6 +13,7 @@ import {
   DevicesSection,
   BillingSection,
   PreferencesSection,
+  PrivacyRequestsSection,
   useAccountData,
   useMultiProfiles,
   type AccountTab,
@@ -175,6 +176,7 @@ function AccountDashboardContent() {
           }}
         />
       )}
+      {activeTab === 'privacy' && <PrivacyRequestsSection emailVerified={Boolean(data?.user?.email_verified_at || user.email_verified_at)} />}
     </div>
   );
 }

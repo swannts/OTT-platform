@@ -1,3 +1,5 @@
+import { customScrollbar } from './css-baseline';
+
 // ----------------------------------------------------------------------
 
 const MuiDialog = {
@@ -9,6 +11,7 @@ const MuiDialog = {
       boxShadow: theme.customShadows.dialog,
       borderRadius: theme.shape.borderRadius * 2,
       ...(!ownerState.fullScreen && { margin: theme.spacing(2) }),
+      ...customScrollbar(theme),
     }),
     paperFullScreen: { borderRadius: 0 },
   },
@@ -26,7 +29,10 @@ const MuiDialogContent = {
    * STYLE
    *************************************** */
   styleOverrides: {
-    root: ({ theme }) => ({ padding: theme.spacing(0, 3) }),
+    root: ({ theme }) => ({
+      padding: theme.spacing(0, 3),
+      ...customScrollbar(theme),
+    }),
     dividers: ({ theme }) => ({
       borderTop: 0,
       borderBottomStyle: 'dashed',

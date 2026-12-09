@@ -4,6 +4,10 @@ const API = '/api/admin/media';
 
 export const mediaApi = {
   list: (params) => axios.get(`${API}/assets`, { params }).then((response) => response.data),
+  savedSearches: () => axios.get(`${API}/saved-searches`).then((response) => response.data),
+  createSavedSearch: (data) => axios.post(`${API}/saved-searches`, data).then((response) => response.data),
+  setSavedSearchSharing: (id, is_shared) => axios.put(`${API}/saved-searches/${encodeURIComponent(id)}/sharing`, { is_shared }).then((response) => response.data),
+  deleteSavedSearch: (searchId) => axios.delete(`${API}/saved-searches/${encodeURIComponent(searchId)}`).then((response) => response.data),
   overview: () => axios.get('/api/admin/media/overview').then((response) => response.data),
   storage: () => axios.get(`${API}/storage`).then((response) => response.data),
   archived: (params) => axios.get(`${API}/archived`, { params }).then((response) => response.data),
@@ -21,6 +25,10 @@ export const mediaApi = {
   quality: (assetId) => axios.get(`${API}/assets/${encodeURIComponent(assetId)}/quality`).then((response) => response.data),
   refreshProvider: (assetId) => axios.post(`${API}/assets/${encodeURIComponent(assetId)}/refresh-provider`).then((response) => response.data),
   providerStatus: () => axios.get(`${API}/provider-status`).then((response) => response.data),
+  uploadBatches: (params) => axios.get(`${API}/upload-batches`, { params }).then((response) => response.data),
+  createUploadBatch: (items) => axios.post(`${API}/upload-batches`, { items }).then((response) => response.data),
+  cancelUploadBatchItem: (batchId, itemId) => axios.post(`${API}/upload-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/cancel`).then((response) => response.data),
+  failUploadBatchItem: (batchId, itemId) => axios.post(`${API}/upload-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/fail`).then((response) => response.data),
   beginUpload: (data) => axios.post(`${API}/uploads`, data).then((response) => response.data),
   uploadChunk: (sessionId, index, formData, config = {}) =>
     axios.put(`${API}/uploads/${encodeURIComponent(sessionId)}/chunks/${index}`, formData, config).then((response) => response.data),

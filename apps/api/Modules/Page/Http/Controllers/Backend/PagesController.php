@@ -8,8 +8,6 @@ use Illuminate\Http\Request;
 use Yajra\DataTables\DataTables;
 use Modules\Page\Http\Requests\PageRequest;
 use App\Traits\ModuleTrait;
-use Stichoza\GoogleTranslate\GoogleTranslate;
-use Illuminate\Support\Facades\Cache;
 class PagesController extends Controller
 {
     protected string $exportClass = '\App\Exports\PageExport';
@@ -36,38 +34,17 @@ class PagesController extends Controller
 
     public function index(Request $request)
     {
-        $filter = [
-            'status' => $request->status,
-        ];
-
-        $module_action = 'List';
-
-        $export_import = true;
-        $export_columns = [
-            [
-                'value' => 'name',
-                'text' => ' Name',
-            ]
-        ];
-        $export_url = route('backend.pages.export');
-
-        return view('page::backend.pages.index', compact('module_action', 'filter', 'export_import', 'export_columns', 'export_url'));
+        $this->requireModernCms();
     }
 
     public function bulk_action(Request $request)
     {
-        $ids = explode(',', $request->rowIds);
-        $actionType = $request->action_type;
-        $moduleName = 'Page'; // Adjust as necessary for dynamic use
-
-        return $this->performBulkAction(Page::class, $ids, $actionType, $moduleName);
+        $this->requireModernCms();
     }
 
     public function update_status(Request $request, Page $id)
     {
-        $id->update(['status' => $request->status]);
-
-        return response()->json(['status' => true, 'message' => __('messages.status_updated_pages')]);
+        $this->requireModernCms();
     }
     public function index_data(Datatables $datatable, Request $request)
     {
@@ -124,31 +101,18 @@ class PagesController extends Controller
 
     public function create()
     {
-        $assets = ['textarea'];
-        $module_title = __('messages.new_page');
-        return view('page::backend.pages.create', compact('assets', 'module_title'));
+        $this->requireModernCms();
     }
 
 
     public function page(string $slug)
     {
-        $data = Page::where('slug', $slug)->first();
-        $navs = Page::all();
-        $module_action = 'Show';
-        return view('page::backend.pages.page', array_merge(compact('data', 'navs', 'module_action'), ['noLayout' => true]));
+        $this->requireModernCms();
     }
 
     public function store(PageRequest $request)
     {
-        $data = $request->all();
-        $page = Page::create($data);
-
-        Cache::forget('footer_data');
-
-        $message = trans('messages.create_form_pages');
-
-        return redirect()->route('backend.pages.index')->with('success', $message);
-
+        $this->requireModernCms();
     }
 
     /**
@@ -161,12 +125,7 @@ class PagesController extends Controller
 
     public function edit(int $id)
     {
-        $data = Page::findOrFail($id);
-        $module_title = __('messages.edit_page');
-
-        $assets = ['textarea'];
-        return view('page::backend.pages.edit', compact('data', 'assets', 'module_title'));
-
+        $this->requireModernCms();
     }
 
     /**
@@ -178,30 +137,11 @@ class PagesController extends Controller
      */
     public function update(PageRequest $request, Page $page)
     {
-        $requestData = $request->all();
-        $protectedSlugs = ['privacy-policy', 'terms-conditions'];
-        if (in_array($page->slug, $protectedSlugs)) {
-            unset($requestData['status']);
-        }
-        $page->update($requestData);
-
-        Cache::forget('footer_data');
-        $message = trans('messages.update_form_pages', ['type' => 'Viedo']);
-
-        return redirect()->route('backend.pages.index')->with('success', $message);
+        $this->requireModernCms();
     }
     public function show(string $slug, Request $request)
     {
-        // Find the page by slug
-        $page = Page::where('slug', $slug)->firstOrFail();
-
-        $currentLang = app()->getLocale();
-
-        $page->description = GoogleTranslate::trans($page->description, $currentLang);
-        $page->name = GoogleTranslate::trans($page->name, $currentLang);
-
-        // Pass the page data to the view
-        return view('page::backend.pages.show', compact('page'));
+        $this->requireModernCms();
     }
     /**
      * Remove the specified resource from storage.
@@ -212,31 +152,22 @@ class PagesController extends Controller
 
     public function destroy(int $id)    
     {
-        $data = Page::where('id', $id)->first();
-        $data->delete();
-
-        Cache::forget('footer_data');
-
-        $message = trans('messages.delete_form_pages', ['form' => 'Page']);
-        return response()->json(['message' => $message, 'status' => true], 200);
+        $this->requireModernCms();
 
     }
 
     public function restore(int $id)    
     {
-        $data = Page::withTrashed()->findOrFail($id);
-        $data->restore();
-        Cache::forget('footer_data');
-        $message = trans('messages.restore_form_pages', ['form' => 'Page']);
-        return response()->json(['message' => $message, 'status' => true], 200);
+        $this->requireModernCms();
     }
 
     public function forceDelete(int $id)    
     {
-        $data = Page::withTrashed()->findOrFail($id);
-        $data->forceDelete();
-        Cache::forget('footer_data');
-        $message = trans('messages.permanent_delete_form_pages', ['form' => 'Page']);
-        return response()->json(['message' => $message, 'status' => true], 200);
+        $this->requireModernCms();
+    }
+
+    private function requireModernCms(): never
+    {
+        abort(410, 'Static pages are managed through the authenticated administration CMS revision workflow.');
     }
 }

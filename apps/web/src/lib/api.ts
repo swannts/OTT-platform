@@ -53,6 +53,8 @@ export interface HomepageConfig {
     enabled: boolean;
     title: string;
     title_bn: string;
+    /** Empty means the row is available in every supported visitor language. */
+    target_languages?: Array<'en' | 'bn'>;
     content_ids: string[] | null;
     items?: unknown[];
     more_href?: string;
@@ -348,6 +350,14 @@ class ApiClient {
 
   async deleteAccount(): Promise<{ message?: string; status?: boolean }> {
     return this.request<{ message?: string; status?: boolean }>('/delete-account');
+  }
+
+  async getPrivacyRequests(): Promise<{ data?: Array<{ id: string; request_type: string; status: string; customer_note?: string | null; created_at: string; resolution_summary?: string | null }> }> {
+    return this.request<{ data?: Array<{ id: string; request_type: string; status: string; customer_note?: string | null; created_at: string; resolution_summary?: string | null }> }>('/me/privacy-requests');
+  }
+
+  async createPrivacyRequest(input: { request_type: 'access_export' | 'account_deletion'; customer_note?: string }): Promise<{ data?: { id: string; status: string } }> {
+    return this.request<{ data?: { id: string; status: string } }>('/me/privacy-requests', { method: 'POST', body: JSON.stringify(input) });
   }
 
   // ── Billing & Invoices ────────────────────────────────────────────────────
@@ -942,8 +952,12 @@ class ApiClient {
     return this.request<AppConfiguration>('/v3/app-configuration');
   }
 
-  async getPage(slug: string): Promise<{ title?: string; name?: string; description?: string; content?: string; [key: string]: unknown }> {
-    return this.request<{ title?: string; name?: string; description?: string; content?: string; [key: string]: unknown }>(`/v3/pages/${slug}`);
+  async getPage(slug: string, locale?: string): Promise<{ title?: string; name?: string; name_bn?: string | null; description?: string; description_bn?: string | null; content?: string; [key: string]: unknown }> {
+    return this.request<{ title?: string; name?: string; name_bn?: string | null; description?: string; description_bn?: string | null; content?: string }>(`/v3/pages/${encodeURIComponent(slug)}`, { locale });
+  }
+
+  async getFaqs(locale?: string): Promise<Array<{ id: string; question: string; answer: string }>> {
+    return this.request<Array<{ id: string; question: string; answer: string }>>('/v3/faqs', { locale });
   }
 }
 

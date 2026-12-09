@@ -7,6 +7,7 @@ use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use Carbon\Carbon;
 use App\Services\Cache\SubscriptionEntitlementCache;
+use App\Services\Subscriptions\SubscriptionEntitlementLifecycleService;
 use Illuminate\Support\Facades\DB;
 use Modules\Frontend\Models\PayPerView;
 use Modules\Frontend\Models\PayperviewTransaction;
@@ -138,25 +139,44 @@ class PaymentFulfillmentService
         $current = Subscription::query()->where('user_id', $userId)->where('status', 'active')
             ->whereNotNull('end_date')->where('end_date', '>', $now)
             ->orderByDesc('id')->lockForUpdate()->first();
+        $hasPaidHistory = $current !== null && SubscriptionTransactions::query()
+            ->where('subscriptions_id', $current->id)
+            ->where('payment_status', 'paid')
+            ->exists();
         $samePlanRenewal = $current
+            && $hasPaidHistory
             && $verifiedPaymentId !== null
             && $amount > 0
             && (int) $current->plan_id === (int) $plan->id
             && ! (bool) $current->is_trial;
 
         // Keep existing upgrade/downgrade behavior. Only same-plan paid renewals are stacked.
-        Subscription::query()->where('user_id', $userId)->where('status', 'active')
-            ->when($samePlanRenewal, fn ($query) => $query->where('id', '!=', $current->id))
-            ->update(['status' => 'inactive']);
-
+        // Preserve active or future governed complimentary grants across upgrades/downgrades.
         $startDate = $samePlanRenewal
             ? Carbon::parse((string) $current->end_date, 'UTC')->utc()->toDateTimeString()
             : $now->toDateTimeString();
         $endDate = $this->calculatePlanExpirationDate($startDate, $plan->duration, (int) ($plan->duration_value ?? 1));
+
+        if (! $samePlanRenewal) {
+            app(SubscriptionEntitlementLifecycleService::class)->preserveGovernedGrantsOnPaidActivation(
+                $userId,
+                Carbon::parse($endDate, 'UTC')->utc(),
+                $now
+            );
+        }
+
+        Subscription::query()->where('user_id', $userId)->where('status', 'active')
+            ->when($samePlanRenewal, fn ($query) => $query->where('id', '!=', $current->id))
+            ->where(function ($query): void {
+                $query->whereNull('identifier')->orWhere('identifier', 'not like', 'governed:%');
+            })
+            ->update(['status' => 'inactive']);
         $limitationData = PlanResource::collection([$plan]);
 
         if ($samePlanRenewal) {
             $subscription = $current;
+            $previousEnd = Carbon::parse((string) $current->end_date, 'UTC')->utc();
+            $newEnd = Carbon::parse($endDate, 'UTC')->utc();
             $subscription->forceFill([
                 'end_date' => $endDate,
                 'status' => 'active',
@@ -164,6 +184,18 @@ class PaymentFulfillmentService
                 'cancelled_at' => null,
                 'cancellation_reason' => null,
             ])->save();
+
+            // Preserve the order of approved future grants when this paid period grows.
+            // The customer row lock and surrounding fulfillment transaction serialize this
+            // reflow with other payment and adjustment operations.
+            if ($newEnd->gt($previousEnd)) {
+                app(SubscriptionEntitlementLifecycleService::class)->shiftGovernedGrantsForward(
+                    $userId,
+                    $previousEnd,
+                    $newEnd->getTimestamp() - $previousEnd->getTimestamp(),
+                    $now
+                );
+            }
         } else {
             $subscription = Subscription::create([
                 'plan_id' => $plan->id,
@@ -350,8 +382,14 @@ class PaymentFulfillmentService
         string $paymentType,
         string $transactionId
     ): PayPerView {
-        $accessDuration = (int) ($content->available_for ?? $content->access_duration ?? 2);
-        $viewExpiry = now()->addDays($accessDuration);
+        $availabilityDays = max(1, (int) ($content->available_for ?? 2));
+        $isRental = strtolower((string) ($content->purchase_type ?? 'rental')) === 'rental';
+        $configuredAccessDuration = (int) ($content->access_duration ?? 0);
+        // Compatibility for older catalog rows without the dedicated duration.
+        $accessDuration = $isRental
+            ? max(1, $configuredAccessDuration > 0 ? $configuredAccessDuration : $availabilityDays)
+            : null;
+        $viewExpiry = now()->addDays($availabilityDays);
 
         $ppv = PayPerView::create([
             'user_id' => $userId,
@@ -362,7 +400,7 @@ class PaymentFulfillmentService
             'discount_percentage' => $content->discount_percentage ?? 0,
             'view_expiry_date' => $viewExpiry,
             'access_duration' => $accessDuration,
-            'available_for' => $accessDuration,
+            'available_for' => $availabilityDays,
         ]);
 
         PayperviewTransaction::create([

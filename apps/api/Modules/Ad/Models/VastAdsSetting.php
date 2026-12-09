@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Modules\Ad\Database\factories\VastAdsSettingFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 class VastAdsSetting extends Model
 {
@@ -42,6 +43,13 @@ class VastAdsSetting extends Model
         'is_enable' => 'boolean',
         'status' => 'boolean',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $campaign): void {
+            if (empty($campaign->public_id)) $campaign->public_id = (string) Str::uuid7();
+        });
+    }
 
     // Scope for active ads
     public function scopeActive($query)

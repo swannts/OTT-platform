@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { User, Users, Shield, Smartphone, CreditCard, Sliders } from 'lucide-react';
+import { User, Users, Shield, Smartphone, CreditCard, Sliders, LockKeyhole } from 'lucide-react';
 import type { AccountTab } from '../types/account.types';
 import { useLocaleText } from '@/providers';
 
@@ -20,6 +20,7 @@ const TABS: { id: AccountTab; label: string; icon: React.ElementType }[] = [
   { id: 'security', label: 'Security & PIN', icon: Shield },
   { id: 'devices', label: 'Connected Devices', icon: Smartphone },
   { id: 'billing', label: 'Billing & History', icon: CreditCard },
+  { id: 'privacy', label: 'Privacy requests', icon: LockKeyhole },
 ];
 
 export function AccountNavTabs({

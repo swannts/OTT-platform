@@ -44,6 +44,18 @@ export const navData = [
     subheader: 'Overview',
     items: [
       { title: 'Overview', path: paths.dashboard.root, icon: ICONS.dashboard },
+      {
+        title: 'Approval inbox',
+        path: '/dashboard/approvals',
+        icon: ICONS.invoice,
+        permissions: ['content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve', 'finance.refunds.approve', 'finance.expenses.approve', 'finance.budgets.approve', 'partners.directory.approve', 'cms.faqs.approve', 'cms.blogs.approve', 'advertising.campaigns.approve'],
+      },
+      {
+        title: 'Administrative tasks',
+        path: '/dashboard/tasks',
+        icon: ICONS.job,
+        permissions: ['admin.tasks.view', 'admin.tasks.create', 'admin.tasks.assign'],
+      },
     ],
   },
   {
@@ -68,10 +80,58 @@ export const navData = [
         permissions: ['content.submit', 'content.review', 'content.approve', 'content.publish'],
       },
       {
+        title: 'Suitability checklist',
+        path: '/dashboard/content/suitability',
+        icon: ICONS.label,
+        permission: 'content.suitability.manage',
+      },
+      {
+        title: 'Release calendar',
+        path: '/dashboard/content/releases',
+        icon: ICONS.calendar,
+        permission: 'content.view',
+      },
+      {
+        title: 'Archived content',
+        path: '/dashboard/content/archive',
+        icon: ICONS.file,
+        permission: 'content.view',
+      },
+      {
+        title: 'Static pages',
+        path: '/dashboard/cms/pages',
+        icon: ICONS.file,
+        permission: 'cms.pages.view',
+      },
+      {
+        title: 'FAQ content',
+        path: '/dashboard/cms/faqs',
+        icon: ICONS.chat,
+        permissions: ['cms.faqs.view', 'cms.faqs.manage', 'cms.faqs.approve'],
+      },
+      {
+        title: 'Blog and articles',
+        path: '/dashboard/cms/blogs',
+        icon: ICONS.blog,
+        permissions: ['cms.blogs.view', 'cms.blogs.manage', 'cms.blogs.approve'],
+      },
+      {
+        title: 'Advertising',
+        path: '/dashboard/advertising',
+        icon: ICONS.ecommerce,
+        permissions: ['advertising.campaigns.view', 'advertising.campaigns.manage', 'advertising.campaigns.approve'],
+      },
+      {
         title: 'Content licensing',
         path: '/dashboard/content/licensing',
         icon: ICONS.lock,
         permission: 'content.view',
+      },
+      {
+        title: 'Content acquisition',
+        path: '/dashboard/content/acquisition',
+        icon: ICONS.invoice,
+        permissions: ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'],
       },
     ],
   },
@@ -94,13 +154,36 @@ export const navData = [
     ],
   },
   {
+    subheader: 'Commercial partners',
+    items: [
+      {
+        title: 'Partner directory',
+        path: '/dashboard/partners',
+        icon: ICONS.user,
+        permissions: ['partners.directory.view', 'partners.directory.manage', 'partners.directory.approve'],
+      },
+    ],
+  },
+  {
     subheader: 'Subscriptions',
     items: [
+      {
+        title: 'Pay-per-view operations',
+        path: '/dashboard/ppv',
+        icon: ICONS.invoice,
+        permission: 'ppv.operations.view',
+      },
       {
         title: 'Subscriptions',
         path: '/dashboard/subscriptions',
         icon: ICONS.invoice,
         permission: 'subscriptions.view',
+      },
+      {
+        title: 'Subscription adjustments',
+        path: '/dashboard/subscriptions/adjustments',
+        icon: ICONS.invoice,
+        permission: 'subscriptions.adjustments.view',
       },
     ],
   },
@@ -112,6 +195,30 @@ export const navData = [
         path: '/dashboard/finance',
         icon: ICONS.invoice,
         permission: 'finance.payments.view',
+      },
+      {
+        title: 'Expense claims',
+        path: '/dashboard/finance/expenses',
+        icon: ICONS.invoice,
+        permission: 'finance.expenses.view',
+      },
+      {
+        title: 'Budgets',
+        path: '/dashboard/finance/budgets',
+        icon: ICONS.invoice,
+        permission: 'finance.budgets.view',
+      },
+      {
+        title: 'Accounting & GL',
+        path: '/dashboard/finance/accounting',
+        icon: ICONS.invoice,
+        permission: 'finance.accounting.view',
+      },
+      {
+        title: 'Royalties & Revenue Share',
+        path: '/dashboard/finance/royalties',
+        icon: ICONS.invoice,
+        permission: 'finance.royalties.view',
       },
     ],
   },
@@ -130,6 +237,12 @@ export const navData = [
         icon: ICONS.mail,
         permission: 'marketing.notifications.manage',
       },
+      {
+        title: 'Advertising & Experiments',
+        path: '/dashboard/advertising/commercials',
+        icon: ICONS.blog,
+        permission: 'advertising.campaigns.view',
+      },
     ],
   },
   {
@@ -140,6 +253,12 @@ export const navData = [
         path: '/dashboard/analytics',
         icon: ICONS.analytics,
         permissions: ['analytics.audience.view', 'analytics.subscriptions.view', 'analytics.content.view', 'analytics.revenue.view', 'analytics.playback.view'],
+      },
+      {
+        title: 'Executive BI',
+        path: '/dashboard/analytics/executive',
+        icon: ICONS.analytics,
+        permission: 'analytics.revenue.view',
       },
     ],
   },
@@ -161,6 +280,17 @@ export const navData = [
     ],
   },
   {
+    subheader: 'Approvals and automation',
+    items: [
+      {
+        title: 'Business rules',
+        path: '/dashboard/operations/automation',
+        icon: ICONS.job,
+        permissions: ['operations.automation.view', 'operations.automation.manage'],
+      },
+    ],
+  },
+  {
     subheader: 'Access and security',
     items: [
       {
@@ -176,6 +306,12 @@ export const navData = [
         permission: 'admin.staff.view',
       },
       {
+        title: 'Departments',
+        path: '/dashboard/access/departments',
+        icon: ICONS.folder,
+        permissions: ['admin.departments.view', 'admin.departments.manage'],
+      },
+      {
         title: 'Permissions',
         path: '/dashboard/access/permissions',
         icon: ICONS.parameter,
@@ -186,6 +322,35 @@ export const navData = [
         path: '/dashboard/access/audit',
         icon: ICONS.file,
         permission: 'audit.view',
+      },
+      {
+        title: 'Privacy requests',
+        path: '/dashboard/governance/privacy-requests',
+        icon: ICONS.lock,
+        permissions: ['privacy.requests.view', 'privacy.requests.manage', 'privacy.requests.approve'],
+      },
+      {
+        title: 'Security & Governance',
+        path: '/dashboard/governance/security',
+        icon: ICONS.lock,
+        permission: 'security.governance.view',
+      },
+    ],
+  },
+  {
+    subheader: 'Platform configuration',
+    items: [
+      {
+        title: 'General settings',
+        path: '/dashboard/settings/general',
+        icon: ICONS.parameter,
+        permission: 'settings.general.manage',
+      },
+      {
+        title: 'Platform & Ops Config',
+        path: '/dashboard/settings/platform',
+        icon: ICONS.parameter,
+        permission: 'settings.general.manage',
       },
     ],
   },

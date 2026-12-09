@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -43,20 +44,20 @@ const TABS = [
 export function MediaManagementPage() {
   const { user } = useAuthContext();
   const permissions = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
-  const visibleTabs = TABS.filter(({ id, permission }) => permissions.has(permission) && (id !== 'quality' || permissions.has('media.quality.review')));
-  const [tab, setTab] = useState('overview');
-
-  const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : visibleTabs[0]?.id;
+  const visibleTabs = useMemo(() => TABS.filter(({ id, permission }) => permissions.has(permission) && (id !== 'quality' || permissions.has('media.quality.review'))), [permissions]);
+  const visibleTabIds = useMemo(() => visibleTabs.map(({ id }) => id), [visibleTabs]);
+  const { value: activeTab, onChange: handleTabChange } = useUrlTabs('/dashboard/media', visibleTabIds, visibleTabIds[0]);
   const canRetry = permissions.has('media.transcode.retry');
   const canArchive = permissions.has('media.delete');
   const canManageProcessing = permissions.has('media.processing.manage');
   const canRestore = permissions.has('media.archive.restore');
+  const canShareSearches = permissions.has('media.saved_searches.share');
   const canUpload = permissions.has('media.upload');
   const canApproveReplacements = permissions.has('media.quality.review');
 
   const content = {
     overview: <MediaOverview />,
-    library: <MediaLibrary canDelete={canArchive} canRetry={canRetry} />,
+    library: <MediaLibrary canDelete={canArchive} canRetry={canRetry} canShareSearches={canShareSearches} />,
     artwork: <MediaArtworkPanel canUpload={canUpload} />,
     processing: <MediaProcessingQueue canManage={canManageProcessing} />,
     quality: <MediaQualityQueue />,
@@ -82,7 +83,7 @@ export function MediaManagementPage() {
       </Box>
       <Tabs
         value={activeTab}
-        onChange={(_, value) => setTab(value)}
+        onChange={handleTabChange}
         variant="scrollable"
         allowScrollButtonsMobile
         sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}

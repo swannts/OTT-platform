@@ -1,9 +1,12 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useUrlTabs } from 'src/hooks/use-url-tabs';
 
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,15 +17,10 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControl from '@mui/material/FormControl';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
-import InputLabel from '@mui/material/InputLabel';
 import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Table from '@mui/material/Table';
@@ -32,9 +30,9 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { Iconify } from 'src/components/iconify';
 import { useAuthContext } from 'src/auth/hooks';
@@ -74,9 +72,126 @@ const emptyEntertainmentForm = {
   IMDb_rating: '',
   content_rating: '',
   is_restricted: false,
-  genre_ids: [],
-  talent_ids: [],
+  genres: [],
+  talents: [],
 };
+
+const EntertainmentSchema = zod.object({
+  name: zod.string().trim().min(1, 'Title is required.'),
+  name_bn: zod.string().optional().default(''),
+  type: zod.enum(['movie', 'tvshow']).default('movie'),
+  short_description: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  description_bn: zod.string().optional().default(''),
+  poster_url: zod.string().optional().default(''),
+  thumbnail_url: zod.string().optional().default(''),
+  media_asset_id: zod.union([zod.string(), zod.number()]).optional().default(''),
+  trailer_url: zod.string().optional().default(''),
+  duration: zod.string().optional().default(''),
+  release_date: zod.string().optional().default(''),
+  language: zod.string().optional().default(''),
+  movie_access: zod.enum(['free', 'paid', 'pay-per-view']).default('free'),
+  plan_id: zod.union([zod.string(), zod.number()]).optional().default(''),
+  price: zod.union([zod.string(), zod.number()]).optional().default(''),
+  purchase_type: zod.enum(['rental', 'onetime']).optional().default('rental'),
+  available_for: zod.union([zod.string(), zod.number()]).optional().default(''),
+  access_duration: zod.union([zod.string(), zod.number()]).optional().default(''),
+  discount: zod.union([zod.string(), zod.number()]).optional().default(''),
+  IMDb_rating: zod.union([zod.string(), zod.number()]).optional().default(''),
+  content_rating: zod.string().optional().default(''),
+  is_restricted: zod.boolean().default(false),
+  genres: zod.array(zod.any()).default([]),
+  talents: zod.array(zod.any()).default([]),
+}).superRefine((data, ctx) => {
+  if (data.movie_access === 'paid' && !data.plan_id) {
+    ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['plan_id'], message: 'Subscription plan is required.' });
+  }
+  if (data.movie_access === 'pay-per-view') {
+    if (data.price === '' || data.price === null || data.price === undefined) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['price'], message: 'Price is required.' });
+    }
+    if (data.available_for === '' || data.available_for === null || data.available_for === undefined) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['available_for'], message: 'Available for (days) is required.' });
+    }
+    if (data.purchase_type === 'rental' && (data.access_duration === '' || data.access_duration === null || data.access_duration === undefined)) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['access_duration'], message: 'Rental access (days) is required.' });
+    }
+  }
+});
+
+const SeasonSchema = zod.object({
+  name: zod.string().trim().min(1, 'Season name is required.'),
+  entertainment_id: zod.union([zod.string(), zod.number()]).refine((val) => val !== '' && val !== null && val !== undefined, 'TV Show is required.'),
+  season_number: zod.union([zod.string(), zod.number()]).optional().default(''),
+  short_desc: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  poster_url: zod.string().optional().default(''),
+  status: zod.boolean().default(false),
+});
+
+const EpisodeSchema = zod.object({
+  name: zod.string().trim().min(1, 'Episode title is required.'),
+  name_bn: zod.string().optional().default(''),
+  entertainment_id: zod.union([zod.string(), zod.number()]).refine((val) => val !== '' && val !== null && val !== undefined, 'TV Show is required.'),
+  season_id: zod.union([zod.string(), zod.number()]).refine((val) => val !== '' && val !== null && val !== undefined, 'Season is required.'),
+  episode_number: zod.union([zod.string(), zod.number()]).optional().default(''),
+  short_desc: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  poster_url: zod.string().optional().default(''),
+  media_asset_id: zod.union([zod.string(), zod.number()]).optional().default(''),
+  duration: zod.string().optional().default(''),
+  release_date: zod.string().optional().default(''),
+  access: zod.enum(['free', 'paid', 'pay-per-view']).default('free'),
+  plan_id: zod.union([zod.string(), zod.number()]).optional().default(''),
+  price: zod.union([zod.string(), zod.number()]).optional().default(''),
+  purchase_type: zod.enum(['rental', 'onetime']).optional().default('rental'),
+  available_for: zod.union([zod.string(), zod.number()]).optional().default(''),
+  access_duration: zod.union([zod.string(), zod.number()]).optional().default(''),
+  discount: zod.union([zod.string(), zod.number()]).optional().default(''),
+  IMDb_rating: zod.union([zod.string(), zod.number()]).optional().default(''),
+  content_rating: zod.string().optional().default(''),
+  is_restricted: zod.boolean().default(false),
+}).superRefine((data, ctx) => {
+  if (data.access === 'paid' && !data.plan_id) {
+    ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['plan_id'], message: 'Subscription plan is required.' });
+  }
+  if (data.access === 'pay-per-view') {
+    if (data.price === '' || data.price === null || data.price === undefined) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['price'], message: 'Price is required.' });
+    }
+    if (data.available_for === '' || data.available_for === null || data.available_for === undefined) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['available_for'], message: 'Available for (days) is required.' });
+    }
+    if (data.purchase_type === 'rental' && (data.access_duration === '' || data.access_duration === null || data.access_duration === undefined)) {
+      ctx.addIssue({ code: zod.ZodIssueCode.custom, path: ['access_duration'], message: 'Rental access (days) is required.' });
+    }
+  }
+});
+
+const GenreSchema = zod.object({
+  name: zod.string().trim().min(1, 'Name is required.'),
+  name_bn: zod.string().optional().default(''),
+  slug: zod.string().optional().default(''),
+  file_url: zod.string().optional().default(''),
+  description: zod.string().optional().default(''),
+  status: zod.boolean().default(true),
+});
+
+const CastCrewSchema = zod.object({
+  name: zod.string().trim().min(1, 'Name is required.'),
+  type: zod.enum(['actor', 'director']).default('actor'),
+  designation: zod.string().optional().default(''),
+  place_of_birth: zod.string().optional().default(''),
+  dob: zod.string().optional().default(''),
+  tmdb_id: zod.string().optional().default(''),
+  file_url: zod.string().optional().default(''),
+  bio: zod.string().optional().default(''),
+  status: zod.boolean().default(true),
+});
+
+const RetryImportSchema = zod.object({
+  reason: zod.string().trim().min(10, 'Reason must be at least 10 characters.').max(500),
+});
 
 const emptySeasonForm = {
   name: '',
@@ -152,7 +267,8 @@ export function CatalogManagementPage() {
   const canSubmit = hasPermission(user, 'content.submit');
   const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
 
-  const [tab, setTab] = useState(0);
+  const CATALOG_TABS = ['movies-shows', 'seasons-episodes', 'genres', 'cast-crew', 'bulk-import'];
+  const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/catalog', CATALOG_TABS, 'movies-shows');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [plans, setPlans] = useState([]);
@@ -161,7 +277,6 @@ export function CatalogManagementPage() {
   const [talentAssignmentOptions, setTalentAssignmentOptions] = useState([]);
 
   // Movies & TV Shows state
-  const [entFilters, setEntFilters] = useState({ search: '', type: '', status: '' });
   const [entApplied, setEntApplied] = useState({});
   const [entRows, setEntRows] = useState([]);
   const [entMeta, setEntMeta] = useState({ total: 0 });
@@ -170,8 +285,9 @@ export function CatalogManagementPage() {
   const [entLoading, setEntLoading] = useState(false);
   const [entDialogOpen, setEntDialogOpen] = useState(false);
   const [editingEnt, setEditingEnt] = useState(null);
-  const [entForm, setEntForm] = useState(emptyEntertainmentForm);
   const [entSaving, setEntSaving] = useState(false);
+  const [entDuplicates, setEntDuplicates] = useState([]);
+  const [entDuplicateError, setEntDuplicateError] = useState('');
 
   // Seasons & Episodes state
   const [showOptions, setShowOptions] = useState([]);
@@ -180,7 +296,6 @@ export function CatalogManagementPage() {
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [seasonDialogOpen, setSeasonDialogOpen] = useState(false);
   const [editingSeason, setEditingSeason] = useState(null);
-  const [seasonForm, setSeasonForm] = useState(emptySeasonForm);
   const [seasonSaving, setSeasonSaving] = useState(false);
 
   const [episodeFilterShow, setEpisodeFilterShow] = useState('');
@@ -191,11 +306,9 @@ export function CatalogManagementPage() {
   const [episodeLoading, setEpisodeLoading] = useState(false);
   const [episodeDialogOpen, setEpisodeDialogOpen] = useState(false);
   const [editingEpisode, setEditingEpisode] = useState(null);
-  const [episodeForm, setEpisodeForm] = useState(emptyEpisodeForm);
   const [episodeSaving, setEpisodeSaving] = useState(false);
 
   // Genres state
-  const [genreSearch, setGenreSearch] = useState('');
   const [genreAppliedSearch, setGenreAppliedSearch] = useState('');
   const [genreRows, setGenreRows] = useState([]);
   const [genreMeta, setGenreMeta] = useState({ total: 0 });
@@ -203,11 +316,9 @@ export function CatalogManagementPage() {
   const [genreLoading, setGenreLoading] = useState(false);
   const [genreDialogOpen, setGenreDialogOpen] = useState(false);
   const [editingGenre, setEditingGenre] = useState(null);
-  const [genreForm, setGenreForm] = useState(emptyGenreForm);
   const [genreSaving, setGenreSaving] = useState(false);
 
   // Cast & Crew state
-  const [castFilters, setCastFilters] = useState({ search: '', type: '' });
   const [castApplied, setCastApplied] = useState({});
   const [castRows, setCastRows] = useState([]);
   const [castMeta, setCastMeta] = useState({ total: 0 });
@@ -215,7 +326,6 @@ export function CatalogManagementPage() {
   const [castLoading, setCastLoading] = useState(false);
   const [castDialogOpen, setCastDialogOpen] = useState(false);
   const [editingCast, setEditingCast] = useState(null);
-  const [castForm, setCastForm] = useState(emptyCastCrewForm);
   const [castSaving, setCastSaving] = useState(false);
 
   // Shared delete confirmation state
@@ -223,11 +333,59 @@ export function CatalogManagementPage() {
   const [deleting, setDeleting] = useState(false);
 
   // Bulk import state
-  const [importEntity, setImportEntity] = useState('movies');
-  const [importCastType, setImportCastType] = useState('actor');
   const [importFile, setImportFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
+  const [importRuns, setImportRuns] = useState([]);
+  const [importPage, setImportPage] = useState(0);
+  const [importMeta, setImportMeta] = useState({ total: 0 });
+  const [retryImportRun, setRetryImportRun] = useState(null);
+  const [retryingImport, setRetryingImport] = useState(false);
+
+  const entFilterMethods = useForm({ defaultValues: { search: '', type: '', status: '' } });
+  const seasonFilterMethods = useForm({ defaultValues: { entertainment_id: '' } });
+  const episodeFilterMethods = useForm({ defaultValues: { entertainment_id: '', season_id: '' } });
+  const genreSearchMethods = useForm({ defaultValues: { search: '' } });
+  const castFilterMethods = useForm({ defaultValues: { search: '', type: '' } });
+  const bulkImportMethods = useForm({ defaultValues: { entity: 'movies', cast_type: 'actor' } });
+
+  const entMethods = useForm({ resolver: zodResolver(EntertainmentSchema), defaultValues: emptyEntertainmentForm });
+  const seasonMethods = useForm({ resolver: zodResolver(SeasonSchema), defaultValues: emptySeasonForm });
+  const episodeMethods = useForm({ resolver: zodResolver(EpisodeSchema), defaultValues: emptyEpisodeForm });
+  const genreMethods = useForm({ resolver: zodResolver(GenreSchema), defaultValues: emptyGenreForm });
+  const castMethods = useForm({ resolver: zodResolver(CastCrewSchema), defaultValues: emptyCastCrewForm });
+  const retryImportMethods = useForm({ resolver: zodResolver(RetryImportSchema), defaultValues: { reason: '' } });
+
+  const watchedEntName = entMethods.watch('name');
+  const watchedEntNameBn = entMethods.watch('name_bn');
+  const watchedEntMediaAssetId = entMethods.watch('media_asset_id');
+  const watchedEntAccess = entMethods.watch('movie_access');
+  const watchedEntPurchaseType = entMethods.watch('purchase_type');
+
+  const watchedEpMediaAssetId = episodeMethods.watch('media_asset_id');
+  const watchedEpAccess = episodeMethods.watch('access');
+  const watchedEpPurchaseType = episodeMethods.watch('purchase_type');
+
+  const watchedImportEntity = bulkImportMethods.watch('entity');
+  const watchedRetryReason = retryImportMethods.watch('reason') || '';
+
+  const watchedSeasonFilterShow = seasonFilterMethods.watch('entertainment_id');
+  const watchedEpisodeFilterShow = episodeFilterMethods.watch('entertainment_id');
+  const watchedEpisodeFilterSeason = episodeFilterMethods.watch('season_id');
+
+  useEffect(() => {
+    setSeasonFilterShow(watchedSeasonFilterShow);
+  }, [watchedSeasonFilterShow]);
+
+  useEffect(() => {
+    setEpisodeFilterShow(watchedEpisodeFilterShow);
+    setEpisodePage(0);
+  }, [watchedEpisodeFilterShow]);
+
+  useEffect(() => {
+    setEpisodeFilterSeason(watchedEpisodeFilterSeason);
+    setEpisodePage(0);
+  }, [watchedEpisodeFilterSeason]);
 
   useEffect(() => {
     if (!canView) return;
@@ -245,9 +403,69 @@ export function CatalogManagementPage() {
       setTalentAssignmentOptions(talent?.data || []);
     }).catch(() => { setGenreAssignmentOptions([]); setTalentAssignmentOptions([]); });
     if (canAttachMedia) catalogApi.listMediaAssets({ status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })
-      .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category)))
+      .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category))))
       .catch(() => setMediaAssets([]));
   }, [canAttachMedia, canView]);
+
+  const loadImportRuns = useCallback(async (page = importPage) => {
+    const response = await catalogApi.listImports({ page: page + 1, per_page: 20 });
+    setImportMeta(response.meta || { total: 0 });
+    return response.data || [];
+  }, [importPage]);
+
+  useEffect(() => {
+    if (tab !== 4) return undefined;
+
+    let active = true;
+    let timer;
+    const refresh = async () => {
+      try {
+        const runs = await loadImportRuns();
+        if (!active) return;
+        setImportRuns(runs);
+        if (runs.some((run) => ['queued', 'processing', 'retrying'].includes(run.status))) {
+          timer = setTimeout(refresh, 5000);
+        }
+      } catch (cause) {
+        if (active) setError(firstError(cause, 'Could not load import history.'));
+      }
+    };
+
+    refresh();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [loadImportRuns, tab]);
+
+  useEffect(() => {
+    if (!entDialogOpen) return undefined;
+    const title = (watchedEntName || '').trim();
+    const titleBn = (watchedEntNameBn || '').trim();
+    if (title.length < 3 && titleBn.length < 3) {
+      setEntDuplicates([]);
+      setEntDuplicateError('');
+      return undefined;
+    }
+
+    setEntDuplicates([]);
+    setEntDuplicateError('');
+    let active = true;
+    const timer = setTimeout(() => {
+      rbacApi.contentDuplicates({
+        content_type: 'entertainment',
+        title: title.length >= 3 ? title : undefined,
+        title_bn: titleBn.length >= 3 ? titleBn : undefined,
+        exclude_id: editingEnt?.id,
+      }).then((response) => {
+        if (active) { setEntDuplicates(response.data || []); setEntDuplicateError(''); }
+      }).catch((cause) => {
+        if (active) { setEntDuplicates([]); setEntDuplicateError(firstError(cause, 'Possible duplicate titles could not be checked.')); }
+      });
+    }, 300);
+
+    return () => { active = false; clearTimeout(timer); };
+  }, [entDialogOpen, watchedEntName, watchedEntNameBn, editingEnt]);
 
   const loadEntertainments = useCallback(async () => {
     if (!canView) return;
@@ -334,28 +552,30 @@ export function CatalogManagementPage() {
   }, [canView, castApplied, castPage]);
 
   useEffect(() => {
-    if (tab === 0) loadEntertainments();
-    else if (tab === 1) {
+    if (tab === 'movies-shows') loadEntertainments();
+    else if (tab === 'seasons-episodes') {
       loadSeasons();
       loadEpisodes();
-    } else if (tab === 2) loadGenres();
-    else if (tab === 3) loadCastCrew();
+    } else if (tab === 'genres') loadGenres();
+    else if (tab === 'cast-crew') loadCastCrew();
   }, [tab, loadEntertainments, loadSeasons, loadEpisodes, loadGenres, loadCastCrew]);
 
   // Entertainment handlers
   const openCreateEnt = () => {
     setEditingEnt(null);
-    setEntForm(emptyEntertainmentForm);
+    entMethods.reset(emptyEntertainmentForm);
     setEntDialogOpen(true);
   };
 
   const openEditEnt = async (item) => {
     try {
       const detail = await catalogApi.getEntertainment(item.id);
-      setGenreAssignmentOptions((current) => [...new Map([...current, ...(detail.genres || [])].map((option) => [option.id, option])).values()]);
-      setTalentAssignmentOptions((current) => [...new Map([...current, ...(detail.talents || [])].map((option) => [option.id, option])).values()]);
+      const nextGenres = [...new Map([...genreAssignmentOptions, ...(detail.genres || [])].map((option) => [option.id, option])).values()];
+      const nextTalents = [...new Map([...talentAssignmentOptions, ...(detail.talents || [])].map((option) => [option.id, option])).values()];
+      setGenreAssignmentOptions(nextGenres);
+      setTalentAssignmentOptions(nextTalents);
       setEditingEnt(item);
-      setEntForm({
+      entMethods.reset({
         name: detail.name || '', name_bn: detail.name_bn || '', type: detail.type || 'movie',
         short_description: detail.short_description || '', description: detail.description || '', description_bn: detail.description_bn || '',
         poster_url: detail.poster_url || '', thumbnail_url: detail.thumbnail_url || '', media_asset_id: detail.media_asset_id || '',
@@ -363,32 +583,33 @@ export function CatalogManagementPage() {
         language: detail.language || '', movie_access: detail.movie_access || 'free', plan_id: detail.plan_id ?? '', price: detail.price ?? '',
         purchase_type: detail.purchase_type || 'rental', available_for: detail.available_for ?? '', access_duration: detail.access_duration ?? '',
         discount: detail.discount ?? '', IMDb_rating: detail.IMDb_rating ?? '', content_rating: detail.content_rating || '',
-        is_restricted: Boolean(detail.is_restricted), genre_ids: detail.genre_ids || [], talent_ids: detail.talent_ids || [],
+        is_restricted: Boolean(detail.is_restricted),
+        genres: nextGenres.filter((option) => (detail.genre_ids || []).includes(option.id)),
+        talents: nextTalents.filter((option) => (detail.talent_ids || []).includes(option.id)),
       });
       setEntDialogOpen(true);
     } catch (cause) { setError(firstError(cause, 'Could not load catalog metadata for editing.')); }
   };
 
-  const saveEntertainment = async (event) => {
-    event.preventDefault();
+  const saveEntertainment = entMethods.handleSubmit(async (data) => {
     setEntSaving(true);
     setError('');
     setNotice('');
     try {
-      const { media_asset_id: selectedMediaAssetId, ...editableFields } = entForm;
+      const { media_asset_id: selectedMediaAssetId, genres: selectedGenres, talents: selectedTalents, ...editableFields } = data;
       const payload = {
         ...editableFields,
         ...(canAttachMedia ? { media_asset_id: selectedMediaAssetId ? Number(selectedMediaAssetId) : null } : {}),
-        genre_ids: entForm.genre_ids,
-        talent_ids: entForm.talent_ids,
-        plan_id: entForm.movie_access === 'paid' && entForm.plan_id ? Number(entForm.plan_id) : null,
-        price: entForm.movie_access === 'pay-per-view' && entForm.price !== '' ? Number(entForm.price) : null,
-        purchase_type: entForm.movie_access === 'pay-per-view' ? entForm.purchase_type : null,
-        available_for: entForm.movie_access === 'pay-per-view' && entForm.available_for !== '' ? Number(entForm.available_for) : null,
-        access_duration: entForm.movie_access === 'pay-per-view' && entForm.purchase_type === 'rental' && entForm.access_duration !== '' ? Number(entForm.access_duration) : null,
-        discount: entForm.movie_access === 'pay-per-view' && entForm.discount !== '' ? Number(entForm.discount) : null,
-        IMDb_rating: entForm.IMDb_rating !== '' ? Number(entForm.IMDb_rating) : null,
-        release_date: entForm.release_date || null,
+        genre_ids: (selectedGenres || []).map((option) => option.id),
+        talent_ids: (selectedTalents || []).map((option) => option.id),
+        plan_id: data.movie_access === 'paid' && data.plan_id ? Number(data.plan_id) : null,
+        price: data.movie_access === 'pay-per-view' && data.price !== '' ? Number(data.price) : null,
+        purchase_type: data.movie_access === 'pay-per-view' ? data.purchase_type : null,
+        available_for: data.movie_access === 'pay-per-view' && data.available_for !== '' ? Number(data.available_for) : null,
+        access_duration: data.movie_access === 'pay-per-view' && data.purchase_type === 'rental' && data.access_duration !== '' ? Number(data.access_duration) : null,
+        discount: data.movie_access === 'pay-per-view' && data.discount !== '' ? Number(data.discount) : null,
+        IMDb_rating: data.IMDb_rating !== '' ? Number(data.IMDb_rating) : null,
+        release_date: data.release_date || null,
       };
       if (editingEnt) {
         await catalogApi.updateEntertainment(editingEnt.id, payload);
@@ -405,7 +626,7 @@ export function CatalogManagementPage() {
     } finally {
       setEntSaving(false);
     }
-  };
+  });
 
   const submitForReview = async (contentType, item) => {
     setError('');
@@ -423,13 +644,13 @@ export function CatalogManagementPage() {
   // Season handlers
   const openCreateSeason = () => {
     setEditingSeason(null);
-    setSeasonForm({ ...emptySeasonForm, entertainment_id: seasonFilterShow || showOptions[0]?.id || '' });
+    seasonMethods.reset({ ...emptySeasonForm, entertainment_id: seasonFilterShow || showOptions[0]?.id || '' });
     setSeasonDialogOpen(true);
   };
 
   const openEditSeason = (season) => {
     setEditingSeason(season);
-    setSeasonForm({
+    seasonMethods.reset({
       name: season.name || '',
       entertainment_id: season.entertainment_id || '',
       season_number: season.season_number ?? '',
@@ -441,15 +662,14 @@ export function CatalogManagementPage() {
     setSeasonDialogOpen(true);
   };
 
-  const saveSeason = async (event) => {
-    event.preventDefault();
+  const saveSeason = seasonMethods.handleSubmit(async (data) => {
     setSeasonSaving(true);
     setError('');
     setNotice('');
     try {
       const payload = {
-        ...seasonForm,
-        season_number: seasonForm.season_number !== '' ? Number(seasonForm.season_number) : null,
+        ...data,
+        season_number: data.season_number !== '' ? Number(data.season_number) : null,
       };
       if (editingSeason) {
         await catalogApi.updateSeason(editingSeason.id, payload);
@@ -465,12 +685,12 @@ export function CatalogManagementPage() {
     } finally {
       setSeasonSaving(false);
     }
-  };
+  });
 
   // Episode handlers
   const openCreateEpisode = () => {
     setEditingEpisode(null);
-    setEpisodeForm({
+    episodeMethods.reset({
       ...emptyEpisodeForm,
       entertainment_id: episodeFilterShow || showOptions[0]?.id || '',
       season_id: episodeFilterSeason || seasonRows[0]?.id || '',
@@ -480,7 +700,7 @@ export function CatalogManagementPage() {
 
   const openEditEpisode = (ep) => {
     setEditingEpisode(ep);
-    setEpisodeForm({
+    episodeMethods.reset({
       name: ep.name || '',
       name_bn: ep.name_bn || '',
       entertainment_id: ep.entertainment_id || '',
@@ -506,25 +726,24 @@ export function CatalogManagementPage() {
     setEpisodeDialogOpen(true);
   };
 
-  const saveEpisode = async (event) => {
-    event.preventDefault();
+  const saveEpisode = episodeMethods.handleSubmit(async (data) => {
     setEpisodeSaving(true);
     setError('');
     setNotice('');
     try {
-      const { media_asset_id: selectedMediaAssetId, ...editableFields } = episodeForm;
+      const { media_asset_id: selectedMediaAssetId, ...editableFields } = data;
       const payload = {
         ...editableFields,
         ...(canAttachMedia ? { media_asset_id: selectedMediaAssetId ? Number(selectedMediaAssetId) : null } : {}),
-        episode_number: episodeForm.episode_number !== '' ? Number(episodeForm.episode_number) : null,
-        plan_id: episodeForm.access === 'paid' && episodeForm.plan_id ? Number(episodeForm.plan_id) : null,
-        price: episodeForm.access === 'pay-per-view' && episodeForm.price !== '' ? Number(episodeForm.price) : null,
-        purchase_type: episodeForm.access === 'pay-per-view' ? episodeForm.purchase_type : null,
-        available_for: episodeForm.access === 'pay-per-view' && episodeForm.available_for !== '' ? Number(episodeForm.available_for) : null,
-        access_duration: episodeForm.access === 'pay-per-view' && episodeForm.purchase_type === 'rental' && episodeForm.access_duration !== '' ? Number(episodeForm.access_duration) : null,
-        discount: episodeForm.access === 'pay-per-view' && episodeForm.discount !== '' ? Number(episodeForm.discount) : null,
-        IMDb_rating: episodeForm.IMDb_rating !== '' ? Number(episodeForm.IMDb_rating) : null,
-        release_date: episodeForm.release_date || null,
+        episode_number: data.episode_number !== '' ? Number(data.episode_number) : null,
+        plan_id: data.access === 'paid' && data.plan_id ? Number(data.plan_id) : null,
+        price: data.access === 'pay-per-view' && data.price !== '' ? Number(data.price) : null,
+        purchase_type: data.access === 'pay-per-view' ? data.purchase_type : null,
+        available_for: data.access === 'pay-per-view' && data.available_for !== '' ? Number(data.available_for) : null,
+        access_duration: data.access === 'pay-per-view' && data.purchase_type === 'rental' && data.access_duration !== '' ? Number(data.access_duration) : null,
+        discount: data.access === 'pay-per-view' && data.discount !== '' ? Number(data.discount) : null,
+        IMDb_rating: data.IMDb_rating !== '' ? Number(data.IMDb_rating) : null,
+        release_date: data.release_date || null,
       };
       if (editingEpisode) {
         await catalogApi.updateEpisode(editingEpisode.id, payload);
@@ -540,18 +759,18 @@ export function CatalogManagementPage() {
     } finally {
       setEpisodeSaving(false);
     }
-  };
+  });
 
   // Genre handlers
   const openCreateGenre = () => {
     setEditingGenre(null);
-    setGenreForm(emptyGenreForm);
+    genreMethods.reset(emptyGenreForm);
     setGenreDialogOpen(true);
   };
 
   const openEditGenre = (genre) => {
     setEditingGenre(genre);
-    setGenreForm({
+    genreMethods.reset({
       name: genre.name || '',
       name_bn: genre.name_bn || '',
       slug: genre.slug || '',
@@ -562,13 +781,12 @@ export function CatalogManagementPage() {
     setGenreDialogOpen(true);
   };
 
-  const saveGenre = async (event) => {
-    event.preventDefault();
+  const saveGenre = genreMethods.handleSubmit(async (data) => {
     setGenreSaving(true);
     setError('');
     setNotice('');
     try {
-      const payload = { ...genreForm, slug: genreForm.slug.trim() || undefined };
+      const payload = { ...data, slug: data.slug.trim() || undefined };
       if (editingGenre) {
         await catalogApi.updateGenre(editingGenre.id, payload);
         setNotice('Genre updated.');
@@ -583,18 +801,18 @@ export function CatalogManagementPage() {
     } finally {
       setGenreSaving(false);
     }
-  };
+  });
 
   // Cast & Crew handlers
   const openCreateCast = () => {
     setEditingCast(null);
-    setCastForm(emptyCastCrewForm);
+    castMethods.reset(emptyCastCrewForm);
     setCastDialogOpen(true);
   };
 
   const openEditCast = (member) => {
     setEditingCast(member);
-    setCastForm({
+    castMethods.reset({
       name: member.name || '',
       type: member.type || 'actor',
       designation: member.designation || '',
@@ -608,13 +826,12 @@ export function CatalogManagementPage() {
     setCastDialogOpen(true);
   };
 
-  const saveCastCrew = async (event) => {
-    event.preventDefault();
+  const saveCastCrew = castMethods.handleSubmit(async (data) => {
     setCastSaving(true);
     setError('');
     setNotice('');
     try {
-      const payload = { ...castForm, dob: castForm.dob || null };
+      const payload = { ...data, dob: data.dob || null };
       if (editingCast) {
         await catalogApi.updateCastCrew(editingCast.id, payload);
         setNotice('Cast/crew member updated.');
@@ -629,7 +846,7 @@ export function CatalogManagementPage() {
     } finally {
       setCastSaving(false);
     }
-  };
+  });
 
   // Delete handler
   const confirmDelete = async () => {
@@ -665,24 +882,45 @@ export function CatalogManagementPage() {
   };
 
   // Bulk import handler
-  const handleBulkImport = async (event) => {
-    event.preventDefault();
+  const handleBulkImport = bulkImportMethods.handleSubmit(async (data) => {
     if (!importFile) return;
     setImporting(true);
     setError('');
     setNotice('');
     setImportResult(null);
     try {
-      const res = await catalogApi.bulkImport(importEntity, importFile, importCastType);
-      setImportResult(res.data || res);
+      const res = await catalogApi.bulkImport(data.entity, importFile, data.cast_type);
+      const result = res.data || res;
+      setImportResult(result);
+      setImportPage(0);
+      setImportRuns(await loadImportRuns(0));
       setImportFile(null);
-      setNotice(`Bulk import queued for ${humanize(importEntity)}.`);
+      setNotice(`Bulk import ${humanize(result.status)} for ${humanize(data.entity)}.`);
     } catch (cause) {
       setError(firstError(cause, 'Bulk import upload failed.'));
     } finally {
       setImporting(false);
     }
-  };
+  });
+
+  const submitImportRetry = retryImportMethods.handleSubmit(async (data) => {
+    if (!retryImportRun) return;
+    setRetryingImport(true);
+    setError('');
+    try {
+      const result = await catalogApi.retryImport(retryImportRun.id, data.reason.trim());
+      setNotice(result.status === 'dispatch_unknown'
+        ? 'Queue delivery is still uncertain. Check the run history before retrying again.'
+        : 'Import retry was queued.');
+      setRetryImportRun(null);
+      retryImportMethods.reset({ reason: '' });
+      setImportRuns(await loadImportRuns(importPage));
+    } catch (cause) {
+      setError(firstError(cause, 'Could not retry the catalog import.'));
+    } finally {
+      setRetryingImport(false);
+    }
+  });
 
   if (!canView) {
     return (
@@ -706,50 +944,46 @@ export function CatalogManagementPage() {
         <Card>
           <Tabs
             value={tab}
-            onChange={(_, value) => setTab(value)}
+            onChange={handleTabChange}
             variant="scrollable"
             scrollButtons="auto"
             sx={{ px: 2 }}
           >
-            <Tab label="Movies & TV Shows" />
-            <Tab label="Seasons & Episodes" />
-            <Tab label="Genres" />
-            <Tab label="Cast & Crew" />
-            <Tab label="Bulk Import" />
+            <Tab value="movies-shows" label="Movies & TV Shows" />
+            <Tab value="seasons-episodes" label="Seasons & Episodes" />
+            <Tab value="genres" label="Genres" />
+            <Tab value="cast-crew" label="Cast & Crew" />
+            <Tab value="bulk-import" label="Bulk Import" />
           </Tabs>
         </Card>
 
-        {tab === 0 && (
+        {tab === 'movies-shows' && (
           <Stack spacing={2}>
-            <Card component="form" onSubmit={(e) => { e.preventDefault(); setEntPage(0); setEntApplied(Object.fromEntries(Object.entries(entFilters).filter(([, v]) => v !== ''))); }}>
+            <Card>
               <CardContent>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
-                  <TextField
-                    size="small"
-                    label="Search title or slug"
-                    value={entFilters.search}
-                    onChange={(e) => setEntFilters({ ...entFilters, search: e.target.value })}
-                    sx={{ flex: 1 }}
-                  />
-                  <FormControl size="small" sx={{ minWidth: 140 }}>
-                    <InputLabel>Type</InputLabel>
-                    <Select label="Type" value={entFilters.type} onChange={(e) => setEntFilters({ ...entFilters, type: e.target.value })}>
+                <Form methods={entFilterMethods} onSubmit={entFilterMethods.handleSubmit((data) => { setEntPage(0); setEntApplied(Object.fromEntries(Object.entries(data).filter(([, v]) => v !== ''))); })}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
+                    <Field.Text
+                      name="search"
+                      size="small"
+                      label="Search title or slug"
+                      fullWidth={false}
+                      sx={{ flex: 1 }}
+                    />
+                    <Field.Select name="type" size="small" label="Type" fullWidth={false} sx={{ minWidth: 140 }}>
                       <MenuItem value="">All types</MenuItem>
                       <MenuItem value="movie">Movie</MenuItem>
                       <MenuItem value="tvshow">TV Show</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 140 }}>
-                    <InputLabel>Status</InputLabel>
-                    <Select label="Status" value={entFilters.status} onChange={(e) => setEntFilters({ ...entFilters, status: e.target.value })}>
+                    </Field.Select>
+                    <Field.Select name="status" size="small" label="Status" fullWidth={false} sx={{ minWidth: 140 }}>
                       <MenuItem value="">All statuses</MenuItem>
                       <MenuItem value="draft">Draft</MenuItem>
                       <MenuItem value="published">Published</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <Button type="submit" variant="outlined">Search</Button>
-                  {canCreate && <Button variant="contained" onClick={openCreateEnt}>New movie / show</Button>}
-                </Stack>
+                    </Field.Select>
+                    <Button type="submit" variant="outlined">Search</Button>
+                    {canCreate && <Button variant="contained" onClick={openCreateEnt}>New movie / show</Button>}
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
 
@@ -768,11 +1002,11 @@ export function CatalogManagementPage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {entRows.map((item) => {
+                      {entRows.map((item, index) => {
                         const isDraft = item.status === 'draft' || item.status === false || item.status === 0;
                         const locked = ['in_review', 'approved'].includes(item.review_status);
                         return (
-                          <TableRow key={item.id} hover>
+                          <TableRow key={item.public_id || `${item.type || 'item'}-${item.id}-${index}`} hover>
                             <TableCell>
                               <Stack direction="row" spacing={1.25} alignItems="center">
                                 <Avatar variant="rounded" src={item.poster_url || item.thumbnail_url || undefined} sx={{ width: 40, height: 52 }} />
@@ -819,22 +1053,21 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 1 && (
+        {tab === 'seasons-episodes' && (
           <Stack spacing={3}>
             <Card>
               <CardContent>
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ mb: 2 }}>
                   <Typography variant="h6">Seasons</Typography>
-                  <Stack direction="row" spacing={1}>
-                    <FormControl size="small" sx={{ minWidth: 200 }}>
-                      <InputLabel>Filter by TV show</InputLabel>
-                      <Select label="Filter by TV show" value={seasonFilterShow} onChange={(e) => setSeasonFilterShow(e.target.value)}>
+                  <Form methods={seasonFilterMethods} onSubmit={(e) => e.preventDefault()}>
+                    <Stack direction="row" spacing={1}>
+                      <Field.Select name="entertainment_id" size="small" label="Filter by TV show" fullWidth={false} sx={{ minWidth: 200 }}>
                         <MenuItem value="">All TV shows</MenuItem>
                         {showOptions.map((show) => <MenuItem key={show.id} value={show.id}>{show.name}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-                    {canCreate && <Button variant="contained" onClick={openCreateSeason}>New season</Button>}
-                  </Stack>
+                      </Field.Select>
+                      {canCreate && <Button variant="contained" onClick={openCreateSeason}>New season</Button>}
+                    </Stack>
+                  </Form>
                 </Stack>
                 {seasonLoading ? <Skeleton height={160} variant="rounded" /> : (
                   <TableContainer>
@@ -849,8 +1082,8 @@ export function CatalogManagementPage() {
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {seasonRows.map((season) => (
-                          <TableRow key={season.id} hover>
+                        {seasonRows.map((season, index) => (
+                          <TableRow key={season.public_id || `season-${season.id}-${index}`} hover>
                             <TableCell><Typography variant="subtitle2">{season.name}</Typography><Typography variant="caption" color="text.secondary">ID {season.id}</Typography></TableCell>
                             <TableCell>{season.entertainment?.name || season.entertainment_id}</TableCell>
                             <TableCell>{season.season_number ?? '—'}</TableCell>
@@ -868,6 +1101,14 @@ export function CatalogManagementPage() {
                     </Table>
                   </TableContainer>
                 )}
+                <TablePagination
+                  component="div"
+                  count={importMeta.total || 0}
+                  page={importPage}
+                  rowsPerPage={20}
+                  rowsPerPageOptions={[20]}
+                  onPageChange={(_, value) => setImportPage(value)}
+                />
               </CardContent>
             </Card>
 
@@ -875,23 +1116,19 @@ export function CatalogManagementPage() {
               <CardContent>
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ mb: 2 }}>
                   <Typography variant="h6">Episodes</Typography>
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    <FormControl size="small" sx={{ minWidth: 180 }}>
-                      <InputLabel>TV Show</InputLabel>
-                      <Select label="TV Show" value={episodeFilterShow} onChange={(e) => { setEpisodeFilterShow(e.target.value); setEpisodePage(0); }}>
+                  <Form methods={episodeFilterMethods} onSubmit={(e) => e.preventDefault()}>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      <Field.Select name="entertainment_id" size="small" label="TV Show" fullWidth={false} sx={{ minWidth: 180 }}>
                         <MenuItem value="">All TV shows</MenuItem>
                         {showOptions.map((show) => <MenuItem key={show.id} value={show.id}>{show.name}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-                    <FormControl size="small" sx={{ minWidth: 160 }}>
-                      <InputLabel>Season</InputLabel>
-                      <Select label="Season" value={episodeFilterSeason} onChange={(e) => { setEpisodeFilterSeason(e.target.value); setEpisodePage(0); }}>
+                      </Field.Select>
+                      <Field.Select name="season_id" size="small" label="Season" fullWidth={false} sx={{ minWidth: 160 }}>
                         <MenuItem value="">All seasons</MenuItem>
                         {seasonRows.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-                    {canCreate && <Button variant="contained" onClick={openCreateEpisode}>New episode</Button>}
-                  </Stack>
+                      </Field.Select>
+                      {canCreate && <Button variant="contained" onClick={openCreateEpisode}>New episode</Button>}
+                    </Stack>
+                  </Form>
                 </Stack>
                 {episodeLoading ? <Skeleton height={180} variant="rounded" /> : (
                   <>
@@ -907,11 +1144,11 @@ export function CatalogManagementPage() {
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {episodeRows.map((ep) => {
+                          {episodeRows.map((ep, index) => {
                             const isDraft = ep.status === 'draft' || ep.status === false || ep.status === 0;
                             const locked = ['in_review', 'approved'].includes(ep.review_status);
                             return (
-                              <TableRow key={ep.id} hover>
+                              <TableRow key={ep.public_id || `episode-${ep.id}-${index}`} hover>
                                 <TableCell>
                                   <Typography variant="subtitle2">{ep.name}</Typography>
                                   <Typography variant="caption" color="text.secondary">ID {ep.id}{ep.episode_number ? ` · Ep #${ep.episode_number}` : ''}</Typography>
@@ -953,15 +1190,17 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 2 && (
+        {tab === 'genres' && (
           <Stack spacing={2}>
-            <Card component="form" onSubmit={(e) => { e.preventDefault(); setGenrePage(0); setGenreAppliedSearch(genreSearch.trim()); }}>
+            <Card>
               <CardContent>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-                  <TextField size="small" label="Search genres" value={genreSearch} onChange={(e) => setGenreSearch(e.target.value)} sx={{ flex: 1 }} />
-                  <Button type="submit" variant="outlined">Search</Button>
-                  {canCreate && <Button variant="contained" onClick={openCreateGenre}>New genre</Button>}
-                </Stack>
+                <Form methods={genreSearchMethods} onSubmit={genreSearchMethods.handleSubmit((data) => { setGenrePage(0); setGenreAppliedSearch((data.search || '').trim()); })}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+                    <Field.Text name="search" size="small" label="Search genres" fullWidth={false} sx={{ flex: 1 }} />
+                    <Button type="submit" variant="outlined">Search</Button>
+                    {canCreate && <Button variant="contained" onClick={openCreateGenre}>New genre</Button>}
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
 
@@ -1008,23 +1247,22 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 3 && (
+        {tab === 'cast-crew' && (
           <Stack spacing={2}>
-            <Card component="form" onSubmit={(e) => { e.preventDefault(); setCastPage(0); setCastApplied(Object.fromEntries(Object.entries(castFilters).filter(([, v]) => v !== ''))); }}>
+            <Card>
               <CardContent>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-                  <TextField size="small" label="Search cast & crew" value={castFilters.search} onChange={(e) => setCastFilters({ ...castFilters, search: e.target.value })} sx={{ flex: 1 }} />
-                  <FormControl size="small" sx={{ minWidth: 140 }}>
-                    <InputLabel>Role</InputLabel>
-                    <Select label="Role" value={castFilters.type} onChange={(e) => setCastFilters({ ...castFilters, type: e.target.value })}>
+                <Form methods={castFilterMethods} onSubmit={castFilterMethods.handleSubmit((data) => { setCastPage(0); setCastApplied(Object.fromEntries(Object.entries(data).filter(([, v]) => v !== ''))); })}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+                    <Field.Text name="search" size="small" label="Search cast & crew" fullWidth={false} sx={{ flex: 1 }} />
+                    <Field.Select name="type" size="small" label="Role" fullWidth={false} sx={{ minWidth: 140 }}>
                       <MenuItem value="">All roles</MenuItem>
                       <MenuItem value="actor">Actor</MenuItem>
                       <MenuItem value="director">Director</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <Button type="submit" variant="outlined">Search</Button>
-                  {canCreate && <Button variant="contained" onClick={openCreateCast}>New person</Button>}
-                </Stack>
+                    </Field.Select>
+                    <Button type="submit" variant="outlined">Search</Button>
+                    {canCreate && <Button variant="contained" onClick={openCreateCast}>New person</Button>}
+                  </Stack>
+                </Form>
               </CardContent>
             </Card>
 
@@ -1081,125 +1319,143 @@ export function CatalogManagementPage() {
           </Stack>
         )}
 
-        {tab === 4 && (
-          <Card>
-            <CardContent>
+        {tab === 'bulk-import' && (
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
               <Typography variant="h6" sx={{ mb: 1 }}>Bulk catalog import</Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 Upload a CSV or Excel spreadsheet (.csv, .xlsx, .xls, max 10 MB) to queue a background import job.
               </Typography>
-              <Box component="form" onSubmit={handleBulkImport}>
+              <Form methods={bulkImportMethods} onSubmit={handleBulkImport}>
                 <Stack spacing={2} maxWidth={520}>
-                  <FormControl fullWidth size="small">
-                    <InputLabel>Entity type</InputLabel>
-                    <Select label="Entity type" value={importEntity} onChange={(e) => setImportEntity(e.target.value)}>
-                      {IMPORT_ENTITIES.map((opt) => <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                  {importEntity === 'cast_crew' && (
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Cast & crew role</InputLabel>
-                      <Select label="Cast & crew role" value={importCastType} onChange={(e) => setImportCastType(e.target.value)}>
-                        <MenuItem value="actor">Actor</MenuItem>
-                        <MenuItem value="director">Director</MenuItem>
-                      </Select>
-                    </FormControl>
+                  <Field.Select name="entity" size="small" label="Entity type">
+                    {IMPORT_ENTITIES.map((opt) => <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>)}
+                  </Field.Select>
+                  {watchedImportEntity === 'cast_crew' && (
+                    <Field.Select name="cast_type" size="small" label="Cast & crew role">
+                      <MenuItem value="actor">Actor</MenuItem>
+                      <MenuItem value="director">Director</MenuItem>
+                    </Field.Select>
                   )}
                   <Button component="label" variant="outlined" startIcon={<Iconify icon="solar:upload-bold" />}>
                     {importFile ? importFile.name : 'Choose CSV / XLSX file'}
                     <input hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
                   </Button>
-                  <Button type="submit" variant="contained" disabled={importing || !importFile || (!canCreate && !canUpdate)}>
+                  <Button type="submit" variant="contained" disabled={importing || !importFile || !canCreate}>
                     {importing ? 'Uploading…' : 'Start bulk import'}
                   </Button>
                   {importResult && (
                     <Alert severity="info">
-                      Queued <strong>{humanize(importResult.entity_type)}</strong> import ({importResult.status}) · {importResult.file_path}
+                      Queued <strong>{humanize(importResult.entity_type)}</strong> import ({importResult.status}) · {importResult.file_name || importFile?.name}
                     </Alert>
                   )}
                 </Stack>
-              </Box>
-            </CardContent>
-          </Card>
+              </Form>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
+                  Completed imports report the source rows processed, successful rows, and rows rejected by validation or creation errors.
+                </Typography>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Recent import runs</Typography>
+                {importRuns.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">No catalog imports have been submitted by your account.</Typography>
+                ) : (
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead><TableRow>
+                        <TableCell>File</TableCell><TableCell>Entity</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell>
+                        <TableCell>Manual retries</TableCell><TableCell>Results</TableCell><TableCell>Queued</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Issue</TableCell><TableCell>Action</TableCell>
+                      </TableRow></TableHead>
+                      <TableBody>{importRuns.map((run) => (
+                        <TableRow key={run.id}>
+                          <TableCell>{run.file_name}</TableCell>
+                          <TableCell>{humanize(run.entity_type)}</TableCell>
+                          <TableCell><Chip size="small" label={humanize(run.status)} color={run.status === 'finished' ? 'success' : run.status === 'failed' ? 'error' : ['retrying', 'dispatch_unknown'].includes(run.status) ? 'warning' : 'default'} /></TableCell>
+                          <TableCell>{run.attempts} / 3</TableCell>
+                          <TableCell>{run.manual_retry_count || 0}</TableCell>
+                          <TableCell>{run.total_rows == null ? '—' : `${run.successful_rows ?? 0} / ${run.total_rows} succeeded · ${run.failed_rows ?? 0} failed`}</TableCell>
+                          <TableCell>{run.queued_at ? new Date(run.queued_at).toLocaleString() : '—'}</TableCell>
+                          <TableCell>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</TableCell>
+                          <TableCell>{run.finished_at ? new Date(run.finished_at).toLocaleString() : '—'}</TableCell>
+                          <TableCell>{run.error_code || '—'}</TableCell>
+                          <TableCell>{canCreate && ['failed', 'dispatch_unknown'].includes(run.status) && <Button size="small" disabled={retryingImport} onClick={() => { setRetryImportRun(run); retryImportMethods.reset({ reason: '' }); }}>{run.status === 'failed' ? 'Retry import' : 'Retry dispatch'}</Button>}</TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </Table>
+                  </TableContainer>
+                )}
+              </CardContent>
+            </Card>
+          </Stack>
         )}
       </Stack>
 
       {/* Entertainment Create/Edit Dialog */}
       <Dialog open={entDialogOpen} onClose={() => !entSaving && setEntDialogOpen(false)} fullWidth maxWidth="md">
-        <Box component="form" onSubmit={saveEntertainment}>
+        <Form methods={entMethods} onSubmit={saveEntertainment}>
           <DialogTitle>{editingEnt ? 'Edit catalog draft' : 'New movie or TV show draft'}</DialogTitle>
           <DialogContent>
             <Grid container spacing={1.5} sx={{ pt: 1 }}>
-              <Grid item xs={12} md={6}><TextField required fullWidth label="Title" value={entForm.name} onChange={(e) => setEntForm({ ...entForm, name: e.target.value })} /></Grid>
-              <Grid item xs={12} md={6}><TextField fullWidth label="Title in Bangla" value={entForm.name_bn} onChange={(e) => setEntForm({ ...entForm, name_bn: e.target.value })} /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="name" label="Title *" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="name_bn" label="Title in Bangla" /></Grid>
+              {entDuplicateError && <Grid item xs={12}><Alert severity="info">{entDuplicateError}</Alert></Grid>}
+              {entDuplicates.length > 0 && <Grid item xs={12}><Alert severity="warning"><Stack spacing={0.5}><Typography variant="subtitle2">Possible matching catalog titles</Typography>{entDuplicates.map((match) => <Typography key={`${match.content_type}:${match.id}`} variant="body2">{match.name}{match.name_bn ? ` · ${match.name_bn}` : ''} — {humanize(match.type || match.content_type)} · {match.status ? 'Published' : 'Draft'} · {match.content_type} #{match.id}</Typography>)}<Typography variant="caption">Check these records before saving. This advisory does not block legitimate titles or replace editorial review.</Typography></Stack></Alert></Grid>}
               <Grid item xs={12} md={4}>
-                <FormControl fullWidth required>
-                  <InputLabel>Type</InputLabel>
-                  <Select label="Type" value={entForm.type} onChange={(e) => setEntForm({ ...entForm, type: e.target.value })}>
-                    <MenuItem value="movie">Movie</MenuItem>
-                    <MenuItem value="tvshow">TV Show</MenuItem>
-                  </Select>
-                </FormControl>
+                <Field.Select name="type" label="Type *">
+                  <MenuItem value="movie">Movie</MenuItem>
+                  <MenuItem value="tvshow">TV Show</MenuItem>
+                </Field.Select>
               </Grid>
-              <Grid item xs={6} md={4}><TextField fullWidth label="Language" value={entForm.language} onChange={(e) => setEntForm({ ...entForm, language: e.target.value })} /></Grid>
-              <Grid item xs={6} md={4}><TextField fullWidth type="date" label="Release date" InputLabelProps={{ shrink: true }} value={entForm.release_date} onChange={(e) => setEntForm({ ...entForm, release_date: e.target.value })} /></Grid>
-              <Grid item xs={12}><TextField fullWidth label="Short description" multiline minRows={2} value={entForm.short_description} onChange={(e) => setEntForm({ ...entForm, short_description: e.target.value })} /></Grid>
-              <Grid item xs={12} md={6}><TextField fullWidth label="Description" multiline minRows={3} value={entForm.description} onChange={(e) => setEntForm({ ...entForm, description: e.target.value })} /></Grid>
-              <Grid item xs={12} md={6}><TextField fullWidth label="Description in Bangla" multiline minRows={3} value={entForm.description_bn} onChange={(e) => setEntForm({ ...entForm, description_bn: e.target.value })} /></Grid>
-              <Grid item xs={12} md={6}><Autocomplete multiple options={genreAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} value={genreAssignmentOptions.filter((option) => entForm.genre_ids.includes(option.id))} onChange={(_event, values) => setEntForm({ ...entForm, genre_ids: values.map((value) => value.id) })} renderInput={(params) => <TextField {...params} label="Genres" placeholder="Select genres" />} /></Grid>
-              <Grid item xs={12} md={6}><Autocomplete multiple options={talentAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => `${option.name}${option.type ? ` · ${humanize(option.type)}` : ''}`} value={talentAssignmentOptions.filter((option) => entForm.talent_ids.includes(option.id))} onChange={(_event, values) => setEntForm({ ...entForm, talent_ids: values.map((value) => value.id) })} renderInput={(params) => <TextField {...params} label="Cast and crew" placeholder="Select people" />} /></Grid>
-              <Grid item xs={12} md={4}><TextField fullWidth label="Poster URL" value={entForm.poster_url} onChange={(e) => setEntForm({ ...entForm, poster_url: e.target.value })} /></Grid>
-              <Grid item xs={12} md={4}><TextField fullWidth label="Thumbnail URL" value={entForm.thumbnail_url} onChange={(e) => setEntForm({ ...entForm, thumbnail_url: e.target.value })} /></Grid>
-              {canAttachMedia && <Grid item xs={12} md={4}><FormControl fullWidth><InputLabel>Source media asset</InputLabel><Select label="Source media asset" value={entForm.media_asset_id} onChange={(e) => setEntForm({ ...entForm, media_asset_id: e.target.value })}><MenuItem value="">No source asset</MenuItem>{entForm.media_asset_id && !mediaAssets.some((asset) => String(asset.id) === String(entForm.media_asset_id)) && <MenuItem value={String(entForm.media_asset_id)}>Currently linked asset #{entForm.media_asset_id}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Select></FormControl></Grid>}
-              <Grid item xs={12} md={4}><TextField fullWidth label="Trailer URL" value={entForm.trailer_url} onChange={(e) => setEntForm({ ...entForm, trailer_url: e.target.value })} /></Grid>
-              <Grid item xs={6} md={4}><TextField fullWidth label="Duration" placeholder="01:45:00" value={entForm.duration} onChange={(e) => setEntForm({ ...entForm, duration: e.target.value })} /></Grid>
-              <Grid item xs={6} md={4}><TextField fullWidth type="number" label="IMDb rating" inputProps={{ min: 0, max: 10, step: '0.1' }} value={entForm.IMDb_rating} onChange={(e) => setEntForm({ ...entForm, IMDb_rating: e.target.value })} /></Grid>
-              <Grid item xs={12} md={4}><TextField fullWidth label="Content rating" value={entForm.content_rating} onChange={(e) => setEntForm({ ...entForm, content_rating: e.target.value })} /></Grid>
+              <Grid item xs={6} md={4}><Field.Text name="language" label="Language" /></Grid>
+              <Grid item xs={6} md={4}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
+              <Grid item xs={12}><Field.Text name="short_description" label="Short description" multiline minRows={2} /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="description" label="Description" multiline minRows={3} /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description in Bangla" multiline minRows={3} /></Grid>
+              <Grid item xs={12} md={6}><Field.Autocomplete name="genres" label="Genres" placeholder="Select genres" multiple options={genreAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} isOptionEqualToValue={(option, value) => option.id === value.id} /></Grid>
+              <Grid item xs={12} md={6}><Field.Autocomplete name="talents" label="Cast and crew" placeholder="Select people" multiple options={talentAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => `${option.name}${option.type ? ` · ${humanize(option.type)}` : ''}`} isOptionEqualToValue={(option, value) => option.id === value.id} /></Grid>
+              <Grid item xs={12} md={4}><Field.Text name="poster_url" label="Poster URL" /></Grid>
+              <Grid item xs={12} md={4}><Field.Text name="thumbnail_url" label="Thumbnail URL" /></Grid>
+              {canAttachMedia && <Grid item xs={12} md={4}><Field.Select name="media_asset_id" label="Source media asset"><MenuItem value="">No source asset</MenuItem>{watchedEntMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedEntMediaAssetId)) && <MenuItem value={String(watchedEntMediaAssetId)}>Currently linked asset #{watchedEntMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Field.Select></Grid>}
+              <Grid item xs={12} md={4}><Field.Text name="trailer_url" label="Trailer URL" /></Grid>
+              <Grid item xs={6} md={4}><Field.Text name="duration" label="Duration" placeholder="01:45:00" /></Grid>
+              <Grid item xs={6} md={4}><Field.Text name="IMDb_rating" type="number" label="IMDb rating" inputProps={{ min: 0, max: 10, step: '0.1' }} /></Grid>
+              <Grid item xs={12} md={4}><Field.Text name="content_rating" label="Content rating" /></Grid>
               <Grid item xs={12} md={4}>
-                <FormControl fullWidth required>
-                  <InputLabel>Access</InputLabel>
-                  <Select label="Access" value={entForm.movie_access} onChange={(e) => setEntForm({ ...entForm, movie_access: e.target.value })}>
-                    <MenuItem value="free">Free</MenuItem>
-                    <MenuItem value="paid">Subscription plan</MenuItem>
-                    <MenuItem value="pay-per-view">Pay per view</MenuItem>
-                  </Select>
-                </FormControl>
+                <Field.Select name="movie_access" label="Access *">
+                  <MenuItem value="free">Free</MenuItem>
+                  <MenuItem value="paid">Subscription plan</MenuItem>
+                  <MenuItem value="pay-per-view">Pay per view</MenuItem>
+                </Field.Select>
               </Grid>
-              {entForm.movie_access === 'paid' && (
+              {watchedEntAccess === 'paid' && (
                 <Grid item xs={12} md={4}>
-                  <FormControl fullWidth required>
-                    <InputLabel>Subscription plan</InputLabel>
-                    <Select label="Subscription plan" value={entForm.plan_id} onChange={(e) => setEntForm({ ...entForm, plan_id: e.target.value })}>
-                      <MenuItem value="">Choose plan</MenuItem>
-                      {plans.map((p) => <MenuItem key={p.id} value={p.id}>{p.name} · Level {p.level}</MenuItem>)}
-                    </Select>
-                  </FormControl>
+                  <Field.Select name="plan_id" label="Subscription plan *">
+                    <MenuItem value="">Choose plan</MenuItem>
+                    {plans.map((p) => <MenuItem key={p.id} value={p.id}>{p.name} · Level {p.level}</MenuItem>)}
+                  </Field.Select>
                 </Grid>
               )}
-              {entForm.movie_access === 'pay-per-view' && (
+              {watchedEntAccess === 'pay-per-view' && (
                 <>
                   <Grid item xs={6} md={4}>
-                    <FormControl fullWidth required>
-                      <InputLabel>Purchase type</InputLabel>
-                      <Select label="Purchase type" value={entForm.purchase_type} onChange={(e) => setEntForm({ ...entForm, purchase_type: e.target.value })}>
-                        <MenuItem value="rental">Rental</MenuItem>
-                        <MenuItem value="onetime">One-time</MenuItem>
-                      </Select>
-                    </FormControl>
+                    <Field.Select name="purchase_type" label="Purchase type *">
+                      <MenuItem value="rental">Rental</MenuItem>
+                      <MenuItem value="onetime">One-time</MenuItem>
+                    </Field.Select>
                   </Grid>
-                  <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Price" inputProps={{ min: 0, step: '0.01' }} value={entForm.price} onChange={(e) => setEntForm({ ...entForm, price: e.target.value })} /></Grid>
-                  <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Available for (days)" inputProps={{ min: 1, max: 3650 }} value={entForm.available_for} onChange={(e) => setEntForm({ ...entForm, available_for: e.target.value })} /></Grid>
-                  {entForm.purchase_type === 'rental' && (
-                    <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Rental access (days)" inputProps={{ min: 1, max: 3650 }} value={entForm.access_duration} onChange={(e) => setEntForm({ ...entForm, access_duration: e.target.value })} /></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="price" type="number" label="Price *" inputProps={{ min: 0, step: '0.01' }} /></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="available_for" type="number" label="Available for (days) *" inputProps={{ min: 1, max: 3650 }} /></Grid>
+                  {watchedEntPurchaseType === 'rental' && (
+                    <Grid item xs={6} md={4}><Field.Text name="access_duration" type="number" label="Rental access (days) *" inputProps={{ min: 1, max: 3650 }} /></Grid>
                   )}
-                  <Grid item xs={6} md={4}><TextField fullWidth type="number" label="Discount (%)" inputProps={{ min: 0, max: 99, step: '0.01' }} value={entForm.discount} onChange={(e) => setEntForm({ ...entForm, discount: e.target.value })} /></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="discount" type="number" label="Discount (%)" inputProps={{ min: 0, max: 99, step: '0.01' }} /></Grid>
                 </>
               )}
               <Grid item xs={12}>
-                <FormControlLabel
-                  control={<Switch checked={Boolean(entForm.is_restricted)} onChange={(e) => setEntForm({ ...entForm, is_restricted: e.target.checked })} />}
-                  label="Restrict from child profiles"
-                />
+                <Field.Switch name="is_restricted" label="Restrict from child profiles" />
               </Grid>
             </Grid>
           </DialogContent>
@@ -1207,103 +1463,85 @@ export function CatalogManagementPage() {
             <Button onClick={() => setEntDialogOpen(false)} disabled={entSaving}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={entSaving}>{entSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       {/* Season Create/Edit Dialog */}
       <Dialog open={seasonDialogOpen} onClose={() => !seasonSaving && setSeasonDialogOpen(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={saveSeason}>
+        <Form methods={seasonMethods} onSubmit={saveSeason}>
           <DialogTitle>{editingSeason ? 'Edit season' : 'New season'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <FormControl fullWidth required>
-                <InputLabel>TV Show</InputLabel>
-                <Select label="TV Show" value={seasonForm.entertainment_id} onChange={(e) => setSeasonForm({ ...seasonForm, entertainment_id: e.target.value })}>
-                  {showOptions.map((show) => <MenuItem key={show.id} value={show.id}>{show.name}</MenuItem>)}
-                </Select>
-              </FormControl>
-              <TextField required fullWidth label="Season name" value={seasonForm.name} onChange={(e) => setSeasonForm({ ...seasonForm, name: e.target.value })} />
-              <TextField type="number" fullWidth label="Season number" inputProps={{ min: 1 }} value={seasonForm.season_number} onChange={(e) => setSeasonForm({ ...seasonForm, season_number: e.target.value })} />
-              <TextField fullWidth label="Poster URL" value={seasonForm.poster_url} onChange={(e) => setSeasonForm({ ...seasonForm, poster_url: e.target.value })} />
-              <TextField fullWidth label="Short description" multiline minRows={2} value={seasonForm.short_desc} onChange={(e) => setSeasonForm({ ...seasonForm, short_desc: e.target.value })} />
-              <TextField fullWidth label="Description" multiline minRows={3} value={seasonForm.description} onChange={(e) => setSeasonForm({ ...seasonForm, description: e.target.value })} />
-              <FormControlLabel control={<Switch checked={Boolean(seasonForm.status)} onChange={(e) => setSeasonForm({ ...seasonForm, status: e.target.checked })} />} label="Published" />
+              <Field.Select name="entertainment_id" label="TV Show *">
+                {showOptions.map((show) => <MenuItem key={show.id} value={show.id}>{show.name}</MenuItem>)}
+              </Field.Select>
+              <Field.Text name="name" label="Season name *" />
+              <Field.Text name="season_number" type="number" label="Season number" inputProps={{ min: 1 }} />
+              <Field.Text name="poster_url" label="Poster URL" />
+              <Field.Text name="short_desc" label="Short description" multiline minRows={2} />
+              <Field.Text name="description" label="Description" multiline minRows={3} />
+              <Field.Switch name="status" label="Published" />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setSeasonDialogOpen(false)} disabled={seasonSaving}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={seasonSaving}>{seasonSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       {/* Episode Create/Edit Dialog */}
       <Dialog open={episodeDialogOpen} onClose={() => !episodeSaving && setEpisodeDialogOpen(false)} fullWidth maxWidth="md">
-        <Box component="form" onSubmit={saveEpisode}>
+        <Form methods={episodeMethods} onSubmit={saveEpisode}>
           <DialogTitle>{editingEpisode ? 'Edit episode draft' : 'New episode draft'}</DialogTitle>
           <DialogContent>
             <Grid container spacing={1.5} sx={{ pt: 1 }}>
               <Grid item xs={12} md={6}>
-                <FormControl fullWidth required>
-                  <InputLabel>TV Show</InputLabel>
-                  <Select label="TV Show" value={episodeForm.entertainment_id} onChange={(e) => setEpisodeForm({ ...episodeForm, entertainment_id: e.target.value })}>
-                    {showOptions.map((show) => <MenuItem key={show.id} value={show.id}>{show.name}</MenuItem>)}
-                  </Select>
-                </FormControl>
+                <Field.Select name="entertainment_id" label="TV Show *">
+                  {showOptions.map((show) => <MenuItem key={show.id} value={show.id}>{show.name}</MenuItem>)}
+                </Field.Select>
               </Grid>
               <Grid item xs={12} md={6}>
-                <FormControl fullWidth required>
-                  <InputLabel>Season</InputLabel>
-                  <Select label="Season" value={episodeForm.season_id} onChange={(e) => setEpisodeForm({ ...episodeForm, season_id: e.target.value })}>
-                    {seasonRows.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
-                  </Select>
-                </FormControl>
+                <Field.Select name="season_id" label="Season *">
+                  {seasonRows.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+                </Field.Select>
               </Grid>
-              <Grid item xs={12} md={6}><TextField required fullWidth label="Episode title" value={episodeForm.name} onChange={(e) => setEpisodeForm({ ...episodeForm, name: e.target.value })} /></Grid>
-              <Grid item xs={12} md={6}><TextField fullWidth label="Title in Bangla" value={episodeForm.name_bn} onChange={(e) => setEpisodeForm({ ...episodeForm, name_bn: e.target.value })} /></Grid>
-              <Grid item xs={6} md={4}><TextField fullWidth type="number" label="Episode number" inputProps={{ min: 1 }} value={episodeForm.episode_number} onChange={(e) => setEpisodeForm({ ...episodeForm, episode_number: e.target.value })} /></Grid>
-              <Grid item xs={6} md={4}><TextField fullWidth label="Duration" placeholder="00:45:00" value={episodeForm.duration} onChange={(e) => setEpisodeForm({ ...episodeForm, duration: e.target.value })} /></Grid>
-              <Grid item xs={12} md={4}><TextField fullWidth type="date" label="Release date" InputLabelProps={{ shrink: true }} value={episodeForm.release_date} onChange={(e) => setEpisodeForm({ ...episodeForm, release_date: e.target.value })} /></Grid>
-              <Grid item xs={12}><TextField fullWidth label="Poster URL" value={episodeForm.poster_url} onChange={(e) => setEpisodeForm({ ...episodeForm, poster_url: e.target.value })} /></Grid>
-              {canAttachMedia && <Grid item xs={12}><FormControl fullWidth><InputLabel>Source media asset</InputLabel><Select label="Source media asset" value={episodeForm.media_asset_id} onChange={(e) => setEpisodeForm({ ...episodeForm, media_asset_id: e.target.value })}><MenuItem value="">No source asset</MenuItem>{episodeForm.media_asset_id && !mediaAssets.some((asset) => String(asset.id) === String(episodeForm.media_asset_id)) && <MenuItem value={String(episodeForm.media_asset_id)}>Currently linked asset #{episodeForm.media_asset_id}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Select></FormControl></Grid>}
-              <Grid item xs={12}><TextField fullWidth label="Short description" multiline minRows={2} value={episodeForm.short_desc} onChange={(e) => setEpisodeForm({ ...episodeForm, short_desc: e.target.value })} /></Grid>
-              <Grid item xs={12}><TextField fullWidth label="Description" multiline minRows={3} value={episodeForm.description} onChange={(e) => setEpisodeForm({ ...episodeForm, description: e.target.value })} /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="name" label="Episode title *" /></Grid>
+              <Grid item xs={12} md={6}><Field.Text name="name_bn" label="Title in Bangla" /></Grid>
+              <Grid item xs={6} md={4}><Field.Text name="episode_number" type="number" label="Episode number" inputProps={{ min: 1 }} /></Grid>
+              <Grid item xs={6} md={4}><Field.Text name="duration" label="Duration" placeholder="00:45:00" /></Grid>
+              <Grid item xs={12} md={4}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
+              <Grid item xs={12}><Field.Text name="poster_url" label="Poster URL" /></Grid>
+              {canAttachMedia && <Grid item xs={12}><Field.Select name="media_asset_id" label="Source media asset"><MenuItem value="">No source asset</MenuItem>{watchedEpMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedEpMediaAssetId)) && <MenuItem value={String(watchedEpMediaAssetId)}>Currently linked asset #{watchedEpMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Field.Select></Grid>}
+              <Grid item xs={12}><Field.Text name="short_desc" label="Short description" multiline minRows={2} /></Grid>
+              <Grid item xs={12}><Field.Text name="description" label="Description" multiline minRows={3} /></Grid>
               <Grid item xs={12} md={4}>
-                <FormControl fullWidth required>
-                  <InputLabel>Access</InputLabel>
-                  <Select label="Access" value={episodeForm.access} onChange={(e) => setEpisodeForm({ ...episodeForm, access: e.target.value })}>
-                    <MenuItem value="free">Free</MenuItem>
-                    <MenuItem value="paid">Subscription plan</MenuItem>
-                    <MenuItem value="pay-per-view">Pay per view</MenuItem>
-                  </Select>
-                </FormControl>
+                <Field.Select name="access" label="Access *">
+                  <MenuItem value="free">Free</MenuItem>
+                  <MenuItem value="paid">Subscription plan</MenuItem>
+                  <MenuItem value="pay-per-view">Pay per view</MenuItem>
+                </Field.Select>
               </Grid>
-              {episodeForm.access === 'paid' && (
+              {watchedEpAccess === 'paid' && (
                 <Grid item xs={12} md={4}>
-                  <FormControl fullWidth required>
-                    <InputLabel>Subscription plan</InputLabel>
-                    <Select label="Subscription plan" value={episodeForm.plan_id} onChange={(e) => setEpisodeForm({ ...episodeForm, plan_id: e.target.value })}>
-                      <MenuItem value="">Choose plan</MenuItem>
-                      {plans.map((p) => <MenuItem key={p.id} value={p.id}>{p.name} · Level {p.level}</MenuItem>)}
-                    </Select>
-                  </FormControl>
+                  <Field.Select name="plan_id" label="Subscription plan *">
+                    <MenuItem value="">Choose plan</MenuItem>
+                    {plans.map((p) => <MenuItem key={p.id} value={p.id}>{p.name} · Level {p.level}</MenuItem>)}
+                  </Field.Select>
                 </Grid>
               )}
-              {episodeForm.access === 'pay-per-view' && (
+              {watchedEpAccess === 'pay-per-view' && (
                 <>
                   <Grid item xs={6} md={4}>
-                    <FormControl fullWidth required>
-                      <InputLabel>Purchase type</InputLabel>
-                      <Select label="Purchase type" value={episodeForm.purchase_type} onChange={(e) => setEpisodeForm({ ...episodeForm, purchase_type: e.target.value })}>
-                        <MenuItem value="rental">Rental</MenuItem>
-                        <MenuItem value="onetime">One-time</MenuItem>
-                      </Select>
-                    </FormControl>
+                    <Field.Select name="purchase_type" label="Purchase type *">
+                      <MenuItem value="rental">Rental</MenuItem>
+                      <MenuItem value="onetime">One-time</MenuItem>
+                    </Field.Select>
                   </Grid>
-                  <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Price" inputProps={{ min: 0, step: '0.01' }} value={episodeForm.price} onChange={(e) => setEpisodeForm({ ...episodeForm, price: e.target.value })} /></Grid>
-                  <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Available for (days)" inputProps={{ min: 1, max: 3650 }} value={episodeForm.available_for} onChange={(e) => setEpisodeForm({ ...episodeForm, available_for: e.target.value })} /></Grid>
-                  {episodeForm.purchase_type === 'rental' && (
-                    <Grid item xs={6} md={4}><TextField fullWidth required type="number" label="Rental access (days)" inputProps={{ min: 1, max: 3650 }} value={episodeForm.access_duration} onChange={(e) => setEpisodeForm({ ...episodeForm, access_duration: e.target.value })} /></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="price" type="number" label="Price *" inputProps={{ min: 0, step: '0.01' }} /></Grid>
+                  <Grid item xs={6} md={4}><Field.Text name="available_for" type="number" label="Available for (days) *" inputProps={{ min: 1, max: 3650 }} /></Grid>
+                  {watchedEpPurchaseType === 'rental' && (
+                    <Grid item xs={6} md={4}><Field.Text name="access_duration" type="number" label="Rental access (days) *" inputProps={{ min: 1, max: 3650 }} /></Grid>
                   )}
                 </>
               )}
@@ -1313,58 +1551,85 @@ export function CatalogManagementPage() {
             <Button onClick={() => setEpisodeDialogOpen(false)} disabled={episodeSaving}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={episodeSaving}>{episodeSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       {/* Genre Create/Edit Dialog */}
       <Dialog open={genreDialogOpen} onClose={() => !genreSaving && setGenreDialogOpen(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={saveGenre}>
+        <Form methods={genreMethods} onSubmit={saveGenre}>
           <DialogTitle>{editingGenre ? 'Edit genre' : 'New genre'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField required fullWidth label="Name" value={genreForm.name} onChange={(e) => setGenreForm({ ...genreForm, name: e.target.value })} />
-              <TextField fullWidth label="Name in Bangla" value={genreForm.name_bn} onChange={(e) => setGenreForm({ ...genreForm, name_bn: e.target.value })} />
-              <TextField fullWidth label="Slug (optional)" value={genreForm.slug} onChange={(e) => setGenreForm({ ...genreForm, slug: e.target.value })} />
-              <TextField fullWidth label="Image URL" value={genreForm.file_url} onChange={(e) => setGenreForm({ ...genreForm, file_url: e.target.value })} />
-              <TextField fullWidth label="Description" multiline minRows={2} value={genreForm.description} onChange={(e) => setGenreForm({ ...genreForm, description: e.target.value })} />
-              <FormControlLabel control={<Switch checked={Boolean(genreForm.status)} onChange={(e) => setGenreForm({ ...genreForm, status: e.target.checked })} />} label="Active" />
+              <Field.Text name="name" label="Name *" />
+              <Field.Text name="name_bn" label="Name in Bangla" />
+              <Field.Text name="slug" label="Slug (optional)" />
+              <Field.Text name="file_url" label="Image URL" />
+              <Field.Text name="description" label="Description" multiline minRows={2} />
+              <Field.Switch name="status" label="Active" />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setGenreDialogOpen(false)} disabled={genreSaving}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={genreSaving}>{genreSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       {/* Cast & Crew Create/Edit Dialog */}
       <Dialog open={castDialogOpen} onClose={() => !castSaving && setCastDialogOpen(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={saveCastCrew}>
+        <Form methods={castMethods} onSubmit={saveCastCrew}>
           <DialogTitle>{editingCast ? 'Edit cast / crew member' : 'New cast / crew member'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField required fullWidth label="Name" value={castForm.name} onChange={(e) => setCastForm({ ...castForm, name: e.target.value })} />
-              <FormControl fullWidth required>
-                <InputLabel>Role</InputLabel>
-                <Select label="Role" value={castForm.type} onChange={(e) => setCastForm({ ...castForm, type: e.target.value })}>
-                  <MenuItem value="actor">Actor</MenuItem>
-                  <MenuItem value="director">Director</MenuItem>
-                </Select>
-              </FormControl>
-              <TextField fullWidth label="Designation" value={castForm.designation} onChange={(e) => setCastForm({ ...castForm, designation: e.target.value })} />
-              <TextField fullWidth label="Place of birth" value={castForm.place_of_birth} onChange={(e) => setCastForm({ ...castForm, place_of_birth: e.target.value })} />
-              <TextField fullWidth type="date" label="Date of birth" InputLabelProps={{ shrink: true }} value={castForm.dob} onChange={(e) => setCastForm({ ...castForm, dob: e.target.value })} />
-              <TextField fullWidth label="TMDB ID" value={castForm.tmdb_id} onChange={(e) => setCastForm({ ...castForm, tmdb_id: e.target.value })} />
-              <TextField fullWidth label="Photo URL" value={castForm.file_url} onChange={(e) => setCastForm({ ...castForm, file_url: e.target.value })} />
-              <TextField fullWidth label="Bio" multiline minRows={3} value={castForm.bio} onChange={(e) => setCastForm({ ...castForm, bio: e.target.value })} />
-              <FormControlLabel control={<Switch checked={Boolean(castForm.status)} onChange={(e) => setCastForm({ ...castForm, status: e.target.checked })} />} label="Active" />
+              <Field.Text name="name" label="Name *" />
+              <Field.Select name="type" label="Role *">
+                <MenuItem value="actor">Actor</MenuItem>
+                <MenuItem value="director">Director</MenuItem>
+              </Field.Select>
+              <Field.Text name="designation" label="Designation" />
+              <Field.Text name="place_of_birth" label="Place of birth" />
+              <Field.DatePicker name="dob" label="Date of birth" valueFormat="YYYY-MM-DD" />
+              <Field.Text name="tmdb_id" label="TMDB ID" />
+              <Field.Text name="file_url" label="Photo URL" />
+              <Field.Text name="bio" label="Bio" multiline minRows={3} />
+              <Field.Switch name="status" label="Active" />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setCastDialogOpen(false)} disabled={castSaving}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={castSaving}>{castSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
-        </Box>
+        </Form>
+      </Dialog>
+
+      {/* Audited catalog import retry dialog */}
+      <Dialog open={Boolean(retryImportRun)} onClose={() => !retryingImport && setRetryImportRun(null)} fullWidth maxWidth="sm">
+        <Form methods={retryImportMethods} onSubmit={submitImportRetry}>
+          <DialogTitle>{retryImportRun?.status === 'failed' ? 'Retry failed import' : 'Reconcile queue delivery'}</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Alert severity="warning">
+                {retryImportRun?.status === 'failed'
+                  ? 'This retries the entire source file. The importer may already have written some catalog rows; review the catalog first. The retry and reason will be audited.'
+                  : 'The original queue request may have been accepted. Retrying uses the same run record and its claim lock, preventing two queue deliveries from owning the same run.'}
+              </Alert>
+              <Field.Text
+                name="reason"
+                multiline
+                minRows={2}
+                label="Reason for retry *"
+                inputProps={{ maxLength: 500 }}
+                helperText={`${watchedRetryReason.trim().length}/500 · enter at least 10 characters`}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setRetryImportRun(null)} disabled={retryingImport}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={retryingImport}>
+              {retryingImport ? 'Submitting…' : 'Confirm retry'}
+            </Button>
+          </DialogActions>
+        </Form>
       </Dialog>
 
       {/* Delete Confirmation Dialog */}

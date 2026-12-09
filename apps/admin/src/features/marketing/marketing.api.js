@@ -25,7 +25,7 @@ export const marketingApi = {
   updateBanner: (id, data) => axios.put(`${API}/banners/${id}`, data).then((response) => response.data.data),
   deleteBanner: (id) => axios.delete(`${API}/banners/${id}`).then((response) => response.data.data),
   homepage: () => axios.get(`${API}/homepage`).then((response) => response.data.data),
-  homepageCatalog: (search = '') => axios.get(`${API}/homepage/catalog`, { params: { ...(search.trim() ? { search: search.trim() } : {}), per_page: 20 } }).then((response) => response.data.data),
+  homepageCatalog: (search = '', contentType = 'movie') => axios.get(`${API}/homepage/catalog`, { params: { content_type: contentType, ...(search.trim() ? { search: search.trim() } : {}), per_page: 20 } }).then((response) => response.data.data),
   updateHomepage: (data) => axios.put(`${API}/homepage`, data).then((response) => response.data.data),
   saveHomepageDraft: (data) => axios.post(`${API}/homepage/draft`, data).then((response) => response.data.data),
   previewHomepageDraft: (data) => axios.post(`${API}/homepage/preview`, data).then((response) => response.data.data),

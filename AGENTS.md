@@ -69,20 +69,6 @@ Read the relevant reference before cross-cutting changes:
 - Use accessible semantic controls and the existing design system. Do not
   redesign a screen unless requested.
 
-## Laravel, data, and security
-
-- Keep Laravel a modular monolith. Trace route registrations, providers,
-  model morph maps, jobs, migrations, and consumers before moving a class.
-- Use Form Requests for complex input validation, API Resources for response
-  transformations, Policies/middleware for authorization, and transactions at
-  existing consistency boundaries.
-- Do not alter applied migrations. Database/schema changes must be additive
-  and backward compatible, with rollback guidance and isolated validation.
-- Never expose payment secrets, tokens, passwords, signing material, or
-  internal stack traces. Do not print `.env` contents or seed credentials.
-- Preserve the 12 canonical administrative roles and registry-defined
-  permissions in `apps/api/app/Support/Rbac/RbacRegistry.php`.
-
 ## Verification
 
 Run the narrow checks for changed code, then broader checks when practical.

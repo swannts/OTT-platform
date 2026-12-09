@@ -170,6 +170,18 @@ class PlaybackAuthorizationAction
                 ],
             ];
 
+        if (! empty($result['pay_per_view_id'])
+            && ! $this->entitlements->startPpvPlayback(
+                $user,
+                (string) $content->id,
+                array_values(array_unique([$type, (string) $content->type])),
+                (int) $result['pay_per_view_id']
+            )) {
+            $this->sessions->end($user, $token, $session['session_id']);
+
+            return ['ok' => false, 'message' => 'The rental access window expired before playback could start.', 'status' => 403];
+        }
+
         return [
             'ok' => true,
             'data' => [

@@ -38,5 +38,7 @@ export const catalogApi = {
     }
     return axios.post(`${API}/catalog/import`, body).then((r) => r.data);
   },
+  listImports: (params) => axios.get(`${API}/catalog/import-runs`, { params }).then((r) => r.data),
+  retryImport: (id, reason) => axios.post(`${API}/catalog/import-runs/${encodeURIComponent(id)}/retry`, { reason }).then((r) => r.data.data),
   listMediaAssets: (params = {}) => axios.get(`${API}/media/assets`, { params }).then((r) => r.data),
 };

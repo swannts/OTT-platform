@@ -2,229 +2,155 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Contracts\Services\AdminContentWorkflowServiceInterface;
 use App\Http\Controllers\Controller;
-use App\Models\AdminAuditLog;
-use App\Models\AdminContentReviewSubmission;
-use App\Services\Content\AdminContentPublicationService;
-use App\Support\Content\AdminContentSnapshot;
-use App\Support\Rbac\ExplicitPermission;
+use App\Http\Requests\API\Content\ApproveContentSubmissionRequest;
+use App\Http\Requests\API\Content\FindContentDuplicatesRequest;
+use App\Http\Requests\API\Content\InspectPublicationReadinessRequest;
+use App\Http\Requests\API\Content\ListContentWorkflowQueueRequest;
+use App\Http\Requests\API\Content\PublishContentSubmissionRequest;
+use App\Http\Requests\API\Content\RejectContentSubmissionRequest;
+use App\Http\Requests\API\Content\SearchPublishedContentRequest;
+use App\Http\Requests\API\Content\SubmitContentWorkflowRequest;
+use App\Http\Requests\API\Content\SubmitPublishedRevisionRequest;
+use App\Http\Resources\API\Content\ContentWorkflowQueueItemResource;
+use App\Http\Resources\API\Content\ContentWorkflowSubmissionResource;
+use App\Http\Resources\API\Content\PublishedContentSearchResource;
+use App\Http\Resources\API\Content\WorkflowContentSummaryResource;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
-use Modules\Entertainment\Models\Entertainment;
-use Modules\Episode\Models\Episode;
-use Modules\Video\Models\Video;
 
-class AdminContentWorkflowController extends Controller
+final class AdminContentWorkflowController extends Controller
 {
-    public function queue(Request $request): JsonResponse
+    public function __construct(
+        private readonly AdminContentWorkflowServiceInterface $workflow,
+    ) {}
+
+    public function searchPublishedContent(SearchPublishedContentRequest $request): JsonResponse
     {
-        $filters = $request->validate([
-            'status' => ['sometimes', 'in:in_review,approved'],
-            'content_type' => ['sometimes', 'in:entertainment,video,episode'],
-        ]);
-        $status = $filters['status'] ?? 'in_review';
-        $contentType = $filters['content_type'] ?? 'entertainment';
-        abort_unless(ExplicitPermission::allows($request->user(), $status === 'approved' ? 'content.publish' : 'content.review'), 403);
-
-        $query = AdminContentReviewSubmission::query()
-            ->where('content_type', $contentType)
-            ->where('status', $filters['status'] ?? 'in_review')
-            ->with(['submitter:id,first_name,last_name,email'])
-            ->latest('submitted_at');
-
-        $submissions = $query->paginate(min(max($request->integer('per_page', 25), 1), 100));
-        $contentIds = collect($submissions->items())->pluck('content_id')->unique();
-        $model = $this->contentModel($contentType);
-        $content = $model::query()->whereIn('id', $contentIds)->get()->keyBy(fn ($item) => (string) $item->getKey());
+        $filters = $request->validated();
+        $contentType = $filters['content_type'];
+        $items = $this->workflow->searchPublished($contentType, $filters['search']);
 
         return response()->json([
-            'data' => collect($submissions->items())->map(function (AdminContentReviewSubmission $submission) use ($content, $contentType): array {
-                $item = $content->get((string) $submission->content_id);
-                return [
-                    'id' => $submission->id,
-                    'content_id' => $submission->content_id,
-                    'revision' => $submission->revision,
-                    'status' => $submission->status,
-                    'submitted_by' => $submission->submitter ? [
-                        'id' => $submission->submitter->id,
-                        'name' => trim(($submission->submitter->first_name ?? '').' '.($submission->submitter->last_name ?? '')) ?: $submission->submitter->email,
-                    ] : null,
-                    'submitted_at' => $submission->submitted_at?->toIso8601String(),
-                    'content' => $item ? $this->contentPayload($item, $contentType) : null,
-                ];
-            })->values(),
-            'meta' => ['current_page' => $submissions->currentPage(), 'last_page' => $submissions->lastPage(), 'per_page' => $submissions->perPage(), 'total' => $submissions->total()],
+            'data' => $items->map(
+                fn ($item): array => (new PublishedContentSearchResource($item, $contentType))->resolve($request)
+            )->values(),
         ]);
     }
 
-    public function submit(Request $request, string $content): JsonResponse
+    public function queue(ListContentWorkflowQueueRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.submit'), 403);
-        $data = $request->validate(['content_type' => ['sometimes', 'in:entertainment,video,episode']]);
-        $contentType = $data['content_type'] ?? 'entertainment';
-        $model = $this->contentModel($contentType);
-        $item = $model::query()->findOrFail($content);
-        abort_unless($contentType !== 'video' || $item->getAttribute('type') === 'video', 404);
-        abort_if($contentType === 'video' && (bool) $item->getAttribute('status'), 409, 'Published standalone videos cannot be submitted through the draft workflow.');
-        abort_if($contentType === 'episode' && (bool) $item->getAttribute('status'), 409, 'Published episodes cannot be submitted through the draft workflow.');
+        $result = $this->workflow->queue($request->validated());
+        $submissions = $result['submissions'];
+        $contentMap = $result['content_map'];
+        $contentType = $result['content_type'];
 
-        $submission = DB::transaction(function () use ($item, $request, $contentType): AdminContentReviewSubmission {
-            $latest = AdminContentReviewSubmission::query()
-                ->where('content_type', $contentType)->where('content_id', (string) $item->getKey())
-                ->lockForUpdate()->latest('revision')->first();
-            abort_if($latest?->status === 'in_review', 409, 'This content already has a pending review.');
-
-            $snapshot = $this->snapshot($item, $contentType);
-            $submission = AdminContentReviewSubmission::query()->create([
-                'content_type' => $contentType,
-                'content_id' => (string) $item->getKey(),
-                'revision' => ($latest?->revision ?? 0) + 1,
-                'status' => 'in_review',
-                'submitted_by' => $request->user()->getKey(),
-                'snapshot' => $snapshot,
-                'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
-                'submitted_at' => now('UTC'),
-            ]);
-            $this->audit($request, 'content.submitted', $submission, null, ['revision' => $submission->revision, 'status' => $submission->status]);
-            return $submission;
-        });
-
-        return response()->json(['data' => $this->submissionPayload($submission, $item, $contentType)], 201);
+        return response()->json([
+            'data' => collect($submissions->items())->map(
+                fn ($submission): array => (new ContentWorkflowQueueItemResource($submission, $contentMap, $contentType))->resolve($request)
+            )->values(),
+            'meta' => [
+                'current_page' => $submissions->currentPage(),
+                'last_page' => $submissions->lastPage(),
+                'per_page' => $submissions->perPage(),
+                'total' => $submissions->total(),
+            ],
+        ]);
     }
 
-    public function approve(Request $request, int $submission): JsonResponse
+    public function findDuplicates(FindContentDuplicatesRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.approve'), 403);
-        $data = $request->validate(['note' => ['sometimes', 'nullable', 'string', 'max:2000']]);
-
-        [$record, $item] = DB::transaction(function () use ($request, $submission, $data): array {
-            $record = AdminContentReviewSubmission::query()->lockForUpdate()->findOrFail($submission);
-            abort_if($record->status !== 'in_review', 409, 'Only pending submissions can be approved.');
-            abort_if((string) $record->submitted_by === (string) $request->user()->getKey(), 403, 'Reviewers cannot approve their own submission.');
-            $model = $this->contentModel($record->content_type);
-            $item = $model::query()->lockForUpdate()->findOrFail($record->content_id);
-            $currentSnapshot = $this->snapshot($item, $record->content_type);
-            $submittedSnapshot = $record->snapshot ?? [];
-            // Pre-assignment review records predate genre/talent IDs in catalog snapshots.
-            // Preserve approval of unchanged historical submissions while enforcing the
-            // expanded integrity check for submissions created with the new fields.
-            $legacyEntertainmentSnapshot = $record->content_type === 'entertainment' && ! array_key_exists('genre_ids', $submittedSnapshot);
-            if ($legacyEntertainmentSnapshot) {
-                unset($currentSnapshot['genre_ids'], $currentSnapshot['talent_ids']);
-            }
-            $snapshot = json_encode($currentSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-            abort_unless(hash_equals($record->snapshot_hash, hash('sha256', $snapshot)), 409, 'Content changed after submission; submit a new revision for review.');
-
-            if ($legacyEntertainmentSnapshot) {
-                $approvedSnapshot = $this->snapshot($item, $record->content_type);
-                $record->forceFill([
-                    'snapshot' => $approvedSnapshot,
-                    'snapshot_hash' => hash('sha256', json_encode($approvedSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
-                ]);
-            }
-
-            $record->forceFill([
-                'status' => 'approved', 'reviewed_by' => $request->user()->getKey(),
-                'review_note' => $data['note'] ?? null, 'reviewed_at' => now('UTC'),
-            ])->save();
-            $this->audit($request, 'content.approved', $record, ['status' => 'in_review'], ['status' => 'approved', 'revision' => $record->revision]);
-            return [$record, $item];
-        });
-
-        return response()->json(['data' => $this->submissionPayload($record, $item, $record->content_type)]);
+        return response()->json([
+            'data' => $this->workflow->findDuplicates($request->validated()),
+        ]);
     }
 
-    public function reject(Request $request, int $submission): JsonResponse
+    public function submit(SubmitContentWorkflowRequest $request, string $content): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.reject'), 403);
-        $data = $request->validate(['note' => ['required', 'string', 'min:3', 'max:2000']]);
-
-        [$record, $item] = DB::transaction(function () use ($request, $submission, $data): array {
-            $record = AdminContentReviewSubmission::query()->lockForUpdate()->findOrFail($submission);
-            abort_if($record->status !== 'in_review', 409, 'Only pending submissions can be rejected.');
-            abort_if((string) $record->submitted_by === (string) $request->user()->getKey(), 403, 'Reviewers cannot reject their own submission.');
-            $model = $this->contentModel($record->content_type);
-            $item = $model::query()->findOrFail($record->content_id);
-            $record->forceFill([
-                'status' => 'rejected', 'reviewed_by' => $request->user()->getKey(),
-                'review_note' => $data['note'], 'reviewed_at' => now('UTC'),
-            ])->save();
-            $this->audit($request, 'content.rejected', $record, ['status' => 'in_review'], ['status' => 'rejected', 'revision' => $record->revision]);
-            return [$record, $item];
-        });
-
-        return response()->json(['data' => $this->submissionPayload($record, $item, $record->content_type)]);
-    }
-
-    public function publish(Request $request, int $submission, AdminContentPublicationService $publication): JsonResponse
-    {
-        [$record, $item] = $publication->publish(
+        $data = $request->validated();
+        $result = $this->workflow->submit(
             $request->user(),
-            $submission,
-            substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null,
+            $content,
+            $data['content_type'] ?? 'entertainment',
+            substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null
         );
 
-        return response()->json(['data' => $this->submissionPayload($record, $item, $record->content_type)]);
+        return response()->json([
+            'data' => (new ContentWorkflowSubmissionResource($result['submission'], $result['item'], $result['content_type']))->resolve($request),
+        ], 201);
     }
 
-    private function contentPayload(Model $item, string $contentType): array
+    public function submitPublishedRevision(SubmitPublishedRevisionRequest $request, string $contentType, string $content): JsonResponse
     {
-        $name = $item->getAttribute('name');
-        $poster = $item->getAttribute('poster_url') ?: $item->getAttribute('thumbnail_url') ?: $item->getAttribute('poster_tv_url');
+        $result = $this->workflow->submitPublishedRevision(
+            $request->user(),
+            $contentType,
+            $content,
+            $request->validated(),
+            substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null
+        );
 
-        return [
-            'id' => (string) $item->getKey(),
-            'name' => $name,
-            'type' => match ($contentType) {
-                'video' => 'Standalone video',
-                'episode' => 'Episode',
-                default => $item->getAttribute('type'),
-            },
-            'content_rating' => $item->getAttribute('content_rating'), 'poster_url' => $poster,
-            'release_date' => $item->release_date?->toDateString(), 'is_published' => (bool) $item->status,
-        ];
+        return response()->json([
+            'data' => (new ContentWorkflowSubmissionResource($result['submission'], $result['item'], $result['content_type']))->resolve($request),
+        ], 201);
     }
 
-    private function submissionPayload(AdminContentReviewSubmission $submission, Model $item, string $contentType): array
+    public function approve(ApproveContentSubmissionRequest $request, int $submission): JsonResponse
     {
-        return [
-            'id' => $submission->id, 'content_id' => $submission->content_id, 'revision' => $submission->revision,
-            'status' => $submission->status, 'note' => $submission->review_note,
-            'submitted_at' => $submission->submitted_at?->toIso8601String(),
-            'reviewed_at' => $submission->reviewed_at?->toIso8601String(), 'content' => $this->contentPayload($item, $contentType),
-        ];
+        $data = $request->validated();
+        $result = $this->workflow->approve(
+            $request->user(),
+            $submission,
+            $data['note'] ?? null,
+            substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null
+        );
+
+        return response()->json([
+            'data' => (new ContentWorkflowSubmissionResource($result['submission'], $result['item'], $result['content_type']))->resolve($request),
+        ]);
     }
 
-    /** @return class-string<Model> */
-    private function contentModel(string $contentType): string
+    public function reject(RejectContentSubmissionRequest $request, int $submission): JsonResponse
     {
-        return match ($contentType) {
-            'video' => Video::class,
-            'episode' => Episode::class,
-            'entertainment' => Entertainment::class,
-            default => abort(404),
-        };
+        $data = $request->validated();
+        $result = $this->workflow->reject(
+            $request->user(),
+            $submission,
+            $data['note'],
+            substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null
+        );
+
+        return response()->json([
+            'data' => (new ContentWorkflowSubmissionResource($result['submission'], $result['item'], $result['content_type']))->resolve($request),
+        ]);
     }
 
-    /** @return array<string,mixed> */
-    private function snapshot(Model $item, string $contentType): array
+    public function publish(PublishContentSubmissionRequest $request, int $submission): JsonResponse
     {
-        return match ($contentType) {
-            'video' => AdminContentSnapshot::forVideo($item),
-            'episode' => AdminContentSnapshot::forEpisode($item),
-            default => AdminContentSnapshot::forEntertainment($item),
-        };
+        $result = $this->workflow->publish(
+            $request->user(),
+            $submission,
+            substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null
+        );
+
+        return response()->json([
+            'data' => (new ContentWorkflowSubmissionResource($result['submission'], $result['item'], $result['content_type']))->resolve($request),
+        ]);
     }
 
-    private function audit(Request $request, string $action, AdminContentReviewSubmission $record, ?array $before, ?array $after): void
+    public function publicationReadiness(InspectPublicationReadinessRequest $request, int $submission): JsonResponse
     {
-        AdminAuditLog::query()->create([
-            'actor_id' => $request->user()->getKey(), 'action' => $action,
-            'resource_type' => 'content_review_submission', 'resource_id' => (string) $record->id,
-            'request_id' => substr((string) $request->header('X-Request-ID', ''), 0, 64) ?: null, 'before_values' => $before,
-            'after_values' => $after, 'outcome' => 'success', 'created_at' => now('UTC'),
+        $result = $this->workflow->publicationReadiness($submission);
+        $record = $result['record'];
+
+        return response()->json([
+            'data' => [
+                'submission_id' => $record->id,
+                'content' => (new WorkflowContentSummaryResource($result['item'], $record->content_type))->resolve($request),
+                ...$result['readiness'],
+                'checked_at' => $result['checked_at'],
+                'final_publish_revalidates' => true,
+            ],
         ]);
     }
 }

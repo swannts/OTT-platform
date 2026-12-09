@@ -6,6 +6,7 @@ use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Models\User;
+use App\Services\Subscriptions\SubscriptionEntitlementLifecycleService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Frontend\Models\PayPerView;
@@ -28,6 +29,7 @@ class RefundEntitlementService
             ->where('status', 'succeeded')
             ->sum('amount_minor');
         $fullRefund = $totalRefundedMinor >= (int) $payment->amount_minor;
+        $entitlementRevoked = $payment->fulfilled_at && ($fullRefund || (bool) $refund->revoke_entitlement);
         $meta = is_array($payment->gateway_metadata) ? $payment->gateway_metadata : [];
         $alreadySyncedMinor = (int) ($meta['refunded_minor'] ?? $meta['partial_refunded_minor'] ?? 0);
         if (! empty($meta['refund_entitlement_synced_at']) && $alreadySyncedMinor >= $totalRefundedMinor) {
@@ -48,6 +50,9 @@ class RefundEntitlementService
             'status' => $fullRefund ? 'refunded' : ($meta['status'] ?? ($payment->fulfilled_at ? 'fulfilled' : 'risk_rejected')),
             'refund_entitlement_synced_at' => $syncedAt,
         ];
+        if ($entitlementRevoked) {
+            $refundMeta['entitlement_revoked_at'] = $syncedAt;
+        }
         if ($fullRefund) {
             $refundMeta['refunded_minor'] = $totalRefundedMinor;
         } else {
@@ -122,6 +127,13 @@ class RefundEntitlementService
                         'updated_at' => $now,
                     ]);
                 }
+
+                app(SubscriptionEntitlementLifecycleService::class)->rescheduleGovernedGrantsBackward(
+                    (int) $payment->user_id,
+                    $periodEnd,
+                    $remainingPeriodSeconds,
+                    $now
+                );
             }
 
             if ($subscription->status === 'active' && $subscription->end_date) {

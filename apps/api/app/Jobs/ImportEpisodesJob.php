@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\LazyCollection;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Traits\CsvImportHelper;
+use App\Jobs\Concerns\ReportsCatalogImportOutcomes;
 use App\Models\User;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Season\Models\Season;
@@ -22,16 +23,18 @@ use Illuminate\Support\Facades\Http;
 
 class ImportEpisodesJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper;
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper, ReportsCatalogImportOutcomes;
 
     protected $filePath;
     protected $userId;
     protected $batchSize = 100; // Smaller batch size for episodes due to complexity
 
-    public function __construct($filePath, $userId)
+    public function __construct($filePath, $userId, ?string $catalogImportRunId = null, ?string $catalogImportClaimToken = null)
     {
         $this->filePath = $filePath;
         $this->userId = $userId;
+        $this->catalogImportRunId = $catalogImportRunId;
+        $this->catalogImportClaimToken = $catalogImportClaimToken;
     }
 
     /**
@@ -82,13 +85,8 @@ class ImportEpisodesJob implements ShouldQueue
                 $rows = collect();
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     if (($headers = fgetcsv($handle)) !== false) {
-                        $rowLimit = 0;
-                        while (($dataRow = fgetcsv($handle)) !== false && $rowLimit < 100) {
-                            $minLength = min(count($headers), count($dataRow));
-                            $headersSlice = array_slice($headers, 0, $minLength);
-                            $rowSlice = array_slice($dataRow, 0, $minLength);
-                            $rows->push(array_combine($headersSlice, $rowSlice));
-                            $rowLimit++;
+                        while (($dataRow = fgetcsv($handle)) !== false) {
+                            $rows->push(self::mapImportRow($headers, $dataRow));
                         }
                     }
                     fclose($handle);
@@ -96,13 +94,7 @@ class ImportEpisodesJob implements ShouldQueue
             } else {
                 $rows = collect(Excel::toArray(new \stdClass(), $fullPath)[0]);
                 $headers = $rows->shift();
-                $rows = $rows->map(function ($row) use ($headers) {
-                    // Ensure both arrays have the same length
-                    $minLength = min(count($headers), count($row));
-                    $headersSlice = array_slice($headers, 0, $minLength);
-                    $rowSlice = array_slice($row, 0, $minLength);
-                    return array_combine($headersSlice, $rowSlice);
-                });
+                $rows = $rows->map(fn ($row) => self::mapImportRow($headers, $row));
             }
             
             // Check if required headers exist
@@ -126,12 +118,12 @@ class ImportEpisodesJob implements ShouldQueue
                 ];
             }
             
-            // Validate first 10 rows
-            $rowsToValidate = $rows->take(10);
+            $rowsToValidate = $rows;
             $errorCount = 0;
             $displayRow = 2; // header is row 1
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
+                if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
                 
                 
                 // Check required fields
@@ -240,27 +232,23 @@ class ImportEpisodesJob implements ShouldQueue
                 
               
                 if (!empty($rowErrors)) {
-                    $errors[] = "Row " . ($displayRow) . ": " . implode('; ', $rowErrors);
+                    if ($errorCount < 20) $errors[] = "Row " . ($displayRow) . ": " . implode('; ', $rowErrors);
                     $errorCount++;
                 }
                 $displayRow++;
-                
-                // Stop after 5 errors to avoid overwhelming the user
-                if ($errorCount >= 5) {
-                    $errors[] = __('messages.more_errors_showing_first');
-                    break;
-                }
             }
             
             if (!empty($errors)) {
+                if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
                 return [
                     'valid' => false,
                     'message' => __('messages.validation_errors_found'),
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_count' => $errorCount,
                 ];
             }
             
-            return ['valid' => true];
+            return ['valid' => true, 'error_count' => 0];
             
         } catch (\Exception $e) {
             return [
@@ -567,6 +555,7 @@ class ImportEpisodesJob implements ShouldQueue
      
         \Log::info("=== ImportEpisodesJob COMPLETED ===");
         \Log::info("Success: {$success}, Failed: {$failed}, Total: {$totalRecords}");
+        $this->reportCatalogImportOutcomes($totalRecords, $success, $failed);
         
         // 🟢 Final cleanup of any remaining temp files
         $this->cleanupTempDirectory();

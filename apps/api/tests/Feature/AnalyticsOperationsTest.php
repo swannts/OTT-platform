@@ -44,6 +44,20 @@ class AnalyticsOperationsTest extends TestCase
         $plan = Plan::query()->create(['name' => 'Monthly analytics', 'identifier' => 'monthly-analytics', 'price' => 20, 'duration' => 'month', 'duration_value' => 1, 'status' => 1]);
         $subscription = Subscription::query()->create(['user_id' => $viewers[0]->id, 'plan_id' => $plan->id, 'name' => $plan->name, 'identifier' => $plan->identifier, 'status' => 'active', 'start_date' => now()->subDays(2), 'end_date' => now()->addDays(28), 'amount' => 20, 'total_amount' => 20, 'level' => 1]);
         DB::table('subscriptions_transactions')->insert(['subscriptions_id' => $subscription->id, 'user_id' => $viewers[0]->id, 'amount' => 20, 'currency_code' => 'USD', 'payment_type' => 'stripe', 'payment_status' => 'paid', 'transaction_id' => 'analytics-success', 'created_at' => now(), 'updated_at' => now()]);
+        $verifiedPaymentId = DB::table('verified_payments')->insertGetId([
+            'gateway' => 'sslcommerz', 'provider_reference' => 'analytics-verified-cash', 'user_id' => $viewers[0]->id,
+            'purchase_type' => 'subscription', 'purchase_id' => $plan->id, 'amount_minor' => 12345, 'currency' => 'BDT',
+            'fulfillment_type' => 'subscription', 'fulfillment_id' => $subscription->id, 'fulfilled_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $refundRequester = User::factory()->create();
+        $refundRequester->assignRole('customer_support');
+        $financeReviewer = User::factory()->create();
+        $financeReviewer->assignRole('finance_manager');
+        DB::table('refund_requests')->insert([
+            'verified_payment_id' => $verifiedPaymentId, 'amount_minor' => 2345, 'currency' => 'BDT', 'reason' => 'Verified test refund.',
+            'status' => 'succeeded', 'idempotency_key' => \Illuminate\Support\Str::uuid7(), 'requested_by' => $refundRequester->id,
+            'reviewed_by' => $financeReviewer->id, 'reviewed_at' => now(), 'executed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
         Subscription::query()->create(['user_id' => $viewers[0]->id, 'plan_id' => $plan->id, 'name' => 'Trial', 'identifier' => 'trial-analytics', 'status' => 'expired', 'is_trial' => true, 'start_date' => now()->subDays(14), 'end_date' => now()->subDays(7), 'amount' => 0, 'total_amount' => 0, 'level' => 1]);
         Subscription::query()->create(['user_id' => $viewers[2]->id, 'plan_id' => $plan->id, 'name' => 'Expired', 'identifier' => 'expired-analytics', 'status' => 'expired', 'start_date' => now()->subDays(21), 'end_date' => now()->subDays(3), 'amount' => 20, 'total_amount' => 20, 'level' => 1]);
 
@@ -62,6 +76,10 @@ class AnalyticsOperationsTest extends TestCase
             ->assertJsonPath('data.playback.quality_distribution.0.quality', '1080p')
             ->assertJsonPath('data.playback.platform_distribution.0.devices', 1)
             ->assertJsonPath('data.revenue.paid_payment_count', 1)
+            ->assertJsonPath('data.revenue.verified_payment_count', 1)
+            ->assertJsonPath('data.revenue.verified_cash_series.0.collected_minor', 12345)
+            ->assertJsonPath('data.revenue.verified_cash_series.0.refunded_minor', 2345)
+            ->assertJsonPath('data.revenue.verified_cash_series.0.net_after_refunds_minor', 10000)
             ->assertJsonPath('data.subscriptions.mrr_by_currency.0.mrr', 20)
             ->assertJsonPath('data.subscriptions.mrr_by_currency.0.arr', 240);
 
@@ -91,10 +109,48 @@ class AnalyticsOperationsTest extends TestCase
         Carbon::setTestNow('2026-11-24 10:02:00');
         Artisan::call('analytics:generate-scheduled-reports');
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'status' => 'ready']);
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'attempts' => 1, 'claim_token' => null, 'claimed_at' => null]);
+        $notification = $manager->notifications()->where('type', \App\Notifications\AdminAnalyticsReportNotification::class)->firstOrFail();
+        $this->assertSame('/dashboard/analytics', data_get($notification->data, 'action_url'));
+        $this->actingAs($manager, 'sanctum')->getJson('/api/admin/notifications')->assertOk()
+            ->assertJsonPath('data.0.action_url', '/dashboard/analytics');
         $this->getJson('/api/admin/analytics/reports/'.$report['id'])->assertOk()->assertJsonPath('data.status', 'ready');
+        $this->getJson('/api/admin/analytics/reports')->assertOk()->assertJsonPath('data.0.attempts', 1)->assertJsonPath('data.0.claimed_at', null);
 
         $other = User::factory()->create(); $other->assignRole('analytics_manager');
         $this->actingAs($other, 'sanctum')->getJson('/api/admin/analytics/reports/'.$report['id'])->assertNotFound();
+        Carbon::setTestNow();
+    }
+
+    public function test_scheduled_report_runner_recovers_expired_leases_and_stops_after_bounded_attempts(): void
+    {
+        Carbon::setTestNow('2026-11-24 10:00:00');
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+        $staleId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subHour(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now()->subMinutes(31), 'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $activeId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subHour(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now()->subMinutes(5), 'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $exhaustedId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subHour(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now()->subMinutes(31), 'attempts' => 3, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        Artisan::call('analytics:generate-scheduled-reports');
+
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $staleId, 'status' => 'ready', 'attempts' => 2, 'claim_token' => null]);
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $activeId, 'status' => 'processing', 'attempts' => 1]);
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $exhaustedId, 'status' => 'failed', 'error_code' => 'recovery_attempts_exhausted', 'attempts' => 3]);
+        $this->assertSame(2, $manager->notifications()->where('type', \App\Notifications\AdminAnalyticsReportNotification::class)->count());
+        Artisan::call('analytics:generate-scheduled-reports');
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $staleId, 'status' => 'ready', 'attempts' => 2]);
         Carbon::setTestNow();
     }
 
@@ -110,7 +166,34 @@ class AnalyticsOperationsTest extends TestCase
         Carbon::setTestNow('2026-11-24 10:02:00');
         Artisan::call('analytics:generate-scheduled-reports');
         $this->assertDatabaseHas('analytics_report_runs', ['id' => $report['id'], 'status' => 'failed', 'error_code' => 'permission_revoked']);
+        $this->assertSame(0, $manager->notifications()->where('type', \App\Notifications\AdminAnalyticsReportNotification::class)->count());
         $this->getJson('/api/admin/analytics/reports/'.$report['id'])->assertForbidden();
+        Carbon::setTestNow();
+    }
+
+    public function test_report_creator_can_cancel_queued_run_but_not_another_users_or_started_run(): void
+    {
+        Carbon::setTestNow('2026-11-24 10:00:00');
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+        $other = User::factory()->create();
+        $other->assignRole('analytics_manager');
+        $cancelId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->addHour(), 'status' => 'queued', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $startedId = DB::table('analytics_report_runs')->insertGetId([
+            'requested_by' => $manager->id, 'metric_group' => 'audience', 'date_from' => '2026-11-01', 'date_to' => '2026-11-24',
+            'scheduled_at' => now()->subMinute(), 'status' => 'processing', 'claim_token' => (string) \Illuminate\Support\Str::uuid7(),
+            'claimed_at' => now(), 'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($other, 'sanctum')->postJson("/api/admin/analytics/reports/{$cancelId}/cancel")->assertNotFound();
+        $this->actingAs($manager, 'sanctum')->postJson("/api/admin/analytics/reports/{$startedId}/cancel")->assertStatus(409);
+        $this->postJson("/api/admin/analytics/reports/{$cancelId}/cancel")->assertOk()->assertJsonPath('data.status', 'cancelled');
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'analytics.report.cancelled', 'resource_id' => (string) $cancelId]);
+        Artisan::call('analytics:generate-scheduled-reports');
+        $this->assertDatabaseHas('analytics_report_runs', ['id' => $cancelId, 'status' => 'cancelled', 'attempts' => 0]);
         Carbon::setTestNow();
     }
 

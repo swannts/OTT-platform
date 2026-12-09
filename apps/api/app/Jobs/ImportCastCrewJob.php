@@ -13,24 +13,27 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\LazyCollection;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Traits\CsvImportHelper;
+use App\Jobs\Concerns\ReportsCatalogImportOutcomes;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 class ImportCastCrewJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper;
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper, ReportsCatalogImportOutcomes;
 
     protected $filePath;
     protected $userId;
     protected $type;
     protected $batchSize = 100;
 
-    public function __construct($filePath, $userId, $type)
+    public function __construct($filePath, $userId, $type, ?string $catalogImportRunId = null, ?string $catalogImportClaimToken = null)
     {
         $this->filePath = $filePath;
         $this->userId = $userId;
         $this->type = $type;
+        $this->catalogImportRunId = $catalogImportRunId;
+        $this->catalogImportClaimToken = $catalogImportClaimToken;
     }
 
     public static function validateImportData($filePath)
@@ -57,10 +60,7 @@ class ImportCastCrewJob implements ShouldQueue
                 }
                 $rowIndex = 2;
                 while (($csvRow = fgetcsv($handle)) !== false) {
-                    if (count($csvRow) < count($headers)) {
-                        $csvRow = array_pad($csvRow, count($headers), '');
-                    }
-                    $row = array_combine($headers, array_slice($csvRow, 0, count($headers)));
+                    $row = self::mapImportRow($headers, $csvRow);
                     $allBlank = true;
                     foreach ($row as $cell) { if (trim((string)$cell) !== '') { $allBlank = false; break; } }
                     if ($allBlank) { $rowIndex++; continue; }
@@ -72,13 +72,7 @@ class ImportCastCrewJob implements ShouldQueue
             } else {
                 $rows = collect(Excel::toArray(new \stdClass(), $fullPath)[0]);
                 $headers = $rows->shift();
-                $rows = $rows->map(function ($row) use ($headers) {
-                    $minLength = min(count($headers), count($row));
-                    $headersSlice = array_slice($headers, 0, $minLength);
-                    $rowSlice = array_slice($row, 0, $minLength);
-                    $assoc = array_combine($headersSlice, $rowSlice);
-                    return $assoc;
-                });
+                $rows = $rows->map(fn ($row) => self::mapImportRow($headers, $row));
             }
 
             $requiredHeaders = ['Name', 'Type'];
@@ -100,10 +94,11 @@ class ImportCastCrewJob implements ShouldQueue
                 ];
             }
 
-            $rowsToValidate = $rows->take(10);
+            $rowsToValidate = $rows;
             $errorCount = 0;
             foreach ($rowsToValidate as $rowIndex => $row) {
                 $rowErrors = [];
+                if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
 
                 if (!isset($row['Name']) || trim((string)$row['Name']) === '') {
                     $rowErrors[] = __('messages.name_required');
@@ -139,24 +134,21 @@ class ImportCastCrewJob implements ShouldQueue
 
                 if (!empty($rowErrors)) {
                     $displayRow = $row['_csvRowNumber'] ?? ($rowIndex + 2);
-                    $errors[] = "Row " . $displayRow . ": " . implode('; ', $rowErrors);
+                    if ($errorCount < 20) $errors[] = "Row " . $displayRow . ": " . implode('; ', $rowErrors);
                     $errorCount++;
-                }
-                
-                if ($errorCount >= 5) {
-                    $errors[] = __('messages.more_errors_showing_first');
-                    break;
                 }
             }
 
             if (!empty($errors)) {
+                if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
                 return [
                     'success' => false,
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_count' => $errorCount,
                 ];
             }
 
-            return ['success' => true];
+            return ['success' => true, 'error_count' => 0];
 
         } catch (\Exception $e) {
             return [
@@ -393,6 +385,7 @@ class ImportCastCrewJob implements ShouldQueue
 
         \Log::info("=== ImportCastCrewJob COMPLETED ===");
         \Log::info("Success: {$success}, Failed: {$failed}, Total: {$totalRecords}");
+        $this->reportCatalogImportOutcomes($totalRecords, $success, $failed);
         
         // 🟢 Final cleanup of any remaining temp files
         $this->cleanupTempDirectory();

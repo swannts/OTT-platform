@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -22,7 +25,7 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
+import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 
 import { DashboardContent } from 'src/layouts/dashboard';
@@ -31,11 +34,21 @@ import { rbacApi } from '../api/rbac.api';
 import { hasPermission } from '../permissions';
 import { RbacPageHeader } from './RbacPageHeader';
 
+const InviteSchema = zod.object({
+  email: zod.string().trim().min(1, 'Work email is required.').email('Enter a valid email address.'),
+  role_names: zod.array(zod.string()).min(1, 'Select at least one role.'),
+  current_password: zod.string().optional().default(''),
+});
+
+const StaffRolesSchema = zod.object({
+  role_names: zod.array(zod.string()).default([]),
+  current_password: zod.string().optional().default(''),
+});
+
 export function StaffManagementPage() {
   const { user } = useAuthContext();
   const [staff, setStaff] = useState([]);
   const [roles, setRoles] = useState([]);
-  const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -44,10 +57,21 @@ export function StaffManagementPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [roleEditor, setRoleEditor] = useState(null);
   const [permissionViewer, setPermissionViewer] = useState(null);
-  const [invite, setInvite] = useState({ email: '', role_names: [], current_password: '' });
-  const [roleNames, setRoleNames] = useState([]);
-  const [currentPassword, setCurrentPassword] = useState('');
   const [permissionList, setPermissionList] = useState([]);
+
+  const filterMethods = useForm({ defaultValues: { search: '' } });
+  const inviteMethods = useForm({
+    resolver: zodResolver(InviteSchema),
+    defaultValues: { email: '', role_names: [], current_password: '' },
+  });
+  const roleEditorMethods = useForm({
+    resolver: zodResolver(StaffRolesSchema),
+    defaultValues: { role_names: [], current_password: '' },
+  });
+  const search = useWatch({ control: filterMethods.control, name: 'search' }) || '';
+  const inviteEmail = useWatch({ control: inviteMethods.control, name: 'email' }) || '';
+  const inviteRoleNames = useWatch({ control: inviteMethods.control, name: 'role_names' }) || [];
+  const editorRoleNames = useWatch({ control: roleEditorMethods.control, name: 'role_names' }) || [];
 
   const canInvite = hasPermission(user, 'admin.staff.invite');
   const canUpdateRoles = hasPermission(user, 'admin.staff.roles.update');
@@ -86,36 +110,50 @@ export function StaffManagementPage() {
 
   const openRoleEditor = (person) => {
     setRoleEditor(person);
-    setRoleNames(person.roles.map((role) => role.name));
-    setCurrentPassword('');
+    roleEditorMethods.reset({
+      role_names: person.roles.map((role) => role.name),
+      current_password: '',
+    });
   };
 
-  const changeRole = (name, checked) =>
-    setRoleNames((current) =>
-      checked ? [...new Set([...current, name])] : current.filter((role) => role !== name)
+  const changeRole = (name, checked) => {
+    const current = roleEditorMethods.getValues('role_names') || [];
+    roleEditorMethods.setValue(
+      'role_names',
+      checked ? [...new Set([...current, name])] : current.filter((role) => role !== name),
     );
+  };
 
-  const submitInvite = async (event) => {
-    event.preventDefault();
+  const submitInvite = inviteMethods.handleSubmit(async (data) => {
+    if (data.role_names.includes('super-admin') && !data.current_password) {
+      inviteMethods.setError('current_password', { message: 'Re-enter your password to grant Super Admin.' });
+      return;
+    }
     setError('');
     try {
-      await rbacApi.inviteStaff(invite);
+      await rbacApi.inviteStaff(data);
       setInviteOpen(false);
-      setInvite({ email: '', role_names: [], current_password: '' });
+      inviteMethods.reset({ email: '', role_names: [], current_password: '' });
       setNotice('Invitation sent. It expires after 48 hours.');
     } catch (inviteError) {
       setError(inviteError.message || 'The invitation could not be sent.');
     }
-  };
+  });
 
-  const saveRoles = async (event) => {
-    event.preventDefault();
+  const saveRoles = roleEditorMethods.handleSubmit(async (data) => {
+    const needsPassword =
+      data.role_names.includes('super-admin') ||
+      roleEditor?.roles?.some((role) => role.name === 'super-admin');
+    if (needsPassword && !data.current_password) {
+      roleEditorMethods.setError('current_password', { message: 'Re-enter your password for Super Admin access changes.' });
+      return;
+    }
     setLoading(true);
     setError('');
     try {
       await rbacApi.updateStaffRoles(roleEditor.id, {
-        role_names: roleNames,
-        current_password: currentPassword || undefined,
+        role_names: data.role_names,
+        current_password: data.current_password || undefined,
       });
       setRoleEditor(null);
       setNotice('Staff roles updated.');
@@ -128,7 +166,7 @@ export function StaffManagementPage() {
       setError(roleError.message || 'Staff roles could not be updated.');
       setLoading(false);
     }
-  };
+  });
 
   const updateStatus = async (person) => {
     setLoading(true);
@@ -166,9 +204,9 @@ export function StaffManagementPage() {
     }
   };
 
-  const inviteHasSuperAdmin = invite.role_names.includes('super-admin');
+  const inviteHasSuperAdmin = inviteRoleNames.includes('super-admin');
   const editorHasSuperAdmin =
-    roleNames.includes('super-admin') ||
+    editorRoleNames.includes('super-admin') ||
     roleEditor?.roles?.some((role) => role.name === 'super-admin');
 
   return (
@@ -181,7 +219,10 @@ export function StaffManagementPage() {
             <Button
               variant="contained"
               startIcon={<Iconify icon="solar:user-plus-outline" />}
-              onClick={() => setInviteOpen(true)}
+              onClick={() => {
+                inviteMethods.reset({ email: '', role_names: [], current_password: '' });
+                setInviteOpen(true);
+              }}
             >
               Invite staff
             </Button>
@@ -201,17 +242,20 @@ export function StaffManagementPage() {
         )}
         <Card>
           <Box sx={{ p: 2 }}>
-            <TextField
-              size="small"
-              label="Search staff"
-              value={search}
-              onChange={(event) => {
-                setLoading(true);
-                setError('');
-                setSearch(event.target.value);
-                setPage(0);
-              }}
-            />
+            <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
+              <Field.Text
+                name="search"
+                size="small"
+                label="Search staff"
+                fullWidth={false}
+                onChange={(event) => {
+                  setLoading(true);
+                  setError('');
+                  filterMethods.setValue('search', event.target.value);
+                  setPage(0);
+                }}
+              />
+            </Form>
           </Box>
           <TableContainer>
             <Table>
@@ -308,16 +352,14 @@ export function StaffManagementPage() {
       </Stack>
 
       <Dialog open={inviteOpen} onClose={() => setInviteOpen(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={submitInvite}>
+        <Form methods={inviteMethods} onSubmit={submitInvite}>
           <DialogTitle>Invite staff member</DialogTitle>
           <DialogContent dividers>
             <Stack spacing={2}>
-              <TextField
-                required
+              <Field.Text
+                name="email"
                 type="email"
-                label="Work email"
-                value={invite.email}
-                onChange={(event) => setInvite({ ...invite, email: event.target.value })}
+                label="Work email *"
               />
               <Box>
                 <Box sx={{ mb: 1, typography: 'subtitle2' }}>Assign roles</Box>
@@ -326,14 +368,14 @@ export function StaffManagementPage() {
                     key={role.name}
                     control={
                       <Checkbox
-                        checked={invite.role_names.includes(role.name)}
+                        checked={inviteRoleNames.includes(role.name)}
                         onChange={(event) =>
-                          setInvite({
-                            ...invite,
-                            role_names: event.target.checked
-                              ? [...invite.role_names, role.name]
-                              : invite.role_names.filter((name) => name !== role.name),
-                          })
+                          inviteMethods.setValue(
+                            'role_names',
+                            event.target.checked
+                              ? [...inviteRoleNames, role.name]
+                              : inviteRoleNames.filter((name) => name !== role.name),
+                          )
                         }
                       />
                     }
@@ -342,14 +384,10 @@ export function StaffManagementPage() {
                 ))}
               </Box>
               {inviteHasSuperAdmin && (
-                <TextField
-                  required
+                <Field.Text
+                  name="current_password"
                   type="password"
-                  label="Re-enter your password to grant Super Admin"
-                  value={invite.current_password}
-                  onChange={(event) =>
-                    setInvite({ ...invite, current_password: event.target.value })
-                  }
+                  label="Re-enter your password to grant Super Admin *"
                 />
               )}
               <Alert severity="info">
@@ -363,12 +401,12 @@ export function StaffManagementPage() {
             <Button
               type="submit"
               variant="contained"
-              disabled={!invite.email || invite.role_names.length === 0}
+              disabled={!inviteEmail || inviteRoleNames.length === 0}
             >
               Send invitation
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       <Dialog
@@ -377,7 +415,7 @@ export function StaffManagementPage() {
         fullWidth
         maxWidth="sm"
       >
-        <Box component="form" onSubmit={saveRoles}>
+        <Form methods={roleEditorMethods} onSubmit={saveRoles}>
           <DialogTitle>Administrative roles</DialogTitle>
           <DialogContent dividers>
             <Stack spacing={1}>
@@ -386,7 +424,7 @@ export function StaffManagementPage() {
                   key={role.name}
                   control={
                     <Checkbox
-                      checked={roleNames.includes(role.name)}
+                      checked={editorRoleNames.includes(role.name)}
                       onChange={(event) => changeRole(role.name, event.target.checked)}
                     />
                   }
@@ -395,14 +433,11 @@ export function StaffManagementPage() {
               ))}
             </Stack>
             {editorHasSuperAdmin && (
-              <TextField
-                required
-                fullWidth
+              <Field.Text
+                name="current_password"
                 sx={{ mt: 2 }}
                 type="password"
-                label="Re-enter your password for Super Admin access changes"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
+                label="Re-enter your password for Super Admin access changes *"
               />
             )}
           </DialogContent>
@@ -412,7 +447,7 @@ export function StaffManagementPage() {
               Save roles
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       <Dialog

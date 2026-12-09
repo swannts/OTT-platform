@@ -382,6 +382,17 @@ class SettingController extends Controller
         if($authenticatedUserId){
             $response['is_device_supported'] = $deviceTypeResponse['isDeviceSupported'] == true ? 1 : 0 ;
         }
+        $locale = in_array(app()->getLocale(), ['en', 'bn'], true) ? app()->getLocale() : 'en';
+        $response['platform_runtime'] = [
+            'maintenance_mode' => isset($settings['maintenance_mode']) && (string) $settings['maintenance_mode'] === '1',
+            'maintenance_message' => (string) ($settings['maintenance_message'] ?? ''),
+            'feature_flags' => \Illuminate\Support\Facades\Schema::hasTable('platform_feature_flags')
+                ? \Illuminate\Support\Facades\DB::table('platform_feature_flags')->pluck('is_enabled', 'flag_key')
+                : [],
+            'translations' => \Illuminate\Support\Facades\Schema::hasTable('platform_translation_overrides')
+                ? \Illuminate\Support\Facades\DB::table('platform_translation_overrides')->where('locale', $locale)->pluck('translation_value', 'translation_key')
+                : [],
+        ];
         return ApiResponse::custom($response, 200);
     }
 

@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -16,9 +19,9 @@ import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -32,6 +35,20 @@ const CONTENT_TYPES = [
   { value: 'episode', label: 'Episode' },
   { value: 'video', label: 'Video' },
 ];
+
+const ContractSchema = zod.object({
+  licensor: zod.string().trim().min(1, 'Licensor / rights holder is required.'),
+  contract_reference: zod.string().trim().min(1, 'Contract reference is required.'),
+  rights_start_date: zod.string().optional().default(''),
+  rights_end_date: zod.string().optional().default(''),
+  territory_codes: zod.string().trim().min(1, 'Territory codes are required.'),
+  notes: zod.string().optional().default(''),
+});
+
+const DeactivateSchema = zod.object({
+  status: zod.string().min(1),
+  reason: zod.string().max(500).optional().default(''),
+});
 
 function toUtcInput(value) {
   return value ? new Date(value).toISOString().slice(0, 16) : '';
@@ -63,22 +80,42 @@ export function ContentLicensingPage() {
   const { user } = useAuthContext();
   const [contentType, setContentType] = useState('entertainment');
   const [contentId, setContentId] = useState('');
-  const [startsAt, setStartsAt] = useState('');
-  const [endsAt, setEndsAt] = useState('');
-  const [allowedCountryCodes, setAllowedCountryCodes] = useState('');
   const [baseline, setBaseline] = useState(null);
   const [busyAction, setBusyAction] = useState('');
   const [loadedContentKey, setLoadedContentKey] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [contracts, setContracts] = useState([]);
-  const [contractForm, setContractForm] = useState({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
   const [contractDocument, setContractDocument] = useState(null);
   const [expiringRights, setExpiringRights] = useState([]);
   const [deactivateTarget, setDeactivateTarget] = useState(null);
-  const [deactivateForm, setDeactivateForm] = useState({ status: 'inactive', reason: '' });
   const [replaceTarget, setReplaceTarget] = useState(null);
-  const [replaceForm, setReplaceForm] = useState({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
+
+  const lookupMethods = useForm({ defaultValues: { content_type: 'entertainment', content_id: '' } });
+  const windowMethods = useForm({ defaultValues: { starts_at: '', ends_at: '', allowed_country_codes: '' } });
+  const contractMethods = useForm({
+    resolver: zodResolver(ContractSchema),
+    defaultValues: { licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' },
+  });
+  const deactivateMethods = useForm({
+    resolver: zodResolver(DeactivateSchema),
+    defaultValues: { status: 'inactive', reason: '' },
+  });
+  const replaceMethods = useForm({
+    resolver: zodResolver(ContractSchema),
+    defaultValues: { licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' },
+  });
+
+  const startsAt = windowMethods.watch('starts_at');
+  const endsAt = windowMethods.watch('ends_at');
+  const allowedCountryCodes = windowMethods.watch('allowed_country_codes');
+  const contractLicensor = contractMethods.watch('licensor');
+  const contractReference = contractMethods.watch('contract_reference');
+  const contractTerritories = contractMethods.watch('territory_codes');
+  const replaceLicensor = replaceMethods.watch('licensor');
+  const replaceReference = replaceMethods.watch('contract_reference');
+  const replaceTerritories = replaceMethods.watch('territory_codes');
+
   const canSchedule = hasPermission(user, 'content.schedule');
   const currentContentKey = `${contentType}:${contentId.trim()}`;
   const isLoaded = Boolean(contentId.trim()) && loadedContentKey === currentContentKey;
@@ -96,19 +133,16 @@ export function ContentLicensingPage() {
   }, []);
 
   const resetLoadedWindow = () => {
-    setStartsAt('');
-    setEndsAt('');
-    setAllowedCountryCodes('');
+    windowMethods.reset({ starts_at: '', ends_at: '', allowed_country_codes: '' });
     setBaseline(null);
     setLoadedContentKey('');
     setError('');
     setMessage('');
   };
 
-  const loadWindow = async (event) => {
-    event.preventDefault();
-    const requestedType = contentType;
-    const requestedId = contentId.trim();
+  const loadWindow = lookupMethods.handleSubmit(async (formData) => {
+    const requestedType = formData.content_type;
+    const requestedId = (formData.content_id || '').trim();
     if (!requestedId) return;
 
     setBusyAction('load');
@@ -122,9 +156,11 @@ export function ContentLicensingPage() {
         endsAt: toUtcInput(response.data?.ends_at),
         allowedCountryCodes: (response.data?.allowed_country_codes || []).join(', '),
       };
-      setStartsAt(nextWindow.startsAt);
-      setEndsAt(nextWindow.endsAt);
-      setAllowedCountryCodes(nextWindow.allowedCountryCodes);
+      windowMethods.reset({
+        starts_at: nextWindow.startsAt,
+        ends_at: nextWindow.endsAt,
+        allowed_country_codes: nextWindow.allowedCountryCodes,
+      });
       setBaseline(nextWindow);
       setLoadedContentKey(`${requestedType}:${requestedId}`);
       const rights = await rbacApi.contentRightsContracts({ content_type: requestedType, content_id: requestedId, per_page: 100 });
@@ -136,15 +172,14 @@ export function ContentLicensingPage() {
     } finally {
       setBusyAction('');
     }
-  };
+  });
 
-  const saveWindow = async (event) => {
-    event.preventDefault();
-    const startsAtUtc = fromUtcInput(startsAt);
-    const endsAtUtc = fromUtcInput(endsAt);
-    const countryCodes = normalizeCountryCodes(allowedCountryCodes);
+  const saveWindow = windowMethods.handleSubmit(async (formData) => {
+    const startsAtUtc = fromUtcInput(formData.starts_at);
+    const endsAtUtc = fromUtcInput(formData.ends_at);
+    const countryCodes = normalizeCountryCodes(formData.allowed_country_codes || '');
 
-    if ((startsAt && !startsAtUtc) || (endsAt && !endsAtUtc)) {
+    if ((formData.starts_at && !startsAtUtc) || (formData.ends_at && !endsAtUtc)) {
       setError('Enter valid start and end dates, or leave a date blank for an open boundary.');
       return;
     }
@@ -175,9 +210,11 @@ export function ContentLicensingPage() {
         endsAt: toUtcInput(response.data?.ends_at),
         allowedCountryCodes: (response.data?.allowed_country_codes || []).join(', '),
       };
-      setStartsAt(savedWindow.startsAt);
-      setEndsAt(savedWindow.endsAt);
-      setAllowedCountryCodes(savedWindow.allowedCountryCodes);
+      windowMethods.reset({
+        starts_at: savedWindow.startsAt,
+        ends_at: savedWindow.endsAt,
+        allowed_country_codes: savedWindow.allowedCountryCodes,
+      });
       setBaseline(savedWindow);
       setMessage(
         'Licensing settings saved. Playback availability updates using UTC dates and the configured country allowlist.'
@@ -187,7 +224,7 @@ export function ContentLicensingPage() {
     } finally {
       setBusyAction('');
     }
-  };
+  });
 
   const clearSchedule = async () => {
     setBusyAction('clear');
@@ -199,8 +236,8 @@ export function ContentLicensingPage() {
         ends_at: null,
       });
       const clearedSchedule = { ...baseline, startsAt: '', endsAt: '' };
-      setStartsAt('');
-      setEndsAt('');
+      windowMethods.setValue('starts_at', '');
+      windowMethods.setValue('ends_at', '');
       setBaseline(clearedSchedule);
       setMessage('The date schedule was cleared. The country allowlist remains in effect.');
     } catch (clearError) {
@@ -210,19 +247,19 @@ export function ContentLicensingPage() {
     }
   };
 
-  const saveRightsContract = async () => {
+  const saveRightsContract = contractMethods.handleSubmit(async (formData) => {
     if (!isLoaded) return;
     setBusyAction('contract'); setError(''); setMessage('');
     try {
       const payload = {
-        content_type: contentType, content_id: contentId.trim(), licensor: contractForm.licensor.trim(),
-        contract_reference: contractForm.contract_reference.trim(), rights_start_date: contractForm.rights_start_date || null,
-        rights_end_date: contractForm.rights_end_date || null,
-        territory_codes: normalizeCountryCodes(contractForm.territory_codes), notes: contractForm.notes || null,
+        content_type: contentType, content_id: contentId.trim(), licensor: formData.licensor.trim(),
+        contract_reference: formData.contract_reference.trim(), rights_start_date: formData.rights_start_date || null,
+        rights_end_date: formData.rights_end_date || null,
+        territory_codes: normalizeCountryCodes(formData.territory_codes), notes: formData.notes || null,
       };
       const created = await rbacApi.createContentRightsContract(payload);
       const selectedDocument = contractDocument;
-      setContractForm({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
+      contractMethods.reset({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
       setContractDocument(null);
       if (selectedDocument) await rbacApi.uploadContentRightsDocument(created.data.id, selectedDocument);
       const result = await rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 });
@@ -233,7 +270,63 @@ export function ContentLicensingPage() {
       if (latest) setContracts(latest.data || []);
       setError(firstErrorMessage(contractError, 'The rights contract could not be saved.'));
     } finally { setBusyAction(''); }
-  };
+  });
+
+  const deactivateContract = deactivateMethods.handleSubmit(async (formData) => {
+    if (!deactivateTarget) return;
+    setBusyAction('deactivate');
+    setError('');
+    setMessage('');
+    try {
+      await rbacApi.deactivateContentRightsContract(deactivateTarget.id, {
+        status: formData.status,
+        reason: (formData.reason || '').trim() || null,
+      });
+      const [rights, expiring] = await Promise.all([
+        rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+        rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
+      ]);
+      setContracts(rights.data || []);
+      setExpiringRights(expiring.data || []);
+      setDeactivateTarget(null);
+      setMessage('Rights contract deactivated.');
+    } catch (actionError) {
+      setError(firstErrorMessage(actionError, 'Could not deactivate rights contract.'));
+    } finally {
+      setBusyAction('');
+    }
+  });
+
+  const replaceContract = replaceMethods.handleSubmit(async (formData) => {
+    if (!replaceTarget) return;
+    setBusyAction('replace');
+    setError('');
+    setMessage('');
+    try {
+      await rbacApi.replaceContentRightsContract(replaceTarget.id, {
+        content_type: contentType,
+        content_id: contentId.trim(),
+        licensor: formData.licensor.trim(),
+        contract_reference: formData.contract_reference.trim(),
+        rights_start_date: formData.rights_start_date || null,
+        rights_end_date: formData.rights_end_date || null,
+        territory_codes: normalizeCountryCodes(formData.territory_codes),
+        notes: (formData.notes || '').trim() || null,
+      });
+      const [rights, expiring] = await Promise.all([
+        rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+        rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
+      ]);
+      setContracts(rights.data || []);
+      setExpiringRights(expiring.data || []);
+      setReplaceTarget(null);
+      setMessage('Rights contract replaced.');
+    } catch (actionError) {
+      setError(firstErrorMessage(actionError, 'Could not replace rights contract.'));
+    } finally {
+      setBusyAction('');
+    }
+  });
 
   return (
     <DashboardContent>
@@ -273,15 +366,15 @@ export function ContentLicensingPage() {
                 </Typography>
               </Box>
 
-              <Stack component="form" onSubmit={loadWindow} spacing={2}>
+              <Form methods={lookupMethods} onSubmit={loadWindow}>
                 <Grid container spacing={1.5} alignItems="flex-start">
                   <Grid item xs={12} sm={5} md={4}>
-                    <TextField
-                      select
-                      fullWidth
+                    <Field.Select
+                      name="content_type"
                       label="Content type"
-                      value={contentType}
                       onChange={(event) => {
+                        lookupMethods.setValue('content_type', event.target.value);
+                        lookupMethods.setValue('content_id', '');
                         setContentType(event.target.value);
                         setContentId('');
                         resetLoadedWindow();
@@ -293,16 +386,16 @@ export function ContentLicensingPage() {
                           {type.label}
                         </MenuItem>
                       ))}
-                    </TextField>
+                    </Field.Select>
                   </Grid>
                   <Grid item xs={12} sm={5} md={6}>
-                    <TextField
+                    <Field.Text
+                      name="content_id"
                       required
-                      fullWidth
                       label="Content ID"
                       placeholder="Paste the movie, episode, or video ID"
-                      value={contentId}
                       onChange={(event) => {
+                        lookupMethods.setValue('content_id', event.target.value);
                         setContentId(event.target.value);
                         resetLoadedWindow();
                       }}
@@ -329,7 +422,7 @@ export function ContentLicensingPage() {
                     </Button>
                   </Grid>
                 </Grid>
-              </Stack>
+              </Form>
 
               {isLoaded && (
                 <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
@@ -348,118 +441,111 @@ export function ContentLicensingPage() {
 
               <Divider />
 
-              <Box>
-                <Stack
-                  direction={{ xs: 'column', sm: 'row' }}
-                  justifyContent="space-between"
-                  alignItems={{ sm: 'center' }}
-                  spacing={0.5}
-                  sx={{ mb: 2 }}
-                >
+              <Form methods={windowMethods} onSubmit={saveWindow}>
+                <Stack spacing={3}>
                   <Box>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>
-                      Playback schedule
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Leave a boundary blank to keep it open.
-                    </Typography>
-                  </Box>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    icon={<Iconify icon="solar:clock-circle-bold" />}
-                    label="All times UTC"
-                  />
-                </Stack>
-                <Grid container spacing={1.5}>
-                  <Grid item xs={12} md={6}>
-                    <TextField
-                      fullWidth
-                      type="datetime-local"
-                      label="Starts at"
-                      value={startsAt}
-                      onChange={(event) => setStartsAt(event.target.value)}
-                      InputLabelProps={{ shrink: true }}
-                      inputProps={{ max: endsAt || undefined }}
-                      disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
-                      helperText="Blank means playback is already available."
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={6}>
-                    <TextField
-                      fullWidth
-                      type="datetime-local"
-                      label="Ends at"
-                      value={endsAt}
-                      onChange={(event) => setEndsAt(event.target.value)}
-                      InputLabelProps={{ shrink: true }}
-                      inputProps={{ min: startsAt || undefined }}
-                      disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
-                      helperText="Blank means playback does not expire."
-                    />
-                  </Grid>
-                </Grid>
-              </Box>
-
-              <Box>
-                <Typography variant="subtitle1" sx={{ fontWeight: 650, mb: 0.5 }}>
-                  Territory allowlist
-                </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                  Playback is allowed only in the listed countries. Leave empty to allow all
-                  territories.
-                </Typography>
-                <TextField
-                  fullWidth
-                  label="ISO country codes"
-                  placeholder="BD, MY, ID"
-                  helperText="Enter two-letter country codes separated by commas. A trusted edge country signal is required for restricted content."
-                  value={allowedCountryCodes}
-                  onChange={(event) => setAllowedCountryCodes(event.target.value)}
-                  disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
-                />
-              </Box>
-
-              {canSchedule && (
-                <>
-                  <Divider />
-                  <Stack
-                    direction={{ xs: 'column-reverse', sm: 'row' }}
-                    justifyContent="space-between"
-                    alignItems={{ sm: 'center' }}
-                    spacing={1.5}
-                  >
-                    <Typography variant="caption" color="text.secondary">
-                      Changes apply to playback checks after they are saved.
-                    </Typography>
-                    <Stack direction="row" spacing={1} justifyContent="flex-end">
-                      <Button
-                        type="button"
-                        color="inherit"
-                        onClick={clearSchedule}
-                        disabled={Boolean(busyAction) || !isLoaded || !hasSchedule}
-                      >
-                        Clear dates
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="contained"
-                        onClick={saveWindow}
-                        disabled={Boolean(busyAction) || !isLoaded || !isDirty}
-                        startIcon={
-                          <Iconify
-                            icon={
-                              busyAction === 'save' ? 'solar:refresh-bold' : 'solar:diskette-bold'
-                            }
-                          />
-                        }
-                      >
-                        {busyAction === 'save' ? 'Saving…' : 'Save licensing'}
-                      </Button>
+                    <Stack
+                      direction={{ xs: 'column', sm: 'row' }}
+                      justifyContent="space-between"
+                      alignItems={{ sm: 'center' }}
+                      spacing={0.5}
+                      sx={{ mb: 2 }}
+                    >
+                      <Box>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>
+                          Playback schedule
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          Leave a boundary blank to keep it open.
+                        </Typography>
+                      </Box>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        icon={<Iconify icon="solar:clock-circle-bold" />}
+                        label="All times UTC"
+                      />
                     </Stack>
-                  </Stack>
-                </>
-              )}
+                    <Grid container spacing={1.5}>
+                      <Grid item xs={12} md={6}>
+                        <Field.DateTimePicker
+                          name="starts_at"
+                          label="Starts at"
+                          valueFormat="YYYY-MM-DDTHH:mm"
+                          disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
+                          slotProps={{ textField: { helperText: 'Blank means playback is already available.' } }}
+                        />
+                      </Grid>
+                      <Grid item xs={12} md={6}>
+                        <Field.DateTimePicker
+                          name="ends_at"
+                          label="Ends at"
+                          valueFormat="YYYY-MM-DDTHH:mm"
+                          disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
+                          slotProps={{ textField: { helperText: 'Blank means playback does not expire.' } }}
+                        />
+                      </Grid>
+                    </Grid>
+                  </Box>
+
+                  <Box>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 650, mb: 0.5 }}>
+                      Territory allowlist
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                      Playback is allowed only in the listed countries. Leave empty to allow all
+                      territories.
+                    </Typography>
+                    <Field.Text
+                      name="allowed_country_codes"
+                      label="ISO country codes"
+                      placeholder="BD, MY, ID"
+                      helperText="Enter two-letter country codes separated by commas. A trusted edge country signal is required for restricted content."
+                      disabled={!isLoaded || !canSchedule || Boolean(busyAction)}
+                    />
+                  </Box>
+
+                  {canSchedule && (
+                    <>
+                      <Divider />
+                      <Stack
+                        direction={{ xs: 'column-reverse', sm: 'row' }}
+                        justifyContent="space-between"
+                        alignItems={{ sm: 'center' }}
+                        spacing={1.5}
+                      >
+                        <Typography variant="caption" color="text.secondary">
+                          Changes apply to playback checks after they are saved.
+                        </Typography>
+                        <Stack direction="row" spacing={1} justifyContent="flex-end">
+                          <Button
+                            type="button"
+                            color="inherit"
+                            onClick={clearSchedule}
+                            disabled={Boolean(busyAction) || !isLoaded || !hasSchedule}
+                          >
+                            Clear dates
+                          </Button>
+                          <Button
+                            type="submit"
+                            variant="contained"
+                            disabled={Boolean(busyAction) || !isLoaded || !isDirty}
+                            startIcon={
+                              <Iconify
+                                icon={
+                                  busyAction === 'save' ? 'solar:refresh-bold' : 'solar:diskette-bold'
+                                }
+                              />
+                            }
+                          >
+                            {busyAction === 'save' ? 'Saving…' : 'Save licensing'}
+                          </Button>
+                        </Stack>
+                      </Stack>
+                    </>
+                  )}
+                </Stack>
+              </Form>
             </Stack>
           </CardContent>
         </Card>
@@ -482,7 +568,7 @@ export function ContentLicensingPage() {
                     <>
                       <Button size="small" variant="outlined" disabled={Boolean(busyAction)} onClick={() => {
                         setReplaceTarget(contract);
-                        setReplaceForm({
+                        replaceMethods.reset({
                           licensor: contract.licensor || '',
                           contract_reference: '',
                           rights_start_date: contract.rights_start_date || '',
@@ -493,80 +579,45 @@ export function ContentLicensingPage() {
                       }}>Replace</Button>
                       <Button size="small" color="error" disabled={Boolean(busyAction)} onClick={() => {
                         setDeactivateTarget(contract);
-                        setDeactivateForm({ status: 'inactive', reason: '' });
+                        deactivateMethods.reset({ status: 'inactive', reason: '' });
                       }}>Deactivate</Button>
                     </>
                   )}
                 </Stack>
               </Stack></CardContent></Card>)}
               {contracts.length === 0 && <Typography variant="body2" color="text.secondary">No acquisition contracts recorded for this item.</Typography>}
-              {canSchedule && <><Divider /><Typography variant="subtitle1" fontWeight={650}>Add rights record</Typography><Grid container spacing={1.5}>
-                <Grid item xs={12} md={6}><TextField fullWidth required label="Licensor / rights holder" value={contractForm.licensor} onChange={(event) => setContractForm({ ...contractForm, licensor: event.target.value })} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth required label="Contract reference" value={contractForm.contract_reference} onChange={(event) => setContractForm({ ...contractForm, contract_reference: event.target.value })} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights start" InputLabelProps={{ shrink: true }} value={contractForm.rights_start_date} onChange={(event) => setContractForm({ ...contractForm, rights_start_date: event.target.value })} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights end / expiry" InputLabelProps={{ shrink: true }} value={contractForm.rights_end_date} onChange={(event) => setContractForm({ ...contractForm, rights_end_date: event.target.value })} /></Grid>
-                <Grid item xs={12}><TextField fullWidth required label="Territory codes" placeholder="BD, MY, ID" helperText="ISO alpha-2 country codes. Overlapping active contracts for the same title are blocked." value={contractForm.territory_codes} onChange={(event) => setContractForm({ ...contractForm, territory_codes: event.target.value })} /></Grid>
-                <Grid item xs={12}><TextField fullWidth multiline minRows={2} label="Internal rights notes" value={contractForm.notes} onChange={(event) => setContractForm({ ...contractForm, notes: event.target.value })} /></Grid>
+              {canSchedule && <><Divider /><Typography variant="subtitle1" fontWeight={650}>Add rights record</Typography><Form methods={contractMethods} onSubmit={saveRightsContract}><Grid container spacing={1.5}>
+                <Grid item xs={12} md={6}><Field.Text name="licensor" required label="Licensor / rights holder" /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="contract_reference" required label="Contract reference" /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_start_date" label="Rights start" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_end_date" label="Rights end / expiry" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12}><Field.Text name="territory_codes" required label="Territory codes" placeholder="BD, MY, ID" helperText="ISO alpha-2 country codes. Overlapping active contracts for the same title are blocked." /></Grid>
+                <Grid item xs={12}><Field.Text name="notes" multiline minRows={2} label="Internal rights notes" /></Grid>
                 <Grid item xs={12}><Button component="label" variant="outlined">{contractDocument?.name || 'Attach contract (PDF, DOC, DOCX · max 25 MB)'}<input hidden type="file" accept=".pdf,.doc,.docx" onChange={(event) => setContractDocument(event.target.files?.[0] || null)} /></Button></Grid>
-                <Grid item xs={12}><Button variant="contained" disabled={busyAction === 'contract' || !contractForm.licensor.trim() || !contractForm.contract_reference.trim() || !contractForm.territory_codes.trim()} onClick={saveRightsContract}>{busyAction === 'contract' ? 'Saving…' : 'Save acquisition record'}</Button></Grid>
-              </Grid></>}
+                <Grid item xs={12}><Button type="submit" variant="contained" disabled={busyAction === 'contract' || !contractLicensor?.trim() || !contractReference?.trim() || !contractTerritories?.trim()}>{busyAction === 'contract' ? 'Saving…' : 'Save acquisition record'}</Button></Grid>
+              </Grid></Form></>}
             </>}
           </Stack></CardContent>
         </Card>
       </Stack>
 
       <Dialog open={Boolean(deactivateTarget)} onClose={() => !busyAction && setDeactivateTarget(null)} fullWidth maxWidth="xs">
-        <Box
-          component="form"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!deactivateTarget) return;
-            setBusyAction('deactivate');
-            setError('');
-            setMessage('');
-            try {
-              await rbacApi.deactivateContentRightsContract(deactivateTarget.id, {
-                status: deactivateForm.status,
-                reason: deactivateForm.reason.trim() || null,
-              });
-              const [rights, expiring] = await Promise.all([
-                rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
-                rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
-              ]);
-              setContracts(rights.data || []);
-              setExpiringRights(expiring.data || []);
-              setDeactivateTarget(null);
-              setMessage('Rights contract deactivated.');
-            } catch (actionError) {
-              setError(firstErrorMessage(actionError, 'Could not deactivate rights contract.'));
-            } finally {
-              setBusyAction('');
-            }
-          }}
-        >
+        <Form methods={deactivateMethods} onSubmit={deactivateContract}>
           <DialogTitle>Deactivate rights contract</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
               <Typography variant="body2" color="text.secondary">
                 Deactivate <strong>{deactivateTarget?.licensor} · {deactivateTarget?.contract_reference}</strong>.
               </Typography>
-              <TextField
-                select
-                fullWidth
-                label="Target status"
-                value={deactivateForm.status}
-                onChange={(event) => setDeactivateForm({ ...deactivateForm, status: event.target.value })}
-              >
+              <Field.Select name="status" label="Target status">
                 <MenuItem value="inactive">Inactive</MenuItem>
                 <MenuItem value="terminated">Terminated</MenuItem>
-              </TextField>
-              <TextField
-                fullWidth
+              </Field.Select>
+              <Field.Text
+                name="reason"
                 multiline
                 minRows={2}
                 label="Reason (optional)"
-                value={deactivateForm.reason}
-                onChange={(event) => setDeactivateForm({ ...deactivateForm, reason: event.target.value })}
                 inputProps={{ maxLength: 500 }}
               />
             </Stack>
@@ -577,44 +628,11 @@ export function ContentLicensingPage() {
               {busyAction === 'deactivate' ? 'Deactivating…' : 'Deactivate contract'}
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       <Dialog open={Boolean(replaceTarget)} onClose={() => !busyAction && setReplaceTarget(null)} fullWidth maxWidth="sm">
-        <Box
-          component="form"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!replaceTarget) return;
-            setBusyAction('replace');
-            setError('');
-            setMessage('');
-            try {
-              await rbacApi.replaceContentRightsContract(replaceTarget.id, {
-                content_type: contentType,
-                content_id: contentId.trim(),
-                licensor: replaceForm.licensor.trim(),
-                contract_reference: replaceForm.contract_reference.trim(),
-                rights_start_date: replaceForm.rights_start_date || null,
-                rights_end_date: replaceForm.rights_end_date || null,
-                territory_codes: normalizeCountryCodes(replaceForm.territory_codes),
-                notes: replaceForm.notes.trim() || null,
-              });
-              const [rights, expiring] = await Promise.all([
-                rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
-                rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
-              ]);
-              setContracts(rights.data || []);
-              setExpiringRights(expiring.data || []);
-              setReplaceTarget(null);
-              setMessage('Rights contract replaced.');
-            } catch (actionError) {
-              setError(firstErrorMessage(actionError, 'Could not replace rights contract.'));
-            } finally {
-              setBusyAction('');
-            }
-          }}
-        >
+        <Form methods={replaceMethods} onSubmit={replaceContract}>
           <DialogTitle>Replace rights contract</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
@@ -622,22 +640,22 @@ export function ContentLicensingPage() {
                 Replacing <strong>{replaceTarget?.licensor} · {replaceTarget?.contract_reference}</strong> will mark it inactive and create a new active contract.
               </Typography>
               <Grid container spacing={1.5}>
-                <Grid item xs={12} md={6}><TextField fullWidth required label="Licensor / rights holder" value={replaceForm.licensor} onChange={(e) => setReplaceForm({ ...replaceForm, licensor: e.target.value })} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth required label="New contract reference" value={replaceForm.contract_reference} onChange={(e) => setReplaceForm({ ...replaceForm, contract_reference: e.target.value })} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights start" InputLabelProps={{ shrink: true }} value={replaceForm.rights_start_date} onChange={(e) => setReplaceForm({ ...replaceForm, rights_start_date: e.target.value })} /></Grid>
-                <Grid item xs={12} md={6}><TextField fullWidth type="date" label="Rights end / expiry" InputLabelProps={{ shrink: true }} value={replaceForm.rights_end_date} onChange={(e) => setReplaceForm({ ...replaceForm, rights_end_date: e.target.value })} /></Grid>
-                <Grid item xs={12}><TextField fullWidth required label="Territory codes" placeholder="BD, MY, ID" value={replaceForm.territory_codes} onChange={(e) => setReplaceForm({ ...replaceForm, territory_codes: e.target.value })} /></Grid>
-                <Grid item xs={12}><TextField fullWidth multiline minRows={2} label="Internal rights notes" value={replaceForm.notes} onChange={(e) => setReplaceForm({ ...replaceForm, notes: e.target.value })} /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="licensor" required label="Licensor / rights holder" /></Grid>
+                <Grid item xs={12} md={6}><Field.Text name="contract_reference" required label="New contract reference" /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_start_date" label="Rights start" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12} md={6}><Field.DatePicker name="rights_end_date" label="Rights end / expiry" valueFormat="YYYY-MM-DD" /></Grid>
+                <Grid item xs={12}><Field.Text name="territory_codes" required label="Territory codes" placeholder="BD, MY, ID" /></Grid>
+                <Grid item xs={12}><Field.Text name="notes" multiline minRows={2} label="Internal rights notes" /></Grid>
               </Grid>
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setReplaceTarget(null)} disabled={Boolean(busyAction)}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={Boolean(busyAction) || !replaceForm.licensor.trim() || !replaceForm.contract_reference.trim() || !replaceForm.territory_codes.trim()}>
+            <Button type="submit" variant="contained" disabled={Boolean(busyAction) || !replaceLicensor?.trim() || !replaceReference?.trim() || !replaceTerritories?.trim()}>
               {busyAction === 'replace' ? 'Replacing…' : 'Replace contract'}
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
     </DashboardContent>
   );

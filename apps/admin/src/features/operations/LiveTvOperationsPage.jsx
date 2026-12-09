@@ -1,9 +1,11 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -12,19 +14,18 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasPermission } from '../permissions';
@@ -50,6 +51,34 @@ const errorMessage = (err, fallback) => {
   return (validation && Object.values(validation).flat()[0]) || err?.response?.data?.message || fallback;
 };
 
+const ScheduleSchema = zod.object({
+  channel_id: zod.union([zod.string(), zod.number()]).refine((v) => String(v).trim().length > 0, 'Channel is required.'),
+  title: zod.string().trim().min(1, 'Program title is required.').max(180),
+  title_bn: zod.string().max(180).optional().default(''),
+  program_type: zod.string().default('program'),
+  starts_at: zod.string().min(1, 'Start time is required.'),
+  ends_at: zod.string().min(1, 'End time is required.'),
+  description: zod.string().optional().default(''),
+});
+const ChannelSchema = zod.object({
+  name: zod.string().trim().min(1, 'Channel name is required.'),
+  name_bn: zod.string().optional().default(''),
+  category_id: zod.union([zod.string(), zod.number()]).refine((v) => String(v).trim().length > 0, 'Category is required.'),
+  description: zod.string().optional().default(''),
+  access: zod.string().default('free'),
+  stream_type: zod.string().default('HLS'),
+  server_url: zod.string().optional().default(''),
+  embedded: zod.string().optional().default(''),
+  poster_url: zod.string().optional().default(''),
+  status: zod.boolean().default(true),
+});
+const StatusReasonSchema = zod.object({
+  reason: zod.string().trim().min(8, 'Minimum 8 characters required for audit trail.'),
+});
+const CancelProgramSchema = zod.object({
+  reason: zod.string().trim().min(5, 'Cancellation reason must be at least 5 characters.'),
+});
+
 export function LiveTvOperationsPage() {
   const { user } = useAuthContext();
   const canView = hasPermission(user, 'operations.livetv.view');
@@ -64,7 +93,11 @@ export function LiveTvOperationsPage() {
   const [schedules, setSchedules] = useState([]);
   const [probeResults, setProbeResults] = useState({});
   const [probingId, setProbingId] = useState('');
-  const [form, setForm] = useState(emptyForm);
+  const [probeHistoryChannel, setProbeHistoryChannel] = useState(null);
+  const [probeHistory, setProbeHistory] = useState([]);
+  const [probeHistoryPage, setProbeHistoryPage] = useState(0);
+  const [probeHistoryTotal, setProbeHistoryTotal] = useState(0);
+  const [probeHistoryLoading, setProbeHistoryLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,16 +105,18 @@ export function LiveTvOperationsPage() {
   // Channel CRUD dialogs
   const [channelDialogOpen, setChannelDialogOpen] = useState(false);
   const [editingChannel, setEditingChannel] = useState(null);
-  const [channelForm, setChannelForm] = useState(emptyChannelForm);
   const [deleteChannelTarget, setDeleteChannelTarget] = useState(null);
 
   // Status takedown / restore dialog
   const [statusTarget, setStatusTarget] = useState(null);
-  const [statusReason, setStatusReason] = useState('');
 
   // Program cancel dialog
   const [cancelProgramTarget, setCancelProgramTarget] = useState(null);
-  const [cancelProgramReason, setCancelProgramReason] = useState('');
+
+  const scheduleMethods = useForm({ resolver: zodResolver(ScheduleSchema), defaultValues: emptyForm });
+  const channelMethods = useForm({ resolver: zodResolver(ChannelSchema), defaultValues: emptyChannelForm });
+  const statusMethods = useForm({ resolver: zodResolver(StatusReasonSchema), defaultValues: { reason: '' } });
+  const cancelProgramMethods = useForm({ resolver: zodResolver(CancelProgramSchema), defaultValues: { reason: '' } });
 
   const refresh = useCallback(async () => {
     try {
@@ -94,40 +129,41 @@ export function LiveTvOperationsPage() {
       setChannels(nextChannels);
       setSchedules(scheduleResult.data || []);
       setCategories(categoryResult.data || []);
-      setForm((current) => ({ ...current, channel_id: current.channel_id || nextChannels[0]?.id || '' }));
+      if (!scheduleMethods.getValues('channel_id') && nextChannels[0]?.id) {
+        scheduleMethods.setValue('channel_id', nextChannels[0].id);
+      }
     } catch (loadError) {
       setError(errorMessage(loadError, 'Could not load Live TV operations.'));
     }
-  }, []);
+  }, [scheduleMethods]);
 
   useEffect(() => { if (canView) refresh(); }, [canView, refresh]);
 
-  const createSchedule = async (event) => {
-    event.preventDefault();
+  const createSchedule = scheduleMethods.handleSubmit(async (data) => {
     setBusy(true); setError(''); setNotice('');
     try {
       await rbacApi.createLiveTvSchedule({
-        ...form,
-        starts_at: `${form.starts_at}:00Z`,
-        ends_at: `${form.ends_at}:00Z`,
+        ...data,
+        starts_at: `${data.starts_at}:00Z`,
+        ends_at: `${data.ends_at}:00Z`,
       });
-      setForm((current) => ({ ...emptyForm, channel_id: current.channel_id }));
+      scheduleMethods.reset({ ...emptyForm, channel_id: data.channel_id });
       setNotice('Program added to the channel schedule.');
       await refresh();
     } catch (saveError) {
       setError(errorMessage(saveError, 'The program could not be saved.'));
     } finally { setBusy(false); }
-  };
+  });
 
   const openCreateChannel = () => {
     setEditingChannel(null);
-    setChannelForm({ ...emptyChannelForm, category_id: categories[0]?.id || '' });
+    channelMethods.reset({ ...emptyChannelForm, category_id: categories[0]?.id || '' });
     setChannelDialogOpen(true);
   };
 
   const openEditChannel = (channel) => {
     setEditingChannel(channel);
-    setChannelForm({
+    channelMethods.reset({
       name: channel.name || '',
       name_bn: channel.name_bn || '',
       category_id: channel.category_id || categories[0]?.id || '',
@@ -142,17 +178,16 @@ export function LiveTvOperationsPage() {
     setChannelDialogOpen(true);
   };
 
-  const saveChannel = async (event) => {
-    event.preventDefault();
+  const saveChannel = channelMethods.handleSubmit(async (data) => {
     setBusy(true); setError(''); setNotice('');
     try {
       const payload = {
-        ...channelForm,
-        server_url: channelForm.server_url.trim() || null,
-        embedded: channelForm.embedded.trim() || null,
-        poster_url: channelForm.poster_url.trim() || null,
-        name_bn: channelForm.name_bn.trim() || null,
-        description: channelForm.description.trim() || null,
+        ...data,
+        server_url: (data.server_url || '').trim() || null,
+        embedded: (data.embedded || '').trim() || null,
+        poster_url: (data.poster_url || '').trim() || null,
+        name_bn: (data.name_bn || '').trim() || null,
+        description: (data.description || '').trim() || null,
       };
       if (editingChannel) {
         await rbacApi.updateLiveTvChannel(editingChannel.id, payload);
@@ -166,7 +201,7 @@ export function LiveTvOperationsPage() {
     } catch (saveError) {
       setError(errorMessage(saveError, 'Channel could not be saved.'));
     } finally { setBusy(false); }
-  };
+  });
 
   const confirmDeleteChannel = async () => {
     if (!deleteChannelTarget) return;
@@ -193,21 +228,36 @@ export function LiveTvOperationsPage() {
     }
   };
 
-  const submitChannelStatus = async (event) => {
-    event.preventDefault();
-    if (!statusTarget || statusReason.trim().length < 8) return;
+  const loadProbeHistory = async (channel, page = 0) => {
+    if (!channel) return;
+    setProbeHistoryLoading(true);
+    setProbeHistoryChannel(channel);
+    setProbeHistoryPage(page);
+    try {
+      const response = await rbacApi.liveTvProbeHistory(channel.id, { page: page + 1, per_page: 20 });
+      setProbeHistory(response.data || []);
+      setProbeHistoryTotal(response.total || 0);
+    } catch (historyError) {
+      setError(errorMessage(historyError, `Could not load probe history for ${channel.name}.`));
+    } finally {
+      setProbeHistoryLoading(false);
+    }
+  };
+
+  const submitChannelStatus = statusMethods.handleSubmit(async (data) => {
+    if (!statusTarget) return;
     const enabling = !statusTarget.status;
     setBusy(true); setError(''); setNotice('');
     try {
-      await rbacApi.updateLiveTvChannelStatus(statusTarget.id, { status: enabling, reason: statusReason.trim() });
+      await rbacApi.updateLiveTvChannelStatus(statusTarget.id, { status: enabling, reason: data.reason.trim() });
       setNotice(enabling ? 'Channel restored.' : 'Emergency takedown completed and audited.');
       setStatusTarget(null);
-      setStatusReason('');
+      statusMethods.reset({ reason: '' });
       await refresh();
     } catch (actionError) {
       setError(errorMessage(actionError, 'Channel status could not be changed.'));
     } finally { setBusy(false); }
-  };
+  });
 
   const transitionProgram = async (program, status, reason = null) => {
     setBusy(true); setError(''); setNotice('');
@@ -219,6 +269,15 @@ export function LiveTvOperationsPage() {
       setError(errorMessage(actionError, 'Program status could not be changed.'));
     } finally { setBusy(false); }
   };
+
+  const submitCancelProgram = cancelProgramMethods.handleSubmit(async (data) => {
+    if (!cancelProgramTarget) return;
+    const target = cancelProgramTarget;
+    const reason = data.reason.trim();
+    setCancelProgramTarget(null);
+    cancelProgramMethods.reset({ reason: '' });
+    await transitionProgram(target, 'cancelled', reason);
+  });
 
   return (
     <DashboardContent>
@@ -274,13 +333,14 @@ export function LiveTvOperationsPage() {
                   <TableCell><Chip size="small" label={channel.status ? 'On air' : 'Off air'} color={channel.status ? 'success' : 'default'} /></TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                      <Button size="small" variant="outlined" disabled={busy || probingId === channel.id || !channel.server_url} onClick={() => probeChannel(channel)}>
+                      <Button size="small" variant="outlined" disabled={busy || probingId === channel.id || !channel.stream_configured} onClick={() => probeChannel(channel)}>
                         {probingId === channel.id ? 'Probing…' : 'Probe Stream'}
                       </Button>
+                      <Button size="small" onClick={() => loadProbeHistory(channel)}>History</Button>
                       {canUpdateChannel && <Button size="small" disabled={busy} onClick={() => openEditChannel(channel)}>Edit</Button>}
                       {canDeleteChannel && <Button size="small" color="error" disabled={busy} onClick={() => setDeleteChannelTarget(channel)}>Delete</Button>}
                       {canTakedown && (
-                        <Button size="small" color={channel.status ? 'error' : 'primary'} disabled={busy} onClick={() => { setStatusTarget(channel); setStatusReason(''); }}>
+                        <Button size="small" color={channel.status ? 'error' : 'primary'} disabled={busy} onClick={() => { setStatusTarget(channel); statusMethods.reset({ reason: '' }); }}>
                           {channel.status ? 'Emergency takedown' : 'Restore channel'}
                         </Button>
                       )}
@@ -295,64 +355,89 @@ export function LiveTvOperationsPage() {
       </CardContent></Card>
 
       <Grid container spacing={3}>
-        {canSchedule && <Grid item xs={12} lg={4}><Card><CardContent component="form" onSubmit={createSchedule}>
+        {canSchedule && <Grid item xs={12} lg={4}><Card><CardContent><Form methods={scheduleMethods} onSubmit={createSchedule}>
           <Typography variant="h6" sx={{ mb: 2 }}>Add EPG program</Typography>
           <Stack spacing={2}>
-            <TextField select required label="Channel" value={form.channel_id} onChange={(event) => setForm({ ...form, channel_id: event.target.value })}>{channels.map((channel) => <MenuItem key={channel.id} value={channel.id}>{channel.name}</MenuItem>)}</TextField>
-            <TextField required label="Program title" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} inputProps={{ maxLength: 180 }} />
-            <TextField label="Program title · Bangla" value={form.title_bn} onChange={(event) => setForm({ ...form, title_bn: event.target.value })} inputProps={{ maxLength: 180 }} />
-            <TextField select label="Program type" value={form.program_type} onChange={(event) => setForm({ ...form, program_type: event.target.value })}>{['program', 'prayer', 'news', 'event', 'break'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}</TextField>
-            <TextField required type="datetime-local" label="Starts at (UTC)" InputLabelProps={{ shrink: true }} value={form.starts_at} onChange={(event) => setForm({ ...form, starts_at: event.target.value })} />
-            <TextField required type="datetime-local" label="Ends at (UTC)" InputLabelProps={{ shrink: true }} value={form.ends_at} onChange={(event) => setForm({ ...form, ends_at: event.target.value })} />
-            <TextField multiline minRows={2} label="Description" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+            <Field.Select name="channel_id" label="Channel *">{channels.map((channel) => <MenuItem key={channel.id} value={channel.id}>{channel.name}</MenuItem>)}</Field.Select>
+            <Field.Text name="title" label="Program title *" inputProps={{ maxLength: 180 }} />
+            <Field.Text name="title_bn" label="Program title · Bangla" inputProps={{ maxLength: 180 }} />
+            <Field.Select name="program_type" label="Program type">{['program', 'prayer', 'news', 'event', 'break'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}</Field.Select>
+            <Field.DateTimePicker name="starts_at" label="Starts at (UTC) *" valueFormat="YYYY-MM-DDTHH:mm" />
+            <Field.DateTimePicker name="ends_at" label="Ends at (UTC) *" valueFormat="YYYY-MM-DDTHH:mm" />
+            <Field.Text name="description" multiline minRows={2} label="Description" />
             <Button type="submit" variant="contained" disabled={busy || !channels.length}>Add to schedule</Button>
           </Stack>
-        </CardContent></Card></Grid>}
+        </Form></CardContent></Card></Grid>}
         <Grid item xs={12} lg={canSchedule ? 8 : 12}><Card><CardContent>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}><Typography variant="h6">Electronic program guide</Typography><Button onClick={refresh}>Refresh</Button></Stack>
           <Table size="small"><TableHead><TableRow><TableCell>Program</TableCell><TableCell>Channel</TableCell><TableCell>Type</TableCell><TableCell>UTC window</TableCell><TableCell>Status</TableCell>{canSchedule && <TableCell align="right">Actions</TableCell>}</TableRow></TableHead>
-            <TableBody>{schedules.map((item) => <TableRow key={item.id}><TableCell>{item.title}</TableCell><TableCell>{item.channel_name}</TableCell><TableCell>{item.program_type}</TableCell><TableCell>{dateTimeValue(item.starts_at)} – {dateTimeValue(item.ends_at)}</TableCell><TableCell><Chip size="small" label={item.status} /></TableCell>{canSchedule && <TableCell align="right">{item.status === 'scheduled' && <Button size="small" disabled={busy} onClick={() => transitionProgram(item, 'live')}>Mark live</Button>}{['scheduled', 'live'].includes(item.status) && <Button size="small" color="error" disabled={busy} onClick={() => { setCancelProgramTarget(item); setCancelProgramReason(''); }}>Cancel</Button>}{item.status === 'live' && <Button size="small" disabled={busy} onClick={() => transitionProgram(item, 'completed')}>Complete</Button>}</TableCell>}</TableRow>)}
+            <TableBody>{schedules.map((item) => <TableRow key={item.id}><TableCell>{item.title}</TableCell><TableCell>{item.channel_name}</TableCell><TableCell>{item.program_type}</TableCell><TableCell>{dateTimeValue(item.starts_at)} – {dateTimeValue(item.ends_at)}</TableCell><TableCell><Chip size="small" label={item.status} /></TableCell>{canSchedule && <TableCell align="right">{item.status === 'scheduled' && <Button size="small" disabled={busy} onClick={() => transitionProgram(item, 'live')}>Mark live</Button>}{['scheduled', 'live'].includes(item.status) && <Button size="small" color="error" disabled={busy} onClick={() => { setCancelProgramTarget(item); cancelProgramMethods.reset({ reason: '' }); }}>Cancel</Button>}{item.status === 'live' && <Button size="small" disabled={busy} onClick={() => transitionProgram(item, 'completed')}>Complete</Button>}</TableCell>}</TableRow>)}
               {schedules.length === 0 && <TableRow><TableCell colSpan={canSchedule ? 6 : 5} align="center">No EPG entries have been scheduled.</TableCell></TableRow>}</TableBody>
           </Table>
         </CardContent></Card></Grid>
       </Grid>
 
       {/* Channel Create / Edit Dialog */}
+      <Dialog open={Boolean(probeHistoryChannel)} onClose={() => setProbeHistoryChannel(null)} fullWidth maxWidth="md">
+        <DialogTitle>Stream probe history · {probeHistoryChannel?.name}</DialogTitle>
+        <DialogContent>
+          <Alert severity="info" sx={{ mb: 2 }}>History records endpoint reachability checks. It does not confirm playback, encoder, CDN, or viewer health.</Alert>
+          <Table size="small">
+            <TableHead><TableRow><TableCell>Checked</TableCell><TableCell>Result</TableCell><TableCell>HTTP</TableCell><TableCell>Latency</TableCell><TableCell>Manifest</TableCell><TableCell>Operator</TableCell></TableRow></TableHead>
+            <TableBody>
+              {probeHistoryLoading ? <TableRow><TableCell colSpan={6}>Loading probe history…</TableCell></TableRow> : probeHistory.map((event) => (
+                <TableRow key={event.id}>
+                  <TableCell>{event.checked_at ? new Date(event.checked_at).toLocaleString() : '—'}</TableCell>
+                  <TableCell><Chip size="small" label={event.result.reachable === true ? 'Reachable' : event.result.reachable === false ? (event.result.reason || 'Unreachable').replaceAll('_', ' ') : 'Probe unavailable'} color={event.result.reachable === true ? 'success' : 'error'} /></TableCell>
+                  <TableCell>{event.result.http_status ?? '—'}</TableCell>
+                  <TableCell>{event.result.latency_ms == null ? '—' : `${event.result.latency_ms} ms`}</TableCell>
+                  <TableCell>{event.result.hls_manifest_detected == null ? '—' : event.result.hls_manifest_detected ? 'HLS detected' : 'Not detected'}</TableCell>
+                  <TableCell>{event.checked_by || 'Unknown operator'}</TableCell>
+                </TableRow>
+              ))}
+              {!probeHistoryLoading && probeHistory.length === 0 && <TableRow><TableCell colSpan={6} align="center">No probe attempts are recorded for this channel.</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+          <TablePagination component="div" count={probeHistoryTotal} page={probeHistoryPage} onPageChange={(_, nextPage) => loadProbeHistory(probeHistoryChannel, nextPage)} rowsPerPage={20} rowsPerPageOptions={[20]} />
+        </DialogContent>
+        <DialogActions><Button onClick={() => setProbeHistoryChannel(null)}>Close</Button></DialogActions>
+      </Dialog>
+
       <Dialog open={channelDialogOpen} onClose={() => !busy && setChannelDialogOpen(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={saveChannel}>
+        <Form methods={channelMethods} onSubmit={saveChannel}>
           <DialogTitle>{editingChannel ? 'Edit Live TV channel' : 'Create Live TV channel'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField required fullWidth label="Channel name" value={channelForm.name} onChange={(e) => setChannelForm({ ...channelForm, name: e.target.value })} />
-              <TextField fullWidth label="Channel name (Bangla)" value={channelForm.name_bn} onChange={(e) => setChannelForm({ ...channelForm, name_bn: e.target.value })} />
-              <TextField select required fullWidth label="Category" value={channelForm.category_id} onChange={(e) => setChannelForm({ ...channelForm, category_id: e.target.value })}>
+              <Field.Text name="name" label="Channel name *" />
+              <Field.Text name="name_bn" label="Channel name (Bangla)" />
+              <Field.Select name="category_id" label="Category *">
                 {categories.map((cat) => <MenuItem key={cat.id} value={cat.id}>{cat.name}</MenuItem>)}
-              </TextField>
+              </Field.Select>
               <Grid container spacing={1.5}>
                 <Grid item xs={6}>
-                  <TextField select fullWidth label="Access" value={channelForm.access} onChange={(e) => setChannelForm({ ...channelForm, access: e.target.value })}>
+                  <Field.Select name="access" label="Access">
                     <MenuItem value="free">Free</MenuItem>
                     <MenuItem value="paid">Paid</MenuItem>
-                  </TextField>
+                  </Field.Select>
                 </Grid>
                 <Grid item xs={6}>
-                  <TextField select fullWidth label="Stream type" value={channelForm.stream_type} onChange={(e) => setChannelForm({ ...channelForm, stream_type: e.target.value })}>
+                  <Field.Select name="stream_type" label="Stream type">
                     {['HLS', 'URL', 'Embedded', 'YouTubeLive'].map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
-                  </TextField>
+                  </Field.Select>
                 </Grid>
               </Grid>
-              <TextField fullWidth label="Stream server URL" placeholder="https://stream.example.com/live/playlist.m3u8" value={channelForm.server_url} onChange={(e) => setChannelForm({ ...channelForm, server_url: e.target.value })} />
-              <TextField fullWidth label="Embedded code (optional)" value={channelForm.embedded} onChange={(e) => setChannelForm({ ...channelForm, embedded: e.target.value })} />
-              <TextField fullWidth label="Poster URL" value={channelForm.poster_url} onChange={(e) => setChannelForm({ ...channelForm, poster_url: e.target.value })} />
-              <TextField fullWidth multiline minRows={2} label="Description" value={channelForm.description} onChange={(e) => setChannelForm({ ...channelForm, description: e.target.value })} />
-              <FormControlLabel control={<Switch checked={Boolean(channelForm.status)} onChange={(e) => setChannelForm({ ...channelForm, status: e.target.checked })} />} label="Channel on air" />
+              <Field.Text name="server_url" label="Stream server URL" placeholder="https://stream.example.com/live/playlist.m3u8" />
+              <Field.Text name="embedded" label="Embedded code (optional)" />
+              <Field.Text name="poster_url" label="Poster URL" />
+              <Field.Text name="description" multiline minRows={2} label="Description" />
+              <Field.Switch name="status" label="Channel on air" />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setChannelDialogOpen(false)} disabled={busy}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={busy || !channelForm.name.trim() || !channelForm.category_id}>Save channel</Button>
+            <Button type="submit" variant="contained" disabled={busy}>Save channel</Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       {/* Channel Delete Dialog */}
@@ -371,7 +456,7 @@ export function LiveTvOperationsPage() {
 
       {/* Channel Takedown / Restore Dialog */}
       <Dialog open={Boolean(statusTarget)} onClose={() => !busy && setStatusTarget(null)} fullWidth maxWidth="xs">
-        <Box component="form" onSubmit={submitChannelStatus}>
+        <Form methods={statusMethods} onSubmit={submitChannelStatus}>
           <DialogTitle>{statusTarget?.status ? 'Emergency takedown' : 'Restore channel'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
@@ -380,67 +465,50 @@ export function LiveTvOperationsPage() {
                   ? `Immediately take "${statusTarget?.name}" offline for visitors?`
                   : `Restore "${statusTarget?.name}" to on-air status?`}
               </Typography>
-              <TextField
+              <Field.Text
+                name="reason"
                 autoFocus
-                required
-                fullWidth
                 multiline
                 minRows={2}
-                label={statusTarget?.status ? 'Emergency takedown reason (min 8 chars)' : 'Reason for restoring (min 8 chars)'}
-                value={statusReason}
-                onChange={(e) => setStatusReason(e.target.value)}
+                label={statusTarget?.status ? 'Emergency takedown reason (min 8 chars) *' : 'Reason for restoring (min 8 chars) *'}
                 helperText="Minimum 8 characters required for audit trail."
               />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setStatusTarget(null)} disabled={busy}>Cancel</Button>
-            <Button type="submit" color={statusTarget?.status ? 'error' : 'primary'} variant="contained" disabled={busy || statusReason.trim().length < 8}>
+            <Button type="submit" color={statusTarget?.status ? 'error' : 'primary'} variant="contained" disabled={busy}>
               {statusTarget?.status ? 'Confirm takedown' : 'Restore channel'}
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
 
       {/* Cancel Program Dialog */}
       <Dialog open={Boolean(cancelProgramTarget)} onClose={() => !busy && setCancelProgramTarget(null)} fullWidth maxWidth="xs">
-        <Box
-          component="form"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!cancelProgramTarget || cancelProgramReason.trim().length < 5) return;
-            const target = cancelProgramTarget;
-            const reason = cancelProgramReason.trim();
-            setCancelProgramTarget(null);
-            setCancelProgramReason('');
-            await transitionProgram(target, 'cancelled', reason);
-          }}
-        >
+        <Form methods={cancelProgramMethods} onSubmit={submitCancelProgram}>
           <DialogTitle>Cancel scheduled program</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
               <Typography variant="body2" color="text.secondary">
                 Cancel <strong>{cancelProgramTarget?.title}</strong>?
               </Typography>
-              <TextField
+              <Field.Text
+                name="reason"
                 autoFocus
-                required
-                fullWidth
                 multiline
                 minRows={2}
-                label="Cancellation reason (min 5 chars)"
-                value={cancelProgramReason}
-                onChange={(e) => setCancelProgramReason(e.target.value)}
+                label="Cancellation reason (min 5 chars) *"
               />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button onClick={() => setCancelProgramTarget(null)} disabled={busy}>Cancel</Button>
-            <Button type="submit" color="error" variant="contained" disabled={busy || cancelProgramReason.trim().length < 5}>
+            <Button type="submit" color="error" variant="contained" disabled={busy}>
               Cancel program
             </Button>
           </DialogActions>
-        </Box>
+        </Form>
       </Dialog>
     </DashboardContent>
   );

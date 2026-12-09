@@ -1,6 +1,9 @@
 'use client';
 
+import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -9,18 +12,17 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+
+import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -32,6 +34,18 @@ const errorText = (error) => error?.response?.data?.message || 'The finance requ
 const zeroDecimal = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
 const toMinor = (amount, currency) => Math.round(Number(amount) * (zeroDecimal.has(String(currency).toUpperCase()) ? 1 : 100));
 const money = (amount, currency) => `${currency || 'UNRECORDED'} ${Number(amount || 0).toFixed(2)}`;
+
+const SslConfigSchema = zod.object({
+  enabled: zod.boolean().default(true),
+  sandbox: zod.boolean().default(true),
+  store_id: zod.string().optional().default(''),
+  store_password: zod.string().optional().default(''),
+});
+
+const RefundSchema = zod.object({
+  amount: zod.coerce.number().min(0.01, 'Refund amount must be at least 0.01.'),
+  reason: zod.string().trim().min(5, 'Reason must be at least 5 characters.').max(2000),
+});
 
 function Metric({ title, value }) {
   return <Card><CardContent><Typography variant="body2" color="text.secondary">{title}</Typography><Typography variant="h4">{value ?? '—'}</Typography></CardContent></Card>;
@@ -53,11 +67,20 @@ export function FinanceOperationsPage() {
   const [gateway, setGateway] = useState('');
   const [status, setStatus] = useState('');
   const [sslConfig, setSslConfig] = useState(null);
-  const [sslForm, setSslForm] = useState({ enabled: true, sandbox: true, store_id: '', store_password: '' });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const sslMethods = useForm({
+    resolver: zodResolver(SslConfigSchema),
+    defaultValues: { enabled: true, sandbox: true, store_id: '', store_password: '' },
+  });
+  const filterMethods = useForm({ defaultValues: { search: '', gateway: '', status: '' } });
+  const refundMethods = useForm({
+    resolver: zodResolver(RefundSchema),
+    defaultValues: { amount: '', reason: '' },
+  });
 
   const canViewPayments = hasPermission(user, 'finance.payments.view');
   const canManageIntegrations = hasPermission(user, 'settings.integrations.manage');
@@ -96,18 +119,17 @@ export function FinanceOperationsPage() {
     setFailedEvents(result.paymentsEnabled ? result.failedEvents : []);
     if (result.sslConfig) {
       setSslConfig(result.sslConfig);
-      setSslForm((prev) => ({
-        ...prev,
+      sslMethods.reset({
         enabled: Boolean(result.sslConfig.enabled),
         sandbox: Boolean(result.sslConfig.sandbox),
         store_id: result.sslConfig.store_id || '',
         store_password: '',
-      }));
+      });
     }
     setReconciliation(result.reconciliationEnabled ? result.reconciliation : null);
     setReconciliationHistory(result.reconciliationEnabled ? result.reconciliationHistory : []);
     setReport(result.reconciliationEnabled ? result.report : null);
-  }, []);
+  }, [sslMethods]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -150,21 +172,24 @@ export function FinanceOperationsPage() {
     catch (cause) { setError(errorText(cause)); }
   };
 
-  const submitRefund = async (event) => {
-    event.preventDefault();
+  const submitRefund = refundMethods.handleSubmit(async (data) => {
+    if (!refundTarget) return;
+    if (refundTarget.amount && Number(data.amount) > Number(refundTarget.amount)) {
+      refundMethods.setError('amount', { message: `Refund amount cannot exceed ${refundTarget.amount}.` });
+      return;
+    }
     setBusy(true); setError(''); setNotice('');
-    const form = new FormData(event.currentTarget);
     try {
       await financeApi.requestRefund({
         verified_payment_id: refundTarget.verified_payment_id,
-        amount_minor: toMinor(form.get('amount'), refundTarget.currency),
-        reason: String(form.get('reason') || '').trim(),
+        amount_minor: toMinor(data.amount, refundTarget.currency),
+        reason: data.reason.trim(),
         idempotency_key: window.crypto.randomUUID(),
       });
       setRefundTarget(null); setNotice('Refund request submitted for independent approval.'); await refresh();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   const reviewRefund = async (refund, decision) => {
     setBusy(true); setError(''); setNotice('');
@@ -239,22 +264,21 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
-  const saveSslcommerzConfig = async (event) => {
-    event.preventDefault();
+  const saveSslcommerzConfig = sslMethods.handleSubmit(async (data) => {
     setBusy(true); setError(''); setNotice('');
     try {
       const updated = await financeApi.updateSslcommerzSettings({
-        enabled: Boolean(sslForm.enabled),
-        sandbox: Boolean(sslForm.sandbox),
-        store_id: sslForm.store_id,
-        ...(sslForm.store_password.trim() ? { store_password: sslForm.store_password.trim() } : {}),
+        enabled: Boolean(data.enabled),
+        sandbox: Boolean(data.sandbox),
+        store_id: data.store_id,
+        ...(data.store_password?.trim() ? { store_password: data.store_password.trim() } : {}),
       });
       setSslConfig(updated);
-      setSslForm((prev) => ({ ...prev, store_password: '' }));
+      sslMethods.setValue('store_password', '');
       setNotice('SSLCOMMERZ merchant configuration saved.');
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
-  };
+  });
 
   const checkRefundStatus = async (refund) => {
     setBusy(true); setError(''); setNotice('');
@@ -332,29 +356,31 @@ export function FinanceOperationsPage() {
               </Typography>
             </div>
           </Stack>
-          <form onSubmit={saveSslcommerzConfig}>
+          <Form methods={sslMethods} onSubmit={saveSslcommerzConfig}>
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
-              <FormControlLabel control={<Switch checked={sslForm.enabled} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, enabled: e.target.checked }))} />} label="Enabled" />
-              <FormControlLabel control={<Switch checked={sslForm.sandbox} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, sandbox: e.target.checked }))} />} label="Sandbox mode" />
-              <TextField size="small" label="Store ID" value={sslForm.store_id} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, store_id: e.target.value }))} />
-              <TextField size="small" label="Store Password (leave blank to keep)" type="password" value={sslForm.store_password} disabled={!canManageIntegrations || busy} onChange={(e) => setSslForm((p) => ({ ...p, store_password: e.target.value }))} />
+              <Field.Switch name="enabled" label="Enabled" disabled={!canManageIntegrations || busy} />
+              <Field.Switch name="sandbox" label="Sandbox mode" disabled={!canManageIntegrations || busy} />
+              <Field.Text name="store_id" size="small" label="Store ID" fullWidth={false} disabled={!canManageIntegrations || busy} />
+              <Field.Text name="store_password" size="small" label="Store Password (leave blank to keep)" type="password" fullWidth={false} disabled={!canManageIntegrations || busy} />
               {canManageIntegrations && <Button type="submit" variant="contained" disabled={busy}>Save SSLCOMMERZ</Button>}
             </Stack>
-          </form>
+          </Form>
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
-            <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
-            <TextField size="small" label="Search reference or customer" value={search} onChange={(event) => { setLoading(true); setError(''); setSearch(event.target.value); }} />
-            <TextField size="small" select label="Gateway" value={gateway} onChange={(event) => { setLoading(true); setError(''); setGateway(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
-            <TextField size="small" select label="Status" value={status} onChange={(event) => { setLoading(true); setError(''); setStatus(event.target.value); }} sx={{ minWidth: 130 }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
-            {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
-          </Stack>
+          <Form methods={filterMethods}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
+              <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
+              <Field.Text name="search" size="small" label="Search reference or customer" fullWidth={false} onChange={(event) => { filterMethods.setValue('search', event.target.value); setLoading(true); setError(''); setSearch(event.target.value); }} />
+              <Field.Select name="gateway" size="small" label="Gateway" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('gateway', event.target.value); setLoading(true); setError(''); setGateway(event.target.value); }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+              <Field.Select name="status" size="small" label="Status" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('status', event.target.value); setLoading(true); setError(''); setStatus(event.target.value); }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+              {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
+            </Stack>
+          </Form>
           {loading ? <Typography color="text.secondary">Loading transactions…</Typography> : payments.length === 0 ? <Typography color="text.secondary">No payment records matched these filters.</Typography> : (
             <Table size="small"><TableHead><TableRow><TableCell>Reference</TableCell><TableCell>Customer</TableCell><TableCell>Purchase</TableCell><TableCell>Gateway</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell>Source</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>{payments.map((payment) => <TableRow key={`${payment.source}-${payment.source_id}`} hover>
                 <TableCell>{payment.provider_reference || `record-${payment.source_id}`}</TableCell><TableCell>{payment.user_name || `#${payment.user_id}`}<Typography display="block" variant="caption" color="text.secondary">{payment.user_email}</Typography></TableCell><TableCell>{payment.purchase_type}</TableCell><TableCell>{payment.gateway}</TableCell><TableCell>{money(payment.amount, payment.currency)}</TableCell><TableCell>{payment.status}</TableCell><TableCell>{payment.source.replaceAll('_', ' ')}</TableCell>
-                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><Button size="small" onClick={() => openPayment(payment)}>Details</Button>{payment.verified_payment_id && canViewInvoices && <Button size="small" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</Button>}{payment.risk_refund_action && canApproveRefund && <Button size="small" color="warning" disabled={busy} onClick={() => markRiskRejectedForRefund(payment)}>Mark for refund</Button>}{payment.refundable && canRequestRefund && <Button size="small" onClick={() => setRefundTarget(payment)}>Request refund</Button>}{payment.verified_payment_id && canReconcile && <Button size="small" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</Button>}</Stack></TableCell>
+                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><Button size="small" onClick={() => openPayment(payment)}>Details</Button>{payment.verified_payment_id && canViewInvoices && <Button size="small" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</Button>}{payment.risk_refund_action && canApproveRefund && <Button size="small" color="warning" disabled={busy} onClick={() => markRiskRejectedForRefund(payment)}>Mark for refund</Button>}{payment.refundable && canRequestRefund && <Button size="small" onClick={() => { refundMethods.reset({ amount: payment.amount ?? '', reason: '' }); setRefundTarget(payment); }}>Request refund</Button>}{payment.verified_payment_id && canReconcile && <Button size="small" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</Button>}</Stack></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           )}
@@ -391,12 +417,12 @@ export function FinanceOperationsPage() {
 
       <Dialog open={Boolean(refundTarget)} onClose={() => !busy && setRefundTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>Request refund</DialogTitle>
-        <form onSubmit={submitRefund}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+        <Form methods={refundMethods} onSubmit={submitRefund}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
           <Alert severity="info">An independent approver must approve this request before the refund is sent to {refundTarget?.gateway}. The original payment remains unchanged.</Alert>
           <Typography variant="body2">Payment {refundTarget?.provider_reference} · remaining check occurs on the server</Typography>
-          <TextField name="amount" label={`Refund amount (${refundTarget?.currency || 'currency units'})`} type="number" required inputProps={{ min: 0.01, max: refundTarget?.amount, step: '0.01' }} defaultValue={refundTarget?.amount ?? ''} />
-          <TextField name="reason" label="Reason" required multiline minRows={3} inputProps={{ minLength: 5, maxLength: 2000 }} />
-        </Stack></DialogContent><DialogActions><Button onClick={() => setRefundTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Submitting…' : 'Submit for approval'}</Button></DialogActions></form>
+          <Field.Text name="amount" label={`Refund amount (${refundTarget?.currency || 'currency units'}) *`} type="number" inputProps={{ min: 0.01, max: refundTarget?.amount, step: '0.01' }} />
+          <Field.Text name="reason" label="Reason *" multiline minRows={3} inputProps={{ minLength: 5, maxLength: 2000 }} />
+        </Stack></DialogContent><DialogActions><Button onClick={() => setRefundTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Submitting…' : 'Submit for approval'}</Button></DialogActions></Form>
       </Dialog>
       <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth="md">
         <DialogTitle>Payment details</DialogTitle><DialogContent><Stack spacing={1} sx={{ pt: 1 }}>

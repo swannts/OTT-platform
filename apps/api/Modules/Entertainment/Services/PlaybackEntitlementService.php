@@ -9,6 +9,7 @@ use App\Models\UserMultiProfile;
 use App\Support\Playback\TrustedCountryResolver;
 use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -25,15 +26,16 @@ class PlaybackEntitlementService
     {
         $subscription = Subscription::query()
             ->where('user_id', $user->id)
-            ->where('status', 'active')
-            ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>', now()))
+            ->whereIn('status', ['active', 'scheduled'])
+            ->where(fn ($query) => $query->whereNull('start_date')->orWhere('start_date', '<=', now('UTC')))
+            ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC')))
             ->latest('id')
             ->first();
 
         return PlanEntitlementSnapshot::integerLimit($subscription?->plan_type, 'max-video-quality');
     }
 
-    /** @return array{content: Entertainment, profile: UserMultiProfile} */
+    /** @return array{content: Entertainment, profile: UserMultiProfile, pay_per_view_id?: int|null} */
     public function authorize(User $user, string $contentId, string $type, int $profileId, Request $request): array
     {
         $accountIsEligible = User::query()
@@ -111,43 +113,17 @@ class PlaybackEntitlementService
         }
 
         $access = strtolower((string) ($content->movie_access ?? $content->access));
-        $hasValidPpv = false;
+        $validPpv = null;
         $subscriberLevel = null;
         $requiredLevel = (int) ($content->plan?->level ?? 0);
 
         if (in_array($access, ['pay-per-view', 'unlock'], true)) {
-            $hasValidPpv = PayPerView::query()
-                ->where('user_id', $user->id)
-                ->where('movie_id', $content->id)
-                ->whereIn('type', [$type, $content->type])
-                ->whereExists(function ($query) {
-                    $query->selectRaw('1')
-                        ->from('payperviewstransactions')
-                        ->whereColumn('payperviewstransactions.pay_per_view_id', 'pay_per_views.id')
-                        ->where(function ($transaction) {
-                            $transaction->where(function ($free) {
-                                $free->where('payperviewstransactions.payment_type', 'free')
-                                    ->where('payperviewstransactions.amount', 0);
-                            })->orWhereExists(function ($receipt) {
-                                $receipt->selectRaw('1')
-                                    ->from('verified_payments')
-                                    ->whereColumn('verified_payments.gateway', 'payperviewstransactions.payment_type')
-                                    ->whereColumn('verified_payments.provider_reference', 'payperviewstransactions.transaction_id')
-                                    ->whereColumn('verified_payments.user_id', 'payperviewstransactions.user_id')
-                                    ->where('verified_payments.purchase_type', 'pay_per_view')
-                                    ->where('verified_payments.fulfillment_type', 'pay_per_view')
-                                    ->whereColumn('verified_payments.fulfillment_id', 'payperviewstransactions.pay_per_view_id')
-                                    ->whereNotNull('verified_payments.fulfilled_at');
-                            });
-                        });
-                })
-                ->where(function ($query) {
-                    $query->whereNull('view_expiry_date')->orWhere('view_expiry_date', '>', now());
-                })
-                ->exists();
+            $validPpv = $this->validPpvQuery((int) $user->id, (string) $content->id, [$type, (string) $content->type])
+                ->latest('pay_per_views.id')->first();
+            $hasValidPpv = $validPpv !== null;
 
             if (self::evaluateAccessPolicy($access, null, $requiredLevel, $hasValidPpv)) {
-                return ['content' => $content, 'profile' => $profile];
+                return ['content' => $content, 'profile' => $profile, 'pay_per_view_id' => $validPpv?->id];
             }
 
             throw new AuthorizationException('An active purchase is required to watch this title.');
@@ -157,10 +133,9 @@ class PlaybackEntitlementService
             $subscription = Subscription::query()
                 ->with('plan:id,level')
                 ->where('user_id', $user->id)
-                ->where('status', 'active')
-                ->where(function ($query) {
-                    $query->whereNull('end_date')->orWhere('end_date', '>', now());
-                })
+                ->whereIn('status', ['active', 'scheduled'])
+                ->where(fn ($query) => $query->whereNull('start_date')->orWhere('start_date', '<=', now('UTC')))
+                ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>', now('UTC')))
                 ->latest('id')
                 ->first();
 
@@ -178,6 +153,56 @@ class PlaybackEntitlementService
         }
 
         throw new AuthorizationException('This title does not have a valid access policy.');
+    }
+
+    /** @param string|list<string> $types */
+    public function startPpvPlayback(User $user, string $contentId, string|array $types, ?int $purchaseId = null): bool
+    {
+        return DB::transaction(function () use ($user, $contentId, $types, $purchaseId): bool {
+            $query = $this->validPpvQuery((int) $user->id, $contentId, (array) $types);
+            if ($purchaseId !== null) $query->whereKey($purchaseId);
+            $purchase = $query
+                ->orderByDesc('pay_per_views.id')->lockForUpdate()->first();
+            if (! $purchase) return false;
+
+            if ($purchase->first_play_date === null) {
+                $purchase->forceFill(['first_play_date' => now(), 'view_expiry_date' => null])->save();
+            }
+
+            return true;
+        }, 3);
+    }
+
+    /** @param list<string> $types */
+    private function validPpvQuery(int $userId, string $contentId, array $types): Builder
+    {
+        return PayPerView::query()->where('user_id', $userId)->where('movie_id', $contentId)
+            ->whereIn('type', array_values(array_unique($types)))
+            ->availableForPlayback()
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')->from('payperviewstransactions')
+                    ->whereColumn('payperviewstransactions.pay_per_view_id', 'pay_per_views.id')
+                    ->where(function ($transaction): void {
+                        $transaction->where(function ($free): void {
+                            $free->where('payperviewstransactions.payment_type', 'free')
+                                ->where('payperviewstransactions.amount', 0);
+                        })->orWhereExists(function ($receipt): void {
+                            $receipt->selectRaw('1')->from('verified_payments')
+                                ->whereColumn('verified_payments.gateway', 'payperviewstransactions.payment_type')
+                                ->whereColumn('verified_payments.provider_reference', 'payperviewstransactions.transaction_id')
+                                ->whereColumn('verified_payments.user_id', 'payperviewstransactions.user_id')
+                                ->where('verified_payments.purchase_type', 'pay_per_view')
+                                ->where('verified_payments.fulfillment_type', 'pay_per_view')
+                                ->whereColumn('verified_payments.fulfillment_id', 'payperviewstransactions.pay_per_view_id')
+                                ->whereNotNull('verified_payments.fulfilled_at')
+                                ->whereNull('verified_payments.gateway_metadata->entitlement_revoked_at')
+                                ->where(function ($status): void {
+                                    $status->whereNull('verified_payments.gateway_metadata->status')
+                                        ->orWhereNotIn('verified_payments.gateway_metadata->status', ['refunded', 'risk_rejected']);
+                                });
+                        });
+                    });
+            });
     }
 
     public static function evaluateAccessPolicy(string $access, ?int $subscriberLevel, int $requiredPlanLevel, bool $hasValidPpv): bool

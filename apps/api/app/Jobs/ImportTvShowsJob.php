@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\LazyCollection;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Traits\CsvImportHelper;
+use App\Jobs\Concerns\ReportsCatalogImportOutcomes;
 use App\Models\User;
 use App\Services\VideoEncryptor;
 use Modules\Genres\Models\Genres;
@@ -24,16 +25,18 @@ use Illuminate\Support\Facades\Http;
 
 class ImportTvShowsJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper;
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, CsvImportHelper, ReportsCatalogImportOutcomes;
 
     protected $filePath;
     protected $userId;
     protected $batchSize = 100; // Smaller batch size for TV shows due to complexity
 
-    public function __construct($filePath, $userId)
+    public function __construct($filePath, $userId, ?string $catalogImportRunId = null, ?string $catalogImportClaimToken = null)
     {
         $this->filePath = $filePath;
         $this->userId = $userId;
+        $this->catalogImportRunId = $catalogImportRunId;
+        $this->catalogImportClaimToken = $catalogImportClaimToken;
     }
 
     /**
@@ -59,10 +62,8 @@ class ImportTvShowsJob implements ShouldQueue
                 $handle = fopen($fullPath, 'r');
                 if ($handle !== false) {
                     $header = fgetcsv($handle);
-                    $rowCount = 0;
-                    while (($row = fgetcsv($handle)) !== false && $rowCount < 10) { // Check first 10 rows
-                        $rows[] = array_combine($header, $row);
-                        $rowCount++;
+                    while (($row = fgetcsv($handle)) !== false) {
+                        $rows[] = self::mapImportRow($header, $row);
                     }
                     fclose($handle);
                 }
@@ -77,9 +78,9 @@ class ImportTvShowsJob implements ShouldQueue
             try {
                 $excelData = \Maatwebsite\Excel\Facades\Excel::toArray([], $fullPath);
                 $header = $excelData[0][0] ?? [];
-                $dataRows = array_slice($excelData[0], 1, 10); // First 10 data rows
+                $dataRows = array_slice($excelData[0], 1);
                 foreach ($dataRows as $row) {
-                    $rows[] = array_combine($header, $row);
+                    $rows[] = self::mapImportRow($header, $row);
                 }
             } catch (\Exception $e) {
                 return [
@@ -104,6 +105,7 @@ class ImportTvShowsJob implements ShouldQueue
         foreach ($rows as $index => $row) {
             $rowErrors = [];
             $rowNumber = $index + 2; // Actual row number in file (header is row 1, first data row is row 2)
+            if (isset($row['_import_row_shape_error'])) $rowErrors[] = $row['_import_row_shape_error'];
             
            
             // Basic validation for TV shows
@@ -216,26 +218,22 @@ class ImportTvShowsJob implements ShouldQueue
             }
             
             if (!empty($rowErrors)) {
-                $errors[] = "Row {$rowNumber}: " . implode(', ', $rowErrors);
+                if ($errorCount < 20) $errors[] = "Row {$rowNumber}: " . implode(', ', $rowErrors);
                 $errorCount++;
-            }
-            
-            // Stop after 5 errors to avoid overwhelming the user
-            if ($errorCount >= 5) {
-                $errors[] = __('messages.more_errors_showing_first');
-                break;
             }
         }
         
         if (!empty($errors)) {
+            if ($errorCount > count($errors)) $errors[] = 'Additional invalid rows: '.($errorCount - count($errors)).'.';
             return [
                 'valid' => false,
                 'message' => __('messages.validation_errors_found'),
-                'errors' => $errors
+                'errors' => $errors,
+                'error_count' => $errorCount,
             ];
         }
         
-        return ['valid' => true];
+        return ['valid' => true, 'error_count' => 0];
     }
 
     public function handle()
@@ -526,6 +524,7 @@ class ImportTvShowsJob implements ShouldQueue
 
         \Log::info("=== ImportTVshowsJob COMPLETED ===");
         \Log::info("Success: {$success}, Failed: {$failed}, Total: {$totalRecords}");
+        $this->reportCatalogImportOutcomes($totalRecords, $success, $failed);
         
         // 🟢 Final cleanup of any remaining temp files
         $this->cleanupTempDirectory();

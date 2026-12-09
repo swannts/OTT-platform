@@ -5,6 +5,8 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 
+import TextField from '@mui/material/TextField';
+import Button from '@mui/material/Button';
 import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import IconButton from '@mui/material/IconButton';
@@ -20,6 +22,7 @@ import { useBoolean } from 'src/hooks/use-boolean';
 import { Iconify } from 'src/components/iconify';
 import { Form, Field } from 'src/components/hook-form';
 
+import axios from 'src/utils/axios';
 import { useAuthContext } from 'src/auth/hooks';
 import { signInWithPassword } from 'src/auth/context/jwt';
 
@@ -44,6 +47,10 @@ export function JwtSignInView() {
   const { checkUserSession } = useAuthContext();
 
   const [errorMsg, setErrorMsg] = useState('');
+  const [mfaStage, setMfaStage] = useState(null); // null | 'verify' | 'enroll'
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaEnrollment, setMfaEnrollment] = useState(null);
+  const [mfaSubmitting, setMfaSubmitting] = useState(false);
 
   const password = useBoolean();
 
@@ -69,7 +76,18 @@ export function JwtSignInView() {
       router.push(paths.dashboard.root);
     } catch (error) {
       const status = error?.response?.status;
-      const responseMessage = error?.response?.data?.message;
+      const responseData = error?.response?.data;
+      if (status === 403 && responseData?.mfa_required) {
+        if (responseData?.mfa_enrolled === false) {
+          const enrollRes = await axios.post('/api/admin/security/mfa/enroll');
+          setMfaEnrollment(enrollRes.data?.data || null);
+          setMfaStage('enroll');
+        } else {
+          setMfaStage('verify');
+        }
+        return;
+      }
+      const responseMessage = responseData?.message;
       const message =
         status === 401 || status === 422
           ? 'Email or password is incorrect, or this account does not have administrator access.'
@@ -134,15 +152,62 @@ export function JwtSignInView() {
     </Stack>
   );
 
+  const handleMfaSubmit = async () => {
+    setErrorMsg('');
+    setMfaSubmitting(true);
+    try {
+      if (mfaStage === 'enroll') {
+        await axios.post('/api/admin/security/mfa/confirm', { code: mfaCode });
+      } else {
+        await axios.post('/api/admin/security/mfa/verify', { code: mfaCode });
+      }
+      await checkUserSession?.();
+      router.push(paths.dashboard.root);
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || 'Invalid MFA verification code.');
+    } finally {
+      setMfaSubmitting(false);
+    }
+  };
+
   return (
     <>
       {renderHead}
 
       {errorMsg && <Alert severity="error" sx={{ mb: 3 }}>{errorMsg}</Alert>}
 
-      <Form methods={methods} onSubmit={onSubmit}>
-        {renderForm}
-      </Form>
+      {mfaStage ? (
+        <Stack spacing={2.5}>
+          {mfaStage === 'enroll' && mfaEnrollment && (
+            <Alert severity="info">
+              <Typography variant="subtitle2">Set up Authenticator MFA</Typography>
+              <Typography variant="caption" display="block">Secret: {mfaEnrollment.secret}</Typography>
+              <Typography variant="caption" display="block">
+                Recovery codes: {(mfaEnrollment.recovery_codes || []).join(', ')}
+              </Typography>
+            </Alert>
+          )}
+          <TextField
+            fullWidth
+            label={mfaStage === 'enroll' ? 'Enter 6-digit TOTP code' : 'TOTP or Recovery Code'}
+            value={mfaCode}
+            onChange={(e) => setMfaCode(e.target.value)}
+          />
+          <Button
+            fullWidth
+            size="large"
+            variant="contained"
+            disabled={mfaSubmitting || mfaCode.trim().length < 6}
+            onClick={handleMfaSubmit}
+          >
+            {mfaSubmitting ? 'Verifying...' : 'Verify MFA & Continue'}
+          </Button>
+        </Stack>
+      ) : (
+        <Form methods={methods} onSubmit={onSubmit}>
+          {renderForm}
+        </Form>
+      )}
     </>
   );
 }
