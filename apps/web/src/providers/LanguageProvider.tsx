@@ -34,13 +34,13 @@ function subscribeToLocaleChanges(onChange: () => void) {
 function getStoredLocale(): Locale {
   try {
     const savedLocale = localStorage.getItem(STORAGE_KEY);
-    if (savedLocale === 'en' || savedLocale === 'bn' || savedLocale === 'ar') return savedLocale;
+    if (savedLocale === 'en' || savedLocale === 'bn') return savedLocale;
   } catch {
     // Fall back to the cookie when localStorage is unavailable.
   }
 
-  const cookieLocale = document.cookie.match(/(?:^|;\s*)noor_locale=(en|bn|ar)(?:;|$)/)?.[1];
-  if (cookieLocale === 'en' || cookieLocale === 'ar') return cookieLocale;
+  const cookieLocale = document.cookie.match(/(?:^|;\s*)noor_locale=(en|bn)(?:;|$)/)?.[1];
+  if (cookieLocale === 'en') return cookieLocale;
   return 'bn';
 }
 
@@ -54,13 +54,13 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     api.setLocale(locale);
     document.documentElement.lang = locale;
-    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.dir = 'ltr';
   }, [locale]);
 
   const setLocale = useCallback((newLocale: Locale) => {
     api.setLocale(newLocale);
     document.documentElement.lang = newLocale;
-    document.documentElement.dir = newLocale === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.dir = 'ltr';
 
     try {
       localStorage.setItem(STORAGE_KEY, newLocale);

@@ -17,7 +17,7 @@ import { useLanguage , useLocaleText} from '@/providers';
 function formatScheduleTime(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const tag = locale === 'bn' ? 'bn-BD' : locale === 'ar' ? 'ar-SA' : 'en-US';
+  const tag = locale === 'bn' ? 'bn-BD' : 'en-US';
   return date.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit' });
 }
 
