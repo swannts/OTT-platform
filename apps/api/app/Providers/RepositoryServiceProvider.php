@@ -23,6 +23,8 @@ use App\Contracts\Repositories\FinanceRefundRepositoryInterface;
 use App\Contracts\Repositories\FinanceRepositoryInterface;
 use App\Contracts\Repositories\LiveTvOperationsRepositoryInterface;
 use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
+use App\Contracts\Repositories\PayPerViewOperationsRepositoryInterface;
+use App\Contracts\Repositories\RoyaltyRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
 use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
 use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
@@ -47,6 +49,8 @@ use App\Contracts\Services\AdminFinanceRefundServiceInterface;
 use App\Contracts\Services\AdminFinanceServiceInterface;
 use App\Contracts\Services\AdminLiveTvOperationsServiceInterface;
 use App\Contracts\Services\AdminOperationsSummaryServiceInterface;
+use App\Contracts\Services\AdminPayPerViewOperationsServiceInterface;
+use App\Contracts\Services\AdminRoyaltyServiceInterface;
 use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
@@ -75,11 +79,13 @@ use App\Repositories\Finance\FinanceBudgetRepository;
 use App\Repositories\Finance\FinanceExpenseRepository;
 use App\Repositories\Finance\FinanceRefundRepository;
 use App\Repositories\Finance\FinanceRepository;
+use App\Repositories\Finance\RoyaltyRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Repositories\Operations\EnterpriseOpsRepository;
 use App\Repositories\Operations\LiveTvOperationsRepository;
 use App\Repositories\Operations\OperationsSummaryRepository;
 use App\Repositories\Operations\TechnicalOperationsRepository;
+use App\Repositories\Ppv\PayPerViewOperationsRepository;
 use App\Repositories\Support\SupportRepository;
 use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
@@ -105,11 +111,13 @@ use App\Services\Finance\AdminFinanceExpenseService;
 use App\Services\Finance\AdminFinanceGatewayService;
 use App\Services\Finance\AdminFinanceRefundService;
 use App\Services\Finance\AdminFinanceService;
+use App\Services\Finance\AdminRoyaltyService;
 use App\Services\Media\DrmConfigurationService;
 use App\Services\Operations\AdminEnterpriseOpsService;
 use App\Services\Operations\AdminLiveTvOperationsService;
 use App\Services\Operations\AdminOperationsSummaryService;
 use App\Services\Operations\AdminTechnicalOperationsService;
+use App\Services\Ppv\AdminPayPerViewOperationsService;
 use App\Services\Support\AdminSupportResponseTemplateService;
 use App\Services\Support\AdminSupportService;
 use Illuminate\Support\ServiceProvider;
@@ -165,6 +173,10 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminFinanceExpenseServiceInterface::class => AdminFinanceExpenseService::class,
         FinanceAccountingRepositoryInterface::class => FinanceAccountingRepository::class,
         AdminFinanceAccountingServiceInterface::class => AdminFinanceAccountingService::class,
+        PayPerViewOperationsRepositoryInterface::class => PayPerViewOperationsRepository::class,
+        AdminPayPerViewOperationsServiceInterface::class => AdminPayPerViewOperationsService::class,
+        RoyaltyRepositoryInterface::class => RoyaltyRepository::class,
+        AdminRoyaltyServiceInterface::class => AdminRoyaltyService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
