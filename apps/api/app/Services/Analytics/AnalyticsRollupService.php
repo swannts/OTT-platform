@@ -234,7 +234,7 @@ final class AnalyticsRollupService
                 ]);
             }, 3);
 
-            return ['run_id' => $runId, 'events_processed' => count($eventIds)];
+            return ['run_id' => $runId, 'events_processed' => count($eventIds), 'alerts_triggered' => $this->evaluateAlertRules()];
         } catch (Throwable $e) {
             DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
                 'status' => 'failed',
@@ -244,5 +244,71 @@ final class AnalyticsRollupService
             ]);
             throw $e;
         }
+    }
+
+    public function evaluateAlertRules(): int
+    {
+        $rules = DB::table('analytics_alert_rules')->where('is_active', true)->get();
+        if ($rules->isEmpty()) {
+            return 0;
+        }
+
+        $now = now('UTC');
+        $triggered = 0;
+
+        foreach ($rules as $rule) {
+            $cooldownSince = $now->copy()->subMinutes((int) $rule->cooldown_minutes);
+            $recentExists = DB::table('analytics_alert_events')
+                ->where('rule_id', $rule->id)
+                ->where('triggered_at', '>=', $cooldownSince)
+                ->exists();
+            if ($recentExists) {
+                continue;
+            }
+
+            $observed = match ($rule->metric_key) {
+                'failed_jobs' => DB::table('failed_jobs')->count(),
+                'failed_media_jobs' => DB::table('media_processing_jobs')->where('status', 'failed')->count(),
+                'open_incidents' => DB::table('operations_incidents')->whereIn('status', ['open', 'acknowledged'])->count(),
+                default => null,
+            };
+
+            if ($observed === null) {
+                continue;
+            }
+
+            $breachCritical = match ($rule->operator) {
+                'lt' => $observed < (int) $rule->critical_threshold,
+                'lte' => $observed <= (int) $rule->critical_threshold,
+                'gt' => $observed > (int) $rule->critical_threshold,
+                default => $observed >= (int) $rule->critical_threshold,
+            };
+            $breachWarning = match ($rule->operator) {
+                'lt' => $observed < (int) $rule->warning_threshold,
+                'lte' => $observed <= (int) $rule->warning_threshold,
+                'gt' => $observed > (int) $rule->warning_threshold,
+                default => $observed >= (int) $rule->warning_threshold,
+            };
+
+            if (! $breachCritical && ! $breachWarning) {
+                continue;
+            }
+
+            DB::table('analytics_alert_events')->insert([
+                'id' => (string) Str::uuid7(),
+                'rule_id' => $rule->id,
+                'severity' => $breachCritical ? 'critical' : 'warning',
+                'metric_key' => $rule->metric_key,
+                'observed_value' => $observed,
+                'threshold_value' => $breachCritical ? (int) $rule->critical_threshold : (int) $rule->warning_threshold,
+                'status' => 'open',
+                'triggered_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $triggered++;
+        }
+
+        return $triggered;
     }
 }

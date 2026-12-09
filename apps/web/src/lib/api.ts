@@ -710,6 +710,33 @@ class ApiClient {
     });
   }
 
+  async recordAnalyticsBatch(events: Array<{
+    event_id: string;
+    event_category: 'content' | 'playback' | 'customer' | 'search' | 'advertising' | 'operational';
+    event_type: string;
+    occurred_at: string;
+    app_id?: 'web' | 'mobile' | 'tv' | 'admin';
+    viewer_key: string;
+    playback_session_id?: string;
+    content_type?: string;
+    content_id?: number;
+    position_seconds?: number;
+    watched_seconds?: number;
+    buffer_ms?: number;
+    bitrate_kbps?: number;
+    resolution?: string;
+    search_query?: string;
+    search_results_count?: number;
+    device_class?: string;
+    metadata?: Record<string, unknown>;
+  }>): Promise<void> {
+    if (events.length === 0) return;
+    await this.request('/v3/analytics/events/batch', {
+      method: 'POST',
+      body: JSON.stringify({ events: events.slice(0, 50) }),
+    });
+  }
+
   async getSeoSettings(): Promise<SeoMetadata> {
     return this.request<SeoMetadata>('/v3/seo-settings');
   }
