@@ -6,9 +6,14 @@ import Logo from './Logo';
 import LanguageSwitcher from './LanguageSwitcher';
 import { useLanguage , useLocaleText} from '@/providers';
 
-export default function Footer() {
+interface FooterProps {
+  cmsPages?: Array<{ id: number | string; slug: string; name: string; name_bn?: string | null }>;
+  siteName?: string;
+}
+
+export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
   const tr = useLocaleText();
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
 
   return (
     <footer className="border-t border-white/5 bg-[#05080c] py-14 text-gray-400 text-xs mt-16 select-none">
@@ -26,7 +31,7 @@ export default function Footer() {
               <LanguageSwitcher variant="pill" />
             </div>
             <p className="text-gray-500">
-              © {new Date().getFullYear()} {' '}{tr("NOOR Media Network.")}{' '}{t('rights_reserved', 'All rights reserved.')}
+              © {new Date().getFullYear()} {siteName ? `${siteName}. ` : ''}{t('rights_reserved', 'All rights reserved.')}
             </p>
           </div>
 
@@ -55,10 +60,13 @@ export default function Footer() {
           <div>
             <h4 className="text-white font-bold mb-3.5 text-sm tracking-wide">{tr("Legal & Policies")}</h4>
             <ul className="space-y-2.5">
-              <li><Link href="/pages/privacy-policy" className="hover:text-[#E5B869] transition-colors">{tr("Privacy Policy")}</Link></li>
-              <li><Link href="/pages/terms-and-conditions" className="hover:text-[#E5B869] transition-colors">{tr("Terms of Service")}</Link></li>
-              <li><Link href="/pages/refund-policy" className="hover:text-[#E5B869] transition-colors">{tr("Refund Policy")}</Link></li>
-              <li><Link href="/pages/faq" className="hover:text-[#E5B869] transition-colors">{tr("FAQ & Support")}</Link></li>
+              {cmsPages.map((p) => (
+                <li key={p.id}>
+                  <Link href={`/pages/${p.slug}`} className="hover:text-[#E5B869] transition-colors">
+                    {locale === 'bn' ? (p.name_bn || p.name) : p.name}
+                  </Link>
+                </li>
+              ))}
               <li><button type="button" onClick={() => window.dispatchEvent(new Event('noor-analytics-settings-open'))} className="hover:text-[#E5B869] transition-colors">{tr("Analytics preferences")}</button></li>
             </ul>
           </div>

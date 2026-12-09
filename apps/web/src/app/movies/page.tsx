@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { getMoviesDal } from '@/server/dal';
+import { getSiteMeta } from '@/server/site-meta';
 import { MoviesSection } from '@/features/movies';
 
 export const revalidate = 60; // ISR cache for 60 seconds
@@ -38,26 +39,26 @@ export const metadata: Metadata = {
 };
 
 export default async function MoviesPage() {
-  const movies = await getMoviesDal({ page: 1 });
+  const [movies, siteMeta] = await Promise.all([getMoviesDal({ page: 1 }), getSiteMeta()]);
 
   // Schema.org CollectionPage
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
-    name: 'Islamic Movies & Sacred Cinema',
-    description: 'Explore inspirational Islamic cinema, documentaries, and historical features on NOOR.',
-    url: 'https://noorcinema.com/movies',
+    name: 'Movies',
+    description: siteMeta.siteDescription || 'Explore movies, documentaries, and historical features.',
+    ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/movies` } : {}),
     isPartOf: {
       '@type': 'WebSite',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: siteMeta.siteName,
+      ...(siteMeta.siteUrl ? { url: siteMeta.siteUrl } : {}),
     },
     hasPart: movies.slice(0, 10).map((m) => ({
       '@type': 'Movie',
       name: m.name,
       description: m.description,
       image: m.poster_image,
-      url: `https://noorcinema.com/movies/${m.id}`,
+      url: siteMeta.siteUrl ? `${siteMeta.siteUrl}/movies/${m.id}` : `/movies/${m.id}`,
     })),
   };
 

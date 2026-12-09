@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { getTvShowsCursorDal } from '@/server/dal';
+import { getSiteMeta } from '@/server/site-meta';
 import { TvShowsSection } from '@/features/tv-shows';
 
 export const revalidate = 3600; // The catalog changes infrequently; refresh it hourly.
@@ -34,7 +35,10 @@ export const metadata: Metadata = {
 };
 
 export default async function TvShowsPage() {
-  const { items: shows, nextCursor, hasMore } = await getTvShowsCursorDal({ per_page: 12 });
+  const [{ items: shows, nextCursor, hasMore }, siteMeta] = await Promise.all([
+    getTvShowsCursorDal({ per_page: 12 }),
+    getSiteMeta(),
+  ]);
 
   // Schema.org CollectionPage
   const jsonLd = {
@@ -42,18 +46,18 @@ export default async function TvShowsPage() {
     '@type': 'CollectionPage',
     name: 'TV Shows & Series',
     description: pageDescription,
-    url: 'https://noorcinema.com/tv-shows',
+    ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/tv-shows` } : {}),
     isPartOf: {
       '@type': 'WebSite',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: siteMeta.siteName,
+      ...(siteMeta.siteUrl ? { url: siteMeta.siteUrl } : {}),
     },
     hasPart: shows.slice(0, 10).map((s) => ({
       '@type': 'TVSeries',
       name: s.name,
       description: s.description,
       image: s.poster_image,
-      url: `https://noorcinema.com/tv-shows/${s.id}`,
+      url: siteMeta.siteUrl ? `${siteMeta.siteUrl}/tv-shows/${s.id}` : `/tv-shows/${s.id}`,
     })),
   };
 

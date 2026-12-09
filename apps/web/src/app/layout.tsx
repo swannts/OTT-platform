@@ -9,6 +9,7 @@ import NavigationProgress from '@/components/layout/NavigationProgress';
 import VisitorAnalyticsTracker from '@/components/layout/VisitorAnalyticsTracker';
 import AnalyticsConsentBanner from '@/components/layout/AnalyticsConsentBanner';
 import { api } from '@/lib/api';
+import { getSiteMeta } from '@/server/site-meta';
 
 const playfair = Playfair_Display({
   subsets: ['latin'],
@@ -84,11 +85,12 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const siteMeta = await getSiteMeta().catch(() => ({ siteName: 'OTT Platform', siteUrl: '', siteDescription: '', cmsPages: [] }));
   return (
     <html lang="bn" suppressHydrationWarning className={`dark ${playfair.variable} ${inter.variable}`}>
       <body suppressHydrationWarning className="bg-[#070a0e] text-[#f8fafc] font-sans min-h-screen flex flex-col antialiased selection:bg-[#e5b869]/30 selection:text-[#e5b869]">
@@ -103,7 +105,7 @@ export default function RootLayout({
                 <main className="flex-1 pb-12">
                   {children}
                 </main>
-                <Footer />
+                <Footer cmsPages={siteMeta.cmsPages} siteName={siteMeta.siteName} />
               </LanguageProvider>
             </AuthProvider>
           </StoreProvider>

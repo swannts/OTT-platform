@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { getVideosDal } from '@/server/dal';
+import { getSiteMeta } from '@/server/site-meta';
 import { VideosSection } from '@/features/videos';
 
 export const revalidate = 60; // ISR cache for 60 seconds
@@ -38,19 +39,19 @@ export const metadata: Metadata = {
 };
 
 export default async function VideosPage() {
-  const videos = await getVideosDal(1);
+  const [videos, siteMeta] = await Promise.all([getVideosDal(1), getSiteMeta()]);
 
   // Schema.org CollectionPage
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
-    name: 'Islamic Lectures, Waz & Bayan',
-    description: 'Scholarly discourses and spiritual reminders on NOOR.',
-    url: 'https://noorcinema.com/videos',
+    name: 'Videos',
+    description: siteMeta.siteDescription || 'Videos and discourses.',
+    ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/videos` } : {}),
     isPartOf: {
       '@type': 'WebSite',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: siteMeta.siteName,
+      ...(siteMeta.siteUrl ? { url: siteMeta.siteUrl } : {}),
     },
   };
 

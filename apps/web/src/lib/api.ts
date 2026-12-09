@@ -980,6 +980,10 @@ class ApiClient {
     return this.request<AppConfiguration>('/v3/app-configuration');
   }
 
+  async getPages(locale?: string): Promise<Array<{ id: number | string; slug: string; name: string; name_bn?: string | null }>> {
+    return this.request<Array<{ id: number | string; slug: string; name: string; name_bn?: string | null }>>('/page-list', { locale });
+  }
+
   async getPage(slug: string, locale?: string): Promise<{ title?: string; name?: string; name_bn?: string | null; description?: string; description_bn?: string | null; content?: string; [key: string]: unknown }> {
     return this.request<{ title?: string; name?: string; name_bn?: string | null; description?: string; description_bn?: string | null; content?: string }>(`/v3/pages/${encodeURIComponent(slug)}`, { locale });
   }

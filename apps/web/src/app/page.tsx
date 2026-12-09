@@ -2,6 +2,7 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { getHomeInitialDataDal } from '@/server/dal';
+import { getSiteMeta } from '@/server/site-meta';
 import { HomeSection } from '@/features/home';
 
 export const revalidate = 0;
@@ -44,7 +45,10 @@ export const metadata: Metadata = {
 export default async function HomePage() {
   const cookieStore = await cookies();
   const locale = cookieStore.get('noor_locale')?.value === 'en' ? 'en' : 'bn';
-  const initialContent = await getHomeInitialDataDal(locale);
+  const [initialContent, siteMeta] = await Promise.all([
+    getHomeInitialDataDal(locale),
+    getSiteMeta(locale),
+  ]);
 
   // Schema.org Structured JSON-LD Data
   const jsonLd = {
@@ -52,26 +56,28 @@ export default async function HomePage() {
     '@graph': [
       {
         '@type': 'WebSite',
-        '@id': 'https://noorcinema.com/#website',
-        url: 'https://noorcinema.com',
-        name: 'NOOR Islamic Cinema',
-        description: 'Halal video streaming platform for Islamic movies, series, and live holy mosque broadcasts.',
-        potentialAction: [
-          {
-            '@type': 'SearchAction',
-            target: {
-              '@type': 'EntryPoint',
-              urlTemplate: 'https://noorcinema.com/search?q={search_term_string}',
-            },
-            'query-input': 'required name=search_term_string',
-          },
-        ],
+        ...(siteMeta.siteUrl ? { '@id': `${siteMeta.siteUrl}/#website`, url: siteMeta.siteUrl } : {}),
+        name: siteMeta.siteName,
+        description: siteMeta.siteDescription,
+        ...(siteMeta.siteUrl
+          ? {
+              potentialAction: [
+                {
+                  '@type': 'SearchAction',
+                  target: {
+                    '@type': 'EntryPoint',
+                    urlTemplate: `${siteMeta.siteUrl}/search?q={search_term_string}`,
+                  },
+                  'query-input': 'required name=search_term_string',
+                },
+              ],
+            }
+          : {}),
       },
       {
         '@type': 'Organization',
-        '@id': 'https://noorcinema.com/#organization',
-        name: 'NOOR Islamic Cinema',
-        url: 'https://noorcinema.com',
+        ...(siteMeta.siteUrl ? { '@id': `${siteMeta.siteUrl}/#organization`, url: siteMeta.siteUrl } : {}),
+        name: siteMeta.siteName,
       },
     ],
   };
