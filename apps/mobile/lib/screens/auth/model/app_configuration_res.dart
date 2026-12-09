@@ -437,6 +437,7 @@ class PaymentMethodModel {
       data: json['data'] is Map
           ? PaymentMethod.fromJson(json['data'])
           : PaymentMethod(
+              sslcommerz: SslcommerzPay(),
               razorPay: RazorPay(),
               stripePay: StripePay(),
               payStackPay: PayStackPay(),
@@ -457,6 +458,7 @@ class PaymentMethodModel {
 }
 
 class PaymentMethod {
+  SslcommerzPay sslcommerz;
   RazorPay razorPay;
   StripePay stripePay;
   PayStackPay payStackPay;
@@ -465,6 +467,7 @@ class PaymentMethod {
   InAppPurchase inAppPurchase;
 
   PaymentMethod({
+    required this.sslcommerz,
     required this.razorPay,
     required this.stripePay,
     required this.payStackPay,
@@ -475,6 +478,9 @@ class PaymentMethod {
 
   factory PaymentMethod.fromJson(Map<String, dynamic> json) {
     return PaymentMethod(
+      sslcommerz: json['sslcommerz'] is Map
+          ? SslcommerzPay.fromJson(Map<String, dynamic>.from(json['sslcommerz'] as Map))
+          : SslcommerzPay(),
       razorPay: json['razor_pay'] is Map ? RazorPay.fromJson(json['razor_pay']) : RazorPay(),
       stripePay: json['stripe_pay'] is Map ? StripePay.fromJson(json['stripe_pay']) : StripePay(),
       payStackPay: json['paystack_pay'] is Map ? PayStackPay.fromJson(json['paystack_pay']) : PayStackPay(),
@@ -486,6 +492,7 @@ class PaymentMethod {
 
   Map<String, dynamic> toJson() {
     return {
+      'sslcommerz': sslcommerz.toJson(),
       'razor_pay': razorPay.toJson(),
       'stripe_pay': stripePay.toJson(),
       'paystack_pay': payStackPay.toJson(),
@@ -494,6 +501,26 @@ class PaymentMethod {
       'in_app_purchase': inAppPurchase.toJson(),
     };
   }
+}
+
+class SslcommerzPay {
+  bool enabled;
+  String currency;
+  String country;
+
+  SslcommerzPay({this.enabled = false, this.currency = 'BDT', this.country = 'BD'});
+
+  factory SslcommerzPay.fromJson(Map<String, dynamic> json) => SslcommerzPay(
+        enabled: json['enabled'] == true,
+        currency: json['currency'] is String ? json['currency'] : 'BDT',
+        country: json['country'] is String ? json['country'] : 'BD',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'currency': currency,
+        'country': country,
+      };
 }
 
 class RazorPay {

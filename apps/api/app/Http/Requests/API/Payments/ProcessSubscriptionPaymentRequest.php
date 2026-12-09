@@ -22,7 +22,7 @@ class ProcessSubscriptionPaymentRequest extends FormRequest
 
         return [
             'plan_id' => ['required', $isUuid ? 'uuid' : 'integer', Rule::exists('plan', $isUuid ? 'public_id' : 'id')],
-            'payment_method' => 'nullable|required_unless:enroll_trial_only,1,true|string|in:sslcommerz,stripe,razorpay,paystack,free,trial',
+            'payment_method' => 'nullable|required_unless:enroll_trial_only,1,true|string|in:sslcommerz,free,trial',
             'coupon_code' => 'nullable|string',
             'coupon_id' => 'nullable|integer',
             'use_trial' => 'nullable|boolean',

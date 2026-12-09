@@ -52,7 +52,7 @@ class SettingController extends Controller
 
         $response = [];
         // Define the specific names you want to include
-        $specificNames = ['app_name', 'footer_text', 'primary', 'razorpay_publickey', 'stripe_publickey', 'paystack_publickey', 'paypal_clientid', 'flutterwave_publickey', 'onesignal_app_id', 'onesignal_channel_id', 'helpline_number', 'copyright', 'inquriy_email', 'site_description', 'customer_app_play_store', 'customer_app_app_store', 'isForceUpdate', 'version_code', 'iap_entitlement_id'];
+        $specificNames = ['app_name', 'footer_text', 'primary', 'onesignal_app_id', 'onesignal_channel_id', 'helpline_number', 'copyright', 'inquriy_email', 'site_description', 'customer_app_play_store', 'customer_app_app_store', 'isForceUpdate', 'version_code'];
 
         foreach ($settings as $name => $value) {
             if (in_array($name, $specificNames)) {
@@ -224,8 +224,10 @@ class SettingController extends Controller
         $response['is_login'] = 0;
         $response['is_casting_available'] = isset($VideoCast) ? ($VideoCast['status'] ?? 0) : 0;
         $response['is_download_available'] = isset($downloadOption) ? ($downloadOption['status'] ?? 0) : 0;
-        $response['enable_in_app'] = isset($settings['iap_payment_method']) ? intval($settings['iap_payment_method']) : 0;
-        $response['entitlement_id'] = isset($settings['iap_entitlement_id']) ? $settings['iap_entitlement_id'] : null;
+        // Payment credentials and provider toggles are intentionally not exposed
+        // in general app configuration. SSLCOMMERZ availability is returned by
+        // the dedicated payment-methods endpoint.
+        $response['enable_in_app'] = 0;
         $response['banner_ad_id'] = isset($settings['banner_ad_id']) ? $settings['banner_ad_id'] : null;
         $response['ios_banner_id'] = isset($settings['ios_banner_id']) ? $settings['ios_banner_id'] : null;
         $response['date_format'] = isset($settings['default_date_format']) ? $settings['default_date_format'] : 'Y-m-d';
@@ -407,7 +409,7 @@ class SettingController extends Controller
     public function getPaymentMethods(Request $request)
     {
         $sslcommerz = app(\App\Services\Payments\SslcommerzService::class);
-        $currency = strtoupper((string) (GetcurrentCurrency() ?: config('sslcommerz.currency', 'BDT')));
+        $currency = 'BDT';
 
         $response = [
             'sslcommerz' => [
@@ -417,14 +419,8 @@ class SettingController extends Controller
             ],
             'default_gateway' => 'sslcommerz',
             'currency' => $currency,
+            'country' => 'BD',
             'timezone' => (string) config('sslcommerz.timezone', 'Asia/Dhaka'),
-            // Legacy international gateways are disabled for Bangladesh web checkout.
-            'razor_pay' => ['razorpay_publickey' => ''],
-            'stripe_pay' => ['stripe_publickey' => ''],
-            'paystack_pay' => ['paystack_publickey' => ''],
-            'paypal_pay' => ['paypal_clientid' => ''],
-            'flutterwave_pay' => ['flutterwave_publickey' => ''],
-            'in_app_purchase' => ['entitlement_id' => '', 'apple_api_key' => '', 'google_api_key' => ''],
         ];
 
         return ApiResponse::success($response, __('messages.payment_methods'), 200);
