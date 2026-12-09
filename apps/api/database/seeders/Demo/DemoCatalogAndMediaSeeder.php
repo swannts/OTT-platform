@@ -162,8 +162,8 @@ final class DemoCatalogAndMediaSeeder
                 'media_asset_id' => $assetId,
             ];
 
-            // Editorial review submission for first 12 movies (approved, in_review, changes_requested, rejected)
-            if ($i <= 12) {
+            // Editorial review submissions for first 12 movies plus all unpublished movies (approved, in_review, changes_requested, rejected)
+            if ($i <= 12 || ! $isPublished) {
                 $revStatus = match (true) {
                     $isPublished => 'approved',
                     $i % 3 === 0 => 'rejected',
