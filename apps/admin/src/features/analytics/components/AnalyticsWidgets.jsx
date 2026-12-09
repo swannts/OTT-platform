@@ -56,7 +56,10 @@ export function AnalyticsKpiCard({
     tooltip: {
       fixed: { enabled: false },
       x: { show: false },
-      y: { formatter: (v) => (typeof v === 'number' ? v.toLocaleString() : v) },
+      y: {
+        formatter: (v) => (typeof v === 'number' ? v.toLocaleString() : v),
+        title: { formatter: () => '' },
+      },
       marker: { show: false },
     },
   });
@@ -165,7 +168,14 @@ export function AnalyticsSeriesChart({
     tooltip: {
       shared: !isCircular && !isHeatmap && Array.isArray(series) && series.length > 1,
       intersect: false,
-      ...(valueFormatter ? { y: { formatter: (val) => valueFormatter(val) } } : {}),
+      ...(valueFormatter
+        ? {
+            y: {
+              formatter: (val) => valueFormatter(val),
+              title: { formatter: (seriesName) => `${seriesName}: ` },
+            },
+          }
+        : {}),
     },
     dataLabels: { enabled: isCircular },
   });
