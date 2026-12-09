@@ -44,7 +44,7 @@ final class DemoWebEngagementAndMappingsSeeder
                     'description' => $row->description ?? 'Featured demo showcase.',
                     'description_bn' => $row->description_bn ?? null,
                     'banner_for' => 'home',
-                    'click_url' => '/movies/' . $mov['id'],
+                    'click_url' => null,
                     'starts_at' => $ctx->asOfUtc->copy()->subDays(10)->toDateTimeString(),
                     'ends_at' => $ctx->asOfUtc->copy()->addDays(60)->toDateTimeString(),
                     'status' => 1,
