@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\API;
 
 use App\Contracts\Services\AdminAuditServiceInterface;
-use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Rbac\AdminAuditFilterRequest;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Routing\Controller;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminAuditController extends Controller

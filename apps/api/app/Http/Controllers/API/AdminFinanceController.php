@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\API;
 
 use App\Contracts\Services\AdminFinanceServiceInterface;
-use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Finance\BatchReconcilePaymentsRequest;
 use App\Http\Requests\API\Finance\DownloadFinanceInvoiceRequest;
 use App\Http\Requests\API\Finance\ExportFinancePaymentsRequest;
@@ -14,6 +13,7 @@ use App\Http\Requests\API\Finance\ViewFinancePaymentsRequest;
 use App\Http\Requests\API\Finance\ViewFinanceReconciliationRequest;
 use App\Models\VerifiedPayment;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Routing\Controller;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
