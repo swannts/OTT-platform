@@ -99,7 +99,17 @@ export function RevenueIntelligencePage() {
         </AnalyticsDateFilterBar>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <AnalyticsKpiCard title="Gross Collected (Window)" value={formatBdtMinor(totalCollected)} badge="Verified" loading={loading} />
+          <AnalyticsKpiCard
+            title="Gross Collected (Window)"
+            value={formatBdtMinor(totalCollected)}
+            badge="Verified"
+            subtitle={
+              data?.previous_period?.growth_pct !== null && data?.previous_period?.growth_pct !== undefined
+                ? `Prior net: ${formatBdtMinor(data.previous_period.net_minor)} (${data.previous_period.growth_pct >= 0 ? '+' : ''}${data.previous_period.growth_pct}%)`
+                : 'No prior window revenue'
+            }
+            loading={loading}
+          />
           <AnalyticsKpiCard title="Confirmed Refunds" value={formatBdtMinor(data?.refund_total_minor ?? 0)} loading={loading} />
           <AnalyticsKpiCard title="Gateway Fees (Settled)" value={formatBdtMinor(data?.gateway_fees_minor ?? 0)} loading={loading} />
         </Stack>

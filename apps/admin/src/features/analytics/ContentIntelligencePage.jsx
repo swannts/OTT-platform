@@ -279,6 +279,51 @@ export function ContentIntelligencePage() {
                 </TableContainer>
               </CardContent>
             </Card>
+
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 0.5 }}>Release-Cohort Comparison (First 7 Days)</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+                  Compares equivalent 7-day post-release windows; titles under 7 days are explicitly marked incomplete.
+                </Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Title</TableCell>
+                        <TableCell>Release Date</TableCell>
+                        <TableCell>Exposure</TableCell>
+                        <TableCell>7d Qualified Views</TableCell>
+                        <TableCell>7d Watch Hours</TableCell>
+                        <TableCell>7d Completion</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(data?.release_cohorts || []).map((rc) => (
+                        <TableRow key={`rc-${rc.content_type}-${rc.content_id}`}>
+                          <TableCell>{rc.title}</TableCell>
+                          <TableCell>{rc.release_date}</TableCell>
+                          <TableCell>
+                            <Chip
+                              size="small"
+                              label={`${rc.exposure_days}d · ${rc.cohort_status === 'complete_7d' ? 'Complete' : 'Incomplete'}`}
+                              color={rc.cohort_status === 'complete_7d' ? 'success' : 'warning'}
+                              variant="outlined"
+                            />
+                          </TableCell>
+                          <TableCell>{rc.qualified_views}</TableCell>
+                          <TableCell>{rc.watch_hours}</TableCell>
+                          <TableCell>{rc.completion_rate_pct !== null ? `${rc.completion_rate_pct}%` : '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                      {(data?.release_cohorts || []).length === 0 && (
+                        <TableRow><TableCell colSpan={6} align="center">No release-cohort data available yet.</TableCell></TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
           </Stack>
         )}
 
@@ -462,6 +507,51 @@ export function ContentIntelligencePage() {
                       ))}
                       {(profData?.items || []).length === 0 && (
                         <TableRow><TableCell colSpan={7} align="center">No profitability records for {period}.</TableCell></TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 0.5 }}>Release-Cohort Comparison (First 7 Days)</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+                  Compares equivalent 7-day post-release windows; titles under 7 days are explicitly marked incomplete.
+                </Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Title</TableCell>
+                        <TableCell>Release Date</TableCell>
+                        <TableCell>Exposure</TableCell>
+                        <TableCell>7d Qualified Views</TableCell>
+                        <TableCell>7d Watch Hours</TableCell>
+                        <TableCell>7d Completion</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(data?.release_cohorts || []).map((rc) => (
+                        <TableRow key={`rc-${rc.content_type}-${rc.content_id}`}>
+                          <TableCell>{rc.title}</TableCell>
+                          <TableCell>{rc.release_date}</TableCell>
+                          <TableCell>
+                            <Chip
+                              size="small"
+                              label={`${rc.exposure_days}d · ${rc.cohort_status === 'complete_7d' ? 'Complete' : 'Incomplete'}`}
+                              color={rc.cohort_status === 'complete_7d' ? 'success' : 'warning'}
+                              variant="outlined"
+                            />
+                          </TableCell>
+                          <TableCell>{rc.qualified_views}</TableCell>
+                          <TableCell>{rc.watch_hours}</TableCell>
+                          <TableCell>{rc.completion_rate_pct !== null ? `${rc.completion_rate_pct}%` : '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                      {(data?.release_cohorts || []).length === 0 && (
+                        <TableRow><TableCell colSpan={6} align="center">No release-cohort data available yet.</TableCell></TableRow>
                       )}
                     </TableBody>
                   </Table>

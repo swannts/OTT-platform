@@ -98,12 +98,39 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 'active_livetv_channels' => Schema::hasTable('live_tv_channel') ? DB::table('live_tv_channel')->where('status', 1)->whereNull('deleted_at')->count() : 0,
             ];
 
+            $releaseCohorts = DB::table('entertainments as e')
+                ->join('analytics_content_daily as d', function ($j): void {
+                    $j->on('d.content_id', '=', 'e.id')
+                        ->whereIn('d.content_type', ['movie', 'tvshow']);
+                })
+                ->whereNotNull('e.release_date')
+                ->whereNull('e.deleted_at')
+                ->whereRaw('d.metric_date BETWEEN e.release_date AND DATE_ADD(e.release_date, INTERVAL 6 DAY)')
+                ->selectRaw('e.id as content_id, e.type as content_type, e.name as title, e.release_date, DATEDIFF(CURDATE(), e.release_date) + 1 as days_since_release, COALESCE(SUM(d.qualified_views), 0) as first_7d_qualified_views, COALESCE(SUM(d.total_watch_seconds), 0) as first_7d_watch_seconds, COALESCE(SUM(d.completions), 0) as first_7d_completions, COALESCE(SUM(d.playback_starts), 0) as first_7d_starts')
+                ->groupBy('e.id', 'e.type', 'e.name', 'e.release_date')
+                ->orderByDesc('e.release_date')
+                ->limit(15)
+                ->get()
+                ->map(fn (object $r): array => [
+                    'content_type' => $r->content_type,
+                    'content_id' => (string) $r->content_id,
+                    'title' => $r->title,
+                    'release_date' => $r->release_date,
+                    'exposure_days' => min(7, max(1, (int) $r->days_since_release)),
+                    'cohort_status' => ((int) $r->days_since_release) >= 7 ? 'complete_7d' : 'incomplete_under_7d',
+                    'qualified_views' => (int) $r->first_7d_qualified_views,
+                    'watch_hours' => round(((int) $r->first_7d_watch_seconds) / 3600, 2),
+                    'completion_rate_pct' => (int) $r->first_7d_starts > 0 ? round(((int) $r->first_7d_completions / (int) $r->first_7d_starts) * 100, 2) : null,
+                ])
+                ->all();
+
             return [
                 'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
                 'window_unique_viewers' => $windowUniqueViewers,
                 'catalog_counts' => $catalogCounts,
                 'daily_trend' => $dailyTrend,
                 'leaderboard' => $leaderboard,
+                'release_cohorts' => $releaseCohorts,
             ];
         });
     }
@@ -407,12 +434,32 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->get();
 
         $refundTotalMinor = (int) DB::table('refund_requests')
-            ->where('status', 'succeeded')
-            ->whereBetween('updated_at', [$startUtc, $endUtc])
+            ->where('status', 'executed')
+            ->whereBetween('executed_at', [$startUtc, $endUtc])
+            ->where('currency', 'BDT')
             ->sum('amount_minor');
 
+        $windowDays = max(1, (int) Carbon::parse($from, 'Asia/Dhaka')->diffInDays(Carbon::parse($to, 'Asia/Dhaka')) + 1);
+        $prevFromUtc = Carbon::parse($from, 'Asia/Dhaka')->subDays($windowDays)->startOfDay()->utc()->toDateTimeString();
+        $prevToUtc = Carbon::parse($from, 'Asia/Dhaka')->subDay()->endOfDay()->utc()->toDateTimeString();
+
+        $currGrossMinor = (int) $series->where('currency', 'BDT')->sum('gross_minor');
+        $prevGrossMinor = (int) DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->whereBetween('fulfilled_at', [$prevFromUtc, $prevToUtc])
+            ->where('currency', 'BDT')
+            ->sum('amount_minor');
+        $prevRefundMinor = (int) DB::table('refund_requests')
+            ->where('status', 'executed')
+            ->whereBetween('executed_at', [$prevFromUtc, $prevToUtc])
+            ->where('currency', 'BDT')
+            ->sum('amount_minor');
+        $currNetMinor = max(0, $currGrossMinor - $refundTotalMinor);
+        $prevNetMinor = max(0, $prevGrossMinor - $prevRefundMinor);
+        $growthPct = $prevNetMinor > 0 ? round((($currNetMinor - $prevNetMinor) / $prevNetMinor) * 100, 2) : null;
+
         $byPlan = DB::table('verified_payments as vp')
-            ->leftJoin('plans as p', 'p.id', '=', 'vp.purchase_id')
+            ->leftJoin('plan as p', 'p.id', '=', 'vp.purchase_id')
             ->where('vp.purchase_type', 'subscription')
             ->whereNotNull('vp.fulfilled_at')
             ->whereBetween('vp.fulfilled_at', [$startUtc, $endUtc])
@@ -439,6 +486,12 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka', 'granularity' => $granularity],
+            'previous_period' => [
+                'gross_minor' => $prevGrossMinor,
+                'refund_minor' => $prevRefundMinor,
+                'net_minor' => $prevNetMinor,
+                'growth_pct' => $growthPct,
+            ],
             'series' => $series,
             'refund_total_minor' => $refundTotalMinor,
             'gateway_fees_minor' => $gatewayFeesMinor,
