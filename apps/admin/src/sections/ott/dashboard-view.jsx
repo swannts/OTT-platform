@@ -198,7 +198,7 @@ export function OttDashboardView() {
 
         {/* Financial & Subscriber KPIs */}
         <Grid container spacing={2}>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Gross Collections (BDT)"
               value={revenueData ? formatBdtMinor(grossBdtMinor) : 'Unavailable'}
@@ -209,7 +209,7 @@ export function OttDashboardView() {
               color="success"
             />
           </Grid>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Net Cash Collected (BDT)"
               value={revenueData ? formatBdtMinor(netCashBdtMinor) : 'Unavailable'}
@@ -219,7 +219,7 @@ export function OttDashboardView() {
               color="primary"
             />
           </Grid>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Settled Net (SSLCOMMERZ)"
               value={revenueData ? formatBdtMinor(revenueData.settled_net_minor) : 'Unavailable'}
@@ -229,7 +229,7 @@ export function OttDashboardView() {
               color="info"
             />
           </Grid>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Operating Expenses (BDT)"
               value={revenueData ? formatBdtMinor(paidExpensesMinor) : 'Unavailable'}
@@ -239,7 +239,7 @@ export function OttDashboardView() {
             />
           </Grid>
 
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Active Paid Subscribers"
               value={subscriberData?.summary?.active_paid_unique_users ?? coreData?.subscribers ?? 0}
@@ -248,7 +248,7 @@ export function OttDashboardView() {
               loading={loading}
             />
           </Grid>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Renewal / Churn Rate"
               value={
@@ -261,7 +261,7 @@ export function OttDashboardView() {
               color="secondary"
             />
           </Grid>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Qualified Views / Watch Hours"
               value={contentData ? `${totalViews.toLocaleString()} / ${totalWatchHours.toLocaleString()}h` : 'Unavailable'}
@@ -271,7 +271,7 @@ export function OttDashboardView() {
               color="info"
             />
           </Grid>
-          <Grid xs={12} sm={6} md={3}>
+          <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Concurrent Viewers & Ops"
               value={streamingData ? `${concurrentViewers} live` : 'Unavailable'}

@@ -74,6 +74,7 @@ export function AnalyticsKpiCard({
         flex: 1,
         width: '100%',
         height: '100%',
+        minHeight: 168,
         minWidth: 185,
         display: 'flex',
         flexDirection: 'column',
