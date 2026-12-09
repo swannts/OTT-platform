@@ -6,23 +6,29 @@ use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
 use App\Contracts\Repositories\CatalogImportRunRepositoryInterface;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
+use App\Contracts\Repositories\ContentAcquisitionRepositoryInterface;
 use App\Contracts\Repositories\ContentArchiveRepositoryInterface;
+use App\Contracts\Repositories\ContentLicensingRepositoryInterface;
 use App\Contracts\Repositories\ContentReleaseCalendarRepositoryInterface;
 use App\Contracts\Repositories\ContentRightsRepositoryInterface;
 use App\Contracts\Repositories\ContentSuitabilityRepositoryInterface;
 use App\Contracts\Repositories\ContentWorkflowRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
+use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Contracts\Services\AdminCmsFaqServiceInterface;
 use App\Contracts\Services\AdminCmsPageServiceInterface;
+use App\Contracts\Services\AdminContentAcquisitionServiceInterface;
 use App\Contracts\Services\AdminContentArchiveServiceInterface;
+use App\Contracts\Services\AdminContentLicensingServiceInterface;
 use App\Contracts\Services\AdminContentRightsServiceInterface;
 use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
 use App\Contracts\Services\AdminContentWorkflowServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
+use App\Contracts\Services\AdminVideoCatalogServiceInterface;
 use App\Contracts\Services\CatalogImportRunServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
 use App\Contracts\Services\ContentReleaseCalendarServiceInterface;
@@ -32,11 +38,14 @@ use App\Repositories\Cms\AdminCmsFaqRepository;
 use App\Repositories\Cms\AdminCmsPageRepository;
 use App\Repositories\Content\CatalogImportRunRepository;
 use App\Repositories\Content\CatalogRepository;
+use App\Repositories\Content\ContentAcquisitionRepository;
 use App\Repositories\Content\ContentArchiveRepository;
+use App\Repositories\Content\ContentLicensingRepository;
 use App\Repositories\Content\ContentReleaseCalendarRepository;
 use App\Repositories\Content\ContentRightsRepository;
 use App\Repositories\Content\ContentSuitabilityRepository;
 use App\Repositories\Content\ContentWorkflowRepository;
+use App\Repositories\Content\VideoCatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Services\Admin\AdminApprovalInboxService;
@@ -45,10 +54,13 @@ use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
 use App\Services\Admin\AdminCmsPageService;
 use App\Services\Admin\AdminTaskService;
+use App\Services\Content\AdminContentAcquisitionService;
 use App\Services\Content\AdminContentArchiveService;
+use App\Services\Content\AdminContentLicensingService;
 use App\Services\Content\AdminContentRightsService;
 use App\Services\Content\AdminContentSuitabilityService;
 use App\Services\Content\AdminContentWorkflowService;
+use App\Services\Content\AdminVideoCatalogService;
 use App\Services\Content\CatalogImportRunService;
 use App\Services\Content\CatalogService;
 use App\Services\Content\ContentReleaseCalendarService;
@@ -78,6 +90,12 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminContentRightsServiceInterface::class => AdminContentRightsService::class,
         ContentWorkflowRepositoryInterface::class => ContentWorkflowRepository::class,
         AdminContentWorkflowServiceInterface::class => AdminContentWorkflowService::class,
+        ContentLicensingRepositoryInterface::class => ContentLicensingRepository::class,
+        AdminContentLicensingServiceInterface::class => AdminContentLicensingService::class,
+        VideoCatalogRepositoryInterface::class => VideoCatalogRepository::class,
+        AdminVideoCatalogServiceInterface::class => AdminVideoCatalogService::class,
+        ContentAcquisitionRepositoryInterface::class => ContentAcquisitionRepository::class,
+        AdminContentAcquisitionServiceInterface::class => AdminContentAcquisitionService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
