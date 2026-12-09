@@ -152,6 +152,17 @@ final class AdminEnterpriseAnalyticsController extends Controller
         return response()->json(['data' => $this->hub->listDashboards($request->user())]);
     }
 
+    public function metricWidget(EnterpriseAnalyticsQueryRequest $request): JsonResponse
+    {
+        $from = $request->string('from')->toString() ?: now('Asia/Dhaka')->subDays(29)->toDateString();
+        $to = $request->string('to')->toString() ?: now('Asia/Dhaka')->toDateString();
+        $metricKey = $request->string('metric_key')->toString();
+
+        return response()->json([
+            'data' => $this->hub->resolveCanonicalMetricWidget($request->user(), $metricKey, $from, $to),
+        ]);
+    }
+
     public function storeDashboard(StoreDashboardViewRequest $request): JsonResponse
     {
         return response()->json([

@@ -661,9 +661,10 @@ final class AnalyticsIntegrityTest extends TestCase
             'sequence_number' => 2,
         ]]);
 
+        $dhakaBoundaryDate = $boundary->copy()->setTimezone('Asia/Dhaka')->toDateString();
         app(AnalyticsRollupService::class)->runBackfill(
-            $boundary->toDateString(),
-            $boundary->toDateString(),
+            $dhakaBoundaryDate,
+            $dhakaBoundaryDate,
             100
         );
 
@@ -791,5 +792,137 @@ final class AnalyticsIntegrityTest extends TestCase
             'department_id' => (string) Str::uuid(),
             'widgets' => [['key' => 'kpi_revenue']],
         ]);
+    }
+
+    public function test_duplicate_sequence_rejected_and_pause_buffer_and_canonical_metric_widget(): void
+    {
+        $owner = User::factory()->create();
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'Seq & Pause Movie',
+            'type' => 'movie',
+            'duration' => '00:20:00',
+            'status' => 1,
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+        $sessionId = (string) Str::uuid();
+        DB::table('playback_sessions')->insert([
+            'session_id' => $sessionId,
+            'user_id' => $owner->getKey(),
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
+            'expires_at' => now('UTC')->addHour(),
+            'created_at' => now('UTC')->subMinutes(5),
+            'updated_at' => now('UTC'),
+        ]);
+
+        /** @var AnalyticsIngestionService $ingestion */
+        $ingestion = app(AnalyticsIngestionService::class);
+        $now = now('UTC');
+        $ingestion->ingestBatch($owner, [
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_started',
+                'occurred_at' => $now->copy()->subSeconds(90)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 0,
+                'sequence_number' => 1,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_heartbeat',
+                'occurred_at' => $now->copy()->subSeconds(70)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 20,
+                'watched_seconds' => 20,
+                'sequence_number' => 2,
+            ],
+            // Duplicate sequence 2 with different position and timestamp must NOT add watch time
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_heartbeat',
+                'occurred_at' => $now->copy()->subSeconds(65)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 40,
+                'watched_seconds' => 20,
+                'sequence_number' => 2,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_paused',
+                'occurred_at' => $now->copy()->subSeconds(60)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 20,
+                'sequence_number' => 3,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_resumed',
+                'occurred_at' => $now->copy()->subSeconds(40)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 20,
+                'sequence_number' => 4,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_buffering_started',
+                'occurred_at' => $now->copy()->subSeconds(35)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 20,
+                'sequence_number' => 5,
+            ],
+            [
+                'event_id' => (string) Str::uuid(),
+                'event_category' => 'playback',
+                'event_type' => 'playback_buffering_ended',
+                'occurred_at' => $now->copy()->subSeconds(30)->toIso8601String(),
+                'playback_session_id' => $sessionId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 20,
+                'sequence_number' => 6,
+            ],
+        ]);
+
+        /** @var AnalyticsRollupService $rollup */
+        $rollup = app(AnalyticsRollupService::class);
+        $rollup->runIncremental(500);
+
+        $sessionRow = DB::table('analytics_session_rollups')->where('playback_session_id', $sessionId)->first();
+        $this->assertNotNull($sessionRow);
+        $this->assertSame(20, (int) $sessionRow->unique_coverage_seconds);
+        $this->assertSame(20, (int) $sessionRow->paused_seconds);
+        $this->assertSame(5, (int) $sessionRow->buffering_seconds);
+
+        /** @var EnterpriseAnalyticsHubService $hub */
+        $hub = app(EnterpriseAnalyticsHubService::class);
+        $unauth = $hub->resolveCanonicalMetricWidget(
+            $owner,
+            'net_collected_revenue',
+            now('Asia/Dhaka')->subDays(7)->toDateString(),
+            now('Asia/Dhaka')->toDateString()
+        );
+        $this->assertSame('unauthorized', $unauth['status']);
+        $this->assertNull($unauth['value']);
     }
 }

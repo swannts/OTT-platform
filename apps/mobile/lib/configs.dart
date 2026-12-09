@@ -45,13 +45,6 @@ String get LOCAL_VIDEO_DOMAIN_URL => '$DOMAIN_URL/storage/swann-laravel/';
 
 String get FIREBASE_CLIENT_ID => Platform.isAndroid ? 'YOUR_ANDROID_FIREBASE_CLIENT_ID' : 'YOUR_IOS_FIREBASE_CLIENT_ID';
 
-//region STRIPE
-const STRIPE_URL = 'https://api.stripe.com/v1/payment_intents';
-const STRIPE_merchantIdentifier = "merchant.flutter.stripe.test";
-const STRIPE_MERCHANT_COUNTRY_CODE = 'BD';
-const STRIPE_CURRENCY_CODE = 'BDT';
-//endregion
-
 //region RazorPay
 const String commonSupportedCurrency = 'BDT';
 //endregion

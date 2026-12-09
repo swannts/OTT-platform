@@ -661,13 +661,18 @@ final class AnalyticsRollupService
                         'accumulated_watched_seconds' => (int) ($existing->accumulated_watched_seconds ?? 0),
                         'unique_coverage_seconds' => (int) ($existing->unique_coverage_seconds ?? 0),
                         'rewatch_seconds' => (int) ($existing->rewatch_seconds ?? 0),
+                        'paused_seconds' => (int) ($existing->paused_seconds ?? 0),
+                        'buffering_seconds' => (int) ($existing->buffering_seconds ?? 0),
+                        'last_playback_speed' => (float) ($existing->last_playback_speed ?? 1.0),
                         'qualified_counted' => (bool) ($existing->qualified_counted ?? false),
                         'last_position_seconds' => (int) ($existing->last_position_seconds ?? 0),
                         'last_sequence' => (int) ($existing->last_sequence ?? 0),
                         'max_position_seconds' => (int) ($existing->max_position_seconds ?? 0),
                         'watched_intervals' => $existing && $existing->watched_intervals ? (json_decode((string) $existing->watched_intervals, true) ?: []) : [],
                         'is_paused' => (bool) ($existing->is_paused ?? false),
+                        'paused_started_at' => $existing->paused_started_at ?? null,
                         'is_buffering' => (bool) ($existing->is_buffering ?? false),
+                        'buffering_started_at' => $existing->buffering_started_at ?? null,
                         'completed' => (bool) ($existing->completed ?? false),
                         'end_reached' => (bool) ($existing->end_reached ?? false),
                         'abandoned' => (bool) ($existing->abandoned ?? false),
@@ -757,19 +762,39 @@ final class AnalyticsRollupService
                         }
                         break;
                     case 'playback_paused':
-                        $session['is_paused'] = true;
+                        if (! $session['is_paused']) {
+                            $session['is_paused'] = true;
+                            $session['paused_started_at'] = $event->occurred_at;
+                        }
                         $session['last_position_seconds'] = $pos;
                         break;
                     case 'playback_resumed':
+                        if ($session['is_paused'] && $session['paused_started_at'] !== null) {
+                            $session['paused_seconds'] += max(0, (int) Carbon::parse((string) $session['paused_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        }
+                        if ($session['is_buffering'] && $session['buffering_started_at'] !== null) {
+                            $session['buffering_seconds'] += max(0, (int) Carbon::parse((string) $session['buffering_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        }
                         $session['is_paused'] = false;
+                        $session['paused_started_at'] = null;
                         $session['is_buffering'] = false;
+                        $session['buffering_started_at'] = null;
                         $session['last_position_seconds'] = $pos;
                         break;
                     case 'playback_buffering_started':
-                        $session['is_buffering'] = true;
+                        if (! $session['is_buffering']) {
+                            $session['is_buffering'] = true;
+                            $session['buffering_started_at'] = $event->occurred_at;
+                        }
                         break;
                     case 'playback_buffering_ended':
+                        if ($session['is_buffering'] && $session['buffering_started_at'] !== null) {
+                            $session['buffering_seconds'] += max(0, (int) Carbon::parse((string) $session['buffering_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        } elseif ($event->buffer_ms !== null) {
+                            $session['buffering_seconds'] += max(0, (int) round(((int) $event->buffer_ms) / 1000));
+                        }
                         $session['is_buffering'] = false;
+                        $session['buffering_started_at'] = null;
                         break;
                     case 'playback_seeked':
                         if ($inAggregateWindow && $pos > $session['last_position_seconds'] + 5) {
@@ -787,6 +812,16 @@ final class AnalyticsRollupService
                         break;
                     case 'playback_heartbeat':
                         $seq = $sequence;
+                        if ($seq > 0 && $session['last_sequence'] > 0 && $seq === $session['last_sequence']) {
+                            // Duplicate sequence number: never create new viewing time
+                            break;
+                        }
+                        if ($event->metadata) {
+                            $meta = is_string($event->metadata) ? json_decode($event->metadata, true) : (array) $event->metadata;
+                            if (is_array($meta) && isset($meta['playback_speed'])) {
+                                $session['last_playback_speed'] = max(0.25, min(4.0, (float) $meta['playback_speed']));
+                            }
+                        }
                         $signedElapsed = $session['last_heartbeat_at'] !== null
                             ? (int) Carbon::parse((string) $session['last_heartbeat_at'], 'UTC')->diffInSeconds(Carbon::parse((string) $event->occurred_at, 'UTC'), false)
                             : 30;
@@ -990,13 +1025,18 @@ final class AnalyticsRollupService
                         'accumulated_watched_seconds' => $sRow['accumulated_watched_seconds'],
                         'unique_coverage_seconds' => $sRow['unique_coverage_seconds'],
                         'rewatch_seconds' => $sRow['rewatch_seconds'],
+                        'paused_seconds' => $sRow['paused_seconds'],
+                        'buffering_seconds' => $sRow['buffering_seconds'],
+                        'last_playback_speed' => $sRow['last_playback_speed'],
                         'qualified_counted' => $sRow['qualified_counted'],
                         'last_position_seconds' => $sRow['last_position_seconds'],
                         'last_sequence' => $sRow['last_sequence'],
                         'max_position_seconds' => $sRow['max_position_seconds'],
                         'watched_intervals' => json_encode($sRow['watched_intervals']),
                         'is_paused' => $sRow['is_paused'],
+                        'paused_started_at' => $sRow['paused_started_at'],
                         'is_buffering' => $sRow['is_buffering'],
+                        'buffering_started_at' => $sRow['buffering_started_at'],
                         'completed' => $sRow['completed'],
                         'end_reached' => $sRow['end_reached'],
                         'abandoned' => $sRow['abandoned'],

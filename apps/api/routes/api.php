@@ -556,6 +556,7 @@ Route::prefix('admin')->group(function () {
             Route::get('streaming', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'streaming'])->middleware('explicit.permission:analytics.playback.view');
             Route::get('commercial', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'commercial'])->middleware('explicit.permission:finance.royalties.view');
             Route::get('custom-dashboards', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'dashboards']);
+            Route::get('custom-dashboards/metric-widget', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'metricWidget']);
             Route::post('custom-dashboards', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeDashboard']);
             Route::delete('custom-dashboards/{dashboard}', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'deleteDashboard'])->whereUuid('dashboard');
             Route::get('alerts', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'alerts'])->middleware('explicit.permission:operations.health.view');

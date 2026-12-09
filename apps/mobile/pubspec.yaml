@@ -45,26 +45,8 @@ dependencies:
   #Notification
   flutter_local_notifications: ^22.3.0
 
-  #payment gateways
-
-  flutter_stripe: ^14.0.0
-  razorpay_flutter: ^1.4.5
+  #payment gateways (consumption-only mobile/TV; web uses SSLCOMMERZ)
   uuid: ^4.6.0
-  flutterwave_standard:
-    git:
-      url: https://github.com/iqonic-design/flutterwave_standard.git
-      ref: main
-
-  flutter_paystack:
-    git:
-      url: https://github.com/iqonic-design/flutter_paystack.git
-      ref: 1.5.1
-
-  flutter_paypal_checkout:
-    git:
-      url: https://github.com/iqonic-design/flutter_paypal_checkout.git
-      ref: main
-
   purchases_flutter: ^10.9.0
   # Social Login
   the_apple_sign_in: ^1.1.1

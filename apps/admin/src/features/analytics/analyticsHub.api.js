@@ -21,6 +21,7 @@ export const analyticsHubApi = {
   streaming: (params) => axios.get(`${HUB}/streaming`, { params }).then((r) => r.data.data),
   commercial: (params) => axios.get(`${HUB}/commercial`, { params }).then((r) => r.data.data),
   dashboards: () => axios.get(`${HUB}/custom-dashboards`).then((r) => r.data.data),
+  metricWidget: (params) => axios.get(`${HUB}/custom-dashboards/metric-widget`, { params }).then((r) => r.data.data),
   storeDashboard: (data) => axios.post(`${HUB}/custom-dashboards`, data).then((r) => r.data.data),
   deleteDashboard: (id) => axios.delete(`${HUB}/custom-dashboards/${id}`).then((r) => r.data),
   alerts: (params) => axios.get(`${HUB}/alerts`, { params }).then((r) => r.data.data),

@@ -6,6 +6,7 @@ use App\Contracts\Repositories\EnterpriseAnalyticsRepositoryInterface;
 use App\Contracts\Services\EnterpriseAnalyticsHubServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
+use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -1175,6 +1176,236 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             : [];
 
         return $this->repository->listDashboardViews((int) $actor->getKey(), $deptIds);
+    }
+
+    public function resolveCanonicalMetricWidget(User $actor, string $metricKey, string $from, string $to): array
+    {
+        $def = $this->registry->listAll()->firstWhere('metric_key', $metricKey);
+        abort_unless($def !== null, 404, "Unknown canonical metric '{$metricKey}'.");
+
+        $base = [
+            'metric_key' => $def->metric_key,
+            'display_name' => $def->display_name,
+            'definition' => $def->definition,
+            'data_source' => $def->data_source,
+            'aggregation_method' => $def->aggregation_method,
+            'unit' => $def->unit,
+            'currency' => $def->unit === 'BDT' ? 'BDT' : null,
+            'permission_name' => $def->permission_name,
+            'version' => (int) ($def->version ?? 1),
+            'classification' => $def->classification,
+            'limitations' => $def->limitations,
+            'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+            'freshness_at' => now('UTC')->toIso8601String(),
+            'supported_visualizations' => ['kpi', 'area', 'line', 'bar'],
+        ];
+
+        $isSuper = method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']);
+        if (! $isSuper && ! ExplicitPermission::allows($actor, (string) $def->permission_name)) {
+            return $base + [
+                'status' => 'unauthorized',
+                'value' => null,
+                'series' => ['categories' => [], 'values' => []],
+            ];
+        }
+
+        $startUtc = Carbon::parse($from, 'Asia/Dhaka')->startOfDay()->utc()->toDateTimeString();
+        $endUtc = Carbon::parse($to, 'Asia/Dhaka')->endOfDay()->utc()->toDateTimeString();
+
+        switch ($metricKey) {
+            case 'qualified_view':
+            case 'watch_time':
+            case 'completion_rate':
+                $rows = DB::table('analytics_content_daily')
+                    ->whereBetween('metric_date', [$from, $to])
+                    ->selectRaw('metric_date, SUM(qualified_views) as qualified_views, SUM(total_watch_seconds) as watch_seconds, SUM(completions) as completions, SUM(playback_starts) as starts')
+                    ->groupBy('metric_date')
+                    ->orderBy('metric_date')
+                    ->get();
+
+                $categories = $rows->pluck('metric_date')->all();
+                if ($metricKey === 'qualified_view') {
+                    $values = $rows->map(fn ($r) => (int) $r->qualified_views)->all();
+                    $val = array_sum($values);
+                } elseif ($metricKey === 'watch_time') {
+                    $values = $rows->map(fn ($r) => round(((int) $r->watch_seconds) / 3600, 2))->all();
+                    $val = round($rows->sum('watch_seconds') / 3600, 2);
+                } else {
+                    $values = $rows->map(fn ($r) => (int) $r->starts > 0 ? round(((int) $r->completions / (int) $r->starts) * 100, 2) : 0)->all();
+                    $totalStarts = (int) $rows->sum('starts');
+                    $val = $totalStarts > 0 ? round(((int) $rows->sum('completions') / $totalStarts) * 100, 2) : null;
+                }
+
+                return $base + [
+                    'status' => $val === null && $categories === [] ? 'unavailable' : 'ready',
+                    'value' => $val,
+                    'series' => ['categories' => $categories, 'values' => $values],
+                ];
+
+            case 'unique_viewer':
+                $rows = DB::table('analytics_daily_viewer_uniques')
+                    ->whereBetween('metric_date', [$from, $to])
+                    ->selectRaw('metric_date, COUNT(DISTINCT viewer_key) as unique_viewers')
+                    ->groupBy('metric_date')
+                    ->orderBy('metric_date')
+                    ->get();
+                $windowDistinct = (int) DB::table('analytics_daily_viewer_uniques')
+                    ->whereBetween('metric_date', [$from, $to])
+                    ->distinct()
+                    ->count('viewer_key');
+
+                return $base + [
+                    'status' => 'ready',
+                    'value' => $windowDistinct,
+                    'series' => [
+                        'categories' => $rows->pluck('metric_date')->all(),
+                        'values' => $rows->map(fn ($r) => (int) $r->unique_viewers)->all(),
+                    ],
+                ];
+
+            case 'net_collected_revenue':
+                $payRows = DB::table('verified_payments')
+                    ->whereNotNull('fulfilled_at')
+                    ->whereBetween('fulfilled_at', [$startUtc, $endUtc])
+                    ->where('currency', 'BDT')
+                    ->selectRaw("DATE(CONVERT_TZ(fulfilled_at, '+00:00', '+06:00')) as d, SUM(amount_minor) as gross_minor")
+                    ->groupBy('d')
+                    ->orderBy('d')
+                    ->pluck('gross_minor', 'd')
+                    ->all();
+                $refRows = DB::table('refund_requests')
+                    ->where('status', 'executed')
+                    ->whereBetween('executed_at', [$startUtc, $endUtc])
+                    ->where('currency', 'BDT')
+                    ->selectRaw("DATE(CONVERT_TZ(executed_at, '+00:00', '+06:00')) as d, SUM(amount_minor) as ref_minor")
+                    ->groupBy('d')
+                    ->pluck('ref_minor', 'd')
+                    ->all();
+
+                $dates = collect(array_keys($payRows))->merge(array_keys($refRows))->unique()->sort()->values()->all();
+                $netValues = array_map(fn (string $d): float => round(max(0, ((int) ($payRows[$d] ?? 0)) - ((int) ($refRows[$d] ?? 0))) / 100, 2), $dates);
+                $netTotalMinor = max(0, array_sum($payRows) - array_sum($refRows));
+
+                return $base + [
+                    'status' => 'ready',
+                    'value' => round($netTotalMinor / 100, 2),
+                    'value_minor' => $netTotalMinor,
+                    'series' => ['categories' => $dates, 'values' => $netValues],
+                ];
+
+            case 'recognized_revenue':
+                $glRows = DB::table('finance_gl_entries')
+                    ->whereBetween('entry_date', [$from, $to])
+                    ->where('currency', 'BDT')
+                    ->whereIn('account_code', ['4000', '4100', '4200'])
+                    ->selectRaw('entry_date, SUM(credit_minor - debit_minor) as rec_minor')
+                    ->groupBy('entry_date')
+                    ->orderBy('entry_date')
+                    ->get();
+                $totalMinor = (int) $glRows->sum('rec_minor');
+
+                return $base + [
+                    'status' => $glRows->isEmpty() ? 'unavailable' : 'ready',
+                    'value' => $glRows->isEmpty() ? null : round($totalMinor / 100, 2),
+                    'value_minor' => $glRows->isEmpty() ? null : $totalMinor,
+                    'series' => [
+                        'categories' => $glRows->pluck('entry_date')->all(),
+                        'values' => $glRows->map(fn ($r) => round(((int) $r->rec_minor) / 100, 2))->all(),
+                    ],
+                ];
+
+            case 'settled_revenue':
+                $setRows = DB::table('finance_settlement_batches')
+                    ->where('status', 'posted')
+                    ->where('currency', 'BDT')
+                    ->whereBetween('posted_at', [$startUtc, $endUtc])
+                    ->selectRaw("DATE(CONVERT_TZ(posted_at, '+00:00', '+06:00')) as d, SUM(total_net_minor) as net_minor")
+                    ->groupBy('d')
+                    ->orderBy('d')
+                    ->get();
+                $totalMinor = (int) $setRows->sum('net_minor');
+
+                return $base + [
+                    'status' => $setRows->isEmpty() ? 'unavailable' : 'ready',
+                    'value' => $setRows->isEmpty() ? null : round($totalMinor / 100, 2),
+                    'value_minor' => $setRows->isEmpty() ? null : $totalMinor,
+                    'series' => [
+                        'categories' => $setRows->pluck('d')->all(),
+                        'values' => $setRows->map(fn ($r) => round(((int) $r->net_minor) / 100, 2))->all(),
+                    ],
+                ];
+
+            case 'active_paid_subscriber':
+            case 'renewal_rate':
+            case 'subscriber_churn':
+            case 'arpu':
+                $subs = $this->subscriptionIntelligence($from, $to)['summary'];
+                $val = match ($metricKey) {
+                    'active_paid_subscriber' => $subs['active_paid_unique_users'],
+                    'renewal_rate' => $subs['renewal_rate_pct'],
+                    'subscriber_churn' => $subs['churn_rate_pct'],
+                    'arpu' => $subs['arpu_minor'] !== null ? round($subs['arpu_minor'] / 100, 2) : null,
+                };
+
+                return $base + [
+                    'status' => $val === null ? 'unavailable' : 'ready',
+                    'value' => $val,
+                    'series' => [
+                        'categories' => [$to],
+                        'values' => $val !== null ? [$val] : [],
+                    ],
+                ];
+
+            case 'concurrent_viewer':
+                $active = (int) DB::table('playback_sessions')
+                    ->whereNull('ended_at')
+                    ->where('expires_at', '>', now('UTC'))
+                    ->distinct()
+                    ->count('user_id');
+
+                return $base + [
+                    'status' => 'ready',
+                    'value' => $active,
+                    'series' => ['categories' => [now('Asia/Dhaka')->format('H:i')], 'values' => [$active]],
+                ];
+
+            case 'playback_success_rate':
+            case 'rebuffering_ratio':
+                $qoe = DB::table('analytics_events')
+                    ->where('event_category', 'playback')
+                    ->whereBetween('occurred_at', [$startUtc, $endUtc])
+                    ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d, SUM(CASE WHEN event_type='playback_requested' THEN 1 ELSE 0 END) as reqs, SUM(CASE WHEN event_type='playback_started' THEN 1 ELSE 0 END) as starts, SUM(CASE WHEN event_type='playback_error' THEN 1 ELSE 0 END) as errs, COALESCE(SUM(buffer_ms), 0) as buf_ms, COALESCE(SUM(watched_seconds), 0) as watch_sec")
+                    ->groupBy('d')
+                    ->orderBy('d')
+                    ->get();
+
+                if ($qoe->isEmpty()) {
+                    return $base + ['status' => 'unavailable', 'value' => null, 'series' => ['categories' => [], 'values' => []]];
+                }
+
+                if ($metricKey === 'playback_success_rate') {
+                    $values = $qoe->map(fn ($r) => ((int) $r->reqs) > 0 ? round(max(0, (int) $r->starts - (int) $r->errs) / (int) $r->reqs * 100, 2) : 0)->all();
+                    $totReqs = (int) $qoe->sum('reqs');
+                    $val = $totReqs > 0 ? round(max(0, (int) $qoe->sum('starts') - (int) $qoe->sum('errs')) / $totReqs * 100, 2) : null;
+                } else {
+                    $values = $qoe->map(fn ($r) => (((int) $r->watch_sec * 1000) + (int) $r->buf_ms) > 0 ? round((int) $r->buf_ms / (((int) $r->watch_sec * 1000) + (int) $r->buf_ms) * 100, 2) : 0)->all();
+                    $totMs = ((int) $qoe->sum('watch_sec') * 1000) + (int) $qoe->sum('buf_ms');
+                    $val = $totMs > 0 ? round((int) $qoe->sum('buf_ms') / $totMs * 100, 2) : null;
+                }
+
+                return $base + [
+                    'status' => $val === null ? 'unavailable' : 'ready',
+                    'value' => $val,
+                    'series' => ['categories' => $qoe->pluck('d')->all(), 'values' => $values],
+                ];
+
+            default:
+                return $base + [
+                    'status' => 'unavailable',
+                    'value' => null,
+                    'series' => ['categories' => [], 'values' => []],
+                ];
+        }
     }
 
     public function storeDashboard(User $actor, array $data): object

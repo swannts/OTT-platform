@@ -28,7 +28,7 @@ export function CustomDashboardsPage() {
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [dashboards, setDashboards] = useState([]);
   const [metrics, setMetrics] = useState([]);
-  const [liveData, setLiveData] = useState(null);
+  const [widgetResults, setWidgetResults] = useState({});
   const [loading, setLoading] = useState(false);
 
   const [name, setName] = useState('');
@@ -43,17 +43,32 @@ export function CustomDashboardsPage() {
     setLoading(true);
     setError('');
     try {
-      const [d, m, content, revenue, subscribers, streaming] = await Promise.all([
+      const [d, m] = await Promise.all([
         analyticsHubApi.dashboards(),
         analyticsHubApi.metricDefinitions(),
-        analyticsHubApi.content({ from, to }).catch(() => null),
-        analyticsHubApi.revenue({ from, to, granularity: 'daily' }).catch(() => null),
-        analyticsHubApi.subscribers({ from, to }).catch(() => null),
-        analyticsHubApi.streaming({ hours: 24 }).catch(() => null),
       ]);
-      setDashboards(d || []);
+      const list = d || [];
+      setDashboards(list);
       setMetrics(m || []);
-      setLiveData({ content, revenue, subscribers, streaming });
+
+      const uniqueMetricKeys = [...new Set(
+        list.flatMap((dash) => {
+          const widgets = typeof dash.widgets === 'string' ? JSON.parse(dash.widgets) : dash.widgets || [];
+          return widgets.map((w) => w.metric_key).filter(Boolean);
+        }),
+      )];
+
+      const entries = await Promise.all(
+        uniqueMetricKeys.map(async (key) => {
+          try {
+            const data = await analyticsHubApi.metricWidget({ metric_key: key, from, to });
+            return [key, data];
+          } catch (err) {
+            return [key, { status: err?.response?.status === 403 ? 'unauthorized' : 'unavailable', display_name: key }];
+          }
+        }),
+      );
+      setWidgetResults(Object.fromEntries(entries));
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load custom dashboards.');
     } finally {
@@ -87,59 +102,64 @@ export function CustomDashboardsPage() {
 
   const renderWidget = (w, idx) => {
     const mDef = metrics.find((m) => m.metric_key === w.metric_key);
-    const label = mDef?.display_name || w.metric_key;
-    const trend = liveData?.content?.daily_trend || [];
-    const revSeries = liveData?.revenue?.series || [];
-    const bdtRevSeries = revSeries.filter((row) => row.currency === 'BDT');
+    const res = widgetResults[w.metric_key];
+    const label = res?.display_name || mDef?.display_name || w.metric_key;
+
+    if (res?.status === 'unauthorized') {
+      return (
+        <Alert key={idx} severity="warning">
+          {label}: Requires permission <code>{res.permission_name || mDef?.permission_name}</code>.
+        </Alert>
+      );
+    }
+
+    if (res?.status === 'unavailable') {
+      return (
+        <Alert key={idx} severity="info">
+          {label}: Unavailable for {from} to {to} ({res?.limitations || mDef?.limitations || 'No authoritative data recorded'}).
+        </Alert>
+      );
+    }
 
     if (w.chart_type === 'kpi') {
-      let val = 'Unavailable';
-      if (w.metric_key === 'qualified_view') {
-        val = trend.reduce((s, r) => s + Number(r.qualified_views || 0), 0);
-      } else if (w.metric_key === 'unique_viewer') {
-        val = liveData?.content?.window_unique_viewers ?? 0;
-      } else if (w.metric_key === 'active_paid_subscriber') {
-        val = liveData?.subscribers?.summary?.active_paid_unique_users ?? 0;
-      } else if (w.metric_key === 'net_collected_revenue') {
-        const gross = bdtRevSeries.reduce((s, r) => s + Number(r.gross_minor || 0), 0);
-        val = formatBdtMinor(gross - Number(liveData?.revenue?.refund_total_minor || 0));
-      } else if (w.metric_key === 'concurrent_viewer') {
-        val = liveData?.streaming?.concurrent_sessions?.active_sessions ?? 0;
+      let formatted = 'Unavailable';
+      if (res && res.value !== null && res.value !== undefined) {
+        if (res.currency === 'BDT' && res.value_minor !== undefined && res.value_minor !== null) {
+          formatted = formatBdtMinor(res.value_minor);
+        } else if (res.unit === '%') {
+          formatted = `${res.value}%`;
+        } else if (res.currency === 'BDT') {
+          formatted = `BDT ${Number(res.value).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        } else {
+          formatted = `${res.value} ${res.unit && res.unit !== '1' ? res.unit : ''}`.trim();
+        }
       }
       return (
         <AnalyticsKpiCard
           key={idx}
           title={label}
-          value={val}
-          badge={mDef?.classification || 'measured'}
-          subtitle={`${from} to ${to} (Asia/Dhaka)`}
+          value={formatted}
+          badge={`${res?.classification || mDef?.classification || 'measured'} · v${res?.version || 1}`}
+          subtitle={`${res?.data_source || mDef?.data_source || ''} · ${from} to ${to} (Asia/Dhaka)`}
           loading={loading}
         />
       );
     }
 
-    const isRevenue = String(w.metric_key).includes('revenue') || String(w.metric_key).includes('arpu');
-    const categories = isRevenue
-      ? [...new Set(bdtRevSeries.map((r) => r.bucket))]
-      : trend.map((r) => r.metric_date);
-    const values = isRevenue
-      ? categories.map((b) =>
-          bdtRevSeries
-            .filter((r) => r.bucket === b)
-            .reduce((s, r) => s + Number(r.gross_minor || 0), 0) / 100,
-        )
-      : trend.map((r) => Number(r.qualified_views || 0));
+    const categories = res?.series?.categories || [];
+    const values = res?.series?.values || [];
 
     return (
       <AnalyticsSeriesChart
         key={idx}
         title={label}
-        subheader={mDef?.definition || 'Canonical allowlisted metric'}
+        subheader={`${res?.definition || mDef?.definition || ''} (${res?.unit || ''}, v${res?.version || 1})`}
         type={w.chart_type === 'donut' ? 'bar' : w.chart_type || 'area'}
         loading={loading}
         categories={categories}
-        series={[{ name: label, data: values }]}
+        series={[{ name: `${label}${res?.unit ? ` (${res.unit})` : ''}`, data: values }]}
         height={240}
+        emptyText={`No ${label} observations in ${from} to ${to} (Asia/Dhaka).`}
       />
     );
   };
@@ -150,7 +170,7 @@ export function CustomDashboardsPage() {
         <Box>
           <Typography variant="h4">Custom Analytics Dashboards</Typography>
           <Typography variant="body2" color="text.secondary">
-            Create personal or department-scoped dashboards using allowlisted canonical metrics (no arbitrary SQL or scripts).
+            Canonical metric-engine dashboards with server-side permission checks, provenance, and Asia/Dhaka boundaries.
           </Typography>
         </Box>
 

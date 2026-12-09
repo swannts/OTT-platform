@@ -39,6 +39,8 @@ interface EnterpriseAnalyticsHubServiceInterface
 
     public function listDashboards(User $actor): Collection;
 
+    public function resolveCanonicalMetricWidget(User $actor, string $metricKey, string $from, string $to): array;
+
     public function storeDashboard(User $actor, array $data): object;
 
     public function deleteDashboard(User $actor, string $id): void;
