@@ -6,6 +6,7 @@ use App\Contracts\Repositories\AdminAuditRepositoryInterface;
 use App\Contracts\Repositories\AdminAuthRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
+use App\Contracts\Repositories\AdminCustomerRepositoryInterface;
 use App\Contracts\Repositories\AdminInvitationRepositoryInterface;
 use App\Contracts\Repositories\AdminNotificationsRepositoryInterface;
 use App\Contracts\Repositories\AdminPermissionRepositoryInterface;
@@ -44,6 +45,7 @@ use App\Contracts\Repositories\NotificationTemplateRepositoryInterface;
 use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\PayPerViewOperationsRepositoryInterface;
 use App\Contracts\Repositories\RoyaltyRepositoryInterface;
+use App\Contracts\Repositories\SecurityGovernanceRepositoryInterface;
 use App\Contracts\Repositories\SubscriptionOpsRepositoryInterface;
 use App\Contracts\Repositories\SubscriptionRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
@@ -59,6 +61,8 @@ use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Contracts\Services\AdminCmsFaqServiceInterface;
 use App\Contracts\Services\AdminCmsPageServiceInterface;
 use App\Contracts\Services\AdminContentAcquisitionServiceInterface;
+use App\Contracts\Services\AdminCustomerServiceInterface;
+use App\Contracts\Services\AdminSecurityGovernanceServiceInterface;
 use App\Contracts\Services\AdminContentArchiveServiceInterface;
 use App\Contracts\Services\AdminContentLicensingServiceInterface;
 use App\Contracts\Services\AdminContentRightsServiceInterface;
@@ -127,6 +131,7 @@ use App\Repositories\Content\ContentRightsRepository;
 use App\Repositories\Content\ContentSuitabilityRepository;
 use App\Repositories\Content\ContentWorkflowRepository;
 use App\Repositories\Content\VideoCatalogRepository;
+use App\Repositories\Customers\AdminCustomerRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Finance\FinanceAccountingRepository;
 use App\Repositories\Finance\FinanceBudgetRepository;
@@ -134,6 +139,7 @@ use App\Repositories\Finance\FinanceExpenseRepository;
 use App\Repositories\Finance\FinanceRefundRepository;
 use App\Repositories\Finance\FinanceRepository;
 use App\Repositories\Finance\RoyaltyRepository;
+use App\Repositories\Governance\SecurityGovernanceRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Repositories\Media\MediaArtworkRepository;
 use App\Repositories\Media\MediaAssetRepository;
@@ -175,6 +181,8 @@ use App\Services\Notifications\AdminNotificationTemplateService;
 use App\Services\Settings\AdminGeneralSettingsService;
 use App\Services\Admin\AdminAuthService;
 use App\Services\Admin\AdminAutomationService;
+use App\Services\Customers\AdminCustomerService;
+use App\Services\Governance\AdminSecurityGovernanceService;
 use App\Services\Rbac\AdminAuditService;
 use App\Services\Rbac\AdminInvitationService;
 use App\Services\Rbac\AdminPermissionService;
@@ -323,5 +331,9 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminRoleManagementServiceInterface::class => AdminRoleManagementService::class,
         AdminStaffRepositoryInterface::class => AdminStaffRepository::class,
         AdminStaffServiceInterface::class => AdminStaffService::class,
+        AdminCustomerRepositoryInterface::class => AdminCustomerRepository::class,
+        AdminCustomerServiceInterface::class => AdminCustomerService::class,
+        SecurityGovernanceRepositoryInterface::class => SecurityGovernanceRepository::class,
+        AdminSecurityGovernanceServiceInterface::class => AdminSecurityGovernanceService::class,
     ];
 }
