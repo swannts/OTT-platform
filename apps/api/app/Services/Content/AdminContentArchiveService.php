@@ -2,6 +2,8 @@
 
 namespace App\Services\Content;
 
+use App\Contracts\Repositories\ContentArchiveRepositoryInterface;
+use App\Contracts\Services\AdminContentArchiveServiceInterface;
 use App\Models\AdminAuditLog;
 use App\Models\User;
 use App\Services\Cache\ApiCacheInvalidationService;
@@ -13,14 +15,55 @@ use Modules\Entertainment\Models\Entertainment;
 use Modules\Episode\Models\Episode;
 use Modules\Video\Models\Video;
 
-final class AdminContentArchiveService
+final class AdminContentArchiveService implements AdminContentArchiveServiceInterface
 {
+    public function __construct(
+        private readonly ?ContentArchiveRepositoryInterface $archives = null,
+    ) {}
+
     /** @var array<string, class-string<Model>> */
     private const MODELS = [
         'entertainment' => Entertainment::class,
         'episode' => Episode::class,
         'video' => Video::class,
     ];
+
+    public function listArchived(array $filters): array
+    {
+        $repo = $this->archives ?? app(ContentArchiveRepositoryInterface::class);
+        $page = $repo->paginateActiveArchives($filters['content_type'] ?? null, (int) ($filters['per_page'] ?? 20));
+        $archives = collect($page->items());
+        $content = $repo->loadArchivedContentMap($archives, self::MODELS);
+        $actors = $repo->loadActorsMap($archives);
+
+        $items = $archives->map(function (object $archive) use ($content, $actors): array {
+            $item = $content->get($archive->content_type)?->get((string) $archive->content_id);
+            $actor = $actors->get($archive->archived_by);
+
+            return [
+                'id' => $archive->id,
+                'content_type' => $archive->content_type,
+                'content_id' => $archive->content_id,
+                'title' => $item?->getAttribute('name') ?? '[Content record unavailable]',
+                'title_bn' => $item?->getAttribute('name_bn'),
+                'item_type' => $archive->content_type === 'episode' ? 'episode' : $item?->getAttribute('type'),
+                'archived_by' => $actor ? (trim(($actor->first_name ?? '').' '.($actor->last_name ?? '')) ?: $actor->email) : 'Former staff member',
+                'archived_at' => $archive->archived_at,
+                'archive_reason' => $archive->archive_reason,
+                'previously_published' => (bool) $archive->previous_status,
+            ];
+        })->values()->all();
+
+        return [
+            'items' => $items,
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+            ],
+        ];
+    }
 
     public function search(string $type, string $search): array
     {

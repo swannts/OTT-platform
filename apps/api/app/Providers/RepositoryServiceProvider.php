@@ -4,7 +4,11 @@ namespace App\Providers;
 
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
+use App\Contracts\Repositories\CatalogImportRunRepositoryInterface;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
+use App\Contracts\Repositories\ContentArchiveRepositoryInterface;
+use App\Contracts\Repositories\ContentReleaseCalendarRepositoryInterface;
+use App\Contracts\Repositories\ContentSuitabilityRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
@@ -12,13 +16,21 @@ use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Contracts\Services\AdminCmsFaqServiceInterface;
 use App\Contracts\Services\AdminCmsPageServiceInterface;
+use App\Contracts\Services\AdminContentArchiveServiceInterface;
+use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
+use App\Contracts\Services\CatalogImportRunServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
+use App\Contracts\Services\ContentReleaseCalendarServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
 use App\Repositories\Cms\AdminCmsFaqRepository;
 use App\Repositories\Cms\AdminCmsPageRepository;
+use App\Repositories\Content\CatalogImportRunRepository;
 use App\Repositories\Content\CatalogRepository;
+use App\Repositories\Content\ContentArchiveRepository;
+use App\Repositories\Content\ContentReleaseCalendarRepository;
+use App\Repositories\Content\ContentSuitabilityRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Services\Admin\AdminApprovalInboxService;
@@ -27,7 +39,11 @@ use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
 use App\Services\Admin\AdminCmsPageService;
 use App\Services\Admin\AdminTaskService;
+use App\Services\Content\AdminContentArchiveService;
+use App\Services\Content\AdminContentSuitabilityService;
+use App\Services\Content\CatalogImportRunService;
 use App\Services\Content\CatalogService;
+use App\Services\Content\ContentReleaseCalendarService;
 use App\Services\Executive\ExecutiveAnalyticsService;
 use App\Services\Media\DrmConfigurationService;
 use Illuminate\Support\ServiceProvider;
@@ -42,6 +58,14 @@ class RepositoryServiceProvider extends ServiceProvider
         DrmConfigurationServiceInterface::class => DrmConfigurationService::class,
         CatalogRepositoryInterface::class => CatalogRepository::class,
         CatalogServiceInterface::class => CatalogService::class,
+        CatalogImportRunRepositoryInterface::class => CatalogImportRunRepository::class,
+        CatalogImportRunServiceInterface::class => CatalogImportRunService::class,
+        ContentReleaseCalendarRepositoryInterface::class => ContentReleaseCalendarRepository::class,
+        ContentReleaseCalendarServiceInterface::class => ContentReleaseCalendarService::class,
+        ContentArchiveRepositoryInterface::class => ContentArchiveRepository::class,
+        AdminContentArchiveServiceInterface::class => AdminContentArchiveService::class,
+        ContentSuitabilityRepositoryInterface::class => ContentSuitabilityRepository::class,
+        AdminContentSuitabilityServiceInterface::class => AdminContentSuitabilityService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
