@@ -2,9 +2,12 @@
 
 namespace App\Providers;
 
+use App\Contracts\Repositories\AdminAuthRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
+use App\Contracts\Repositories\AdminNotificationsRepositoryInterface;
 use App\Contracts\Repositories\AdvertisingOpsRepositoryInterface;
+use App\Contracts\Repositories\AnalyticsReportRepositoryInterface;
 use App\Contracts\Repositories\CatalogImportRunRepositoryInterface;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
 use App\Contracts\Repositories\ContentAcquisitionRepositoryInterface;
@@ -22,7 +25,9 @@ use App\Contracts\Repositories\FinanceBudgetRepositoryInterface;
 use App\Contracts\Repositories\FinanceExpenseRepositoryInterface;
 use App\Contracts\Repositories\FinanceRefundRepositoryInterface;
 use App\Contracts\Repositories\FinanceRepositoryInterface;
+use App\Contracts\Repositories\GeneralSettingsRepositoryInterface;
 use App\Contracts\Repositories\LiveTvOperationsRepositoryInterface;
+use App\Contracts\Repositories\NotificationTemplateRepositoryInterface;
 use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\PayPerViewOperationsRepositoryInterface;
 use App\Contracts\Repositories\RoyaltyRepositoryInterface;
@@ -62,7 +67,12 @@ use App\Contracts\Services\AdminSubscriptionServiceInterface;
 use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
+use App\Contracts\Services\AdminAnalyticsOpsServiceInterface;
+use App\Contracts\Services\AdminAuthServiceInterface;
+use App\Contracts\Services\AdminGeneralSettingsServiceInterface;
 use App\Contracts\Services\AdminMarketingServiceInterface;
+use App\Contracts\Services\AdminNotificationsServiceInterface;
+use App\Contracts\Services\AdminNotificationTemplateServiceInterface;
 use App\Contracts\Services\AdminTechnicalOperationsServiceInterface;
 use App\Contracts\Services\AdminVastCampaignServiceInterface;
 use App\Contracts\Services\AdminVideoCatalogServiceInterface;
@@ -73,7 +83,12 @@ use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
 use App\Repositories\Advertising\AdvertisingOpsRepository;
 use App\Repositories\Advertising\VastCampaignRepository;
+use App\Repositories\Admin\AdminAuthRepository;
+use App\Repositories\Analytics\AnalyticsReportRepository;
 use App\Repositories\Marketing\MarketingRepository;
+use App\Repositories\Notifications\AdminNotificationsRepository;
+use App\Repositories\Notifications\NotificationTemplateRepository;
+use App\Repositories\Settings\GeneralSettingsRepository;
 use App\Repositories\Cms\AdminCmsFaqRepository;
 use App\Repositories\Cms\AdminCmsPageRepository;
 use App\Repositories\Content\CatalogImportRunRepository;
@@ -106,7 +121,12 @@ use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
 use App\Services\Advertising\AdminAdvertisingOpsService;
 use App\Services\Advertising\AdminVastCampaignService;
+use App\Services\Analytics\AdminAnalyticsOpsService;
 use App\Services\Marketing\AdminMarketingService;
+use App\Services\Notifications\AdminNotificationsService;
+use App\Services\Notifications\AdminNotificationTemplateService;
+use App\Services\Settings\AdminGeneralSettingsService;
+use App\Services\Admin\AdminAuthService;
 use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
@@ -215,5 +235,15 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminCmsPageServiceInterface::class => AdminCmsPageService::class,
         MarketingRepositoryInterface::class => MarketingRepository::class,
         AdminMarketingServiceInterface::class => AdminMarketingService::class,
+        AnalyticsReportRepositoryInterface::class => AnalyticsReportRepository::class,
+        AdminAnalyticsOpsServiceInterface::class => AdminAnalyticsOpsService::class,
+        GeneralSettingsRepositoryInterface::class => GeneralSettingsRepository::class,
+        AdminGeneralSettingsServiceInterface::class => AdminGeneralSettingsService::class,
+        AdminNotificationsRepositoryInterface::class => AdminNotificationsRepository::class,
+        AdminNotificationsServiceInterface::class => AdminNotificationsService::class,
+        NotificationTemplateRepositoryInterface::class => NotificationTemplateRepository::class,
+        AdminNotificationTemplateServiceInterface::class => AdminNotificationTemplateService::class,
+        AdminAuthRepositoryInterface::class => AdminAuthRepository::class,
+        AdminAuthServiceInterface::class => AdminAuthService::class,
     ];
 }
