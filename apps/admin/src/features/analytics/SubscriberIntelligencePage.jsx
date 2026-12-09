@@ -15,6 +15,7 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
@@ -85,13 +86,62 @@ export function SubscriberIntelligencePage() {
           />
         </Stack>
 
-        <AnalyticsSeriesChart
-          title="Active Subscription Plan Distribution"
-          type="donut"
-          loading={loading}
-          categories={plans.map((p) => p.plan_name)}
-          series={plans.map((p) => Number(p.active_count || 0))}
-        />
+        <Grid container spacing={3}>
+          <Grid xs={12} lg={7}>
+            <AnalyticsSeriesChart
+              title="Daily Subscription Starts (Paid vs Complimentary vs Trial)"
+              subheader="Authoritative prepaid & governed entitlement starts in Asia/Dhaka"
+              type="bar"
+              stacked
+              allowTypeSwitch
+              loading={loading}
+              categories={(data?.daily_growth || []).map((r) => r.metric_date)}
+              series={[
+                { name: 'Paid Starts', data: (data?.daily_growth || []).map((r) => Number(r.paid_starts || 0)) },
+                { name: 'Governed Complimentary', data: (data?.daily_growth || []).map((r) => Number(r.governed_starts || 0)) },
+                { name: 'Trial Starts', data: (data?.daily_growth || []).map((r) => Number(r.trial_starts || 0)) },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={5}>
+            <AnalyticsSeriesChart
+              title="Active Subscription Plan Distribution"
+              subheader="Distinct active subscriptions per plan"
+              type="donut"
+              loading={loading}
+              categories={plans.map((p) => p.plan_name)}
+              series={plans.map((p) => Number(p.active_count || 0))}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Monthly Subscription ARPU Trend (BDT)"
+              subheader="Average revenue per paying subscriber per month"
+              type="line"
+              allowTypeSwitch
+              loading={loading}
+              categories={(data?.arpu_trend || []).map((r) => r.month)}
+              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              series={[
+                { name: 'ARPU (BDT)', data: (data?.arpu_trend || []).map((r) => Number(r.arpu_minor || 0) / 100) },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Subscription Status Breakdown"
+              subheader="Paid vs governed complimentary vs trial accounts"
+              type="bar"
+              loading={loading}
+              categories={(data?.status_breakdown || []).map((r) => r.status)}
+              series={[
+                { name: 'Paid', data: (data?.status_breakdown || []).map((r) => Number(r.paid_count || 0)) },
+                { name: 'Governed', data: (data?.status_breakdown || []).map((r) => Number(r.governed_count || 0)) },
+                { name: 'Trial', data: (data?.status_breakdown || []).map((r) => Number(r.trial_count || 0)) },
+              ]}
+            />
+          </Grid>
+        </Grid>
 
         <Card>
           <CardContent>

@@ -13,6 +13,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
@@ -36,6 +37,8 @@ export function CustomDashboardsPage() {
   const [departmentId, setDepartmentId] = useState('');
   const [metricKey, setMetricKey] = useState('qualified_view');
   const [chartType, setChartType] = useState('area');
+  const [widgetSize, setWidgetSize] = useState('md');
+  const [draftWidgets, setDraftWidgets] = useState([{ metric_key: 'qualified_view', chart_type: 'area', size: 'md' }]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -83,21 +86,30 @@ export function CustomDashboardsPage() {
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    if (name.trim().length < 2) return;
+    if (name.trim().length < 2 || draftWidgets.length === 0) return;
     setError('');
     try {
       await analyticsHubApi.storeDashboard({
         name: name.trim(),
         scope,
         department_id: scope === 'department' ? departmentId.trim() : undefined,
-        widgets: [{ metric_key: metricKey, chart_type: chartType, size: 'md' }],
+        widgets: draftWidgets,
       });
       setName('');
+      setDraftWidgets([{ metric_key: metricKey, chart_type: chartType, size: widgetSize }]);
       setNotice('Custom dashboard saved.');
       await load();
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to save dashboard.');
     }
+  };
+
+  const addDraftWidget = () => {
+    setDraftWidgets((prev) => [...prev, { metric_key: metricKey, chart_type: chartType, size: widgetSize }]);
+  };
+
+  const removeDraftWidget = (index) => {
+    setDraftWidgets((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const renderWidget = (w, idx) => {
@@ -184,27 +196,45 @@ export function CustomDashboardsPage() {
         <Card>
           <CardContent>
             <Box component="form" onSubmit={handleCreate}>
-              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} flexWrap="wrap">
-                <TextField size="small" label="Dashboard Name *" value={name} onChange={(e) => setName(e.target.value)} required />
-                <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} sx={{ minWidth: 130 }}>
-                  <MenuItem value="personal">Personal</MenuItem>
-                  <MenuItem value="department">Department</MenuItem>
-                </TextField>
-                {scope === 'department' && (
-                  <TextField size="small" label="Department UUID *" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required />
-                )}
-                <TextField select size="small" label="Primary Metric" value={metricKey} onChange={(e) => setMetricKey(e.target.value)} sx={{ minWidth: 220 }}>
-                  {metrics.map((m) => (
-                    <MenuItem key={m.metric_key} value={m.metric_key}>{m.display_name}</MenuItem>
+              <Stack spacing={1.5}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} flexWrap="wrap">
+                  <TextField size="small" label="Dashboard Name *" value={name} onChange={(e) => setName(e.target.value)} required />
+                  <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} sx={{ minWidth: 130 }}>
+                    <MenuItem value="personal">Personal</MenuItem>
+                    <MenuItem value="department">Department</MenuItem>
+                  </TextField>
+                  {scope === 'department' && (
+                    <TextField size="small" label="Department UUID *" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required />
+                  )}
+                  <TextField select size="small" label="Metric" value={metricKey} onChange={(e) => setMetricKey(e.target.value)} sx={{ minWidth: 220 }}>
+                    {metrics.map((m) => (
+                      <MenuItem key={m.metric_key} value={m.metric_key}>{m.display_name}</MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField select size="small" label="Chart Type" value={chartType} onChange={(e) => setChartType(e.target.value)} sx={{ minWidth: 120 }}>
+                    <MenuItem value="kpi">KPI Card</MenuItem>
+                    <MenuItem value="area">Area</MenuItem>
+                    <MenuItem value="line">Line</MenuItem>
+                    <MenuItem value="bar">Bar</MenuItem>
+                  </TextField>
+                  <TextField select size="small" label="Width" value={widgetSize} onChange={(e) => setWidgetSize(e.target.value)} sx={{ minWidth: 110 }}>
+                    <MenuItem value="sm">1/3 (4 cols)</MenuItem>
+                    <MenuItem value="md">1/2 (6 cols)</MenuItem>
+                    <MenuItem value="lg">Full (12 cols)</MenuItem>
+                  </TextField>
+                  <Button type="button" variant="outlined" onClick={addDraftWidget}>Add Widget</Button>
+                  <Button type="submit" variant="contained" disabled={draftWidgets.length === 0}>Save Dashboard</Button>
+                </Stack>
+                <Stack direction="row" spacing={1} flexWrap="wrap">
+                  {draftWidgets.map((w, idx) => (
+                    <Chip
+                      key={`${w.metric_key}-${idx}`}
+                      size="small"
+                      label={`${w.metric_key} · ${w.chart_type} · ${w.size || 'md'}`}
+                      onDelete={draftWidgets.length > 1 ? () => removeDraftWidget(idx) : undefined}
+                    />
                   ))}
-                </TextField>
-                <TextField select size="small" label="Chart Type" value={chartType} onChange={(e) => setChartType(e.target.value)} sx={{ minWidth: 130 }}>
-                  <MenuItem value="kpi">KPI Card</MenuItem>
-                  <MenuItem value="area">Area</MenuItem>
-                  <MenuItem value="line">Line</MenuItem>
-                  <MenuItem value="bar">Bar</MenuItem>
-                </TextField>
-                <Button type="submit" variant="contained">Save Dashboard</Button>
+                </Stack>
               </Stack>
             </Box>
           </CardContent>
@@ -254,9 +284,16 @@ export function CustomDashboardsPage() {
                       </Button>
                     </Stack>
                   </Stack>
-                  <Stack spacing={2}>
-                    {widgets.map((w, idx) => renderWidget(w, idx))}
-                  </Stack>
+                  <Grid container spacing={2}>
+                    {widgets.map((w, idx) => {
+                      const mdCols = w.size === 'lg' ? 12 : w.size === 'sm' ? 4 : 6;
+                      return (
+                        <Grid key={idx} xs={12} md={mdCols}>
+                          {renderWidget(w, idx)}
+                        </Grid>
+                      );
+                    })}
+                  </Grid>
                 </CardContent>
               </Card>
             );

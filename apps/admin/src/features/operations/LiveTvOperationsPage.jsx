@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -31,6 +32,7 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from '../components/RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const emptyForm = { channel_id: '', title: '', title_bn: '', program_type: 'program', starts_at: '', ends_at: '', description: '' };
 const emptyChannelForm = {
@@ -282,6 +284,7 @@ export function LiveTvOperationsPage() {
   return (
     <DashboardContent>
       <RbacPageHeader title="Live TV operations" description="Manage channels, probe stream reachability, and maintain UTC program schedules." />
+      <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="livetv" /></Box>
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 

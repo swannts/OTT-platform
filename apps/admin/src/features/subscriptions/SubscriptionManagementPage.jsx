@@ -38,6 +38,7 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { Iconify } from 'src/components/iconify';
 import { subscriptionsApi } from './subscriptions.api';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const emptyPlan = {
   name: '',
@@ -436,6 +437,7 @@ export function SubscriptionManagementPage() {
         }
       />
       <Stack spacing={2}>
+        <SectionAnalyticsSummary domain="subscriptions" />
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}
         <Card sx={{ px: 1 }}>

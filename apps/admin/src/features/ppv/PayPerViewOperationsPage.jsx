@@ -22,6 +22,7 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { ppvApi } from './ppv.api';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const typeOptions = [['', 'All content types'], ['movie', 'Movies / series'], ['episode', 'Episodes'], ['video', 'Videos']];
 
@@ -60,6 +61,7 @@ export function PayPerViewOperationsPage() {
           <div><Typography variant="h4">Pay-per-view operations</Typography><Typography color="text.secondary">Review catalog rental terms and current access. Payment collection and refunds stay in finance operations.</Typography></div>
           <Button component={Link} href="/dashboard/catalog" variant="contained">Manage offers in catalog</Button>
         </Stack>
+        <SectionAnalyticsSummary domain="ppv" />
         {error && <Alert severity="error">{error}</Alert>}
         <Alert severity="info">The existing fulfillment path derives rental expiry from the availability-window field. Confirm the intended commercial meaning before changing offer terms; the separately configured rental duration is not currently authoritative for that expiry.</Alert>
         <Card sx={{ p: 2 }}>

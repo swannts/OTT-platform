@@ -27,6 +27,7 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const serviceLabels = {
   application: 'Laravel API', database: 'Database', redis: 'Redis', rabbitmq: 'RabbitMQ', rabbitmq_management: 'RabbitMQ management', go_worker: 'Go worker', backups: 'Backups', media_processing: 'Media processing', playback_geo: 'Playback geo trust',
@@ -180,6 +181,7 @@ export function TechnicalOperationsPage() {
 
   return <DashboardContent>
     <RbacPageHeader title="Technical operations" description="Live dependency checks, playback activity and quality signals, bounded failure queues, and audited incident response." />
+    <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="operations" /></Box>
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
     <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}><Button onClick={refresh} disabled={busy}>Refresh</Button></Stack>
 

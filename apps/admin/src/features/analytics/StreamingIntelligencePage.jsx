@@ -18,6 +18,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import { AnalyticsKpiCard, AnalyticsSeriesChart } from './components/AnalyticsWidgets';
@@ -78,27 +79,96 @@ export function StreamingIntelligencePage() {
           <AnalyticsKpiCard title="Open Incidents / Alerts" value={`${data?.infrastructure?.open_incidents ?? 0} / ${data?.infrastructure?.open_alerts ?? 0}`} loading={loading} />
         </Stack>
 
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-          <Box sx={{ flex: 1 }}>
-            <AnalyticsSeriesChart
-              title="Playback Diagnostic QoE Events"
-              type="bar"
-              horizontal
-              loading={loading}
-              categories={(data?.qoe_events || []).map((q) => q.event_code)}
-              series={[{ name: 'Events', data: (data?.qoe_events || []).map((q) => Number(q.total || 0)) }]}
-            />
-          </Box>
-          <Box sx={{ flex: 1 }}>
-            <AnalyticsSeriesChart
-              title="Media Worker Processing Jobs"
-              type="donut"
-              loading={loading}
-              categories={(data?.media_jobs || []).map((m) => m.status)}
-              series={(data?.media_jobs || []).map((m) => Number(m.total || 0))}
-            />
-          </Box>
-        </Stack>
+        {(() => {
+          const hourly = data?.hourly_concurrency || [];
+          const hourBuckets = [...new Set(hourly.map((r) => r.hour_bucket))].sort();
+          const contentTypes = [...new Set(hourly.map((r) => r.content_type))];
+          const errorTrend = data?.error_trend || [];
+          const resolutions = data?.resolution_distribution || [];
+          const liveTv = data?.live_tv_summary || [];
+          return (
+            <Grid container spacing={3}>
+              <Grid xs={12} lg={7}>
+                <AnalyticsSeriesChart
+                  title="Playback Sessions History by Content Type"
+                  subheader="Hourly session starts in Asia/Dhaka"
+                  type="area"
+                  stacked
+                  allowTypeSwitch
+                  loading={loading}
+                  categories={hourBuckets}
+                  series={contentTypes.map((ct) => ({
+                    name: ct,
+                    data: hourBuckets.map((hb) => {
+                      const match = hourly.find((r) => r.hour_bucket === hb && r.content_type === ct);
+                      return Number(match?.sessions || 0);
+                    }),
+                  }))}
+                />
+              </Grid>
+              <Grid xs={12} lg={5}>
+                <AnalyticsSeriesChart
+                  title="Playback Diagnostic Error Trend"
+                  subheader="Hourly diagnostic events"
+                  type="line"
+                  allowTypeSwitch
+                  loading={loading}
+                  categories={errorTrend.map((e) => e.hour_bucket)}
+                  series={[{ name: 'Diagnostic Events', data: errorTrend.map((e) => Number(e.total || 0)) }]}
+                />
+              </Grid>
+              <Grid xs={12} lg={6}>
+                <AnalyticsSeriesChart
+                  title="Playback Diagnostic QoE Events"
+                  type="bar"
+                  horizontal
+                  loading={loading}
+                  categories={(data?.qoe_events || []).map((q) => q.event_code)}
+                  series={[{ name: 'Events', data: (data?.qoe_events || []).map((q) => Number(q.total || 0)) }]}
+                />
+              </Grid>
+              <Grid xs={12} lg={3}>
+                <AnalyticsSeriesChart
+                  title="Media Worker Jobs"
+                  type="donut"
+                  loading={loading}
+                  categories={(data?.media_jobs || []).map((m) => m.status)}
+                  series={(data?.media_jobs || []).map((m) => Number(m.total || 0))}
+                />
+              </Grid>
+              <Grid xs={12} lg={3}>
+                <AnalyticsSeriesChart
+                  title="Video Resolution Mix"
+                  type="donut"
+                  loading={loading}
+                  categories={resolutions.map((r) => r.resolution)}
+                  series={resolutions.map((r) => Number(r.events_count || 0))}
+                />
+              </Grid>
+              <Grid xs={12} lg={6}>
+                <AnalyticsSeriesChart
+                  title="Live TV Channel Status"
+                  type="donut"
+                  loading={loading}
+                  categories={liveTv.map((c) => (Number(c.status) === 1 || c.status === 'active' ? 'Active' : 'Inactive'))}
+                  series={liveTv.map((c) => Number(c.total || 0))}
+                />
+              </Grid>
+              <Grid xs={12} lg={6}>
+                <AnalyticsSeriesChart
+                  title="Active Sessions by Content Type"
+                  type="bar"
+                  loading={loading}
+                  categories={activeSessions.map((s) => s.content_type)}
+                  series={[
+                    { name: 'Active Sessions', data: activeSessions.map((s) => Number(s.sessions || 0)) },
+                    { name: 'Concurrent Viewers', data: activeSessions.map((s) => Number(s.viewers || 0)) },
+                  ]}
+                />
+              </Grid>
+            </Grid>
+          );
+        })()}
 
         <Card>
           <CardContent>

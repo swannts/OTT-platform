@@ -15,10 +15,12 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
   AnalyticsDateFilterBar,
+  AnalyticsKpiCard,
   AnalyticsSeriesChart,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
@@ -66,11 +68,19 @@ export function AudienceIntelligencePage() {
           <PresetWindowSelect onSelect={(f, t) => { setFrom(f); setTo(t); }} />
         </AnalyticsDateFilterBar>
 
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+          <AnalyticsKpiCard title="Weekly Active Viewers (WAU)" value={data?.summary?.wau ?? 0} loading={loading} color="primary" />
+          <AnalyticsKpiCard title="Monthly Active Viewers (MAU)" value={data?.summary?.mau ?? 0} loading={loading} color="info" />
+          <AnalyticsKpiCard title="Total Searches" value={data?.summary?.total_searches ?? 0} loading={loading} />
+          <AnalyticsKpiCard title="Zero-Result Searches" value={data?.summary?.zero_result_searches ?? 0} loading={loading} color="warning" />
+        </Stack>
+
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <Box sx={{ flex: 2 }}>
             <AnalyticsSeriesChart
               title="Daily Active Viewers (DAU)"
               type="line"
+              allowTypeSwitch
               loading={loading}
               categories={dau.map((d) => d.metric_date)}
               series={[
@@ -89,6 +99,78 @@ export function AudienceIntelligencePage() {
             />
           </Box>
         </Stack>
+
+        <Grid container spacing={3}>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Regional Audience (Bangladesh Divisions & Countries)"
+              subheader="Distinct viewers by country / division"
+              type="bar"
+              horizontal
+              loading={loading}
+              categories={(data?.geography || []).slice(0, 12).map((g) => (g.division_name ? `${g.division_name} (${g.country_code})` : g.country_code))}
+              series={[{ name: 'Viewers', data: (data?.geography || []).slice(0, 12).map((g) => Number(g.viewers || 0)) }]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Top Search Queries vs Zero-Result Demand"
+              subheader="Customer search intent and content gaps"
+              type="bar"
+              horizontal
+              loading={loading}
+              categories={(data?.top_searches || []).slice(0, 10).map((s) => s.search_query)}
+              series={[
+                { name: 'Total Searches', data: (data?.top_searches || []).slice(0, 10).map((s) => Number(s.searches || 0)) },
+                { name: 'Zero Results', data: (data?.top_searches || []).slice(0, 10).map((s) => Number(s.zero_results || 0)) },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Browser Distribution"
+              type="donut"
+              loading={loading}
+              categories={(data?.browsers || []).map((b) => b.browser_name)}
+              series={(data?.browsers || []).map((b) => Number(b.viewers || 0))}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Application Version Distribution"
+              type="bar"
+              horizontal
+              loading={loading}
+              categories={(data?.app_versions || []).map((a) => `${a.app_id} v${a.app_version}`)}
+              series={[{ name: 'Viewers', data: (data?.app_versions || []).map((a) => Number(a.viewers || 0)) }]}
+            />
+          </Grid>
+          <Grid xs={12}>
+            {(() => {
+              const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+              const heatMap = new Map();
+              (data?.dhaka_heatmap || []).forEach((h) => {
+                heatMap.set(`${h.weekday}-${h.hour_of_day}`, Number(h.events_count || 0));
+              });
+              const hours = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`);
+              const heatSeries = weekdayNames.map((label, idx) => ({
+                name: label,
+                data: Array.from({ length: 24 }, (_, hr) => ({ x: hours[hr], y: heatMap.get(`${idx + 1}-${hr}`) || 0 })),
+              }));
+              return (
+                <AnalyticsSeriesChart
+                  title="Bangladesh Peak Viewing Hours (Asia/Dhaka Weekday × Hour Heatmap)"
+                  subheader="Event density across local hours of the day"
+                  type="heatmap"
+                  height={280}
+                  loading={loading}
+                  categories={hours}
+                  series={(data?.dhaka_heatmap || []).length > 0 ? heatSeries : []}
+                />
+              );
+            })()}
+          </Grid>
+        </Grid>
 
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <Card sx={{ flex: 1 }}>

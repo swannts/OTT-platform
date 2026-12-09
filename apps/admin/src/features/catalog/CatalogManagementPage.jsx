@@ -1,5 +1,7 @@
 'use client';
 
+import NextLink from 'next/link';
+
 import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -34,6 +36,7 @@ import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { Iconify } from 'src/components/iconify';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
@@ -936,6 +939,7 @@ export function CatalogManagementPage() {
         title="Content catalog"
         description="Manage movies, TV shows, seasons, episodes, genres, cast & crew, and bulk catalog imports."
       />
+      <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="catalog" /></Box>
 
       <Stack spacing={2.5}>
         {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
@@ -1027,6 +1031,13 @@ export function CatalogManagementPage() {
                             </TableCell>
                             <TableCell align="right">
                               <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                <Button
+                                  size="small"
+                                  component={NextLink}
+                                  href={`/dashboard/analytics/content?tab=${item.type === 'tvshow' ? 'series' : 'retention'}&content_type=${item.type}&content_id=${item.id}`}
+                                >
+                                  Analytics
+                                </Button>
                                 {isDraft && !locked && canUpdate && <Button size="small" onClick={() => openEditEnt(item)}>Edit</Button>}
                                 {isDraft && !locked && canSubmit && <Button size="small" variant="outlined" onClick={() => submitForReview('entertainment', item)}>Submit</Button>}
                                 {isDraft && !locked && canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'entertainment', item })}>Delete</Button>}
@@ -1163,6 +1174,13 @@ export function CatalogManagementPage() {
                                 </TableCell>
                                 <TableCell align="right">
                                   <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                    <Button
+                                      size="small"
+                                      component={NextLink}
+                                      href={`/dashboard/analytics/content?tab=retention&content_type=episode&content_id=${ep.id}`}
+                                    >
+                                      Analytics
+                                    </Button>
                                     {isDraft && !locked && canUpdate && <Button size="small" onClick={() => openEditEpisode(ep)}>Edit</Button>}
                                     {isDraft && !locked && canSubmit && <Button size="small" variant="outlined" onClick={() => submitForReview('episode', ep)}>Submit</Button>}
                                     {isDraft && !locked && canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'episode', item: ep })}>Delete</Button>}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Alert,
   Avatar,
@@ -38,6 +39,7 @@ import { ContentAutocompleteSelector } from './components/ContentAutocompleteSel
 const TABS = ['overview', 'retention', 'series', 'profitability'];
 
 export function ContentIntelligencePage() {
+  const searchParams = useSearchParams();
   const [tab, handleTabChange] = useUrlTabs(TABS, 'overview');
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
@@ -77,6 +79,28 @@ export function ContentIntelligencePage() {
     const id = setTimeout(() => { loadContent(); }, 0);
     return () => clearTimeout(id);
   }, [loadContent]);
+
+  useEffect(() => {
+    const qType = searchParams.get('content_type');
+    const qId = searchParams.get('content_id');
+    if (!qType || !qId) return;
+    let cancelled = false;
+    analyticsHubApi.contentSearch({ content_type: qType, limit: 25 }).then((items) => {
+      if (cancelled) return;
+      const match = (items || []).find((i) => String(i.content_id) === String(qId) && i.content_type === qType)
+        || { content_type: qType, content_id: qId, title: `${qType} #${qId}` };
+      if (qType === 'tvshow') {
+        setSeriesSelected(match);
+        analyticsHubApi.seriesProgression(String(qId), { from, to }).then((res) => { if (!cancelled) setSeriesData(res); }).catch(() => {});
+      } else {
+        setRetSelected(match);
+        analyticsHubApi.retention({ content_type: qType, content_id: String(qId), media_version: 'v1', from, to })
+          .then((res) => { if (!cancelled) setRetData(res); })
+          .catch(() => {});
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [searchParams, from, to]);
 
   const loadRetention = async (selected = retSelected, version = retVersion, compare = compareSelected) => {
     if (!selected) {

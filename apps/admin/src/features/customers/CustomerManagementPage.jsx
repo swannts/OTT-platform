@@ -25,6 +25,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
@@ -164,6 +165,7 @@ export function CustomerManagementPage() {
   return (
     <DashboardContent>
       <RbacPageHeader title="Customers" description="Search customer accounts, inspect their OTT activity, and perform audited account support actions." />
+      <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="customers" /></Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>

@@ -20,9 +20,11 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { executiveApi } from './executive.api';
+import { AnalyticsKpiCard, AnalyticsSeriesChart, formatBdtMinor } from './components/AnalyticsWidgets';
 
 const TargetSchema = zod.object({
   department: zod.string().trim().min(1, 'Department is required.'),
@@ -105,6 +107,72 @@ export function ExecutiveBiPage() {
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Revenue Forecast ({data?.revenue_forecast?.status || 'pending'})</Typography><Typography variant="h5">{data?.revenue_forecast?.next_period_estimate_minor !== null && data?.revenue_forecast?.next_period_estimate_minor !== undefined ? formatBdt(data.revenue_forecast.next_period_estimate_minor) : 'Insufficient history'}</Typography></CardContent></Card>
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">New Paid Subscribers</Typography><Typography variant="h5">{unit.new_paid_subscribers ?? 0}</Typography></CardContent></Card>
         </Stack>
+
+        <Grid container spacing={3}>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title={`Revenue Distinction & Cash Position (${period})`}
+              subheader="Collected gross, confirmed refunds, net collected, settled net, and paid ad revenue (BDT)"
+              type="bar"
+              allowTypeSwitch
+              categories={['Collected Gross', 'Confirmed Refunds', 'Net Collected', 'Settled Net', 'Paid Ad Rev']}
+              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              series={[
+                {
+                  name: 'BDT',
+                  data: [
+                    Number(rev.collected_gross_minor || 0) / 100,
+                    Number(rev.confirmed_refunds_minor || 0) / 100,
+                    Number(rev.net_collected_minor || 0) / 100,
+                    Number(rev.settled_net_minor || 0) / 100,
+                    Number(data?.advertising_revenue?.paid_minor || 0) / 100,
+                  ],
+                },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Subscriber Lifecycle Mix"
+              subheader="Active paid, trial, and expired paid subscriber accounts"
+              type="donut"
+              categories={['Active Paid', 'Trial', 'Expired Paid']}
+              series={[
+                Number(customers.active_paid_subscribers || 0),
+                Number(customers.trial_subscribers || 0),
+                Number(customers.expired_paid_subscribers || 0),
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Subscription Cohort Retention"
+              subheader="Monthly subscriber cohorts vs currently retained active subscribers"
+              type="bar"
+              allowTypeSwitch
+              categories={(data?.cohorts || []).map((c) => c.cohort_month)}
+              series={[
+                { name: 'Cohort Subscribers', data: (data?.cohorts || []).map((c) => Number(c.subscribers || 0)) },
+                { name: 'Retained Active', data: (data?.cohorts || []).map((c) => Number(c.retained_active || 0)) },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title={`Content Profitability Breakdown (${period})`}
+              subheader="Eligible revenue vs royalty cost vs gross margin (BDT)"
+              type="bar"
+              allowTypeSwitch
+              categories={(data?.content_profitability || []).map((r) => (r.content_type ? `${r.content_type} #${r.content_id}` : 'Partner-wide'))}
+              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              series={[
+                { name: 'Eligible Revenue', data: (data?.content_profitability || []).map((r) => Number(r.eligible_revenue_minor || 0) / 100) },
+                { name: 'Royalty Cost', data: (data?.content_profitability || []).map((r) => Number(r.royalty_cost_minor || 0) / 100) },
+                { name: 'Gross Margin', data: (data?.content_profitability || []).map((r) => Number(r.gross_margin_minor || 0) / 100) },
+              ]}
+            />
+          </Grid>
+        </Grid>
 
         <Card>
           <CardContent>

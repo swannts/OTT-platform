@@ -30,6 +30,7 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { advertisingApi } from './advertising.api';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const emptyForm = {
   name: '', type: 'pre-roll', url: '', duration: '', target_type: 'movie', target_selection: [],
@@ -212,6 +213,7 @@ export function AdvertisingCampaignsPage() {
     <DashboardContent>
       <RbacPageHeader title="Advertising operations" description="Manage player-supported VAST campaigns with reviewed changes and auditable emergency pauses." />
       <Stack spacing={2}>
+        <SectionAnalyticsSummary domain="advertising" />
         {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
         {!canView ? <Alert severity="warning">You do not have permission to view advertising campaigns.</Alert> : <>
           <Card sx={{ p: 2.5 }}>

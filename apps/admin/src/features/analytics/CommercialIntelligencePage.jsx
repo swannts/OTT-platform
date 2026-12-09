@@ -16,10 +16,13 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
   AnalyticsDateFilterBar,
+  AnalyticsKpiCard,
+  AnalyticsSeriesChart,
   formatBdtMinor,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
@@ -28,14 +31,18 @@ export function CommercialIntelligencePage() {
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
+    setLoading(true);
     setError('');
     try {
       setData(await analyticsHubApi.commercial({ from, to }));
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load commercial intelligence.');
+    } finally {
+      setLoading(false);
     }
   }, [from, to]);
 
@@ -44,13 +51,26 @@ export function CommercialIntelligencePage() {
     return () => clearTimeout(id);
   }, [load]);
 
+  const royaltySummary = data?.royalty_summary || [];
+  const totalRoyaltyBdtMinor = royaltySummary
+    .filter((r) => r.currency === 'BDT')
+    .reduce((s, r) => s + Number(r.total_minor || 0), 0);
+  const adCampaigns = data?.ad_campaigns || [];
+  const adInvoices = data?.ad_invoices_summary || [];
+  const totalAdBilledMinor = adInvoices
+    .filter((i) => i.currency === 'BDT')
+    .reduce((s, i) => s + Number(i.amount_minor || 0), 0);
+  const royaltyTrend = data?.royalty_trend || [];
+  const periods = [...new Set(royaltyTrend.map((r) => r.period))].sort();
+  const pipeline = data?.acquisition_pipeline || [];
+
   return (
     <DashboardContent maxWidth="xl">
       <Stack spacing={3}>
         <Box>
           <Typography variant="h4">Commercial, Licensor & Advertising Intelligence</Typography>
           <Typography variant="body2" color="text.secondary">
-            Royalty obligations, expiring rights contracts, consent-verified advertising events, and campaign budgets.
+            Royalty obligations, expiring rights contracts, consent-verified advertising events, acquisition pipeline, and partner commissions.
           </Typography>
         </Box>
 
@@ -60,6 +80,89 @@ export function CommercialIntelligencePage() {
           <PresetWindowSelect onSelect={(f, t) => { setFrom(f); setTo(t); }} />
         </AnalyticsDateFilterBar>
 
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+          <AnalyticsKpiCard title="Royalty Net Payable (BDT)" value={formatBdtMinor(totalRoyaltyBdtMinor)} loading={loading} color="primary" />
+          <AnalyticsKpiCard title="Ad Invoices Billed (BDT)" value={formatBdtMinor(totalAdBilledMinor)} loading={loading} color="success" />
+          <AnalyticsKpiCard title="Active Ad Campaigns" value={adCampaigns.length} loading={loading} />
+          <AnalyticsKpiCard title="Contracts Expiring (60d)" value={(data?.expiring_contracts || []).length} loading={loading} color="warning" />
+        </Stack>
+
+        <Grid container spacing={3}>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Royalty Obligations by Period (BDT)"
+              subheader="Eligible revenue vs net payable royalty"
+              type="bar"
+              allowTypeSwitch
+              loading={loading}
+              categories={periods}
+              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              series={[
+                {
+                  name: 'Eligible Revenue',
+                  data: periods.map((p) => royaltyTrend.filter((r) => r.period === p).reduce((s, r) => s + Number(r.eligible_minor || 0), 0) / 100),
+                },
+                {
+                  name: 'Net Payable',
+                  data: periods.map((p) => royaltyTrend.filter((r) => r.period === p).reduce((s, r) => s + Number(r.net_payable_minor || 0), 0) / 100),
+                },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Ad Campaign Budgets (BDT)"
+              subheader="Total vs daily campaign budgets"
+              type="bar"
+              horizontal
+              loading={loading}
+              categories={adCampaigns.filter((c) => c.currency === 'BDT').map((c) => c.name)}
+              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              series={[
+                {
+                  name: 'Total Budget',
+                  data: adCampaigns.filter((c) => c.currency === 'BDT').map((c) => Number(c.budget_minor || 0) / 100),
+                },
+                {
+                  name: 'Daily Budget',
+                  data: adCampaigns.filter((c) => c.currency === 'BDT').map((c) => Number(c.daily_budget_minor || 0) / 100),
+                },
+              ]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Content Acquisition Pipeline"
+              subheader="Opportunities by negotiation stage"
+              type="bar"
+              horizontal
+              loading={loading}
+              categories={pipeline.map((p) => p.stage)}
+              series={[{ name: 'Opportunities', data: pipeline.map((p) => Number(p.total || 0)) }]}
+            />
+          </Grid>
+          <Grid xs={12} lg={6}>
+            <AnalyticsSeriesChart
+              title="Ad Delivery Events (Consent-Verified vs Unverified)"
+              type="bar"
+              loading={loading}
+              categories={[...new Set((data?.ad_events || []).map((e) => e.event_type))]}
+              series={[
+                {
+                  name: 'Consent Verified',
+                  data: [...new Set((data?.ad_events || []).map((e) => e.event_type))].map((t) =>
+                    Number((data?.ad_events || []).find((e) => e.event_type === t && e.consent_verified)?.total || 0)),
+                },
+                {
+                  name: 'Unverified',
+                  data: [...new Set((data?.ad_events || []).map((e) => e.event_type))].map((t) =>
+                    Number((data?.ad_events || []).find((e) => e.event_type === t && !e.consent_verified)?.total || 0)),
+                },
+              ]}
+            />
+          </Grid>
+        </Grid>
+
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <Card sx={{ flex: 1 }}>
             <CardContent>
@@ -68,10 +171,10 @@ export function CommercialIntelligencePage() {
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Status</TableCell><TableCell>Statements</TableCell><TableCell>Net Payable</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data?.royalty_summary || []).map((r, idx) => (
+                    {royaltySummary.map((r, idx) => (
                       <TableRow key={`${r.status}-${idx}`}><TableCell><Chip size="small" label={r.status} /></TableCell><TableCell>{r.statements}</TableCell><TableCell>{formatBdtMinor(r.total_minor)}</TableCell></TableRow>
                     ))}
-                    {(data?.royalty_summary || []).length === 0 && <TableRow><TableCell colSpan={3} align="center">No royalty statements.</TableCell></TableRow>}
+                    {royaltySummary.length === 0 && <TableRow><TableCell colSpan={3} align="center">No royalty statements.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -80,15 +183,20 @@ export function CommercialIntelligencePage() {
 
           <Card sx={{ flex: 1 }}>
             <CardContent>
-              <Typography variant="h6" sx={{ mb: 1.5 }}>Advertising Delivery Events (Verified vs Unverified)</Typography>
+              <Typography variant="h6" sx={{ mb: 1.5 }}>Partner Commission Terms</Typography>
               <TableContainer>
                 <Table size="small">
-                  <TableHead><TableRow><TableCell>Event Type</TableCell><TableCell>Consent Verified</TableCell><TableCell>Count</TableCell></TableRow></TableHead>
+                  <TableHead><TableRow><TableCell>Partner</TableCell><TableCell>Type</TableCell><TableCell>Rate / Fixed</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data?.ad_events || []).map((e, idx) => (
-                      <TableRow key={`${e.event_type}-${idx}`}><TableCell>{e.event_type}</TableCell><TableCell>{e.consent_verified ? 'Yes' : 'No'}</TableCell><TableCell>{e.total}</TableCell></TableRow>
+                    {(data?.partner_commissions || []).map((c, idx) => (
+                      <TableRow key={`${c.partner_name}-${idx}`}>
+                        <TableCell>{c.partner_name}</TableCell>
+                        <TableCell>{c.commission_type}</TableCell>
+                        <TableCell>{c.rate_bps ? `${(Number(c.rate_bps) / 100).toFixed(2)}%` : formatBdtMinor(c.fixed_minor)}</TableCell>
+                        <TableCell><Chip size="small" label={c.status} /></TableCell>
+                      </TableRow>
                     ))}
-                    {(data?.ad_events || []).length === 0 && <TableRow><TableCell colSpan={3} align="center">No ad delivery events in window.</TableCell></TableRow>}
+                    {(data?.partner_commissions || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No partner commissions.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -101,12 +209,19 @@ export function CommercialIntelligencePage() {
             <Typography variant="h6" sx={{ mb: 1.5 }}>Rights Contracts Expiring Within 60 Days</Typography>
             <TableContainer>
               <Table size="small">
-                <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Content</TableCell><TableCell>Starts</TableCell><TableCell>Ends</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+                <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Licensor</TableCell><TableCell>Content</TableCell><TableCell>Starts</TableCell><TableCell>Ends</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
                 <TableBody>
                   {(data?.expiring_contracts || []).map((c) => (
-                    <TableRow key={c.id}><TableCell>{c.id}</TableCell><TableCell>{c.content_type} #{c.content_id}</TableCell><TableCell>{c.starts_at}</TableCell><TableCell>{c.ends_at}</TableCell><TableCell><Chip size="small" label={c.status} /></TableCell></TableRow>
+                    <TableRow key={c.id}>
+                      <TableCell>{c.contract_reference || c.id}</TableCell>
+                      <TableCell>{c.licensor || '—'}</TableCell>
+                      <TableCell>{c.content_type} #{c.content_id}</TableCell>
+                      <TableCell>{c.rights_start_date}</TableCell>
+                      <TableCell>{c.rights_end_date}</TableCell>
+                      <TableCell><Chip size="small" label={c.status} /></TableCell>
+                    </TableRow>
                   ))}
-                  {(data?.expiring_contracts || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No contracts expiring in the next 60 days.</TableCell></TableRow>}
+                  {(data?.expiring_contracts || []).length === 0 && <TableRow><TableCell colSpan={6} align="center">No contracts expiring in the next 60 days.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>

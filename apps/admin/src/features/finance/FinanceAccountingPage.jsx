@@ -26,6 +26,7 @@ import {
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { accountingApi } from './accounting.api';
 
 function formatMinor(minor, currency = 'BDT') {
@@ -143,6 +144,7 @@ export function FinanceAccountingPage() {
   return (
     <DashboardContent maxWidth="xl">
       <Stack spacing={3}>
+        <SectionAnalyticsSummary domain="finance" />
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={2}>
           <Box>
             <Typography variant="h4">Finance Accounting, Ledger & Periods</Typography>

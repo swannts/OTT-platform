@@ -29,6 +29,7 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { expenseClaimsApi } from './expenseClaims.api';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const categories = [
   ['content_acquisition', 'Content acquisition'],
@@ -159,6 +160,7 @@ export function ExpenseClaimsPage() {
   return (
     <DashboardContent>
       <RbacPageHeader title="Expense claims" description="Register supplier invoice claims and route them through independent finance review." />
+      <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="expenses" /></Box>
       <Stack spacing={2}>
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}

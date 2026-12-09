@@ -556,6 +556,47 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             }
         }
 
+        $refundSeries = DB::table('refund_requests')
+            ->where('status', 'succeeded')
+            ->whereBetween('executed_at', [$startUtc, $endUtc])
+            ->where('currency', 'BDT')
+            ->selectRaw("DATE_FORMAT(CONVERT_TZ(executed_at, '+00:00', '+06:00'), " . match ($granularity) {
+                'monthly' => "'%Y-%m'",
+                'weekly' => "'%x-W%v'",
+                default => "'%Y-%m-%d'",
+            } . ') as bucket, COUNT(*) as refund_count, COALESCE(SUM(amount_minor), 0) as refund_minor')
+            ->groupBy('bucket')
+            ->orderBy('bucket')
+            ->get();
+
+        $settlementDateExpr = match ($granularity) {
+            'monthly' => "DATE_FORMAT(CONVERT_TZ(line.settled_at, '+00:00', '+06:00'), '%Y-%m')",
+            'weekly' => "DATE_FORMAT(CONVERT_TZ(line.settled_at, '+00:00', '+06:00'), '%x-W%v')",
+            default => "DATE(CONVERT_TZ(line.settled_at, '+00:00', '+06:00'))",
+        };
+        $settlementSeries = DB::table('finance_settlement_lines as line')
+            ->join('finance_settlement_batches as batch', 'batch.id', '=', 'line.batch_id')
+            ->where('batch.status', 'posted')
+            ->whereNotNull('line.settled_at')
+            ->whereBetween('line.settled_at', [$startUtc, $endUtc])
+            ->where('line.currency', 'BDT')
+            ->where('line.match_status', 'matched')
+            ->selectRaw("{$settlementDateExpr} as bucket, COALESCE(SUM(line.gross_minor), 0) as gross_minor, COALESCE(SUM(line.net_minor), 0) as net_minor, COALESCE(SUM(line.gateway_fee_minor), 0) as fee_minor")
+            ->groupBy('bucket')
+            ->orderBy('bucket')
+            ->get();
+
+        $expenseByCategory = Schema::hasTable('finance_expense_claims')
+            ? DB::table('finance_expense_claims')
+                ->whereIn('status', ['approved', 'paid'])
+                ->whereBetween('incurred_on', [$from, $to])
+                ->where('currency', 'BDT')
+                ->selectRaw('category, status, COUNT(*) as claim_count, COALESCE(SUM(amount_minor), 0) as amount_minor')
+                ->groupBy('category', 'status')
+                ->orderByDesc('amount_minor')
+                ->get()
+            : collect();
+
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka', 'granularity' => $granularity],
             'previous_period' => [
@@ -565,6 +606,9 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 'growth_pct' => $growthPct,
             ],
             'series' => $series,
+            'refund_series' => $refundSeries,
+            'settlement_series' => $settlementSeries,
+            'expense_by_category' => $expenseByCategory,
             'refund_total_minor' => $refundTotalMinor,
             'refunds_by_currency' => $refundsByCurrency->values(),
             'collected_by_currency' => $collectedByCurrency,
@@ -1009,6 +1053,37 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 ->get()
             : collect();
 
+        $dailyGrowth = DB::table('subscriptions')
+            ->whereNull('deleted_at')
+            ->whereBetween('start_date', [$startUtc, $endUtc])
+            ->selectRaw("DATE(CONVERT_TZ(start_date, '+00:00', '+06:00')) as metric_date,
+                SUM(CASE WHEN (is_trial = 0 OR is_trial IS NULL) AND (payment_id IS NULL OR payment_id NOT LIKE 'governed:%') THEN 1 ELSE 0 END) as paid_starts,
+                SUM(CASE WHEN payment_id LIKE 'governed:%' THEN 1 ELSE 0 END) as governed_starts,
+                SUM(CASE WHEN is_trial = 1 THEN 1 ELSE 0 END) as trial_starts")
+            ->groupBy('metric_date')
+            ->orderBy('metric_date')
+            ->get();
+
+        $monthlyPaymentArpu = DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->whereBetween('fulfilled_at', [$startUtc, $endUtc])
+            ->where('currency', 'BDT')
+            ->where('purchase_type', 'subscription')
+            ->selectRaw("DATE_FORMAT(CONVERT_TZ(fulfilled_at, '+00:00', '+06:00'), '%Y-%m') as month, COUNT(DISTINCT user_id) as paying_users, COALESCE(SUM(amount_minor), 0) as gross_minor")
+            ->groupBy('month')
+            ->orderBy('month')
+            ->get()
+            ->map(function ($row) {
+                $pu = (int) $row->paying_users;
+                return [
+                    'month' => $row->month,
+                    'paying_users' => $pu,
+                    'gross_minor' => (int) $row->gross_minor,
+                    'arpu_minor' => $pu > 0 ? (int) round((int) $row->gross_minor / $pu) : null,
+                ];
+            })
+            ->values();
+
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'summary' => [
@@ -1027,6 +1102,8 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 'arpu_minor' => $payingUsersInWindow > 0 ? (int) round($netSubRevenueMinor / $payingUsersInWindow) : null,
                 'currency' => 'BDT',
             ],
+            'daily_growth' => $dailyGrowth,
+            'arpu_trend' => $monthlyPaymentArpu,
             'status_breakdown' => $byStatus,
             'plan_distribution' => $planDistribution,
             'coupon_redemptions' => $couponRedemptions,
@@ -1079,10 +1156,53 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->limit(30)
             ->get();
 
+        $wauStart = Carbon::parse($to, 'Asia/Dhaka')->subDays(6)->startOfDay()->utc()->toDateTimeString();
+        $mauStart = Carbon::parse($to, 'Asia/Dhaka')->subDays(29)->startOfDay()->utc()->toDateTimeString();
+        $wau = (int) DB::table('analytics_events')
+            ->whereBetween('occurred_at', [$wauStart, $endUtc])
+            ->distinct()
+            ->count('viewer_key');
+        $mau = (int) DB::table('analytics_events')
+            ->whereBetween('occurred_at', [$mauStart, $endUtc])
+            ->distinct()
+            ->count('viewer_key');
+
+        $browsers = DB::table('analytics_events')
+            ->whereBetween('occurred_at', [$startUtc, $endUtc])
+            ->whereNotNull('browser_name')
+            ->selectRaw('browser_name, COUNT(DISTINCT viewer_key) as viewers')
+            ->groupBy('browser_name')
+            ->orderByDesc('viewers')
+            ->limit(15)
+            ->get();
+
+        $appVersions = DB::table('analytics_events')
+            ->whereBetween('occurred_at', [$startUtc, $endUtc])
+            ->whereNotNull('app_version')
+            ->selectRaw('app_id, app_version, COUNT(DISTINCT viewer_key) as viewers')
+            ->groupBy('app_id', 'app_version')
+            ->orderByDesc('viewers')
+            ->limit(15)
+            ->get();
+
+        $searchTotals = DB::table('analytics_events')
+            ->where('event_category', 'search')
+            ->whereBetween('occurred_at', [$startUtc, $endUtc])
+            ->selectRaw('COUNT(*) as total_searches, SUM(CASE WHEN search_results_count = 0 THEN 1 ELSE 0 END) as zero_result_searches')
+            ->first();
+
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+            'summary' => [
+                'wau' => $wau,
+                'mau' => $mau,
+                'total_searches' => (int) ($searchTotals->total_searches ?? 0),
+                'zero_result_searches' => (int) ($searchTotals->zero_result_searches ?? 0),
+            ],
             'daily_active' => $dailyActive,
             'devices' => $devices,
+            'browsers' => $browsers,
+            'app_versions' => $appVersions,
             'geography' => $geography,
             'dhaka_heatmap' => $dhakaHeatmap,
             'top_searches' => $topSearches,
@@ -1114,6 +1234,36 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->groupBy('status')
             ->get();
 
+        $hourlyConcurrency = DB::table('playback_sessions')
+            ->where('created_at', '>=', $since)
+            ->selectRaw("DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+06:00'), '%Y-%m-%d %H:00') as hour_bucket, content_type, COUNT(*) as sessions, COUNT(DISTINCT user_id) as viewers")
+            ->groupBy('hour_bucket', 'content_type')
+            ->orderBy('hour_bucket')
+            ->get();
+
+        $errorTrend = DB::table('playback_diagnostic_events')
+            ->where('created_at', '>=', $since)
+            ->selectRaw("DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+06:00'), '%Y-%m-%d %H:00') as hour_bucket, COUNT(*) as total")
+            ->groupBy('hour_bucket')
+            ->orderBy('hour_bucket')
+            ->get();
+
+        $resolutionDistribution = DB::table('analytics_events')
+            ->where('occurred_at', '>=', $since)
+            ->whereNotNull('resolution')
+            ->selectRaw('resolution, COUNT(*) as events_count')
+            ->groupBy('resolution')
+            ->orderByDesc('events_count')
+            ->get();
+
+        $liveTvChannels = Schema::hasTable('live_tv_channel')
+            ? DB::table('live_tv_channel')
+                ->whereNull('deleted_at')
+                ->selectRaw('status, COUNT(*) as total')
+                ->groupBy('status')
+                ->get()
+            : collect();
+
         $infra = [
             'failed_jobs' => DB::table('failed_jobs')->count(),
             'open_incidents' => Schema::hasTable('operations_incidents') ? DB::table('operations_incidents')->whereIn('status', ['open', 'acknowledged'])->count() : 0,
@@ -1124,8 +1274,12 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         return [
             'window_hours' => $hours,
             'active_sessions' => $activeSessions,
+            'hourly_concurrency' => $hourlyConcurrency,
             'qoe_events' => $qoeErrors,
+            'error_trend' => $errorTrend,
+            'resolution_distribution' => $resolutionDistribution,
             'media_jobs' => $mediaJobs,
+            'live_tv_summary' => $liveTvChannels,
             'infrastructure' => $infra,
         ];
     }
@@ -1147,25 +1301,58 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->groupBy('consent_verified', 'event_type')
             ->get();
 
+        $adInvoicesSummary = Schema::hasTable('ad_invoices')
+            ? DB::table('ad_invoices')
+                ->selectRaw('status, currency, COUNT(*) as invoice_count, COALESCE(SUM(amount_minor), 0) as amount_minor, COALESCE(SUM(verified_impressions), 0) as impressions, COALESCE(SUM(verified_clicks), 0) as clicks')
+                ->groupBy('status', 'currency')
+                ->get()
+            : collect();
+
         $expiringContracts = DB::table('content_rights_contracts')
-            ->whereNotNull('ends_at')
-            ->where('ends_at', '>=', now('UTC'))
-            ->where('ends_at', '<=', now('UTC')->addDays(60))
-            ->orderBy('ends_at')
+            ->whereNotNull('rights_end_date')
+            ->where('rights_end_date', '>=', now('UTC')->toDateString())
+            ->where('rights_end_date', '<=', now('UTC')->addDays(60)->toDateString())
+            ->orderBy('rights_end_date')
             ->limit(25)
-            ->get(['id', 'content_type', 'content_id', 'starts_at', 'ends_at', 'status']);
+            ->get(['id', 'licensor', 'contract_reference', 'content_type', 'content_id', 'rights_start_date', 'rights_end_date', 'status']);
 
         $royaltySummary = DB::table('royalty_statements')
             ->selectRaw('status, currency, COUNT(*) as statements, COALESCE(SUM(net_payable_minor), 0) as total_minor')
             ->groupBy('status', 'currency')
             ->get();
 
+        $royaltyTrend = DB::table('royalty_statements')
+            ->where('currency', 'BDT')
+            ->selectRaw('period, status, COALESCE(SUM(eligible_revenue_minor), 0) as eligible_minor, COALESCE(SUM(net_payable_minor), 0) as net_payable_minor')
+            ->groupBy('period', 'status')
+            ->orderBy('period')
+            ->get();
+
+        $acquisitionPipeline = Schema::hasTable('content_acquisition_opportunities')
+            ? DB::table('content_acquisition_opportunities')
+                ->selectRaw('stage, COUNT(*) as total')
+                ->groupBy('stage')
+                ->get()
+            : collect();
+
+        $partnerCommissions = Schema::hasTable('commercial_partners') && Schema::hasTable('commercial_partner_commissions')
+            ? DB::table('commercial_partner_commissions as c')
+                ->join('commercial_partners as p', 'p.id', '=', 'c.partner_id')
+                ->selectRaw('COALESCE(p.display_name, p.legal_name) as partner_name, c.commission_type, c.rate_bps, c.fixed_minor, c.currency, c.status')
+                ->orderBy('partner_name')
+                ->get()
+            : collect();
+
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'ad_campaigns' => $adCampaigns,
             'ad_events' => $adEvents,
+            'ad_invoices_summary' => $adInvoicesSummary,
             'expiring_contracts' => $expiringContracts,
             'royalty_summary' => $royaltySummary,
+            'royalty_trend' => $royaltyTrend,
+            'acquisition_pipeline' => $acquisitionPipeline,
+            'partner_commissions' => $partnerCommissions,
         ];
     }
 

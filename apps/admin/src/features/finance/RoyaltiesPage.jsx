@@ -27,6 +27,7 @@ import {
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { royaltiesApi } from './royalties.api';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 function formatMinor(minor, currency = 'BDT') {
   return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
@@ -123,6 +124,7 @@ export function RoyaltiesPage() {
             Contractual rule versioning, immutable calculation snapshots, adjustments, independent settlement approvals, and partner disputes.
           </Typography>
         </Box>
+        <SectionAnalyticsSummary domain="royalties" />
 
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}

@@ -13,6 +13,7 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { MediaLibrary } from './components/MediaLibrary';
 import { MediaOverview } from './components/MediaOverview';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import {
   AudioSubtitleAssets,
   MediaAnalyticsPanel,
@@ -81,6 +82,7 @@ export function MediaManagementPage() {
           Manage private media assets, processing, quality review, storage, and recovery.
         </Typography>
       </Box>
+      <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="media" /></Box>
       <Tabs
         value={activeTab}
         onChange={handleTabChange}

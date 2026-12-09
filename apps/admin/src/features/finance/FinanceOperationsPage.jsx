@@ -25,6 +25,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
@@ -339,6 +340,7 @@ export function FinanceOperationsPage() {
     <DashboardContent>
       <RbacPageHeader title="Finance operations" description="Review verified payments, invoices, refunds, disputes, and reconciliation results." />
       <Stack spacing={2}>
+        <SectionAnalyticsSummary domain="finance" />
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}
         {canViewPayments && <Grid container spacing={2}>

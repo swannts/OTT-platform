@@ -18,6 +18,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
@@ -137,13 +138,89 @@ export function RevenueIntelligencePage() {
           subheader={`Granularity: ${granularity}; foreign currencies are excluded from this chart.`}
           type="bar"
           stacked
+          allowTypeSwitch
           loading={loading}
           categories={buckets}
+          valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
           series={[
             { name: 'Subscription (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'subscription')) },
             { name: 'Pay-Per-View (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'pay_per_view')) },
           ]}
         />
+
+        {(() => {
+          const refundMap = new Map((data?.refund_series || []).map((r) => [r.bucket, Number(r.refund_minor || 0) / 100]));
+          const settleMap = new Map((data?.settlement_series || []).map((r) => [r.bucket, r]));
+          const allBuckets = [...new Set([...buckets, ...refundMap.keys(), ...settleMap.keys()])].sort();
+          const payStates = (data?.payment_status_breakdown || []).filter((r) => r.currency === 'BDT');
+          const expenses = data?.expense_by_category || [];
+          const apAr = (data?.ap_ar_aging || []).filter((r) => r.currency === 'BDT');
+          return (
+            <Grid container spacing={3}>
+              <Grid xs={12} lg={6}>
+                <AnalyticsSeriesChart
+                  title="Net Cash, Refunds & Settled Revenue Trend (BDT)"
+                  subheader="Gross collections, executed refunds, and matched SSLCOMMERZ settlements"
+                  type="line"
+                  allowTypeSwitch
+                  loading={loading}
+                  categories={allBuckets}
+                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+                  series={[
+                    { name: 'Gross Collected', data: allBuckets.map((b) => sumBucket(b)) },
+                    { name: 'Executed Refunds', data: allBuckets.map((b) => refundMap.get(b) || 0) },
+                    { name: 'Settled Net', data: allBuckets.map((b) => Number(settleMap.get(b)?.net_minor || 0) / 100) },
+                    { name: 'Gateway Fees', data: allBuckets.map((b) => Number(settleMap.get(b)?.fee_minor || 0) / 100) },
+                  ]}
+                />
+              </Grid>
+              <Grid xs={12} lg={6}>
+                <AnalyticsSeriesChart
+                  title="Revenue by Subscription Plan (BDT)"
+                  subheader="Distribution of fulfilled subscription revenue"
+                  type="donut"
+                  loading={loading}
+                  categories={bdtPlanRows.map((p) => p.plan_name)}
+                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+                  series={bdtPlanRows.map((p) => Number(p.gross_minor || 0) / 100)}
+                />
+              </Grid>
+              <Grid xs={12} lg={4}>
+                <AnalyticsSeriesChart
+                  title="Payment Fulfillment Status (BDT)"
+                  subheader="Fulfilled vs unfulfilled attempts"
+                  type="donut"
+                  loading={loading}
+                  categories={payStates.map((s) => `${s.gateway} (${s.state})`)}
+                  series={payStates.map((s) => Number(s.total || 0))}
+                />
+              </Grid>
+              <Grid xs={12} lg={4}>
+                <AnalyticsSeriesChart
+                  title="Approved & Paid Expenses by Category (BDT)"
+                  subheader="Operating expense claims in selected window"
+                  type="bar"
+                  horizontal
+                  loading={loading}
+                  categories={expenses.map((e) => `${e.category} (${e.status})`)}
+                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+                  series={[{ name: 'Amount (BDT)', data: expenses.map((e) => Number(e.amount_minor || 0) / 100) }]}
+                />
+              </Grid>
+              <Grid xs={12} lg={4}>
+                <AnalyticsSeriesChart
+                  title="Open AP / AR Aging (BDT)"
+                  subheader="Unsettled payable & receivable documents"
+                  type="bar"
+                  loading={loading}
+                  categories={apAr.map((a) => a.doc_type.toUpperCase())}
+                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+                  series={[{ name: 'Open Amount (BDT)', data: apAr.map((a) => Number(a.open_minor || 0) / 100) }]}
+                />
+              </Grid>
+            </Grid>
+          );
+        })()}
 
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <Card sx={{ flex: 1 }}>
