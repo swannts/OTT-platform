@@ -160,16 +160,13 @@ export function AnalyticsSeriesChart({
     plotOptions: {
       bar: { horizontal, borderRadius: 4, columnWidth: '58%' },
     },
-    xaxis: isCircular ? undefined : { categories },
-    yaxis: valueFormatter
-      ? { labels: { formatter: (val) => valueFormatter(val) } }
-      : undefined,
+    ...(isCircular ? { labels: Array.isArray(categories) ? categories : [] } : { xaxis: { categories: Array.isArray(categories) ? categories : [] } }),
+    ...(valueFormatter ? { yaxis: { labels: { formatter: (val) => valueFormatter(val) } } } : {}),
     tooltip: {
-      shared: !isCircular && !isHeatmap,
+      shared: !isCircular && !isHeatmap && Array.isArray(series) && series.length > 1,
       intersect: false,
-      y: valueFormatter ? { formatter: (val) => valueFormatter(val) } : undefined,
+      ...(valueFormatter ? { y: { formatter: (val) => valueFormatter(val) } } : {}),
     },
-    labels: isCircular ? categories : undefined,
     dataLabels: { enabled: isCircular },
   });
 
@@ -180,7 +177,7 @@ export function AnalyticsSeriesChart({
       ? series.some((v) => Number(v) > 0)
       : isHeatmap
         ? series.some((s) => Array.isArray(s?.data) && s.data.length > 0)
-        : categories.length > 0);
+        : Array.isArray(categories) && categories.length > 0 && series.every((s) => Array.isArray(s?.data)));
 
   const handleCsvExport = () => {
     if (!hasData) return;
