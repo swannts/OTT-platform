@@ -14,10 +14,13 @@ use App\Contracts\Repositories\ContentRightsRepositoryInterface;
 use App\Contracts\Repositories\ContentSuitabilityRepositoryInterface;
 use App\Contracts\Repositories\ContentWorkflowRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
+use App\Contracts\Repositories\EnterpriseOpsRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
 use App\Contracts\Repositories\LiveTvOperationsRepositoryInterface;
+use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
 use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
+use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
 use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Contracts\Services\AdminAutomationServiceInterface;
@@ -30,10 +33,13 @@ use App\Contracts\Services\AdminContentLicensingServiceInterface;
 use App\Contracts\Services\AdminContentRightsServiceInterface;
 use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
 use App\Contracts\Services\AdminContentWorkflowServiceInterface;
+use App\Contracts\Services\AdminEnterpriseOpsServiceInterface;
 use App\Contracts\Services\AdminLiveTvOperationsServiceInterface;
+use App\Contracts\Services\AdminOperationsSummaryServiceInterface;
 use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
+use App\Contracts\Services\AdminTechnicalOperationsServiceInterface;
 use App\Contracts\Services\AdminVideoCatalogServiceInterface;
 use App\Contracts\Services\CatalogImportRunServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
@@ -54,7 +60,10 @@ use App\Repositories\Content\ContentWorkflowRepository;
 use App\Repositories\Content\VideoCatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
+use App\Repositories\Operations\EnterpriseOpsRepository;
 use App\Repositories\Operations\LiveTvOperationsRepository;
+use App\Repositories\Operations\OperationsSummaryRepository;
+use App\Repositories\Operations\TechnicalOperationsRepository;
 use App\Repositories\Support\SupportRepository;
 use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
@@ -75,7 +84,10 @@ use App\Services\Content\CatalogService;
 use App\Services\Content\ContentReleaseCalendarService;
 use App\Services\Executive\ExecutiveAnalyticsService;
 use App\Services\Media\DrmConfigurationService;
+use App\Services\Operations\AdminEnterpriseOpsService;
 use App\Services\Operations\AdminLiveTvOperationsService;
+use App\Services\Operations\AdminOperationsSummaryService;
+use App\Services\Operations\AdminTechnicalOperationsService;
 use App\Services\Support\AdminSupportResponseTemplateService;
 use App\Services\Support\AdminSupportService;
 use Illuminate\Support\ServiceProvider;
@@ -114,6 +126,12 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminSupportServiceInterface::class => AdminSupportService::class,
         LiveTvOperationsRepositoryInterface::class => LiveTvOperationsRepository::class,
         AdminLiveTvOperationsServiceInterface::class => AdminLiveTvOperationsService::class,
+        OperationsSummaryRepositoryInterface::class => OperationsSummaryRepository::class,
+        AdminOperationsSummaryServiceInterface::class => AdminOperationsSummaryService::class,
+        TechnicalOperationsRepositoryInterface::class => TechnicalOperationsRepository::class,
+        AdminTechnicalOperationsServiceInterface::class => AdminTechnicalOperationsService::class,
+        EnterpriseOpsRepositoryInterface::class => EnterpriseOpsRepository::class,
+        AdminEnterpriseOpsServiceInterface::class => AdminEnterpriseOpsService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,

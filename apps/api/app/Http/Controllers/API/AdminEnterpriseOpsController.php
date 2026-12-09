@@ -2,251 +2,77 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Contracts\Services\AdminEnterpriseOpsServiceInterface;
 use App\Http\Controllers\Controller;
-use App\Models\Setting;
-use App\Services\Admin\AdminTaskService;
-use App\Support\Rbac\AdminAuditLogger;
-use App\Support\Rbac\ExplicitPermission;
+use App\Http\Requests\API\Operations\EnterpriseOpsOverviewRequest;
+use App\Http\Requests\API\Operations\SaveAlertThresholdRequest;
+use App\Http\Requests\API\Operations\SaveApprovalPolicyRequest;
+use App\Http\Requests\API\Operations\SaveFeatureFlagRequest;
+use App\Http\Requests\API\Operations\SavePlatformSettingsRequest;
+use App\Http\Requests\API\Operations\SaveTranscodeProfileRequest;
+use App\Http\Requests\API\Operations\SaveTranslationOverrideRequest;
+use App\Http\Requests\API\Operations\StoreEnterpriseRecurringTaskRequest;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 
-class AdminEnterpriseOpsController extends Controller
+final class AdminEnterpriseOpsController extends Controller
 {
-    private const SAFE_PLATFORM_KEYS = [
-        'seo_title',
-        'seo_description',
-        'maintenance_mode',
-        'maintenance_message',
-        'invoice_prefix',
-        'invoice_footer',
-        'mobile_min_version',
-        'tv_min_version',
-    ];
+    public function __construct(
+        private readonly AdminEnterpriseOpsServiceInterface $enterpriseOps,
+    ) {}
 
-    public function overview(Request $request, AdminTaskService $tasks): JsonResponse
+    public function overview(EnterpriseOpsOverviewRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'settings.general.manage') || ExplicitPermission::allows($request->user(), 'operations.health.view'), 403);
-
-        $safeSettings = Setting::query()
-            ->whereIn('name', self::SAFE_PLATFORM_KEYS)
-            ->pluck('val', 'name');
-
-        $devicePlayback = DB::table('playback_sessions as ps')
-            ->leftJoin('devices as d', 'd.id', '=', 'ps.device_id')
-            ->groupBy('d.platform')
-            ->selectRaw("COALESCE(d.platform, 'unknown') as platform, COUNT(*) as session_count")
-            ->get();
-
-        $thresholds = DB::table('operations_alert_thresholds')->orderBy('metric_key')->get();
-        $failedJobsCount = DB::table('failed_jobs')->count();
-        $failedMediaJobsCount = DB::table('media_processing_jobs')->where('status', 'failed')->count();
-        $metricValues = [
-            'failed_jobs' => $failedJobsCount,
-            'failed_media_jobs' => $failedMediaJobsCount,
-        ];
-        $activeAlerts = $thresholds->filter(fn (object $t): bool => (bool) $t->is_active && isset($metricValues[$t->metric_key]) && $metricValues[$t->metric_key] >= (int) $t->warning_threshold)
-            ->map(fn (object $t): array => [
-                'metric_key' => $t->metric_key,
-                'current_value' => $metricValues[$t->metric_key],
-                'severity' => $metricValues[$t->metric_key] >= (int) $t->critical_threshold ? 'critical' : 'warning',
-            ])->values();
-
         return response()->json([
-            'data' => [
-                'transcode_profiles' => DB::table('media_transcode_profiles')->orderBy('name')->get(),
-                'alert_thresholds' => $thresholds,
-                'active_alerts' => $activeAlerts,
-                'feature_flags' => DB::table('platform_feature_flags')->orderBy('flag_key')->get(),
-                'translations' => DB::table('platform_translation_overrides')->orderBy('locale')->orderBy('translation_key')->limit(100)->get(),
-                'approval_policies' => DB::table('admin_approval_policies')->orderBy('domain')->get(),
-                'recurring_tasks' => (ExplicitPermission::allows($request->user(), 'admin.tasks.view')
-                    || ExplicitPermission::allows($request->user(), 'admin.tasks.create')
-                    || ExplicitPermission::allows($request->user(), 'admin.tasks.assign'))
-                    ? $tasks->recurringIndex($request->user()) : [],
-                'platform_settings' => $safeSettings,
-                'playback_by_platform' => $devicePlayback,
-            ],
+            'data' => $this->enterpriseOps->overview($request->user()),
         ]);
     }
 
-    public function saveTranscodeProfile(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function saveTranscodeProfile(SaveTranscodeProfileRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'media.processing.manage'), 403);
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'heights' => ['required', 'array', 'min:1', 'max:6'],
-            'heights.*' => ['integer', 'in:240,360,480,720,1080,1440,2160'],
-            'video_codec' => ['required', 'in:h264,h265,vp9'],
-            'audio_bitrate_kbps' => ['required', 'integer', 'min:64', 'max:512'],
-            'is_default' => ['required', 'boolean'],
-            'is_active' => ['required', 'boolean'],
+        return response()->json([
+            'data' => $this->enterpriseOps->saveTranscodeProfile($request->user(), $request->validated()),
         ]);
-
-        $now = now('UTC');
-        DB::table('media_transcode_profiles')->updateOrInsert(
-            ['name' => trim($data['name'])],
-            [
-                'id' => (string) Str::uuid7(),
-                'heights' => json_encode(array_values(array_unique($data['heights']))),
-                'video_codec' => $data['video_codec'],
-                'audio_bitrate_kbps' => (int) $data['audio_bitrate_kbps'],
-                'is_default' => (bool) $data['is_default'],
-                'is_active' => (bool) $data['is_active'],
-                'updated_by' => $request->user()->getKey(),
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]
-        );
-        $audit->record($request->user(), 'media.transcode_profile.saved', 'media_transcode_profile', trim($data['name']), null, $data);
-
-        return response()->json(['data' => DB::table('media_transcode_profiles')->where('name', trim($data['name']))->first()]);
     }
 
-    public function saveAlertThreshold(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function saveAlertThreshold(SaveAlertThresholdRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'operations.health.view'), 403);
-        $data = $request->validate([
-            'metric_key' => ['required', 'string', 'max:64'],
-            'warning_threshold' => ['required', 'integer', 'min:1'],
-            'critical_threshold' => ['required', 'integer', 'gte:warning_threshold'],
-            'is_active' => ['required', 'boolean'],
+        return response()->json([
+            'data' => $this->enterpriseOps->saveAlertThreshold($request->user(), $request->validated()),
         ]);
-
-        $now = now('UTC');
-        DB::table('operations_alert_thresholds')->updateOrInsert(
-            ['metric_key' => trim($data['metric_key'])],
-            [
-                'id' => (string) Str::uuid7(),
-                'warning_threshold' => (int) $data['warning_threshold'],
-                'critical_threshold' => (int) $data['critical_threshold'],
-                'is_active' => (bool) $data['is_active'],
-                'updated_by' => $request->user()->getKey(),
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]
-        );
-        $audit->record($request->user(), 'operations.alert_threshold.saved', 'operations_alert_threshold', trim($data['metric_key']), null, $data);
-
-        return response()->json(['data' => DB::table('operations_alert_thresholds')->where('metric_key', trim($data['metric_key']))->first()]);
     }
 
-    public function saveFeatureFlag(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function saveFeatureFlag(SaveFeatureFlagRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'settings.general.manage'), 403);
-        $data = $request->validate([
-            'flag_key' => ['required', 'string', 'max:64'],
-            'description' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'is_enabled' => ['required', 'boolean'],
+        return response()->json([
+            'data' => $this->enterpriseOps->saveFeatureFlag($request->user(), $request->validated()),
         ]);
-
-        $now = now('UTC');
-        DB::table('platform_feature_flags')->updateOrInsert(
-            ['flag_key' => trim($data['flag_key'])],
-            [
-                'id' => (string) Str::uuid7(),
-                'description' => $data['description'] ?? null,
-                'is_enabled' => (bool) $data['is_enabled'],
-                'updated_by' => $request->user()->getKey(),
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]
-        );
-        $audit->record($request->user(), 'settings.feature_flag.saved', 'platform_feature_flag', trim($data['flag_key']), null, $data);
-
-        return response()->json(['data' => DB::table('platform_feature_flags')->where('flag_key', trim($data['flag_key']))->first()]);
     }
 
-    public function savePlatformSettings(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function savePlatformSettings(SavePlatformSettingsRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'settings.general.manage'), 403);
-        $data = $request->validate([
-            'settings' => ['required', 'array'],
-            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        return response()->json([
+            'data' => $this->enterpriseOps->savePlatformSettings($request->user(), $request->validated()),
         ]);
-
-        $updated = [];
-        foreach ($data['settings'] as $key => $value) {
-            if (! in_array($key, self::SAFE_PLATFORM_KEYS, true)) {
-                abort(422, "Setting key [{$key}] is not editable through platform settings.");
-            }
-            Setting::updateOrCreate(
-                ['name' => $key],
-                ['val' => (string) $value, 'type' => 'string', 'datatype' => 'misc', 'updated_by' => $request->user()->getKey()]
-            );
-            $updated[$key] = (string) $value;
-        }
-        $audit->record($request->user(), 'settings.platform.updated', 'setting', 'platform', null, ['keys' => array_keys($updated), 'reason' => trim($data['reason'])]);
-
-        return response()->json(['data' => $updated]);
     }
 
-    public function saveTranslation(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function saveTranslation(SaveTranslationOverrideRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'settings.general.manage'), 403);
-        $data = $request->validate([
-            'locale' => ['required', 'in:en,bn'],
-            'translation_key' => ['required', 'string', 'max:120'],
-            'translation_value' => ['required', 'string', 'max:2000'],
-        ]);
-
-        $now = now('UTC');
-        DB::table('platform_translation_overrides')->updateOrInsert(
-            ['locale' => $data['locale'], 'translation_key' => trim($data['translation_key'])],
-            [
-                'id' => (string) Str::uuid7(),
-                'translation_value' => $data['translation_value'],
-                'updated_by' => $request->user()->getKey(),
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]
-        );
-        $audit->record($request->user(), 'settings.translation.saved', 'platform_translation', $data['locale'].':'.$data['translation_key'], null, $data);
+        $this->enterpriseOps->saveTranslation($request->user(), $request->validated());
 
         return response()->json(['message' => 'Translation override saved.']);
     }
 
-    public function saveApprovalPolicy(Request $request, AdminAuditLogger $audit): JsonResponse
+    public function saveApprovalPolicy(SaveApprovalPolicyRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'admin.roles.manage'), 403);
-        $data = $request->validate([
-            'domain' => ['required', 'string', 'max:64'],
-            'default_sla_hours' => ['required', 'integer', 'min:1', 'max:720'],
-            'escalation_role' => ['sometimes', 'nullable', 'string', 'max:64', Rule::exists('roles', 'name')->where('is_admin_role', true)->where('is_active', true)],
-            'is_active' => ['required', 'boolean'],
+        return response()->json([
+            'data' => $this->enterpriseOps->saveApprovalPolicy($request->user(), $request->validated()),
         ]);
-
-        $now = now('UTC');
-        DB::table('admin_approval_policies')->updateOrInsert(
-            ['domain' => trim($data['domain'])],
-            [
-                'id' => (string) Str::uuid7(),
-                'default_sla_hours' => (int) $data['default_sla_hours'],
-                'escalation_role' => $data['escalation_role'] ?? null,
-                'is_active' => (bool) $data['is_active'],
-                'updated_by' => $request->user()->getKey(),
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]
-        );
-        $audit->record($request->user(), 'approvals.policy.saved', 'admin_approval_policy', trim($data['domain']), null, $data);
-
-        return response()->json(['data' => DB::table('admin_approval_policies')->where('domain', trim($data['domain']))->first()]);
     }
 
-    public function storeRecurringTask(Request $request, AdminTaskService $tasks, AdminAuditLogger $audit): JsonResponse
+    public function storeRecurringTask(StoreEnterpriseRecurringTaskRequest $request): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'admin.tasks.create'), 403);
-        $data = $request->validate([
-            'title' => ['required', 'string', 'min:3', 'max:191'],
-            'cadence' => ['required', 'in:daily,weekly,monthly'],
-            'priority' => ['required', 'in:low,medium,high,urgent'],
-            'assigned_to' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
-            'next_run_at' => ['required', 'date'],
-        ]);
-
-        return response()->json(['data' => $tasks->createRecurring($request->user(), $data, $audit)], 201);
+        return response()->json([
+            'data' => $this->enterpriseOps->storeRecurringTask($request->user(), $request->validated()),
+        ], 201);
     }
 }
