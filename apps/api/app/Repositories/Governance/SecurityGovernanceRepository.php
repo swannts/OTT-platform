@@ -13,12 +13,23 @@ class SecurityGovernanceRepository implements SecurityGovernanceRepositoryInterf
 {
     public function listTemporaryPermissions(int $limit = 50): Collection
     {
+        $now = now('UTC');
+
         return DB::table('admin_temporary_permissions as tp')
             ->leftJoin('users as u', 'u.id', '=', 'tp.grantee_id')
             ->select('tp.*', 'u.email as grantee_email')
             ->orderByDesc('tp.created_at')
             ->limit($limit)
-            ->get();
+            ->get()
+            ->map(function (object $grant) use ($now): object {
+                $expiresAt = $grant->expires_at ? \Carbon\Carbon::parse($grant->expires_at, 'UTC') : null;
+                $isExpired = $expiresAt !== null && $expiresAt->lte($now);
+                $grant->is_expired = $isExpired;
+                $grant->is_effective = $grant->status === 'active' && $grant->revoked_at === null && ! $isExpired;
+                $grant->scope_type = ! empty($grant->department_scope) ? 'department' : 'global';
+
+                return $grant;
+            });
     }
 
     public function listDelegations(int $limit = 50): Collection
@@ -40,8 +51,13 @@ class SecurityGovernanceRepository implements SecurityGovernanceRepositoryInterf
                 'ar.id',
                 'ar.subject_staff_id',
                 'ar.decision',
+                'ar.remediation_status',
+                'ar.remediation_notes',
+                'ar.remediated_by',
+                'ar.remediated_at',
                 'ar.notes',
                 'ar.snapshot_hash',
+                'ar.post_remediation_snapshot_hash',
                 'ar.snapshot_role_count',
                 'ar.snapshot_permission_count',
                 'ar.reviewed_by',
@@ -236,9 +252,24 @@ class SecurityGovernanceRepository implements SecurityGovernanceRepositoryInterf
         DB::table('admin_access_reviews')->insert($values);
     }
 
-    public function findAccessReview(string $id): ?object
+    public function findAccessReview(string $id, bool $lockForUpdate = false): ?object
     {
-        return DB::table('admin_access_reviews')->where('id', $id)->first();
+        $query = DB::table('admin_access_reviews')->where('id', $id);
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updateAccessReview(string $id, array $values): void
+    {
+        DB::table('admin_access_reviews')->where('id', $id)->update($values);
+    }
+
+    public function findUserByKey(int $userId): ?User
+    {
+        return User::query()->whereKey($userId)->first();
     }
 
     public function campaignExists(string $campaignId): bool

@@ -60,7 +60,11 @@ interface SecurityGovernanceRepositoryInterface
 
     public function insertAccessReview(array $values): void;
 
-    public function findAccessReview(string $id): ?object;
+    public function findAccessReview(string $id, bool $lockForUpdate = false): ?object;
+
+    public function updateAccessReview(string $id, array $values): void;
+
+    public function findUserByKey(int $userId): ?User;
 
     public function campaignExists(string $campaignId): bool;
 

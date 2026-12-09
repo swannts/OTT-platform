@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Contracts\Services\AdminSecurityGovernanceServiceInterface;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\SecurityGovernance\AddSecurityCaseNoteRequest;
+use App\Http\Requests\API\SecurityGovernance\ApproveAccessReviewWaiverRequest;
 use App\Http\Requests\API\SecurityGovernance\ApproveSecurityGovernanceRequest;
 use App\Http\Requests\API\SecurityGovernance\ConfirmMfaRequest;
 use App\Http\Requests\API\SecurityGovernance\CreateAccessReviewCampaignRequest;
@@ -20,6 +21,7 @@ use App\Http\Requests\API\SecurityGovernance\ResolveSecurityCaseRequest;
 use App\Http\Requests\API\SecurityGovernance\StoreDelegationRequest;
 use App\Http\Requests\API\SecurityGovernance\StoreSecurityCaseRequest;
 use App\Http\Requests\API\SecurityGovernance\UpdateMfaPolicyRequest;
+use App\Http\Requests\API\SecurityGovernance\VerifyAccessReviewRemediationRequest;
 use App\Http\Requests\API\SecurityGovernance\VerifyMfaSessionRequest;
 use App\Http\Requests\API\SecurityGovernance\ViewAccessReviewGovernanceRequest;
 use App\Http\Requests\API\SecurityGovernance\ViewSecurityGovernanceRequest;
@@ -52,7 +54,7 @@ class AdminSecurityGovernanceController extends Controller
 
     public function enrollMfa(EnrollMfaRequest $request): JsonResponse
     {
-        return response()->json(['data' => $this->service->enrollMfa($request->user(), $request->validated('current_code'))]);
+        return response()->json(['data' => $this->service->enrollMfa($request, $request->user(), $request->validated('current_code'))]);
     }
 
     public function confirmMfa(ConfirmMfaRequest $request): JsonResponse
@@ -118,6 +120,13 @@ class AdminSecurityGovernanceController extends Controller
         ], 201);
     }
 
+    public function verifyAccessReviewRemediation(VerifyAccessReviewRemediationRequest $request, string $review): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->service->verifyAccessReviewRemediation($request->user(), $review, (string) $request->validated('notes')),
+        ]);
+    }
+
     public function accessReviewCampaigns(ViewAccessReviewGovernanceRequest $request): JsonResponse
     {
         return response()->json(['data' => $this->service->accessReviewCampaigns()]);
@@ -152,7 +161,25 @@ class AdminSecurityGovernanceController extends Controller
     {
         $this->service->waiveAccessReviewCampaignItem($request->user(), $campaignId, $itemId, (string) $request->validated('reason'));
 
-        return response()->json(['message' => 'Campaign assignment waived with an audited reason.']);
+        return response()->json(['message' => 'Campaign waiver requested and awaiting independent approval.']);
+    }
+
+    public function approveAccessReviewCampaignItemWaiver(ApproveAccessReviewWaiverRequest $request, string $campaignId, string $itemId): JsonResponse
+    {
+        $data = $request->validated();
+        $this->service->approveAccessReviewCampaignItemWaiver(
+            $request->user(),
+            $campaignId,
+            $itemId,
+            (string) $data['decision'],
+            $data['reason'] ?? null
+        );
+
+        return response()->json([
+            'message' => $data['decision'] === 'approve'
+                ? 'Campaign waiver approved.'
+                : 'Campaign waiver rejected and returned to pending review.',
+        ]);
     }
 
     public function accessReviewSubjects(ListAccessReviewSubjectsRequest $request): JsonResponse

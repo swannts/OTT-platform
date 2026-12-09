@@ -14,7 +14,7 @@ interface AdminSecurityGovernanceServiceInterface
 
     public function revokeStaffSession(User $actor, int $tokenId): void;
 
-    public function enrollMfa(User $actor, ?string $currentCode): array;
+    public function enrollMfa(Request $request, User $actor, ?string $currentCode): array;
 
     public function confirmMfa(Request $request, User $actor, string $code): void;
 
@@ -34,6 +34,8 @@ interface AdminSecurityGovernanceServiceInterface
 
     public function recordAccessReview(User $actor, array $data): ?object;
 
+    public function verifyAccessReviewRemediation(User $actor, string $reviewId, string $notes): ?object;
+
     public function accessReviewCampaigns(): Collection;
 
     public function assignedAccessReviewItems(User $actor): Collection;
@@ -45,6 +47,8 @@ interface AdminSecurityGovernanceServiceInterface
     public function reassignAccessReviewCampaignItem(User $actor, string $campaignId, string $itemId, int $reviewerStaffId, string $reason): void;
 
     public function waiveAccessReviewCampaignItem(User $actor, string $campaignId, string $itemId, string $reason): void;
+
+    public function approveAccessReviewCampaignItemWaiver(User $actor, string $campaignId, string $itemId, string $decision, ?string $reason): void;
 
     public function accessReviewSubjects(User $actor, array $filters): array;
 

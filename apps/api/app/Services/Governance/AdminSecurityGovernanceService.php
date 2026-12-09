@@ -6,10 +6,12 @@ use App\Contracts\Repositories\SecurityGovernanceRepositoryInterface;
 use App\Contracts\Services\AdminSecurityGovernanceServiceInterface;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\Admin\AdminApprovalInboxService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use App\Support\Rbac\RbacRegistry;
 use App\Support\Security\TotpService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
@@ -53,11 +55,14 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
         $this->audit->record($actor, 'security.staff_session.revoked', 'personal_access_token', $tokenId, null, []);
     }
 
-    public function enrollMfa(User $actor, ?string $currentCode): array
+    public function enrollMfa(Request $request, User $actor, ?string $currentCode): array
     {
-        return DB::transaction(function () use ($actor, $currentCode): array {
+        return DB::transaction(function () use ($request, $actor, $currentCode): array {
             $existing = $this->repository->findMfaEnrollmentForUpdate($actor->getKey());
             $isRotation = (bool) ($existing && $existing->enrolled_at !== null);
+            $now = now('UTC');
+            $rotationUpdates = [];
+
             if ($isRotation) {
                 $code = trim((string) ($currentCode ?? ''));
                 abort_if($code === '', 409, 'MFA is already enrolled. Provide current_code to stage secret rotation.');
@@ -65,10 +70,21 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
                 $existingSecret = Crypt::decryptString((string) $existing->totp_secret_encrypted);
                 $step = TotpService::verifyCodeAndGetStep($existingSecret, $code);
                 $validExisting = $step !== null && ($existing->last_used_totp_step === null || $step > (int) $existing->last_used_totp_step);
-                if (! $validExisting && ! empty($existing->recovery_codes_json)) {
+                if ($validExisting) {
+                    $rotationUpdates['last_used_totp_step'] = $step;
+                    $rotationUpdates['last_verified_at'] = $now;
+                } elseif (! empty($existing->recovery_codes_json)) {
                     $hashes = json_decode((string) $existing->recovery_codes_json, true);
                     $candidateHash = hash('sha256', strtoupper($code));
-                    $validExisting = is_array($hashes) && in_array($candidateHash, $hashes, true);
+                    if (is_array($hashes)) {
+                        $idx = array_search($candidateHash, $hashes, true);
+                        if ($idx !== false) {
+                            unset($hashes[$idx]);
+                            $rotationUpdates['recovery_codes_json'] = json_encode(array_values($hashes));
+                            $rotationUpdates['last_verified_at'] = $now;
+                            $validExisting = true;
+                        }
+                    }
                 }
                 abort_unless($validExisting, 422, 'Current MFA verification code is invalid.');
             }
@@ -82,13 +98,20 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
                 $hashedCodes[] = hash('sha256', $generated);
             }
 
-            $now = now('UTC');
+            $token = $actor->currentAccessToken();
+            $tokenId = $token && isset($token->id) ? (int) $token->id : null;
+            $sessionId = $tokenId === null && $request->hasSession() ? $request->session()->getId() : null;
+            $expiresAt = $now->copy()->addMinutes(15);
+
             if ($existing) {
-                $this->repository->updateMfaEnrollment($existing->id, [
+                $this->repository->updateMfaEnrollment($existing->id, array_merge($rotationUpdates, [
                     'pending_totp_secret_encrypted' => Crypt::encryptString($secret),
                     'pending_recovery_codes_json' => json_encode($hashedCodes),
+                    'pending_rotation_token_id' => $tokenId,
+                    'pending_rotation_session_id' => $sessionId,
+                    'pending_rotation_expires_at' => $expiresAt,
                     'updated_at' => $now,
-                ]);
+                ]));
             } else {
                 $this->repository->insertMfaEnrollment([
                     'id' => (string) Str::uuid7(),
@@ -98,6 +121,9 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
                     'last_used_totp_step' => null,
                     'recovery_codes_json' => json_encode($hashedCodes),
                     'pending_recovery_codes_json' => json_encode($hashedCodes),
+                    'pending_rotation_token_id' => $tokenId,
+                    'pending_rotation_session_id' => $sessionId,
+                    'pending_rotation_expires_at' => $expiresAt,
                     'enrolled_at' => null,
                     'created_at' => $now,
                     'updated_at' => $now,
@@ -110,6 +136,7 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
                 'otpauth_uri' => 'otpauth://totp/OTTAdmin:'.rawurlencode((string) $actor->email).'?secret='.$secret.'&issuer=OTTAdmin',
                 'recovery_codes' => $recoveryCodes,
                 'staged_rotation' => $isRotation,
+                'expires_at' => $expiresAt->toIso8601String(),
             ];
         }, 3);
     }
@@ -120,19 +147,44 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
             $enrollment = $this->repository->findMfaEnrollmentForUpdate($actor->getKey());
             abort_unless((bool) $enrollment, 404, 'MFA enrollment has not been initiated.');
 
-            $encryptedCandidate = ! empty($enrollment->pending_totp_secret_encrypted)
+            $isPromotingPending = ! empty($enrollment->pending_totp_secret_encrypted);
+            $now = now('UTC');
+
+            if ($isPromotingPending) {
+                if (empty($enrollment->pending_rotation_expires_at) || $now->gt(Carbon::parse((string) $enrollment->pending_rotation_expires_at, 'UTC'))) {
+                    $this->repository->updateMfaEnrollment($enrollment->id, [
+                        'pending_totp_secret_encrypted' => null,
+                        'pending_recovery_codes_json' => null,
+                        'pending_rotation_token_id' => null,
+                        'pending_rotation_session_id' => null,
+                        'pending_rotation_expires_at' => null,
+                        'updated_at' => $now,
+                    ]);
+                    abort(410, 'Pending MFA rotation has expired. Please initiate enrollment or rotation again.');
+                }
+
+                $token = $actor->currentAccessToken();
+                $tokenId = $token && isset($token->id) ? (int) $token->id : null;
+                $sessionId = $tokenId === null && $request->hasSession() ? $request->session()->getId() : null;
+
+                if ($enrollment->pending_rotation_token_id !== null) {
+                    abort_unless($tokenId !== null && (int) $enrollment->pending_rotation_token_id === $tokenId, 403, 'Pending MFA rotation must be confirmed in the same authenticated session.');
+                } elseif (! empty($enrollment->pending_rotation_session_id)) {
+                    abort_unless($sessionId !== null && (string) $enrollment->pending_rotation_session_id === $sessionId, 403, 'Pending MFA rotation must be confirmed in the same authenticated session.');
+                }
+            }
+
+            $encryptedCandidate = $isPromotingPending
                 ? (string) $enrollment->pending_totp_secret_encrypted
                 : (string) $enrollment->totp_secret_encrypted;
             $secret = Crypt::decryptString($encryptedCandidate);
             $step = TotpService::verifyCodeAndGetStep($secret, $code);
             abort_if($step === null, 422, 'Invalid TOTP verification code.');
 
-            $isPromotingPending = ! empty($enrollment->pending_totp_secret_encrypted);
             if (! $isPromotingPending && $enrollment->last_used_totp_step !== null && $step <= (int) $enrollment->last_used_totp_step) {
                 abort(422, 'This TOTP code has already been used.');
             }
 
-            $now = now('UTC');
             $updates = [
                 'enrolled_at' => $now,
                 'last_used_totp_step' => $step,
@@ -144,6 +196,9 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
                 $updates['recovery_codes_json'] = $enrollment->pending_recovery_codes_json ?? $enrollment->recovery_codes_json;
                 $updates['pending_totp_secret_encrypted'] = null;
                 $updates['pending_recovery_codes_json'] = null;
+                $updates['pending_rotation_token_id'] = null;
+                $updates['pending_rotation_session_id'] = null;
+                $updates['pending_rotation_expires_at'] = null;
                 $this->repository->deleteSessionMfaVerificationsForUser($actor->getKey());
             }
 
@@ -276,23 +331,39 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
 
     public function storeDelegation(User $actor, array $data): ?object
     {
-        if ((int) $data['delegator_id'] !== (int) $actor->getKey()) {
+        $delegatorId = (int) $data['delegator_id'];
+        $delegateId = (int) $data['delegate_id'];
+        $domain = trim((string) $data['domain']);
+
+        abort_if($delegatorId === $delegateId, 422, 'Delegator and delegate must be different staff accounts.');
+
+        $startsTs = strtotime((string) $data['starts_at']);
+        $expiresTs = strtotime((string) $data['expires_at']);
+        abort_if($startsTs === false || $expiresTs === false || $startsTs >= $expiresTs, 422, 'Delegation expires_at must be strictly after starts_at.');
+
+        if ($delegatorId !== (int) $actor->getKey()) {
             abort_unless(ExplicitPermission::allows($actor, 'admin.roles.manage'), 403, 'You may only delegate your own approvals unless authorized to manage roles.');
         }
 
-        foreach ([(int) $data['delegator_id'], (int) $data['delegate_id']] as $staffId) {
+        foreach ([$delegatorId, $delegateId] as $staffId) {
             abort_unless($this->repository->isActiveStaff($staffId), 422, 'Both delegator and delegate must be active staff accounts.');
+        }
+
+        $domainPermission = AdminApprovalInboxService::permissionForDomain($domain);
+        if ($domainPermission !== null) {
+            $delegator = $this->repository->findUserByKey($delegatorId);
+            abort_unless($delegator && ExplicitPermission::allows($delegator, $domainPermission), 422, 'Delegator does not hold the approval permission for this domain.');
         }
 
         $id = (string) Str::uuid7();
         $now = now('UTC');
         $this->repository->insertDelegation([
             'id' => $id,
-            'delegator_id' => (int) $data['delegator_id'],
-            'delegate_id' => (int) $data['delegate_id'],
-            'domain' => trim($data['domain']),
-            'starts_at' => date('Y-m-d H:i:s', strtotime((string) $data['starts_at'])),
-            'expires_at' => date('Y-m-d H:i:s', strtotime((string) $data['expires_at'])),
+            'delegator_id' => $delegatorId,
+            'delegate_id' => $delegateId,
+            'domain' => $domain,
+            'starts_at' => date('Y-m-d H:i:s', $startsTs),
+            'expires_at' => date('Y-m-d H:i:s', $expiresTs),
             'reason' => trim($data['reason']),
             'status' => 'active',
             'created_at' => $now,
@@ -319,10 +390,12 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
             $snapshotHash = hash('sha256', json_encode($this->canonicalizeAccessSnapshot($snapshot), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $id = (string) Str::uuid7();
             $now = now('UTC');
+            $remediationStatus = $data['decision'] === 'certified' ? 'none' : 'pending_remediation';
             $this->repository->insertAccessReview([
                 'id' => $id,
                 'subject_staff_id' => (int) $subject->getKey(),
                 'decision' => $data['decision'],
+                'remediation_status' => $remediationStatus,
                 'notes' => trim($data['notes']),
                 'campaign_id' => $data['campaign_id'] ?? null,
                 'access_snapshot' => $snapshotJson,
@@ -337,6 +410,7 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
             $this->audit->record($actor, 'security.access_review.recorded', 'admin_access_review', $id, null, [
                 'subject_staff_id' => (int) $subject->getKey(),
                 'decision' => $data['decision'],
+                'remediation_status' => $remediationStatus,
                 'campaign_id' => $data['campaign_id'] ?? null,
                 'snapshot_hash' => $snapshotHash,
                 'role_count' => count($snapshot['roles']),
@@ -349,6 +423,45 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
             }
 
             return $this->repository->findAccessReview($id);
+        }, 3);
+    }
+
+    public function verifyAccessReviewRemediation(User $actor, string $reviewId, string $notes): ?object
+    {
+        return DB::transaction(function () use ($actor, $reviewId, $notes): ?object {
+            $review = $this->repository->findAccessReview($reviewId, true);
+            abort_unless((bool) $review, 404, 'Access review not found.');
+            abort_unless(($review->remediation_status ?? 'none') === 'pending_remediation', 409, 'Only access reviews pending remediation can be verified.');
+            abort_if((int) $review->subject_staff_id === (int) $actor->getKey(), 403, 'Staff may not verify remediation for their own account.');
+
+            $subject = $this->repository->findUserForUpdateOrFail((int) $review->subject_staff_id);
+            $postSnapshot = $this->accessReviewSnapshot($subject->fresh());
+            $postJson = json_encode($postSnapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            $postHash = hash('sha256', json_encode($this->canonicalizeAccessSnapshot($postSnapshot), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+            abort_if($postHash === (string) $review->snapshot_hash, 422, 'No effective access changes detected since the access review was recorded.');
+
+            $now = now('UTC');
+            $this->repository->updateAccessReview($reviewId, [
+                'remediation_status' => 'verified',
+                'remediation_notes' => trim($notes),
+                'remediated_by' => $actor->getKey(),
+                'remediated_at' => $now,
+                'post_remediation_snapshot' => $postJson,
+                'post_remediation_snapshot_hash' => $postHash,
+                'updated_at' => $now,
+            ]);
+
+            $this->audit->record($actor, 'security.access_review.remediation_verified', 'admin_access_review', $reviewId, [
+                'remediation_status' => $review->remediation_status,
+                'snapshot_hash' => $review->snapshot_hash,
+            ], [
+                'remediation_status' => 'verified',
+                'post_remediation_snapshot_hash' => $postHash,
+                'notes' => trim($notes),
+            ]);
+
+            return $this->repository->findAccessReview($reviewId);
         }, 3);
     }
 
@@ -385,6 +498,11 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
     public function waiveAccessReviewCampaignItem(User $actor, string $campaignId, string $itemId, string $reason): void
     {
         $this->campaigns->waiveItem($actor, $campaignId, $itemId, $reason, $this->audit);
+    }
+
+    public function approveAccessReviewCampaignItemWaiver(User $actor, string $campaignId, string $itemId, string $decision, ?string $reason): void
+    {
+        $this->campaigns->approveItemWaiver($actor, $campaignId, $itemId, $decision, $reason, $this->audit);
     }
 
     public function accessReviewSubjects(User $actor, array $filters): array
@@ -543,15 +661,21 @@ class AdminSecurityGovernanceService implements AdminSecurityGovernanceServiceIn
             ])
             ->all();
         $directPermissions = $subject->permissions->pluck('name')->map(fn ($name): string => (string) $name)->sort()->values()->all();
+        $temporaryPermissions = $this->repository->getActiveTemporaryPermissionsForStaff($subject->getKey())
+            ->map(fn (object $grant): array => [
+                'permission' => (string) $grant->permission,
+                'department_scope' => $grant->department_scope,
+                'scope_type' => ! empty($grant->department_scope) ? 'department' : 'global',
+                'expires_at' => $grant->expires_at,
+                'is_effective' => true,
+            ])
+            ->all();
         $effectivePermissions = collect($roles)->flatMap(fn (array $role): array => $role['permissions'])
             ->merge($directPermissions)
+            ->merge(collect($temporaryPermissions)->pluck('permission'))
             ->unique()
             ->sort()
             ->values()
-            ->all();
-
-        $temporaryPermissions = $this->repository->getActiveTemporaryPermissionsForStaff($subject->getKey())
-            ->map(fn (object $grant): array => (array) $grant)
             ->all();
         $delegations = $this->repository->getActiveDelegationsForStaff($subject->getKey())
             ->map(fn (object $delegation): array => (array) $delegation)

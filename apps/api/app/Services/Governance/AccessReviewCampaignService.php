@@ -191,20 +191,81 @@ final class AccessReviewCampaignService
             $item = DB::table('admin_access_review_campaign_items')->where('id', $itemId)
                 ->where('campaign_id', $campaignId)->lockForUpdate()->first();
             abort_unless($item, 404, 'Campaign assignment not found.');
-            abort_unless($item->status === 'pending', 409, 'Only pending campaign items can be waived.');
+            abort_unless($item->status === 'pending', 409, 'Only pending campaign items can request a waiver.');
+            abort_if((int) $item->subject_staff_id === (int) $actor->getKey(), 403, 'Staff may not request a waiver for their own access review.');
 
             $now = now('UTC');
-            DB::table('admin_access_review_campaign_items')->where('id', $itemId)->update(['status' => 'waived', 'updated_at' => $now]);
+            DB::table('admin_access_review_campaign_items')->where('id', $itemId)->update([
+                'status' => 'pending_waiver',
+                'waiver_requested_by' => $actor->getKey(),
+                'waiver_requested_at' => $now,
+                'waiver_reason' => trim($reason),
+                'updated_at' => $now,
+            ]);
             DB::table('admin_access_review_campaign_events')->insert([
                 'id' => (string) Str::uuid7(), 'campaign_id' => $campaignId, 'item_id' => $itemId,
-                'event_type' => 'waived', 'actor_id' => $actor->getKey(), 'from_reviewer_id' => (int) $item->reviewer_staff_id,
+                'event_type' => 'waiver_requested', 'actor_id' => $actor->getKey(), 'from_reviewer_id' => (int) $item->reviewer_staff_id,
                 'to_reviewer_id' => null, 'reason' => trim($reason), 'created_at' => $now,
             ]);
-            $audit->record($actor, 'security.access_review_campaign.item_waived', 'admin_access_review_campaign_item', $itemId, null, [
+            $audit->record($actor, 'security.access_review_campaign.waiver_requested', 'admin_access_review_campaign_item', $itemId, null, [
                 'campaign_id' => $campaignId, 'subject_staff_id' => (int) $item->subject_staff_id,
                 'reviewer_staff_id' => (int) $item->reviewer_staff_id, 'reason' => trim($reason),
             ]);
-            $this->completeCampaignIfResolved($campaignId, $now);
+        }, 3);
+    }
+
+    public function approveItemWaiver(User $actor, string $campaignId, string $itemId, string $decision, ?string $reason, AdminAuditLogger $audit): void
+    {
+        DB::transaction(function () use ($actor, $campaignId, $itemId, $decision, $reason, $audit): void {
+            $campaign = DB::table('admin_access_review_campaigns')->where('id', $campaignId)
+                ->where('status', 'active')->lockForUpdate()->first();
+            abort_unless($campaign, 409, 'This access review campaign is not active.');
+            $item = DB::table('admin_access_review_campaign_items')->where('id', $itemId)
+                ->where('campaign_id', $campaignId)->lockForUpdate()->first();
+            abort_unless($item, 404, 'Campaign assignment not found.');
+            abort_unless($item->status === 'pending_waiver', 409, 'Only items pending waiver approval can be decided.');
+            abort_if((int) $item->waiver_requested_by === (int) $actor->getKey(), 403, 'Independent approver is required to approve or reject an access review waiver.');
+            abort_if((int) $item->subject_staff_id === (int) $actor->getKey(), 403, 'Staff may not approve a waiver for their own access review.');
+
+            $now = now('UTC');
+            $note = trim((string) ($reason ?? ''));
+
+            if ($decision === 'approve') {
+                DB::table('admin_access_review_campaign_items')->where('id', $itemId)->update([
+                    'status' => 'waived',
+                    'waiver_approved_by' => $actor->getKey(),
+                    'waiver_approved_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                DB::table('admin_access_review_campaign_events')->insert([
+                    'id' => (string) Str::uuid7(), 'campaign_id' => $campaignId, 'item_id' => $itemId,
+                    'event_type' => 'waived', 'actor_id' => $actor->getKey(), 'from_reviewer_id' => (int) $item->reviewer_staff_id,
+                    'to_reviewer_id' => null, 'reason' => $note !== '' ? $note : ($item->waiver_reason ?? 'Waiver approved'), 'created_at' => $now,
+                ]);
+                $audit->record($actor, 'security.access_review_campaign.item_waived', 'admin_access_review_campaign_item', $itemId, null, [
+                    'campaign_id' => $campaignId, 'subject_staff_id' => (int) $item->subject_staff_id,
+                    'waiver_requested_by' => $item->waiver_requested_by, 'reason' => $note !== '' ? $note : $item->waiver_reason,
+                ]);
+                $this->completeCampaignIfResolved($campaignId, $now);
+
+                return;
+            }
+
+            DB::table('admin_access_review_campaign_items')->where('id', $itemId)->update([
+                'status' => 'pending',
+                'waiver_requested_by' => null,
+                'waiver_requested_at' => null,
+                'updated_at' => $now,
+            ]);
+            DB::table('admin_access_review_campaign_events')->insert([
+                'id' => (string) Str::uuid7(), 'campaign_id' => $campaignId, 'item_id' => $itemId,
+                'event_type' => 'waiver_rejected', 'actor_id' => $actor->getKey(), 'from_reviewer_id' => (int) $item->reviewer_staff_id,
+                'to_reviewer_id' => null, 'reason' => $note !== '' ? $note : 'Waiver rejected', 'created_at' => $now,
+            ]);
+            $audit->record($actor, 'security.access_review_campaign.waiver_rejected', 'admin_access_review_campaign_item', $itemId, null, [
+                'campaign_id' => $campaignId, 'subject_staff_id' => (int) $item->subject_staff_id,
+                'reason' => $note !== '' ? $note : 'Waiver rejected',
+            ]);
         }, 3);
     }
 

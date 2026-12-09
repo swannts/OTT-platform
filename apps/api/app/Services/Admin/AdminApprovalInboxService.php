@@ -122,22 +122,55 @@ final class AdminApprovalInboxService implements AdminApprovalInboxServiceInterf
         return $processed;
     }
 
+    public static function permissionForDomain(string $domain): ?string
+    {
+        return self::SOURCES[$domain]['permission'] ?? null;
+    }
+
+    /** @return array<int, string> */
+    private function activeDelegatedDomains(User $user): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('admin_approval_delegations')) {
+            return [];
+        }
+
+        $rows = DB::table('admin_approval_delegations as d')
+            ->join('users as delegator', 'delegator.id', '=', 'd.delegator_id')
+            ->where('d.delegate_id', $user->getKey())
+            ->where('d.status', 'active')
+            ->whereNull('d.revoked_at')
+            ->where('d.starts_at', '<=', now('UTC'))
+            ->where('d.expires_at', '>', now('UTC'))
+            ->where('delegator.status', 1)
+            ->where('delegator.is_banned', 0)
+            ->get(['d.domain', 'd.delegator_id']);
+
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $delegators = User::query()
+            ->whereIn('id', $rows->pluck('delegator_id')->unique()->all())
+            ->get()
+            ->keyBy('id');
+
+        $domains = [];
+        foreach ($rows as $row) {
+            $domain = (string) $row->domain;
+            $source = self::SOURCES[$domain] ?? null;
+            $delegator = $delegators->get((int) $row->delegator_id);
+            if ($source && $delegator && ExplicitPermission::allows($delegator, $source['permission'])) {
+                $domains[] = $domain;
+            }
+        }
+
+        return array_values(array_unique($domains));
+    }
+
     /** @return array{data:array<int,array<string,mixed>>,meta:array<string,mixed>} */
     public function pending(User $user, ?string $domain, int $page, int $perPage, string $assignment = 'all'): array
     {
-        $delegatedDomains = \Illuminate\Support\Facades\Schema::hasTable('admin_approval_delegations')
-            ? DB::table('admin_approval_delegations as d')
-                ->join('users as delegator', 'delegator.id', '=', 'd.delegator_id')
-                ->where('d.delegate_id', $user->getKey())
-                ->where('d.status', 'active')
-                ->whereNull('d.revoked_at')
-                ->where('d.starts_at', '<=', now('UTC'))
-                ->where('d.expires_at', '>', now('UTC'))
-                ->where('delegator.status', 1)
-                ->where('delegator.is_banned', 0)
-                ->pluck('d.domain')
-                ->all()
-            : [];
+        $delegatedDomains = $this->activeDelegatedDomains($user);
 
         if ($domain !== null) {
             abort_unless(isset(self::SOURCES[$domain]), 422);
@@ -249,7 +282,8 @@ final class AdminApprovalInboxService implements AdminApprovalInboxServiceInterf
     {
         abort_unless(isset(self::SOURCES[$domain]), 422);
         $source = self::SOURCES[$domain];
-        abort_unless(ExplicitPermission::allows($actor, $source['permission']), 403);
+        $delegated = in_array($domain, $this->activeDelegatedDomains($actor), true);
+        abort_unless(ExplicitPermission::allows($actor, $source['permission']) || $delegated, 403);
         abort_if($subjectId === '' || strlen($subjectId) > 64, 422);
 
         return DB::transaction(function () use ($actor, $domain, $subjectId, $assigneeId, $source, $audit): array {
@@ -306,18 +340,7 @@ final class AdminApprovalInboxService implements AdminApprovalInboxServiceInterf
     {
         abort_unless(isset(self::SOURCES[$domain]), 422);
         $source = self::SOURCES[$domain];
-        $delegated = \Illuminate\Support\Facades\Schema::hasTable('admin_approval_delegations')
-            && DB::table('admin_approval_delegations as d')
-                ->join('users as delegator', 'delegator.id', '=', 'd.delegator_id')
-                ->where('d.delegate_id', $actor->getKey())
-                ->where('d.domain', $domain)
-                ->where('d.status', 'active')
-                ->whereNull('d.revoked_at')
-                ->where('d.starts_at', '<=', now('UTC'))
-                ->where('d.expires_at', '>', now('UTC'))
-                ->where('delegator.status', 1)
-                ->where('delegator.is_banned', 0)
-                ->exists();
+        $delegated = in_array($domain, $this->activeDelegatedDomains($actor), true);
         abort_unless(ExplicitPermission::allows($actor, $source['permission']) || $delegated, 403);
         abort_if($subjectId === '' || strlen($subjectId) > 64, 422);
 

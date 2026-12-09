@@ -85,6 +85,51 @@ final class ExplicitPermission
 
     public static function allowsForDepartment(User $user, string $name, string $resourceDepartment): bool
     {
-        return self::allows($user, $name, $resourceDepartment);
+        if (! self::allows($user, $name, $resourceDepartment)) {
+            return false;
+        }
+
+        if (self::hasPermanentPermission($user, 'admin.departments.manage')
+            || self::hasPermanentPermission($user, 'admin.roles.manage')) {
+            return true;
+        }
+
+        if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
+            return true;
+        }
+
+        $hasDepartmentMemberships = DB::table('admin_department_staff')
+            ->where('user_id', $user->getKey())
+            ->exists();
+
+        if (! $hasDepartmentMemberships) {
+            return true;
+        }
+
+        return DB::table('admin_department_staff as ds')
+            ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+            ->where('ds.user_id', $user->getKey())
+            ->where('d.is_active', true)
+            ->where(function ($q) use ($resourceDepartment): void {
+                $q->where('d.id', $resourceDepartment)->orWhere('d.slug', $resourceDepartment);
+            })
+            ->exists();
+    }
+
+    private static function hasPermanentPermission(User $user, string $name): bool
+    {
+        $permission = Permission::query()
+            ->where('name', $name)
+            ->where('guard_name', 'web')
+            ->first();
+
+        if ($permission === null) {
+            return false;
+        }
+
+        return $user->permissions()->whereKey($permission->getKey())->exists()
+            || $user->roles()->where('roles.is_active', true)->whereHas('permissions', static function ($query) use ($permission): void {
+                $query->whereKey($permission->getKey());
+            })->exists();
     }
 }
