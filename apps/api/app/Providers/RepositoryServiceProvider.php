@@ -30,6 +30,7 @@ use App\Contracts\Repositories\SubscriptionOpsRepositoryInterface;
 use App\Contracts\Repositories\SubscriptionRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
 use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
+use App\Contracts\Repositories\MarketingRepositoryInterface;
 use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
 use App\Contracts\Repositories\VastCampaignRepositoryInterface;
 use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
@@ -61,6 +62,7 @@ use App\Contracts\Services\AdminSubscriptionServiceInterface;
 use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
+use App\Contracts\Services\AdminMarketingServiceInterface;
 use App\Contracts\Services\AdminTechnicalOperationsServiceInterface;
 use App\Contracts\Services\AdminVastCampaignServiceInterface;
 use App\Contracts\Services\AdminVideoCatalogServiceInterface;
@@ -71,6 +73,7 @@ use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
 use App\Repositories\Advertising\AdvertisingOpsRepository;
 use App\Repositories\Advertising\VastCampaignRepository;
+use App\Repositories\Marketing\MarketingRepository;
 use App\Repositories\Cms\AdminCmsFaqRepository;
 use App\Repositories\Cms\AdminCmsPageRepository;
 use App\Repositories\Content\CatalogImportRunRepository;
@@ -103,6 +106,7 @@ use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
 use App\Services\Advertising\AdminAdvertisingOpsService;
 use App\Services\Advertising\AdminVastCampaignService;
+use App\Services\Marketing\AdminMarketingService;
 use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
@@ -209,5 +213,7 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminCmsFaqServiceInterface::class => AdminCmsFaqService::class,
         AdminCmsPageRepositoryInterface::class => AdminCmsPageRepository::class,
         AdminCmsPageServiceInterface::class => AdminCmsPageService::class,
+        MarketingRepositoryInterface::class => MarketingRepository::class,
+        AdminMarketingServiceInterface::class => AdminMarketingService::class,
     ];
 }
