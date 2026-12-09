@@ -459,11 +459,14 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->orderBy('bucket')
             ->get();
 
-        $refundTotalMinor = (int) DB::table('refund_requests')
+        $refundsByCurrency = DB::table('refund_requests')
             ->where('status', 'succeeded')
             ->whereBetween('executed_at', [$startUtc, $endUtc])
-            ->where('currency', 'BDT')
-            ->sum('amount_minor');
+            ->selectRaw('currency, COUNT(*) as refund_count, COALESCE(SUM(amount_minor), 0) as refund_minor')
+            ->groupBy('currency')
+            ->get()
+            ->keyBy('currency');
+        $refundTotalMinor = (int) ($refundsByCurrency->get('BDT')->refund_minor ?? 0);
 
         $windowDays = max(1, (int) Carbon::parse($from, 'Asia/Dhaka')->diffInDays(Carbon::parse($to, 'Asia/Dhaka')) + 1);
         $prevFromUtc = Carbon::parse($from, 'Asia/Dhaka')->subDays($windowDays)->startOfDay()->utc()->toDateTimeString();
@@ -508,13 +511,49 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         $settlement = DB::table('finance_settlement_lines as line')
             ->join('finance_settlement_batches as batch', 'batch.id', '=', 'line.batch_id')
+            ->where('batch.status', 'posted')
             ->whereNotNull('line.settled_at')
             ->whereBetween('line.settled_at', [$startUtc, $endUtc])
             ->where('line.currency', 'BDT')
             ->where('line.match_status', 'matched')
             ->selectRaw('COALESCE(SUM(line.gross_minor), 0) as gross_minor, COALESCE(SUM(line.net_minor), 0) as net_minor, COALESCE(SUM(line.gateway_fee_minor), 0) as fee_minor')
             ->first();
+        $settlementsByCurrency = DB::table('finance_settlement_lines as line')
+            ->join('finance_settlement_batches as batch', 'batch.id', '=', 'line.batch_id')
+            ->where('batch.status', 'posted')
+            ->whereNotNull('line.settled_at')
+            ->whereBetween('line.settled_at', [$startUtc, $endUtc])
+            ->where('line.match_status', 'matched')
+            ->selectRaw('line.currency, COUNT(*) as line_count, COALESCE(SUM(line.gross_minor), 0) as gross_minor, COALESCE(SUM(line.net_minor), 0) as net_minor, COALESCE(SUM(line.gateway_fee_minor), 0) as fee_minor')
+            ->groupBy('line.currency')
+            ->get();
         $gatewayFeesMinor = (int) ($settlement->fee_minor ?? 0);
+
+        $collectedByCurrency = $series->groupBy('currency')->map(function ($payments, string $currency) use ($refundsByCurrency): array {
+            $gross = (int) $payments->sum('gross_minor');
+            $refund = (int) ($refundsByCurrency->get($currency)->refund_minor ?? 0);
+
+            return [
+                'currency' => $currency,
+                'transaction_count' => (int) $payments->sum('tx_count'),
+                'gross_minor' => $gross,
+                'refund_minor' => $refund,
+                'net_collected_minor' => $gross - $refund,
+            ];
+        })->values();
+        // Refunds can occur in a window with no new collections. Keep those
+        // currencies visible and preserve negative net cash for that period.
+        foreach ($refundsByCurrency as $currency => $refund) {
+            if (! $collectedByCurrency->contains(fn (array $row): bool => $row['currency'] === $currency)) {
+                $collectedByCurrency->push([
+                    'currency' => $currency,
+                    'transaction_count' => 0,
+                    'gross_minor' => 0,
+                    'refund_minor' => (int) $refund->refund_minor,
+                    'net_collected_minor' => -((int) $refund->refund_minor),
+                ]);
+            }
+        }
 
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka', 'granularity' => $granularity],
@@ -526,6 +565,9 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ],
             'series' => $series,
             'refund_total_minor' => $refundTotalMinor,
+            'refunds_by_currency' => $refundsByCurrency->values(),
+            'collected_by_currency' => $collectedByCurrency,
+            'settlements_by_currency' => $settlementsByCurrency,
             'gateway_fees_minor' => $gatewayFeesMinor,
             'settled_gross_minor' => (int) ($settlement->gross_minor ?? 0),
             'settled_net_minor' => (int) ($settlement->net_minor ?? 0),

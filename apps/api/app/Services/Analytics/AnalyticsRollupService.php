@@ -527,6 +527,7 @@ final class AnalyticsRollupService
                 'is_paused' => (bool) $latest->is_paused,
                 'is_buffering' => (bool) $latest->is_buffering,
                 'last_heartbeat_at' => $latest->last_heartbeat_at,
+                'last_lifecycle_at' => $latest->last_lifecycle_at,
                 'first_started_at' => $snapshot->first_started_at,
                 'updated_at' => now('UTC'),
             ];
@@ -671,6 +672,7 @@ final class AnalyticsRollupService
                         'end_reached' => (bool) ($existing->end_reached ?? false),
                         'abandoned' => (bool) ($existing->abandoned ?? false),
                         'last_heartbeat_at' => $existing->last_heartbeat_at ?? null,
+                        'last_lifecycle_at' => $existing->last_lifecycle_at ?? null,
                         'first_started_at' => $existing->first_started_at ?? ($event->event_type === 'playback_started' ? $event->occurred_at : null),
                     ];
                 }
@@ -678,6 +680,29 @@ final class AnalyticsRollupService
                 $session = &$sessionUpdates[$sid];
                 $mediaVersion = $session['media_version'];
                 $pos = $event->position_seconds !== null ? max(0, (int) $event->position_seconds) : $session['last_position_seconds'];
+                $sequence = (int) ($event->sequence_number ?? 0);
+                $eventAt = Carbon::parse((string) $event->occurred_at, 'UTC');
+                $statefulLifecycleEvents = [
+                    'playback_started', 'playback_paused', 'playback_resumed',
+                    'playback_seeked', 'playback_buffering_started', 'playback_buffering_ended',
+                    'playback_completed', 'playback_ended',
+                ];
+                $isStatefulLifecycleEvent = in_array($event->event_type, $statefulLifecycleEvents, true);
+                $lastLifecycleAt = $session['last_lifecycle_at'] !== null
+                    ? Carbon::parse((string) $session['last_lifecycle_at'], 'UTC')
+                    : null;
+                $isOlderLifecycleEvent = $isStatefulLifecycleEvent && (
+                    ($sequence > 0 && $session['last_sequence'] > 0 && $sequence <= $session['last_sequence'])
+                    || ($lastLifecycleAt !== null && $eventAt->lt($lastLifecycleAt))
+                );
+                if ($isOlderLifecycleEvent) {
+                    unset($session);
+                    continue;
+                }
+                if ($isStatefulLifecycleEvent) {
+                    $session['last_lifecycle_at'] = $event->occurred_at;
+                    $session['last_sequence'] = max($session['last_sequence'], $sequence);
+                }
                 $primaryBucket = (int) floor($pos / self::BUCKET_SECONDS);
                 $primaryRetKey = $contentType.'|'.$contentId.'|'.$mediaVersion.'|'.$primaryBucket;
                 $primaryDailyRetKey = $dhakaDate.'|'.$primaryRetKey;
@@ -761,13 +786,14 @@ final class AnalyticsRollupService
                         $session['last_position_seconds'] = $pos;
                         break;
                     case 'playback_heartbeat':
-                        $seq = (int) ($event->sequence_number ?? 0);
+                        $seq = $sequence;
                         $signedElapsed = $session['last_heartbeat_at'] !== null
                             ? (int) Carbon::parse((string) $session['last_heartbeat_at'], 'UTC')->diffInSeconds(Carbon::parse((string) $event->occurred_at, 'UTC'), false)
                             : 30;
 
                         $isOutOfOrder = ($session['last_heartbeat_at'] !== null && $signedElapsed < 0)
-                            || ($seq > 0 && $session['last_sequence'] > 0 && $seq <= $session['last_sequence']);
+                            || ($lastLifecycleAt !== null && $eventAt->lt($lastLifecycleAt))
+                            || ($seq > 0 && $session['last_sequence'] > 0 && $seq < $session['last_sequence']);
 
                         if ($isOutOfOrder) {
                             // Delayed/out-of-order heartbeat: only fill missing unique coverage within known bounds; never advance head or add rewatch
@@ -822,6 +848,7 @@ final class AnalyticsRollupService
                             $session['last_position_seconds'] = $pos;
                             $session['last_heartbeat_at'] = $event->occurred_at;
                             $session['last_sequence'] = max($session['last_sequence'], $seq);
+                            $session['last_lifecycle_at'] = $event->occurred_at;
                             break;
                         }
 
@@ -899,6 +926,7 @@ final class AnalyticsRollupService
                         $session['max_position_seconds'] = max($session['max_position_seconds'], $pos);
                         $session['last_heartbeat_at'] = $event->occurred_at;
                         $session['last_sequence'] = max($session['last_sequence'], $seq);
+                        $session['last_lifecycle_at'] = $event->occurred_at;
 
                         if ($inAggregateWindow) {
                             $dailyViewerRows[$dailyKey.'|'.$viewerKey] = [
@@ -934,11 +962,12 @@ final class AnalyticsRollupService
                         break;
                 }
 
-                // Canonical completion criteria: end_reached AND validated coverage >= 85% of duration (or >= 90s when duration unknown)
+                // Unknown-duration content is not classified as complete until an
+                // authoritative duration or approved content-type policy exists.
                 $dur = $session['content_duration_seconds'];
                 $isLive = in_array(strtolower($contentType), ['live_tv', 'livetv'], true);
-                $requiredCoverage = ($dur !== null && $dur > 0) ? max(1, (int) floor($dur * 0.85)) : 90;
-                if (! $isLive && ! $session['completed'] && $session['end_reached'] && $session['unique_coverage_seconds'] >= $requiredCoverage) {
+                $requiredCoverage = $dur !== null && $dur > 0 ? max(1, (int) floor($dur * 0.85)) : null;
+                if (! $isLive && $requiredCoverage !== null && ! $session['completed'] && $session['end_reached'] && $session['unique_coverage_seconds'] >= $requiredCoverage) {
                     $session['completed'] = true;
                     if ($inAggregateWindow) {
                         $dailyCounters[$dailyKey]['completions']++;
@@ -972,6 +1001,7 @@ final class AnalyticsRollupService
                         'end_reached' => $sRow['end_reached'],
                         'abandoned' => $sRow['abandoned'],
                         'last_heartbeat_at' => $sRow['last_heartbeat_at'],
+                        'last_lifecycle_at' => $sRow['last_lifecycle_at'],
                         'first_started_at' => $sRow['first_started_at'],
                         'updated_at' => $now,
                         'created_at' => $now,

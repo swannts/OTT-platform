@@ -1174,16 +1174,6 @@ class CoreServiceApis {
     );
   }
 
-  static Future<PaymentMethodModel> getAvailablePaymentMethods() async {
-    return PaymentMethodModel.fromJson(
-      await getApiResponse(
-        APIEndPoints.paymentMethod,
-        method: HttpMethodType.GET,
-        manageApiVersion: API_VERSION > 2,
-      ),
-    );
-  }
-
   static Future<Map<String, dynamic>> getTrialEligibility(int planId) async {
     final response = await getApiResponse(
       '${APIEndPoints.trialEligibility}?plan_id=$planId',
@@ -1197,50 +1187,6 @@ class CoreServiceApis {
     final response = await getApiResponse(
       APIEndPoints.trialEnrollment,
       request: {'plan_id': planId},
-      method: HttpMethodType.POST,
-      manageApiVersion: true,
-    );
-    return Map<String, dynamic>.from(response['data'] as Map);
-  }
-
-  static Future<Map<String, dynamic>> createMobilePaymentIntent(
-      {required Map request}) async {
-    final response = await getApiResponse(
-      'mobile/payment-intent',
-      request: request,
-      method: HttpMethodType.POST,
-      manageApiVersion: true,
-    );
-    return Map<String, dynamic>.from(response['data'] as Map);
-  }
-
-  static Future<Map<String, dynamic>> verifyMobilePaymentIntent(
-      {required String paymentIntentId}) async {
-    final response = await getApiResponse(
-      'mobile/verify-payment-intent',
-      request: {'payment_intent_id': paymentIntentId},
-      method: HttpMethodType.POST,
-      manageApiVersion: true,
-    );
-    return Map<String, dynamic>.from(response['data'] as Map);
-  }
-
-  static Future<Map<String, dynamic>> processMobileGatewayPayment(
-      {required String endpoint, required Map request}) async {
-    final response = await getApiResponse(
-      endpoint,
-      request: request,
-      method: HttpMethodType.POST,
-      manageApiVersion: true,
-    );
-    return Map<String, dynamic>.from(response['data'] as Map);
-  }
-
-  static Future<Map<String, dynamic>> verifyMobileGatewayPayment(
-      {required String endpoint, required Map request}) async {
-    final response = await getApiResponse(
-      endpoint,
-      request: request,
       method: HttpMethodType.POST,
       manageApiVersion: true,
     );

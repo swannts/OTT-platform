@@ -17,7 +17,7 @@ class SubscriptionTrialTest extends TestCase
     {
         $user = User::factory()->create();
         $plan = $this->trialPlan();
-        $payload = ['plan_id' => $plan->id, 'payment_method' => 'stripe'];
+        $payload = ['plan_id' => $plan->id, 'payment_method' => 'sslcommerz'];
 
         $first = $this->actingAs($user, 'sanctum')->postJson('/api/v3/subscription/process-payment', $payload)
             ->assertOk()->assertJsonPath('data.is_trial', true);
@@ -31,7 +31,7 @@ class SubscriptionTrialTest extends TestCase
         $this->assertDatabaseCount('subscriptions', 1);
     }
 
-    public function test_trial_is_denied_after_any_prior_subscription_and_mobile_checkout_supports_trials(): void
+    public function test_trial_is_denied_after_any_prior_subscription_and_mobile_checkout_is_disabled(): void
     {
         $user = User::factory()->create();
         $plan = $this->trialPlan();
@@ -42,13 +42,13 @@ class SubscriptionTrialTest extends TestCase
         ]);
 
         $this->actingAs($user, 'sanctum')->postJson('/api/v3/subscription/process-payment', [
-            'plan_id' => $plan->id, 'payment_method' => 'stripe',
+            'plan_id' => $plan->id, 'payment_method' => 'sslcommerz',
         ])->assertStatus(409);
 
         $newUser = User::factory()->create();
         $this->actingAs($newUser, 'sanctum')->postJson('/api/v3/mobile/payment-intent', [
             'purchase_type' => 'subscription', 'plan_id' => $plan->id,
-        ])->assertOk()->assertJsonPath('data.is_trial', true);
+        ])->assertStatus(410);
     }
 
     private function trialPlan(): Plan

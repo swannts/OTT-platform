@@ -90,6 +90,7 @@ export function CustomDashboardsPage() {
     const label = mDef?.display_name || w.metric_key;
     const trend = liveData?.content?.daily_trend || [];
     const revSeries = liveData?.revenue?.series || [];
+    const bdtRevSeries = revSeries.filter((row) => row.currency === 'BDT');
 
     if (w.chart_type === 'kpi') {
       let val = 'Unavailable';
@@ -100,8 +101,8 @@ export function CustomDashboardsPage() {
       } else if (w.metric_key === 'active_paid_subscriber') {
         val = liveData?.subscribers?.summary?.active_paid_unique_users ?? 0;
       } else if (w.metric_key === 'net_collected_revenue') {
-        const gross = revSeries.reduce((s, r) => s + Number(r.gross_minor || 0), 0);
-        val = formatBdtMinor(Math.max(0, gross - Number(liveData?.revenue?.refund_total_minor || 0)));
+        const gross = bdtRevSeries.reduce((s, r) => s + Number(r.gross_minor || 0), 0);
+        val = formatBdtMinor(gross - Number(liveData?.revenue?.refund_total_minor || 0));
       } else if (w.metric_key === 'concurrent_viewer') {
         val = liveData?.streaming?.concurrent_sessions?.active_sessions ?? 0;
       }
@@ -119,11 +120,11 @@ export function CustomDashboardsPage() {
 
     const isRevenue = String(w.metric_key).includes('revenue') || String(w.metric_key).includes('arpu');
     const categories = isRevenue
-      ? [...new Set(revSeries.map((r) => r.bucket))]
+      ? [...new Set(bdtRevSeries.map((r) => r.bucket))]
       : trend.map((r) => r.metric_date);
     const values = isRevenue
       ? categories.map((b) =>
-          revSeries
+          bdtRevSeries
             .filter((r) => r.bucket === b)
             .reduce((s, r) => s + Number(r.gross_minor || 0), 0) / 100,
         )

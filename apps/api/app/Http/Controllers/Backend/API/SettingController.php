@@ -54,89 +54,9 @@ class SettingController extends Controller
         // Define the specific names you want to include
         $specificNames = ['app_name', 'footer_text', 'primary', 'onesignal_app_id', 'onesignal_channel_id', 'helpline_number', 'copyright', 'inquriy_email', 'site_description', 'customer_app_play_store', 'customer_app_app_store', 'isForceUpdate', 'version_code'];
 
-        foreach ($settings as $name => $value) {
-            if (in_array($name, $specificNames)) {
-                if (strpos($name, 'razorpay_') === 0 && $settings['razor_payment_method'] == 1) {
-                    $nestedKey = 'razor_pay';
-
-                    $nestedName = str_replace('', 'razorpay_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                } elseif (strpos($name, 'stripe_') === 0 && $settings['str_payment_method'] == 1) {
-                    $nestedKey = 'stripe_pay';
-                    $nestedName = str_replace('', 'stripe_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                } elseif (strpos($name, 'paystack_') === 0 && $settings['paystack_payment_method'] == 1) {
-                    $nestedKey = 'paystack_pay';
-                    $nestedName = str_replace('', 'paystack_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                } elseif (strpos($name, 'paypal_') === 0 && $settings['paypal_payment_method'] == 1) {
-                    $nestedKey = 'paypal_pay';
-                    $nestedName = str_replace('', 'paypal_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                } elseif (strpos($name, 'flutterwave_') === 0 && $settings['flutterwave_payment_method'] == 1) {
-                    $nestedKey = 'flutterwave_pay';
-                    $nestedName = str_replace('', 'flutterwave_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-
-                }elseif (strpos($name, 'cinet_') === 0 && $settings['cinet_payment_method'] == 1) {
-                    $nestedKey = 'cinet_pay';
-                    $nestedName = str_replace('', 'cinet_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                }elseif (strpos($name, 'sadad_') === 0 && $settings['sadad_payment_method'] == 1) {
-                    $nestedKey = 'sadad_pay';
-                    $nestedName = str_replace('', 'sadad_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                }elseif (strpos($name, 'airtel_') === 0 && $settings['airtel_payment_method'] == 1) {
-                    $nestedKey = 'airtel_pay';
-                    $nestedName = str_replace('', 'airtel_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                }elseif (strpos($name, 'phonepe_') === 0 && $settings['phonepe_payment_method'] == 1) {
-                    $nestedKey = 'phonepe_pay';
-                    $nestedName = str_replace('', 'phonepe_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                }elseif (strpos($name, 'midtrans_') === 0 && $settings['midtrans_payment_method'] == 1) {
-                    $nestedKey = 'midtrans_pay';
-                    $nestedName = str_replace('', 'midtrans_', $name);
-                    if (!isset($response[$nestedKey])) {
-                        $response[$nestedKey] = [];
-                    }
-                    $response[$nestedKey][$nestedName] = $value;
-                }
-
-                if (!strpos($name, 'onesignal_') === 0) {
-                    $response[$name] = $value;
-                } elseif (!strpos($name, 'stripe_') === 0) {
-                    $response[$name] = $value;
-                } elseif (!strpos($name, 'razorpay_') === 0) {
-                    $response[$name] = $value;
-                }
+        foreach ($specificNames as $name) {
+            if ($settings->has($name)) {
+                $response[$name] = $settings->get($name);
             }
         }
 
