@@ -224,12 +224,14 @@ class LocalDemoDataSeeder extends Seeder
             ],
         );
 
+        $monthlyPlanId = DB::table('plan')->where('identifier', 'demo-monthly')->value('id');
+
         DB::table('verified_payments')->updateOrInsert(
             ['gateway' => 'demo', 'provider_reference' => 'DEMO-PAYMENT-001'],
             [
                 'user_id' => $users['customer']->getKey(),
                 'purchase_type' => 'subscription',
-                'purchase_id' => $subscriptionId,
+                'purchase_id' => $monthlyPlanId ?: $subscriptionId,
                 'amount_minor' => 59900,
                 'currency' => 'BDT',
                 'fulfillment_type' => 'subscription',
