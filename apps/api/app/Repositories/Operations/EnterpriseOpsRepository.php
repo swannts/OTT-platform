@@ -17,6 +17,13 @@ final class EnterpriseOpsRepository implements EnterpriseOpsRepositoryInterface
         'invoice_footer',
         'mobile_min_version',
         'tv_min_version',
+        'branding_logo_url',
+        'branding_favicon_url',
+        'branding_primary_color',
+        'default_currency',
+        'mobile_app_store_url',
+        'tv_app_store_url',
+        'support_email',
     ];
 
     public function getOverviewData(): array
