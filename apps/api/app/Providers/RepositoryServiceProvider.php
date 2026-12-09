@@ -2,10 +2,15 @@
 
 namespace App\Providers;
 
+use App\Contracts\Repositories\AdminAuditRepositoryInterface;
 use App\Contracts\Repositories\AdminAuthRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
+use App\Contracts\Repositories\AdminInvitationRepositoryInterface;
 use App\Contracts\Repositories\AdminNotificationsRepositoryInterface;
+use App\Contracts\Repositories\AdminPermissionRepositoryInterface;
+use App\Contracts\Repositories\AdminRoleRepositoryInterface;
+use App\Contracts\Repositories\AdminStaffRepositoryInterface;
 use App\Contracts\Repositories\AdvertisingOpsRepositoryInterface;
 use App\Contracts\Repositories\AnalyticsReportRepositoryInterface;
 use App\Contracts\Repositories\CatalogImportRunRepositoryInterface;
@@ -76,8 +81,13 @@ use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\AdminAnalyticsOpsServiceInterface;
+use App\Contracts\Services\AdminAuditServiceInterface;
 use App\Contracts\Services\AdminAuthServiceInterface;
 use App\Contracts\Services\AdminGeneralSettingsServiceInterface;
+use App\Contracts\Services\AdminInvitationServiceInterface;
+use App\Contracts\Services\AdminPermissionServiceInterface;
+use App\Contracts\Services\AdminRoleManagementServiceInterface;
+use App\Contracts\Services\AdminStaffServiceInterface;
 use App\Contracts\Services\AdminMarketingServiceInterface;
 use App\Contracts\Services\AdminMediaArtworkServiceInterface;
 use App\Contracts\Services\AdminMediaAssetServiceInterface;
@@ -138,6 +148,11 @@ use App\Repositories\Operations\LiveTvOperationsRepository;
 use App\Repositories\Operations\OperationsSummaryRepository;
 use App\Repositories\Operations\TechnicalOperationsRepository;
 use App\Repositories\Ppv\PayPerViewOperationsRepository;
+use App\Repositories\Rbac\AdminAuditRepository;
+use App\Repositories\Rbac\AdminInvitationRepository;
+use App\Repositories\Rbac\AdminPermissionRepository;
+use App\Repositories\Rbac\AdminRoleRepository;
+use App\Repositories\Rbac\AdminStaffRepository;
 use App\Repositories\Subscriptions\SubscriptionOpsRepository;
 use App\Repositories\Subscriptions\SubscriptionRepository;
 use App\Repositories\Support\SupportRepository;
@@ -160,6 +175,11 @@ use App\Services\Notifications\AdminNotificationTemplateService;
 use App\Services\Settings\AdminGeneralSettingsService;
 use App\Services\Admin\AdminAuthService;
 use App\Services\Admin\AdminAutomationService;
+use App\Services\Rbac\AdminAuditService;
+use App\Services\Rbac\AdminInvitationService;
+use App\Services\Rbac\AdminPermissionService;
+use App\Services\Rbac\AdminRoleManagementService;
+use App\Services\Rbac\AdminStaffService;
 use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
 use App\Services\Admin\AdminCmsPageService;
@@ -293,5 +313,15 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminMediaStorageServiceInterface::class => AdminMediaStorageService::class,
         MediaAssetRepositoryInterface::class => MediaAssetRepository::class,
         AdminMediaAssetServiceInterface::class => AdminMediaAssetService::class,
+        AdminInvitationRepositoryInterface::class => AdminInvitationRepository::class,
+        AdminInvitationServiceInterface::class => AdminInvitationService::class,
+        AdminPermissionRepositoryInterface::class => AdminPermissionRepository::class,
+        AdminPermissionServiceInterface::class => AdminPermissionService::class,
+        AdminAuditRepositoryInterface::class => AdminAuditRepository::class,
+        AdminAuditServiceInterface::class => AdminAuditService::class,
+        AdminRoleRepositoryInterface::class => AdminRoleRepository::class,
+        AdminRoleManagementServiceInterface::class => AdminRoleManagementService::class,
+        AdminStaffRepositoryInterface::class => AdminStaffRepository::class,
+        AdminStaffServiceInterface::class => AdminStaffService::class,
     ];
 }

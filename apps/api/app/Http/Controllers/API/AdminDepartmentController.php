@@ -3,60 +3,44 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\Departments\DepartmentStaffOptionsRequest;
+use App\Http\Requests\API\Departments\ListDepartmentsRequest;
+use App\Http\Requests\API\Departments\SaveDepartmentRequest;
+use App\Http\Requests\API\Departments\ShowDepartmentRequest;
 use App\Services\Admin\AdminDepartmentService;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 final class AdminDepartmentController extends Controller
 {
-    public function index(Request $request, AdminDepartmentService $departments): JsonResponse
-    {
-        $filters = $request->validate([
-            'search' => ['sometimes', 'string', 'min:2', 'max:100'],
-            'active' => ['sometimes', 'boolean'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
-        ]);
-        return response()->json($departments->index($request->user(), $filters));
+    public function __construct(
+        private readonly AdminDepartmentService $departments,
+        private readonly AdminAuditLogger $audit,
+    ) {
     }
 
-    public function show(Request $request, string $department, AdminDepartmentService $departments): JsonResponse
+    public function index(ListDepartmentsRequest $request): JsonResponse
     {
-        return response()->json(['data' => $departments->show($request->user(), $department)]);
+        return response()->json($this->departments->index($request->user(), $request->validated()));
     }
 
-    public function staffOptions(Request $request, AdminDepartmentService $departments): JsonResponse
+    public function show(ShowDepartmentRequest $request, string $department): JsonResponse
     {
-        $filters = $request->validate(['search' => ['sometimes', 'nullable', 'string', 'max:100']]);
-        return response()->json($departments->staffOptions($request->user(), $filters['search'] ?? null));
+        return response()->json(['data' => $this->departments->show($request->user(), $department)]);
     }
 
-    public function store(Request $request, AdminDepartmentService $departments, AdminAuditLogger $audit): JsonResponse
+    public function staffOptions(DepartmentStaffOptionsRequest $request): JsonResponse
     {
-        return response()->json(['data' => $departments->create($request->user(), $this->validated($request), $audit)], 201);
+        return response()->json($this->departments->staffOptions($request->user(), $request->validated('search')));
     }
 
-    public function update(Request $request, string $department, AdminDepartmentService $departments, AdminAuditLogger $audit): JsonResponse
+    public function store(SaveDepartmentRequest $request): JsonResponse
     {
-        return response()->json(['data' => $departments->update($request->user(), $department, $this->validated($request, true), $audit)]);
+        return response()->json(['data' => $this->departments->create($request->user(), $request->validatedPayload(), $this->audit)], 201);
     }
 
-    private function validated(Request $request, bool $partial = false): array
+    public function update(SaveDepartmentRequest $request, string $department): JsonResponse
     {
-        $data = $request->validate([
-            'name' => [$partial ? 'sometimes' : 'required', 'string', 'min:2', 'max:120'],
-            'slug' => ['sometimes', 'nullable', 'string', 'max:140', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'],
-            'description' => ['sometimes', 'nullable', 'string', 'max:4000'],
-            'parent_id' => ['sometimes', 'nullable', 'uuid', 'exists:admin_departments,id'],
-            'is_active' => ['sometimes', 'boolean'],
-            'reason' => ['required', 'string', 'min:5', 'max:500'],
-            'staff_ids' => ['sometimes', 'array', 'max:500'],
-            'staff_ids.*' => ['integer', 'distinct', 'exists:users,id'],
-        ]);
-
-        $data['reason'] = trim($data['reason']);
-        abort_if(mb_strlen($data['reason']) < 5, 422, 'Explain the department change in at least five non-space characters.');
-
-        return $data;
+        return response()->json(['data' => $this->departments->update($request->user(), $department, $request->validatedPayload(), $this->audit)]);
     }
 }

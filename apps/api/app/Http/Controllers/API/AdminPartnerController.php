@@ -3,74 +3,52 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\Partners\DecidePartnerRequest;
+use App\Http\Requests\API\Partners\ListPartnersRequest;
+use App\Http\Requests\API\Partners\SavePartnerRequest;
+use App\Http\Requests\API\Partners\ShowPartnerRequest;
+use App\Http\Requests\API\Partners\SubmitPartnerRequest;
 use App\Services\Admin\AdminPartnerService;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 final class AdminPartnerController extends Controller
 {
-    private const TYPES = ['content', 'production', 'distributor', 'advertising', 'affiliate', 'corporate', 'institutional', 'promotional', 'other'];
-
-    public function index(Request $request, AdminPartnerService $partners): JsonResponse
-    {
-        $filters = $request->validate([
-            'search' => ['sometimes', 'string', 'min:2', 'max:120'],
-            'status' => ['sometimes', Rule::in(['draft', 'in_review', 'active', 'rejected'])],
-            'partner_type' => ['sometimes', Rule::in(self::TYPES)],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
-        ]);
-        return response()->json($partners->index($request->user(), $filters));
+    public function __construct(
+        private readonly AdminPartnerService $partners,
+        private readonly AdminAuditLogger $audit,
+    ) {
     }
 
-    public function show(Request $request, string $partner, AdminPartnerService $partners): JsonResponse
+    public function index(ListPartnersRequest $request): JsonResponse
     {
-        return response()->json(['data' => $partners->show($request->user(), $partner)]);
+        return response()->json($this->partners->index($request->user(), $request->validated()));
     }
 
-    public function store(Request $request, AdminPartnerService $partners, AdminAuditLogger $audit): JsonResponse
+    public function show(ShowPartnerRequest $request, string $partner): JsonResponse
     {
-        return response()->json(['data' => $partners->create($request->user(), $this->validated($request), $audit)], 201);
+        return response()->json(['data' => $this->partners->show($request->user(), $partner)]);
     }
 
-    public function update(Request $request, string $partner, AdminPartnerService $partners, AdminAuditLogger $audit): JsonResponse
+    public function store(SavePartnerRequest $request): JsonResponse
     {
-        return response()->json(['data' => $partners->update($request->user(), $partner, $this->validated($request), $audit)]);
+        return response()->json(['data' => $this->partners->create($request->user(), $request->validatedPayload(), $this->audit)], 201);
     }
 
-    public function submit(Request $request, string $partner, AdminPartnerService $partners, AdminAuditLogger $audit): JsonResponse
+    public function update(SavePartnerRequest $request, string $partner): JsonResponse
     {
-        $data = $request->validate(['reason' => ['required', 'string', 'min:8', 'max:1000']]);
-        return response()->json(['data' => $partners->submit($request->user(), $partner, trim($data['reason']), $audit)]);
+        return response()->json(['data' => $this->partners->update($request->user(), $partner, $request->validatedPayload(), $this->audit)]);
     }
 
-    public function decide(Request $request, string $partner, AdminPartnerService $partners, AdminAuditLogger $audit): JsonResponse
+    public function submit(SubmitPartnerRequest $request, string $partner): JsonResponse
     {
-        $data = $request->validate(['decision' => ['required', Rule::in(['active', 'rejected'])], 'reason' => ['required', 'string', 'min:8', 'max:1000']]);
-        return response()->json(['data' => $partners->decide($request->user(), $partner, $data['decision'], trim($data['reason']), $audit)]);
+        return response()->json(['data' => $this->partners->submit($request->user(), $partner, trim($request->validated('reason')), $this->audit)]);
     }
 
-    private function validated(Request $request): array
+    public function decide(DecidePartnerRequest $request, string $partner): JsonResponse
     {
-        $data = $request->validate([
-            'legal_name' => ['required', 'string', 'min:2', 'max:180'],
-            'display_name' => ['nullable', 'string', 'max:180'],
-            'partner_type' => ['required', Rule::in(self::TYPES)],
-            'country_code' => ['nullable', 'string', 'size:2', 'regex:/^[A-Z]{2}$/', Rule::exists('countries', 'code')->where(fn ($query) => $query->where('status', 1)->whereNull('deleted_at'))],
-            'website_url' => ['nullable', 'url', 'max:2048'],
-            'overview' => ['nullable', 'string', 'max:5000'],
-            'notes' => ['nullable', 'string', 'max:5000'],
-            'contacts' => ['required', 'array', 'min:1', 'max:20'],
-            'contacts.*.name' => ['required', 'string', 'min:2', 'max:160'],
-            'contacts.*.role_title' => ['nullable', 'string', 'max:120'],
-            'contacts.*.email' => ['nullable', 'email', 'max:254'],
-            'contacts.*.phone' => ['nullable', 'string', 'max:40'],
-            'contacts.*.is_primary' => ['required', 'boolean'],
-            'reason' => ['required', 'string', 'min:8', 'max:1000'],
-        ]);
-        $data['reason'] = trim($data['reason']);
-        abort_if(mb_strlen($data['reason']) < 8, 422, 'Provide a meaningful reason of at least eight characters.');
-        return $data;
+        $data = $request->validated();
+
+        return response()->json(['data' => $this->partners->decide($request->user(), $partner, $data['decision'], trim($data['reason']), $this->audit)]);
     }
 }
