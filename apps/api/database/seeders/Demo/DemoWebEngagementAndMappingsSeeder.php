@@ -26,6 +26,31 @@ final class DemoWebEngagementAndMappingsSeeder
         // Fallback to querying seeded media_assets IDs if not exposed on ctx
         $mediaAssetIds = DB::table('media_assets')->limit(10)->pluck('id')->all();
 
+        // 0. Ensure storefront banner & content modules are enabled in mobile_settings & settings
+        if (Schema::hasTable('mobile_settings')) {
+            DB::table('mobile_settings')->updateOrInsert(['slug' => 'banner'], [
+                'name' => 'Banner',
+                'position' => 1,
+                'value' => '1',
+                'type' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+        if (Schema::hasTable('settings')) {
+            foreach (['movie', 'tvshow', 'video', 'livetv'] as $modKey) {
+                DB::table('settings')->updateOrInsert(['name' => $modKey], [
+                    'val' => '1',
+                    'type' => 'misc',
+                    'datatype' => 'string',
+                    'created_by' => $adminId,
+                    'updated_by' => $adminId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+        }
+
         // 1. banners (UUID PK)
         if (Schema::hasTable('banners') && $movies !== []) {
             $bannerTargets = array_slice($movies, 0, 4);

@@ -410,7 +410,7 @@ public function getTrandingData(Request $request)
         $result = cacheApiResponse($versionedCacheKey, $ttl, function() use ($type, $user_id, $profile_id, $device_type, $is_restricted, $request) {
             // OPTIMIZATION 1: Use cached method for MobileSetting
             $setting_isBanner = MobileSetting::getNameAndValueBySlug('banner');
-            $isBanner = ($setting_isBanner && empty($setting_isBanner['type'])) ? $setting_isBanner['value'] : null;
+            $isBanner = $setting_isBanner === null ? 1 : (empty($setting_isBanner['type']) ? $setting_isBanner['value'] : null);
             if($type == 'tvshow'){
                 $type = 'tv_show';
                 $is_restricted = $is_restricted ?? null;
@@ -1395,7 +1395,7 @@ public function getTrandingData(Request $request)
             }
 
             $setting_isBanner = MobileSetting::getNameAndValueBySlug('banner');
-            $isBanner = ($setting_isBanner && empty($setting_isBanner['type'])) ? $setting_isBanner['value'] : null;
+            $isBanner = $setting_isBanner === null ? 1 : (empty($setting_isBanner['type']) ? $setting_isBanner['value'] : null);
             $sliderList = $isBanner
             ? Banner::currentlyVisible()->select('id', 'banner_for', 'type', 'type_id', 'type_name', 'type_name_bn', 'file_url', 'poster_url', 'poster_tv_url', 'title', 'description', 'description_bn', 'click_url')
                 ->where('banner_for','home')
