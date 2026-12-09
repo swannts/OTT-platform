@@ -227,20 +227,82 @@ class SubscriptionEntitlementLifecycleService
                 $sub->forceFill(['status' => $activeStatus])->save();
             }
 
-            $expiredActive = Subscription::query()
+            $expiredSubscriptions = Subscription::query()
                 ->where('user_id', $userId)
-                ->where('status', $activeStatus)
+                ->whereIn('status', [$activeStatus, 'scheduled'])
                 ->whereNotNull('end_date')
                 ->where('end_date', '<=', $now)
                 ->lockForUpdate()
                 ->get();
 
-            foreach ($expiredActive as $sub) {
+            foreach ($expiredSubscriptions as $sub) {
                 $sub->forceFill(['status' => $inactiveStatus])->save();
+            }
+
+            if (Schema::hasTable('governed_entitlement_periods')) {
+                $latestPaidEnd = Subscription::query()
+                    ->where('user_id', $userId)
+                    ->whereIn('status', [$activeStatus, 'scheduled'])
+                    ->where(function ($query): void {
+                        $query->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%');
+                    })
+                    ->whereNotNull('end_date')
+                    ->where('end_date', '>', $now)
+                    ->lockForUpdate()
+                    ->max('end_date');
+
+                $paidBoundary = $latestPaidEnd ? Carbon::parse((string) $latestPaidEnd, 'UTC')->utc() : null;
+
+                $governedPeriods = DB::table('governed_entitlement_periods')
+                    ->where('user_id', $userId)
+                    ->orderBy('period_start_at')
+                    ->lockForUpdate()
+                    ->get();
+
+                $cursor = $paidBoundary?->copy();
+                foreach ($governedPeriods as $grant) {
+                    $grantStart = Carbon::parse((string) $grant->period_start_at, 'UTC')->utc();
+                    $grantEnd = Carbon::parse((string) $grant->period_end_at, 'UTC')->utc();
+
+                    if ($grant->revoked_at !== null || $grantEnd->lte($now)) {
+                        if ($grant->subscription_id !== null) {
+                            $sub = Subscription::query()->whereKey($grant->subscription_id)->where('user_id', $userId)->lockForUpdate()->first();
+                            if ($sub && $sub->status !== $inactiveStatus) {
+                                $sub->forceFill(['status' => $inactiveStatus])->save();
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    if ($cursor !== null && $grantStart->lt($cursor)) {
+                        $effectiveStart = $grantStart->gt($now) ? $grantStart : $now;
+                        $remainingSeconds = max(0, $grantEnd->getTimestamp() - $effectiveStart->getTimestamp());
+                        if ($remainingSeconds > 0) {
+                            $newStart = $cursor->copy();
+                            $newEnd = $newStart->copy()->addSeconds($remainingSeconds);
+                            $this->updateGovernedGrantAndSubscription($userId, $grant, $newStart, $newEnd, 'scheduled', $now);
+                            $cursor = $newEnd;
+                        }
+                    } else {
+                        $expectedStatus = $grantStart->lte($now) ? $activeStatus : 'scheduled';
+                        if ($grant->subscription_id !== null) {
+                            $sub = Subscription::query()->whereKey($grant->subscription_id)->where('user_id', $userId)->lockForUpdate()->first();
+                            if ($sub && $sub->status !== $expectedStatus) {
+                                $sub->forceFill(['status' => $expectedStatus])->save();
+                            }
+                        }
+                        $cursor = $grantEnd->copy();
+                    }
+                }
             }
 
             $beforeSubscribed = (bool) $user->is_subscribe;
             $afterSubscribed = $this->syncUserSubscriptionState($userId, $now);
+
+            if ($dueScheduled->isNotEmpty() || $expiredSubscriptions->isNotEmpty() || $beforeSubscribed !== $afterSubscribed || $actor !== null) {
+                DB::afterCommit(static fn () => SubscriptionEntitlementCache::invalidateFor($userId));
+            }
 
             $activeIds = Subscription::query()
                 ->where('user_id', $userId)

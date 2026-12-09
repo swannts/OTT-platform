@@ -25,7 +25,7 @@ class CheckSubscription extends Command
             ->pluck('user_id');
 
         $expiredUserIds = Subscription::query()
-            ->where('status', $activeStatus)
+            ->whereIn('status', [$activeStatus, 'scheduled'])
             ->whereNotNull('end_date')
             ->where('end_date', '<=', $now)
             ->pluck('user_id');
