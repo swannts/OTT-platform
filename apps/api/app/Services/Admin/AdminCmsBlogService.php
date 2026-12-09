@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Database\QueryException;
@@ -9,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
-final class AdminCmsBlogService
+final class AdminCmsBlogService implements AdminCmsBlogServiceInterface
 {
     public function __construct(private readonly AdminAuditLogger $audit) {}
 

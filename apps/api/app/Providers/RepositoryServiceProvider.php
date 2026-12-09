@@ -7,6 +7,7 @@ use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Contracts\Services\AdminAutomationServiceInterface;
+use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
@@ -16,6 +17,7 @@ use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Services\Admin\AdminApprovalInboxService;
 use App\Services\Admin\AdminAutomationService;
+use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminTaskService;
 use App\Services\Content\CatalogService;
 use App\Services\Executive\ExecutiveAnalyticsService;
@@ -35,5 +37,6 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
+        AdminCmsBlogServiceInterface::class => AdminCmsBlogService::class,
     ];
 }
