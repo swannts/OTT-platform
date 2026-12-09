@@ -2,14 +2,20 @@
 
 namespace App\Services\Governance;
 
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\Subscriptions\SubscriptionEntitlementCache;
 use App\Support\Rbac\AdminAuditLogger;
+use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class PrivacyRequestService
@@ -98,25 +104,65 @@ final class PrivacyRequestService
             }
 
             $now = now('UTC');
+            $userId = (int) $request->user_id;
+            abort_if($userId <= 0, 422, 'Privacy request has no valid user_id.');
+
             $extra = [
                 'resolved_by' => $actor->getKey(),
                 'resolved_at' => $now,
                 'executed_at' => $now,
+                'execution_status' => 'completed',
+                'execution_error' => null,
                 'resolution_summary' => $summary,
                 'evidence_reference' => $evidence,
                 'active_key' => null,
             ];
 
-            $customerId = (int) $request->customer_id;
             if ($request->request_type === 'export') {
-                $exportPath = $this->executeDataExport($request->id, $customerId);
+                $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
+                $exportPath = $this->executeDataExport($request->id, $userId);
                 $extra['export_path'] = $exportPath;
+                $extra['export_expires_at'] = $now->copy()->addDays($retentionDays);
             } elseif ($request->request_type === 'deletion') {
-                $this->executeAccountDeletion($customerId);
+                $this->executeAccountDeletion($userId, $now);
             }
 
             return $extra;
         }, 'resolved', $summary, $audit);
+    }
+
+    public function retryExecution(User $actor, string $id, AdminAuditLogger $audit): object
+    {
+        return DB::transaction(function () use ($actor, $id, $audit): object {
+            $request = DB::table('admin_privacy_requests')->where('id', $id)->lockForUpdate()->first();
+            abort_if(! $request, 404, 'Privacy request not found.');
+            abort_unless(in_array($request->status, ['approved', 'resolved'], true), 409, 'Only approved or resolved requests can re-run execution.');
+
+            $now = now('UTC');
+            $userId = (int) $request->user_id;
+            abort_if($userId <= 0, 422, 'Privacy request has no valid user_id.');
+
+            $updates = [
+                'executed_at' => $now,
+                'execution_status' => 'completed',
+                'execution_error' => null,
+                'updated_at' => $now,
+            ];
+
+            if ($request->request_type === 'export') {
+                $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
+                $updates['export_path'] = $this->executeDataExport($request->id, $userId);
+                $updates['export_expires_at'] = $now->copy()->addDays($retentionDays);
+            } elseif ($request->request_type === 'deletion') {
+                $this->executeAccountDeletion($userId, $now);
+            }
+
+            DB::table('admin_privacy_requests')->where('id', $id)->update($updates);
+            $this->event($id, $actor->getKey(), 'staff', 'execution_retried', $request->status, $request->status, 'Re-executed privacy operation.');
+            $audit->record($actor, 'privacy.request.execution_retried', 'admin_privacy_requests', $id, null, ['execution_status' => 'completed']);
+
+            return DB::table('admin_privacy_requests')->where('id', $id)->first();
+        }, 3);
     }
 
     public function downloadExport(User $actor, string $id, bool $customerScoped = false): StreamedResponse
@@ -124,9 +170,15 @@ final class PrivacyRequestService
         $row = DB::table('admin_privacy_requests')->where('id', $id)->first();
         abort_unless((bool) $row, 404, 'Privacy request not found.');
         if ($customerScoped) {
-            abort_unless((int) $row->customer_id === (int) $actor->getKey(), 403);
+            abort_unless((int) $row->user_id === (int) $actor->getKey(), 403, 'You are not authorized to download this privacy export.');
+        } else {
+            abort_unless(ExplicitPermission::allows($actor, 'privacy.requests.view'), 403);
         }
-        abort_unless($row->request_type === 'export' && ! empty($row->export_path), 404, 'Export archive is not available.');
+        abort_unless($row->request_type === 'export' && $row->status === 'resolved' && ($row->execution_status ?? 'completed') === 'completed', 409, 'Export is not completed.');
+        abort_unless(! empty($row->export_path), 404, 'Export archive is not available.');
+        if (! empty($row->export_expires_at) && now('UTC')->gt(Carbon::parse((string) $row->export_expires_at, 'UTC'))) {
+            abort(410, 'This privacy export has expired under the configured retention policy.');
+        }
         abort_unless(Storage::disk('local')->exists((string) $row->export_path), 404, 'Export file not found on storage.');
 
         return Storage::disk('local')->download((string) $row->export_path, "privacy-export-{$id}.json", [
@@ -135,78 +187,117 @@ final class PrivacyRequestService
         ]);
     }
 
-    private function executeDataExport(string $requestId, int $customerId): string
+    private function executeDataExport(string $requestId, int $userId): string
     {
         $user = DB::table('users')
-            ->where('id', $customerId)
-            ->first(['id', 'first_name', 'last_name', 'email', 'mobile', 'country_code', 'status', 'created_at']);
+            ->where('id', $userId)
+            ->first(['id', 'username', 'first_name', 'last_name', 'email', 'mobile', 'country_code', 'status', 'created_at']);
+        if (! $user) {
+            throw new RuntimeException("Cannot export data: user [{$userId}] not found.");
+        }
 
         $payload = [
             'generated_at' => now('UTC')->toIso8601String(),
             'request_id' => $requestId,
+            'user_id' => $userId,
             'profile' => $user,
             'subscriptions' => DB::table('subscriptions')
-                ->where('user_id', $customerId)
-                ->get(['id', 'name', 'plan_id', 'status', 'start_date', 'end_date', 'amount', 'created_at']),
+                ->where('user_id', $userId)
+                ->get(['id', 'name', 'plan_id', 'status', 'start_date', 'end_date', 'amount', 'total_amount', 'created_at']),
             'verified_payments' => DB::table('verified_payments')
-                ->where('user_id', $customerId)
+                ->where('user_id', $userId)
                 ->get(['id', 'purchase_type', 'purchase_id', 'amount_minor', 'currency', 'gateway', 'fulfilled_at', 'created_at']),
             'pay_per_views' => DB::table('pay_per_views')
-                ->where('user_id', $customerId)
-                ->get(['id', 'movie_id', 'type', 'view_price', 'first_play_at', 'created_at']),
+                ->where('user_id', $userId)
+                ->get(['id', 'movie_id', 'type', 'content_price', 'price', 'discount_percentage', 'first_play_date', 'view_expiry_date', 'access_duration', 'available_for', 'created_at']),
             'devices' => DB::table('devices')
-                ->where('user_id', $customerId)
-                ->get(['id', 'device_name', 'device_type', 'platform', 'last_active_at', 'created_at']),
+                ->where('user_id', $userId)
+                ->whereNull('deleted_at')
+                ->get(['id', 'device_id', 'device_name', 'platform', 'last_activity', 'created_at']),
             'support_tickets' => DB::table('support_tickets')
-                ->where('customer_id', $customerId)
+                ->where('customer_id', $userId)
                 ->get(['id', 'public_id', 'subject', 'category', 'priority', 'status', 'created_at']),
             'privacy_requests' => DB::table('admin_privacy_requests')
-                ->where('customer_id', $customerId)
+                ->where('user_id', $userId)
                 ->get(['id', 'request_type', 'status', 'created_at', 'resolved_at']),
         ];
 
+        $encoded = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $path = "privacy-exports/{$requestId}.json";
-        Storage::disk('local')->put($path, (string) json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        $stored = Storage::disk('local')->put($path, $encoded);
+        if (! $stored || ! Storage::disk('local')->exists($path) || (int) Storage::disk('local')->size($path) === 0) {
+            throw new RuntimeException("Failed to durably write privacy export archive [{$path}].");
+        }
 
         return $path;
     }
 
-    private function executeAccountDeletion(int $customerId): void
+    private function executeAccountDeletion(int $userId, Carbon $now): void
     {
-        $user = DB::table('users')->where('id', $customerId)->lockForUpdate()->first();
+        $user = DB::table('users')->where('id', $userId)->lockForUpdate()->first();
         if (! $user) {
-            return;
+            throw new RuntimeException("Cannot execute deletion: user [{$userId}] not found.");
         }
 
         $stamp = time();
-        DB::table('users')->where('id', $customerId)->update([
+        DB::table('users')->where('id', $userId)->update([
+            'username' => "deleted-{$userId}-{$stamp}",
             'first_name' => 'Deleted',
             'last_name' => 'User',
-            'email' => "deleted-{$customerId}-{$stamp}@redacted.local",
+            'email' => "deleted-{$userId}-{$stamp}@redacted.local",
             'mobile' => null,
+            'address' => null,
+            'date_of_birth' => null,
+            'file_url' => null,
+            'pin' => null,
+            'pin_hash' => null,
+            'otp' => null,
+            'remember_token' => null,
             'password' => Hash::make(Str::random(48)),
             'status' => 0,
             'is_banned' => 0,
-            'updated_at' => now('UTC'),
+            'is_subscribe' => 0,
+            'deleted_at' => $now,
+            'updated_at' => $now,
         ]);
 
         DB::table('personal_access_tokens')
             ->where('tokenable_type', User::class)
-            ->where('tokenable_id', $customerId)
+            ->where('tokenable_id', $userId)
             ->delete();
 
+        if (Schema::hasTable('sessions')) {
+            DB::table('sessions')->where('user_id', $userId)->delete();
+        }
+
         DB::table('devices')
-            ->where('user_id', $customerId)
+            ->where('user_id', $userId)
             ->update([
                 'sanctum_token_id' => null,
                 'session_id' => null,
-                'updated_at' => now('UTC'),
+                'deleted_at' => $now,
+                'updated_at' => $now,
             ]);
 
         DB::table('playback_sessions')
-            ->where('user_id', $customerId)
+            ->where('user_id', $userId)
             ->whereNull('ended_at')
-            ->update(['ended_at' => now('UTC'), 'updated_at' => now('UTC')]);
+            ->update(['ended_at' => $now, 'updated_at' => $now]);
+
+        DB::table('subscriptions')
+            ->where('user_id', $userId)
+            ->whereIn('status', ['active', 'scheduled'])
+            ->whereNull('deleted_at')
+            ->update([
+                'status' => 'cancelled',
+                'cancelled_at' => $now,
+                'cancellation_reason' => 'Privacy account deletion request executed',
+                'updated_at' => $now,
+            ]);
+
+        DB::afterCommit(static function () use ($userId): void {
+            SubscriptionEntitlementCache::invalidateFor($userId);
+        });
     }
 
     private function transition(User $actor, string $id, string $from, string $to, callable $changes, string $action, ?string $note, AdminAuditLogger $audit): object

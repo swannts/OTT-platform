@@ -213,6 +213,7 @@ Route::prefix('admin')->group(function () {
             Route::post('/{requestId}/start-review', [\App\Http\Controllers\API\PrivacyRequestController::class, 'startReview'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
             Route::post('/{requestId}/decision', [\App\Http\Controllers\API\PrivacyRequestController::class, 'decide'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.approve');
             Route::post('/{requestId}/resolve', [\App\Http\Controllers\API\PrivacyRequestController::class, 'resolve'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+            Route::post('/{requestId}/retry-execution', [\App\Http\Controllers\API\PrivacyRequestController::class, 'retryExecution'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
             Route::get('/{requestId}/export', [\App\Http\Controllers\API\PrivacyRequestController::class, 'adminExport'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.view');
         });
 

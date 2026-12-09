@@ -78,6 +78,13 @@ final class PrivacyRequestController extends Controller
         ]);
     }
 
+    public function retryExecution(PrivacyRequestActionRequest $request, string $requestId): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->service->retryExecution($request->user(), $requestId, $this->audit),
+        ]);
+    }
+
     public function adminExport(PrivacyRequestActionRequest $request, string $requestId): StreamedResponse
     {
         return $this->service->downloadExport($request->user(), $requestId, false);
