@@ -8,7 +8,9 @@ use App\Contracts\Repositories\CatalogImportRunRepositoryInterface;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
 use App\Contracts\Repositories\ContentArchiveRepositoryInterface;
 use App\Contracts\Repositories\ContentReleaseCalendarRepositoryInterface;
+use App\Contracts\Repositories\ContentRightsRepositoryInterface;
 use App\Contracts\Repositories\ContentSuitabilityRepositoryInterface;
+use App\Contracts\Repositories\ContentWorkflowRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
@@ -17,7 +19,9 @@ use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Contracts\Services\AdminCmsFaqServiceInterface;
 use App\Contracts\Services\AdminCmsPageServiceInterface;
 use App\Contracts\Services\AdminContentArchiveServiceInterface;
+use App\Contracts\Services\AdminContentRightsServiceInterface;
 use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
+use App\Contracts\Services\AdminContentWorkflowServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\CatalogImportRunServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
@@ -30,7 +34,9 @@ use App\Repositories\Content\CatalogImportRunRepository;
 use App\Repositories\Content\CatalogRepository;
 use App\Repositories\Content\ContentArchiveRepository;
 use App\Repositories\Content\ContentReleaseCalendarRepository;
+use App\Repositories\Content\ContentRightsRepository;
 use App\Repositories\Content\ContentSuitabilityRepository;
+use App\Repositories\Content\ContentWorkflowRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Services\Admin\AdminApprovalInboxService;
@@ -40,7 +46,9 @@ use App\Services\Admin\AdminCmsFaqService;
 use App\Services\Admin\AdminCmsPageService;
 use App\Services\Admin\AdminTaskService;
 use App\Services\Content\AdminContentArchiveService;
+use App\Services\Content\AdminContentRightsService;
 use App\Services\Content\AdminContentSuitabilityService;
+use App\Services\Content\AdminContentWorkflowService;
 use App\Services\Content\CatalogImportRunService;
 use App\Services\Content\CatalogService;
 use App\Services\Content\ContentReleaseCalendarService;
@@ -66,6 +74,10 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminContentArchiveServiceInterface::class => AdminContentArchiveService::class,
         ContentSuitabilityRepositoryInterface::class => ContentSuitabilityRepository::class,
         AdminContentSuitabilityServiceInterface::class => AdminContentSuitabilityService::class,
+        ContentRightsRepositoryInterface::class => ContentRightsRepository::class,
+        AdminContentRightsServiceInterface::class => AdminContentRightsService::class,
+        ContentWorkflowRepositoryInterface::class => ContentWorkflowRepository::class,
+        AdminContentWorkflowServiceInterface::class => AdminContentWorkflowService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
