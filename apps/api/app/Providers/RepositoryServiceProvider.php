@@ -3,6 +3,10 @@
 namespace App\Providers;
 
 use App\Contracts\Repositories\AdminAuditRepositoryInterface;
+use App\Contracts\Repositories\EnterpriseAnalyticsRepositoryInterface;
+use App\Contracts\Services\AnalyticsIngestionServiceInterface;
+use App\Repositories\Analytics\EnterpriseAnalyticsRepository;
+use App\Services\Analytics\AnalyticsIngestionService;
 use App\Contracts\Repositories\AdminAuthRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
@@ -240,6 +244,8 @@ class RepositoryServiceProvider extends ServiceProvider
     public array $bindings = [
         ExecutiveAnalyticsRepositoryInterface::class => ExecutiveAnalyticsRepository::class,
         ExecutiveAnalyticsServiceInterface::class => ExecutiveAnalyticsService::class,
+        EnterpriseAnalyticsRepositoryInterface::class => EnterpriseAnalyticsRepository::class,
+        AnalyticsIngestionServiceInterface::class => AnalyticsIngestionService::class,
         DrmRepositoryInterface::class => DrmRepository::class,
         DrmConfigurationServiceInterface::class => DrmConfigurationService::class,
         CatalogRepositoryInterface::class => CatalogRepository::class,
