@@ -15,6 +15,8 @@ use App\Contracts\Repositories\ContentSuitabilityRepositoryInterface;
 use App\Contracts\Repositories\ContentWorkflowRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
+use App\Contracts\Repositories\SupportRepositoryInterface;
+use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
 use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Contracts\Services\AdminAutomationServiceInterface;
@@ -27,6 +29,8 @@ use App\Contracts\Services\AdminContentLicensingServiceInterface;
 use App\Contracts\Services\AdminContentRightsServiceInterface;
 use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
 use App\Contracts\Services\AdminContentWorkflowServiceInterface;
+use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
+use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\AdminVideoCatalogServiceInterface;
 use App\Contracts\Services\CatalogImportRunServiceInterface;
@@ -48,6 +52,8 @@ use App\Repositories\Content\ContentWorkflowRepository;
 use App\Repositories\Content\VideoCatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
+use App\Repositories\Support\SupportRepository;
+use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
 use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminCmsBlogService;
@@ -66,6 +72,8 @@ use App\Services\Content\CatalogService;
 use App\Services\Content\ContentReleaseCalendarService;
 use App\Services\Executive\ExecutiveAnalyticsService;
 use App\Services\Media\DrmConfigurationService;
+use App\Services\Support\AdminSupportResponseTemplateService;
+use App\Services\Support\AdminSupportService;
 use Illuminate\Support\ServiceProvider;
 
 class RepositoryServiceProvider extends ServiceProvider
@@ -96,6 +104,10 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminVideoCatalogServiceInterface::class => AdminVideoCatalogService::class,
         ContentAcquisitionRepositoryInterface::class => ContentAcquisitionRepository::class,
         AdminContentAcquisitionServiceInterface::class => AdminContentAcquisitionService::class,
+        SupportResponseTemplateRepositoryInterface::class => SupportResponseTemplateRepository::class,
+        AdminSupportResponseTemplateServiceInterface::class => AdminSupportResponseTemplateService::class,
+        SupportRepositoryInterface::class => SupportRepository::class,
+        AdminSupportServiceInterface::class => AdminSupportService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
