@@ -16,6 +16,7 @@ use App\Contracts\Repositories\ContentWorkflowRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\EnterpriseOpsRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
+use App\Contracts\Repositories\FinanceRepositoryInterface;
 use App\Contracts\Repositories\LiveTvOperationsRepositoryInterface;
 use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
@@ -34,6 +35,8 @@ use App\Contracts\Services\AdminContentRightsServiceInterface;
 use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
 use App\Contracts\Services\AdminContentWorkflowServiceInterface;
 use App\Contracts\Services\AdminEnterpriseOpsServiceInterface;
+use App\Contracts\Services\AdminFinanceGatewayServiceInterface;
+use App\Contracts\Services\AdminFinanceServiceInterface;
 use App\Contracts\Services\AdminLiveTvOperationsServiceInterface;
 use App\Contracts\Services\AdminOperationsSummaryServiceInterface;
 use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
@@ -59,6 +62,7 @@ use App\Repositories\Content\ContentSuitabilityRepository;
 use App\Repositories\Content\ContentWorkflowRepository;
 use App\Repositories\Content\VideoCatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
+use App\Repositories\Finance\FinanceRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Repositories\Operations\EnterpriseOpsRepository;
 use App\Repositories\Operations\LiveTvOperationsRepository;
@@ -83,6 +87,8 @@ use App\Services\Content\CatalogImportRunService;
 use App\Services\Content\CatalogService;
 use App\Services\Content\ContentReleaseCalendarService;
 use App\Services\Executive\ExecutiveAnalyticsService;
+use App\Services\Finance\AdminFinanceGatewayService;
+use App\Services\Finance\AdminFinanceService;
 use App\Services\Media\DrmConfigurationService;
 use App\Services\Operations\AdminEnterpriseOpsService;
 use App\Services\Operations\AdminLiveTvOperationsService;
@@ -132,6 +138,9 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminTechnicalOperationsServiceInterface::class => AdminTechnicalOperationsService::class,
         EnterpriseOpsRepositoryInterface::class => EnterpriseOpsRepository::class,
         AdminEnterpriseOpsServiceInterface::class => AdminEnterpriseOpsService::class,
+        FinanceRepositoryInterface::class => FinanceRepository::class,
+        AdminFinanceServiceInterface::class => AdminFinanceService::class,
+        AdminFinanceGatewayServiceInterface::class => AdminFinanceGatewayService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
