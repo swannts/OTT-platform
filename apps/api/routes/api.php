@@ -374,6 +374,8 @@ Route::prefix('admin')->group(function () {
         Route::get('subscriptions/adjustments', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'adjustments'])->middleware('explicit.permission:subscriptions.adjustments.view');
         Route::post('subscriptions/adjustments', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'requestAdjustment'])->middleware('explicit.permission:subscriptions.adjustments.manage');
         Route::post('subscriptions/adjustments/{adjustment}/review', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'reviewAdjustment'])->middleware('explicit.permission:subscriptions.adjustments.approve');
+        Route::post('subscriptions/adjustments/{adjustment}/revoke', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'revokeAdjustment'])->middleware('explicit.permission:subscriptions.adjustments.approve');
+        Route::post('subscriptions/reconcile/{customer}', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'reconcileCustomer'])->whereNumber('customer')->middleware('explicit.permission:subscriptions.adjustments.manage');
         Route::post('ppv/rentals/{ppvId}/extend', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'extendPpvRental'])->whereNumber('ppvId')->middleware('explicit.permission:ppv.operations.view');
         Route::get('ppv/revenue-report', [\App\Http\Controllers\API\AdminSubscriptionOpsController::class, 'ppvRevenueReport'])->middleware('explicit.permission:ppv.operations.view');
         Route::get('security/governance/overview', [\App\Http\Controllers\API\AdminSecurityGovernanceController::class, 'overview'])->middleware('explicit.permission:security.governance.view');

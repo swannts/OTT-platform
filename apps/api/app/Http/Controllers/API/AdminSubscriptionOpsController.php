@@ -7,8 +7,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Subscriptions\ExtendPpvRentalRequest;
 use App\Http\Requests\API\Subscriptions\ListSubscriptionAdjustmentsRequest;
 use App\Http\Requests\API\Subscriptions\PpvRevenueReportRequest;
+use App\Http\Requests\API\Subscriptions\ReconcileSubscriptionEntitlementRequest;
 use App\Http\Requests\API\Subscriptions\RequestSubscriptionAdjustmentRequest;
 use App\Http\Requests\API\Subscriptions\ReviewSubscriptionAdjustmentRequest;
+use App\Http\Requests\API\Subscriptions\RevokeSubscriptionAdjustmentRequest;
 use App\Http\Requests\API\Subscriptions\SubmitSupportSurveyRequest;
 use Illuminate\Http\JsonResponse;
 
@@ -36,6 +38,20 @@ final class AdminSubscriptionOpsController extends Controller
     {
         return response()->json([
             'data' => $this->subscriptionOps->reviewAdjustment($request->user(), $adjustment, $request->validated()),
+        ]);
+    }
+
+    public function revokeAdjustment(RevokeSubscriptionAdjustmentRequest $request, string $adjustment): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->subscriptionOps->revokeAdjustment($request->user(), $adjustment, (string) $request->validated('reason')),
+        ]);
+    }
+
+    public function reconcileCustomer(ReconcileSubscriptionEntitlementRequest $request, int $customer): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->subscriptionOps->reconcileCustomer($request->user(), $customer),
         ]);
     }
 

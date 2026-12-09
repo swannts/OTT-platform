@@ -17,6 +17,10 @@ interface AdminSubscriptionOpsServiceInterface
 
     public function reviewAdjustment(User $actor, string $adjustmentId, array $data): object;
 
+    public function revokeAdjustment(User $actor, string $adjustmentId, string $reason): object;
+
+    public function reconcileCustomer(User $actor, int $customerId): array;
+
     public function extendPpvRental(User $actor, int $ppvId, array $data): PayPerView;
 
     public function ppvRevenueReport(): LengthAwarePaginator;

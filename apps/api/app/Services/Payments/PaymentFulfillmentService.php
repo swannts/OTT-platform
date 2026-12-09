@@ -7,6 +7,7 @@ use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use Carbon\Carbon;
 use App\Services\Cache\SubscriptionEntitlementCache;
+use App\Services\Subscriptions\SubscriptionEntitlementLifecycleService;
 use Illuminate\Support\Facades\DB;
 use Modules\Frontend\Models\PayPerView;
 use Modules\Frontend\Models\PayperviewTransaction;
@@ -150,14 +151,26 @@ class PaymentFulfillmentService
             && ! (bool) $current->is_trial;
 
         // Keep existing upgrade/downgrade behavior. Only same-plan paid renewals are stacked.
-        Subscription::query()->where('user_id', $userId)->where('status', 'active')
-            ->when($samePlanRenewal, fn ($query) => $query->where('id', '!=', $current->id))
-            ->update(['status' => 'inactive']);
-
+        // Preserve active or future governed complimentary grants across upgrades/downgrades.
         $startDate = $samePlanRenewal
             ? Carbon::parse((string) $current->end_date, 'UTC')->utc()->toDateTimeString()
             : $now->toDateTimeString();
         $endDate = $this->calculatePlanExpirationDate($startDate, $plan->duration, (int) ($plan->duration_value ?? 1));
+
+        if (! $samePlanRenewal) {
+            app(SubscriptionEntitlementLifecycleService::class)->preserveGovernedGrantsOnPaidActivation(
+                $userId,
+                Carbon::parse($endDate, 'UTC')->utc(),
+                $now
+            );
+        }
+
+        Subscription::query()->where('user_id', $userId)->where('status', 'active')
+            ->when($samePlanRenewal, fn ($query) => $query->where('id', '!=', $current->id))
+            ->where(function ($query): void {
+                $query->whereNull('identifier')->orWhere('identifier', 'not like', 'governed:%');
+            })
+            ->update(['status' => 'inactive']);
         $limitationData = PlanResource::collection([$plan]);
 
         if ($samePlanRenewal) {
@@ -175,37 +188,13 @@ class PaymentFulfillmentService
             // Preserve the order of approved future grants when this paid period grows.
             // The customer row lock and surrounding fulfillment transaction serialize this
             // reflow with other payment and adjustment operations.
-            if ($newEnd->gt($previousEnd) && \Illuminate\Support\Facades\Schema::hasTable('governed_entitlement_periods')) {
-                $shiftSeconds = $newEnd->getTimestamp() - $previousEnd->getTimestamp();
-                $futureGrants = DB::table('governed_entitlement_periods')
-                    ->where('user_id', $userId)
-                    ->whereNull('revoked_at')
-                    ->where('period_start_at', '>=', $previousEnd->toDateTimeString())
-                    ->orderBy('period_start_at')
-                    ->lockForUpdate()
-                    ->get();
-
-                foreach ($futureGrants as $grant) {
-                    $grantStart = Carbon::parse((string) $grant->period_start_at, 'UTC')->utc()->addSeconds($shiftSeconds);
-                    $grantEnd = Carbon::parse((string) $grant->period_end_at, 'UTC')->utc()->addSeconds($shiftSeconds);
-                    DB::table('governed_entitlement_periods')->where('id', $grant->id)->update([
-                        'period_start_at' => $grantStart->toDateTimeString(),
-                        'period_end_at' => $grantEnd->toDateTimeString(),
-                        'updated_at' => $now,
-                    ]);
-
-                    if ($grant->subscription_id !== null) {
-                        Subscription::query()
-                            ->whereKey($grant->subscription_id)
-                            ->where('user_id', $userId)
-                            ->where('status', 'scheduled')
-                            ->update([
-                                'start_date' => $grantStart->toDateTimeString(),
-                                'end_date' => $grantEnd->toDateTimeString(),
-                                'updated_at' => $now,
-                            ]);
-                    }
-                }
+            if ($newEnd->gt($previousEnd)) {
+                app(SubscriptionEntitlementLifecycleService::class)->shiftGovernedGrantsForward(
+                    $userId,
+                    $previousEnd,
+                    $newEnd->getTimestamp() - $previousEnd->getTimestamp(),
+                    $now
+                );
             }
         } else {
             $subscription = Subscription::create([

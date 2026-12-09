@@ -6,6 +6,7 @@ use App\Models\RefundRequest;
 use App\Models\VerifiedPayment;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Models\User;
+use App\Services\Subscriptions\SubscriptionEntitlementLifecycleService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Frontend\Models\PayPerView;
@@ -126,6 +127,13 @@ class RefundEntitlementService
                         'updated_at' => $now,
                     ]);
                 }
+
+                app(SubscriptionEntitlementLifecycleService::class)->rescheduleGovernedGrantsBackward(
+                    (int) $payment->user_id,
+                    $periodEnd,
+                    $remainingPeriodSeconds,
+                    $now
+                );
             }
 
             if ($subscription->status === 'active' && $subscription->end_date) {

@@ -18,6 +18,7 @@ final class AdminSubscriptionOpsService implements AdminSubscriptionOpsServiceIn
 {
     public function __construct(
         private readonly SubscriptionOpsRepositoryInterface $repository,
+        private readonly SubscriptionEntitlementLifecycleService $entitlementLifecycle,
         private readonly AdminAuditLogger $audit,
     ) {}
 
@@ -160,6 +161,16 @@ final class AdminSubscriptionOpsService implements AdminSubscriptionOpsServiceIn
 
             return $this->repository->findAdjustmentById($adjustmentId);
         }, 3);
+    }
+
+    public function revokeAdjustment(User $actor, string $adjustmentId, string $reason): object
+    {
+        return $this->entitlementLifecycle->revokeGovernedGrant($actor, $adjustmentId, $reason);
+    }
+
+    public function reconcileCustomer(User $actor, int $customerId): array
+    {
+        return $this->entitlementLifecycle->reconcileUserEntitlements($customerId, $actor);
     }
 
     public function extendPpvRental(User $actor, int $ppvId, array $data): PayPerView
