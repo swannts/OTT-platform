@@ -16,6 +16,7 @@ use App\Contracts\Repositories\ContentWorkflowRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\EnterpriseOpsRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
+use App\Contracts\Repositories\FinanceAccountingRepositoryInterface;
 use App\Contracts\Repositories\FinanceBudgetRepositoryInterface;
 use App\Contracts\Repositories\FinanceExpenseRepositoryInterface;
 use App\Contracts\Repositories\FinanceRefundRepositoryInterface;
@@ -38,6 +39,7 @@ use App\Contracts\Services\AdminContentRightsServiceInterface;
 use App\Contracts\Services\AdminContentSuitabilityServiceInterface;
 use App\Contracts\Services\AdminContentWorkflowServiceInterface;
 use App\Contracts\Services\AdminEnterpriseOpsServiceInterface;
+use App\Contracts\Services\AdminFinanceAccountingServiceInterface;
 use App\Contracts\Services\AdminFinanceBudgetServiceInterface;
 use App\Contracts\Services\AdminFinanceExpenseServiceInterface;
 use App\Contracts\Services\AdminFinanceGatewayServiceInterface;
@@ -68,6 +70,7 @@ use App\Repositories\Content\ContentSuitabilityRepository;
 use App\Repositories\Content\ContentWorkflowRepository;
 use App\Repositories\Content\VideoCatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
+use App\Repositories\Finance\FinanceAccountingRepository;
 use App\Repositories\Finance\FinanceBudgetRepository;
 use App\Repositories\Finance\FinanceExpenseRepository;
 use App\Repositories\Finance\FinanceRefundRepository;
@@ -96,6 +99,7 @@ use App\Services\Content\CatalogImportRunService;
 use App\Services\Content\CatalogService;
 use App\Services\Content\ContentReleaseCalendarService;
 use App\Services\Executive\ExecutiveAnalyticsService;
+use App\Services\Finance\AdminFinanceAccountingService;
 use App\Services\Finance\AdminFinanceBudgetService;
 use App\Services\Finance\AdminFinanceExpenseService;
 use App\Services\Finance\AdminFinanceGatewayService;
@@ -159,6 +163,8 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminFinanceBudgetServiceInterface::class => AdminFinanceBudgetService::class,
         FinanceExpenseRepositoryInterface::class => FinanceExpenseRepository::class,
         AdminFinanceExpenseServiceInterface::class => AdminFinanceExpenseService::class,
+        FinanceAccountingRepositoryInterface::class => FinanceAccountingRepository::class,
+        AdminFinanceAccountingServiceInterface::class => AdminFinanceAccountingService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
