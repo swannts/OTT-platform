@@ -9,10 +9,13 @@ use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class AdminSupportService implements AdminSupportServiceInterface
 {
@@ -417,6 +420,174 @@ final class AdminSupportService implements AdminSupportServiceInterface
 
             return ['device_id' => $item->id, 'revoked' => (bool) $tokenId];
         });
+    }
+
+    public function replyToCustomer(User $actor, int $ticketId, string $message): object
+    {
+        return DB::transaction(function () use ($actor, $ticketId, $message): object {
+            $row = $this->repository->findTicketById($ticketId, true);
+            abort_if(! $row, 404);
+
+            $now = now('UTC');
+            $noteId = $this->repository->insertTicketNote([
+                'ticket_id' => $ticketId,
+                'author_id' => $actor->id,
+                'note' => trim($message),
+                'is_internal' => false,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            if ($row->first_response_at === null) {
+                $this->repository->updateTicket($ticketId, [
+                    'first_response_at' => $now,
+                    'first_response_source' => 'admin_reply',
+                    'updated_at' => $now,
+                ]);
+            }
+
+            $this->audit->record($actor, 'support.ticket.customer_reply_sent', 'support_ticket', $ticketId, null, [
+                'note_id' => $noteId,
+                'internal' => false,
+            ]);
+
+            return $this->repository->findTicketNoteById($noteId);
+        });
+    }
+
+    public function listAttachments(int $ticketId): Collection
+    {
+        abort_unless((bool) $this->repository->findTicketById($ticketId), 404);
+
+        return $this->repository->listTicketAttachments($ticketId);
+    }
+
+    public function uploadAttachment(User $actor, int $ticketId, UploadedFile $file): object
+    {
+        $row = $this->repository->findTicketById($ticketId);
+        abort_unless((bool) $row, 404);
+
+        $id = (string) Str::uuid7();
+        $path = Storage::disk('local')->putFile("support-attachments/{$ticketId}", $file);
+        abort_if($path === false, 500, 'Unable to store support attachment.');
+
+        $contents = Storage::disk('local')->get($path);
+        $hash = hash('sha256', (string) $contents);
+        $now = now('UTC');
+
+        $this->repository->insertTicketAttachment([
+            'id' => $id,
+            'ticket_id' => $ticketId,
+            'uploaded_by' => $actor->getKey(),
+            'uploader_kind' => 'staff',
+            'original_name' => mb_substr($file->getClientOriginalName(), 0, 255),
+            'mime_type' => (string) ($file->getMimeType() ?? 'application/octet-stream'),
+            'size_bytes' => (int) $file->getSize(),
+            'storage_disk' => 'local',
+            'storage_path' => $path,
+            'sha256_hash' => $hash,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record($actor, 'support.ticket.attachment_uploaded', 'support_ticket', $ticketId, null, [
+            'attachment_id' => $id,
+            'mime_type' => $file->getMimeType(),
+            'size_bytes' => $file->getSize(),
+            'sha256_hash' => $hash,
+        ]);
+
+        return $this->repository->findTicketAttachment($ticketId, $id);
+    }
+
+    public function downloadAttachment(int $ticketId, string $attachmentId): StreamedResponse
+    {
+        $attachment = $this->repository->findTicketAttachment($ticketId, $attachmentId);
+        abort_unless((bool) $attachment, 404, 'Support attachment not found.');
+        $disk = (string) ($attachment->storage_disk ?: 'local');
+        abort_unless(Storage::disk($disk)->exists((string) $attachment->storage_path), 404, 'Attachment file missing from storage.');
+
+        return Storage::disk($disk)->download((string) $attachment->storage_path, (string) $attachment->original_name, [
+            'Content-Type' => (string) $attachment->mime_type,
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function submitSurvey(User $actor, int $ticketId, int $rating, ?string $feedback): object
+    {
+        $row = $this->repository->findTicketById($ticketId);
+        abort_unless((bool) $row, 404);
+        abort_unless(in_array($row->status, ['resolved', 'closed'], true), 409, 'Satisfaction survey is only available for resolved or closed tickets.');
+
+        $survey = $this->repository->upsertTicketSurvey($ticketId, $rating, $feedback !== null ? trim($feedback) : null);
+        $this->audit->record($actor, 'support.ticket.survey_recorded', 'support_ticket', $ticketId, null, [
+            'rating' => $rating,
+        ]);
+
+        return $survey;
+    }
+
+    public function getSurvey(int $ticketId): ?object
+    {
+        abort_unless((bool) $this->repository->findTicketById($ticketId), 404);
+
+        return $this->repository->findTicketSurvey($ticketId);
+    }
+
+    public function escalateBreachedSlaTickets(?User $actor = null, int $limit = 100): array
+    {
+        $candidates = $this->repository->listOpenSlaCandidateTickets($limit);
+        $now = now('UTC');
+        $escalatedIds = [];
+
+        foreach ($candidates as $ticket) {
+            $slaStatus = $this->sla->status($ticket, $now);
+            $breached = ($slaStatus['first_response_status'] ?? null) === 'breached'
+                || ($slaStatus['resolution_status'] ?? null) === 'breached';
+            if (! $breached) {
+                continue;
+            }
+
+            $escalated = DB::transaction(function () use ($ticket, $actor, $now, $slaStatus): bool {
+                $locked = $this->repository->findTicketById((int) $ticket->id, true);
+                if (! $locked || $locked->status === 'escalated' || $locked->resolved_at !== null) {
+                    return false;
+                }
+
+                $this->repository->updateTicket((int) $ticket->id, [
+                    'status' => 'escalated',
+                    'escalation_target' => 'tier_2_sla',
+                    'updated_at' => $now,
+                ]);
+                $this->repository->insertTicketNote([
+                    'ticket_id' => (int) $ticket->id,
+                    'author_id' => $actor ? $actor->getKey() : (int) ($locked->assigned_to ?? $locked->created_by),
+                    'note' => sprintf(
+                        '[Automated SLA Escalation] First response: %s, Resolution: %s.',
+                        $slaStatus['first_response_status'] ?? 'unknown',
+                        $slaStatus['resolution_status'] ?? 'unknown'
+                    ),
+                    'is_internal' => true,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                if ($actor) {
+                    $this->audit->record($actor, 'support.ticket.sla_escalated', 'support_ticket', (int) $ticket->id, ['status' => $locked->status], ['status' => 'escalated', 'escalation_target' => 'tier_2_sla']);
+                }
+
+                return true;
+            }, 3);
+
+            if ($escalated) {
+                $escalatedIds[] = (int) $ticket->id;
+            }
+        }
+
+        return [
+            'checked' => $candidates->count(),
+            'escalated_count' => count($escalatedIds),
+            'escalated_ticket_ids' => $escalatedIds,
+        ];
     }
 
     private function assertSupportAssignee(int $userId): void

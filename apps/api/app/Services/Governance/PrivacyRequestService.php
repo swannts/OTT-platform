@@ -6,8 +6,11 @@ use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class PrivacyRequestService
 {
@@ -93,8 +96,117 @@ final class PrivacyRequestService
             if ((int) $request->decision_by === (int) $actor->getKey()) {
                 throw ValidationException::withMessages(['resolution' => 'A different administrator must attest the resolution.']);
             }
-            return ['resolved_by' => $actor->getKey(), 'resolved_at' => now('UTC'), 'resolution_summary' => $summary, 'evidence_reference' => $evidence, 'active_key' => null];
+
+            $now = now('UTC');
+            $extra = [
+                'resolved_by' => $actor->getKey(),
+                'resolved_at' => $now,
+                'executed_at' => $now,
+                'resolution_summary' => $summary,
+                'evidence_reference' => $evidence,
+                'active_key' => null,
+            ];
+
+            $customerId = (int) $request->customer_id;
+            if ($request->request_type === 'export') {
+                $exportPath = $this->executeDataExport($request->id, $customerId);
+                $extra['export_path'] = $exportPath;
+            } elseif ($request->request_type === 'deletion') {
+                $this->executeAccountDeletion($customerId);
+            }
+
+            return $extra;
         }, 'resolved', $summary, $audit);
+    }
+
+    public function downloadExport(User $actor, string $id, bool $customerScoped = false): StreamedResponse
+    {
+        $row = DB::table('admin_privacy_requests')->where('id', $id)->first();
+        abort_unless((bool) $row, 404, 'Privacy request not found.');
+        if ($customerScoped) {
+            abort_unless((int) $row->customer_id === (int) $actor->getKey(), 403);
+        }
+        abort_unless($row->request_type === 'export' && ! empty($row->export_path), 404, 'Export archive is not available.');
+        abort_unless(Storage::disk('local')->exists((string) $row->export_path), 404, 'Export file not found on storage.');
+
+        return Storage::disk('local')->download((string) $row->export_path, "privacy-export-{$id}.json", [
+            'Content-Type' => 'application/json',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    private function executeDataExport(string $requestId, int $customerId): string
+    {
+        $user = DB::table('users')
+            ->where('id', $customerId)
+            ->first(['id', 'first_name', 'last_name', 'email', 'mobile', 'country_code', 'status', 'created_at']);
+
+        $payload = [
+            'generated_at' => now('UTC')->toIso8601String(),
+            'request_id' => $requestId,
+            'profile' => $user,
+            'subscriptions' => DB::table('subscriptions')
+                ->where('user_id', $customerId)
+                ->get(['id', 'name', 'plan_id', 'status', 'start_date', 'end_date', 'amount', 'created_at']),
+            'verified_payments' => DB::table('verified_payments')
+                ->where('user_id', $customerId)
+                ->get(['id', 'purchase_type', 'purchase_id', 'amount_minor', 'currency', 'gateway', 'fulfilled_at', 'created_at']),
+            'pay_per_views' => DB::table('pay_per_views')
+                ->where('user_id', $customerId)
+                ->get(['id', 'movie_id', 'type', 'view_price', 'first_play_at', 'created_at']),
+            'devices' => DB::table('devices')
+                ->where('user_id', $customerId)
+                ->get(['id', 'device_name', 'device_type', 'platform', 'last_active_at', 'created_at']),
+            'support_tickets' => DB::table('support_tickets')
+                ->where('customer_id', $customerId)
+                ->get(['id', 'public_id', 'subject', 'category', 'priority', 'status', 'created_at']),
+            'privacy_requests' => DB::table('admin_privacy_requests')
+                ->where('customer_id', $customerId)
+                ->get(['id', 'request_type', 'status', 'created_at', 'resolved_at']),
+        ];
+
+        $path = "privacy-exports/{$requestId}.json";
+        Storage::disk('local')->put($path, (string) json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return $path;
+    }
+
+    private function executeAccountDeletion(int $customerId): void
+    {
+        $user = DB::table('users')->where('id', $customerId)->lockForUpdate()->first();
+        if (! $user) {
+            return;
+        }
+
+        $stamp = time();
+        DB::table('users')->where('id', $customerId)->update([
+            'first_name' => 'Deleted',
+            'last_name' => 'User',
+            'email' => "deleted-{$customerId}-{$stamp}@redacted.local",
+            'mobile' => null,
+            'password' => Hash::make(Str::random(48)),
+            'status' => 0,
+            'is_banned' => 0,
+            'updated_at' => now('UTC'),
+        ]);
+
+        DB::table('personal_access_tokens')
+            ->where('tokenable_type', User::class)
+            ->where('tokenable_id', $customerId)
+            ->delete();
+
+        DB::table('devices')
+            ->where('user_id', $customerId)
+            ->update([
+                'sanctum_token_id' => null,
+                'session_id' => null,
+                'updated_at' => now('UTC'),
+            ]);
+
+        DB::table('playback_sessions')
+            ->where('user_id', $customerId)
+            ->whereNull('ended_at')
+            ->update(['ended_at' => now('UTC'), 'updated_at' => now('UTC')]);
     }
 
     private function transition(User $actor, string $id, string $from, string $to, callable $changes, string $action, ?string $note, AdminAuditLogger $audit): object

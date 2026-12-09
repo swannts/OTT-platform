@@ -302,4 +302,66 @@ final class SupportRepository implements SupportRepositoryInterface
     {
         PersonalAccessToken::query()->whereKey($tokenId)->delete();
     }
+
+    public function listTicketAttachments(int $ticketId): Collection
+    {
+        return DB::table('support_ticket_attachments')
+            ->where('ticket_id', $ticketId)
+            ->orderByDesc('created_at')
+            ->get(['id', 'ticket_id', 'note_id', 'uploaded_by', 'uploader_kind', 'original_name', 'mime_type', 'size_bytes', 'sha256_hash', 'created_at']);
+    }
+
+    public function insertTicketAttachment(array $attributes): void
+    {
+        DB::table('support_ticket_attachments')->insert($attributes);
+    }
+
+    public function findTicketAttachment(int $ticketId, string $attachmentId): ?object
+    {
+        return DB::table('support_ticket_attachments')
+            ->where('ticket_id', $ticketId)
+            ->where('id', $attachmentId)
+            ->first();
+    }
+
+    public function upsertTicketSurvey(int $ticketId, int $rating, ?string $feedback): object
+    {
+        $now = now('UTC');
+        $existing = $this->findTicketSurvey($ticketId);
+        if ($existing) {
+            DB::table('support_ticket_surveys')->where('id', $existing->id)->update([
+                'rating' => $rating,
+                'feedback' => $feedback,
+                'submitted_at' => $now,
+                'updated_at' => $now,
+            ]);
+        } else {
+            DB::table('support_ticket_surveys')->insert([
+                'id' => (string) \Illuminate\Support\Str::uuid7(),
+                'ticket_id' => $ticketId,
+                'rating' => $rating,
+                'feedback' => $feedback,
+                'submitted_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        return $this->findTicketSurvey($ticketId);
+    }
+
+    public function findTicketSurvey(int $ticketId): ?object
+    {
+        return DB::table('support_ticket_surveys')->where('ticket_id', $ticketId)->first();
+    }
+
+    public function listOpenSlaCandidateTickets(int $limit = 100): Collection
+    {
+        return DB::table('support_tickets')
+            ->whereIn('status', ['open', 'in_progress', 'pending_customer'])
+            ->whereNull('resolved_at')
+            ->orderBy('created_at')
+            ->limit($limit)
+            ->get();
+    }
 }

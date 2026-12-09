@@ -6,6 +6,7 @@ use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Support\AddSupportTicketNoteRequest;
 use App\Http\Requests\API\Support\CreateSupportTicketRequest;
+use App\Http\Requests\API\Support\EscalateBreachedSlaRequest;
 use App\Http\Requests\API\Support\EscalateSupportTicketRequest;
 use App\Http\Requests\API\Support\ListSupportAssigneesRequest;
 use App\Http\Requests\API\Support\ListSupportCustomerDevicesRequest;
@@ -13,17 +14,21 @@ use App\Http\Requests\API\Support\ListSupportCustomerPaymentsRequest;
 use App\Http\Requests\API\Support\ListSupportCustomerPlaybackRequest;
 use App\Http\Requests\API\Support\ListSupportTicketsRequest;
 use App\Http\Requests\API\Support\LogSupportFirstResponseRequest;
+use App\Http\Requests\API\Support\ReplySupportTicketRequest;
 use App\Http\Requests\API\Support\RevokeSupportSessionRequest;
 use App\Http\Requests\API\Support\SaveSupportSlaPolicyRequest;
 use App\Http\Requests\API\Support\SearchSupportCustomersRequest;
 use App\Http\Requests\API\Support\ShowSupportCustomerRequest;
 use App\Http\Requests\API\Support\ShowSupportTicketRequest;
+use App\Http\Requests\API\Support\SubmitSupportSurveyRequest;
 use App\Http\Requests\API\Support\SupportOverviewRequest;
 use App\Http\Requests\API\Support\SupportSlaPoliciesRequest;
 use App\Http\Requests\API\Support\UpdateSupportTicketRequest;
+use App\Http\Requests\API\Support\UploadSupportAttachmentRequest;
 use App\Http\Resources\API\Support\SupportCustomerSummaryResource;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class AdminSupportController extends Controller
 {
@@ -138,6 +143,55 @@ final class AdminSupportController extends Controller
     {
         return response()->json([
             'data' => $this->support->revokeDeviceSession($request->user(), $customer, $device),
+        ]);
+    }
+
+    public function reply(ReplySupportTicketRequest $request, int $ticket): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->support->replyToCustomer($request->user(), $ticket, (string) $request->validated('message')),
+        ], 201);
+    }
+
+    public function attachments(ShowSupportTicketRequest $request, int $ticket): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->support->listAttachments($ticket),
+        ]);
+    }
+
+    public function uploadAttachment(UploadSupportAttachmentRequest $request, int $ticket): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->support->uploadAttachment($request->user(), $ticket, $request->file('file')),
+        ], 201);
+    }
+
+    public function downloadAttachment(ShowSupportTicketRequest $request, int $ticket, string $attachment): StreamedResponse
+    {
+        return $this->support->downloadAttachment($ticket, $attachment);
+    }
+
+    public function submitSurvey(SubmitSupportSurveyRequest $request, int $ticket): JsonResponse
+    {
+        $data = $request->validated();
+
+        return response()->json([
+            'data' => $this->support->submitSurvey($request->user(), $ticket, (int) $data['rating'], $data['feedback'] ?? null),
+        ]);
+    }
+
+    public function survey(ShowSupportTicketRequest $request, int $ticket): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->support->getSurvey($ticket),
+        ]);
+    }
+
+    public function escalateBreachedSla(EscalateBreachedSlaRequest $request): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->support->escalateBreachedSlaTickets($request->user(), (int) ($request->validated('limit') ?? 100)),
         ]);
     }
 }

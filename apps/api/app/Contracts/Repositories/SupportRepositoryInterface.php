@@ -61,4 +61,16 @@ interface SupportRepositoryInterface
     public function endPlaybackSessionsForDeviceToken(int $customerId, int $tokenId): void;
 
     public function deletePersonalAccessToken(int $tokenId): void;
+
+    public function listTicketAttachments(int $ticketId): Collection;
+
+    public function insertTicketAttachment(array $attributes): void;
+
+    public function findTicketAttachment(int $ticketId, string $attachmentId): ?object;
+
+    public function upsertTicketSurvey(int $ticketId, int $rating, ?string $feedback): object;
+
+    public function findTicketSurvey(int $ticketId): ?object;
+
+    public function listOpenSlaCandidateTickets(int $limit = 100): Collection;
 }

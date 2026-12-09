@@ -11,6 +11,7 @@ use App\Http\Requests\API\Privacy\StorePrivacyRequest;
 use App\Services\Governance\PrivacyRequestService;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class PrivacyRequestController extends Controller
 {
@@ -75,5 +76,15 @@ final class PrivacyRequestController extends Controller
         return response()->json([
             'data' => $this->service->resolve($request->user(), $requestId, $data['summary'], $data['evidence_reference'], $this->audit),
         ]);
+    }
+
+    public function adminExport(PrivacyRequestActionRequest $request, string $requestId): StreamedResponse
+    {
+        return $this->service->downloadExport($request->user(), $requestId, false);
+    }
+
+    public function customerExport(PrivacyRequestActionRequest $request, string $requestId): StreamedResponse
+    {
+        return $this->service->downloadExport($request->user(), $requestId, true);
     }
 }

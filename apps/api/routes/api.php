@@ -78,6 +78,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::put('me/marketing-consents', [\App\Http\Controllers\API\MarketingConsentController::class, 'update']);
     Route::get('me/privacy-requests', [\App\Http\Controllers\API\PrivacyRequestController::class, 'index']);
     Route::post('me/privacy-requests', [\App\Http\Controllers\API\PrivacyRequestController::class, 'store'])->middleware('throttle:5,60');
+    Route::get('me/privacy-requests/{requestId}/export', [\App\Http\Controllers\API\PrivacyRequestController::class, 'customerExport'])->whereUuid('requestId');
 });
 
 Route::controller(AuthController::class)->group(function () {
@@ -213,6 +214,7 @@ Route::prefix('admin')->group(function () {
             Route::post('/{requestId}/start-review', [\App\Http\Controllers\API\PrivacyRequestController::class, 'startReview'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
             Route::post('/{requestId}/decision', [\App\Http\Controllers\API\PrivacyRequestController::class, 'decide'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.approve');
             Route::post('/{requestId}/resolve', [\App\Http\Controllers\API\PrivacyRequestController::class, 'resolve'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.manage');
+            Route::get('/{requestId}/export', [\App\Http\Controllers\API\PrivacyRequestController::class, 'adminExport'])->whereUuid('requestId')->middleware('explicit.permission:privacy.requests.view');
         });
 
         Route::get('content/review-queue', [\App\Http\Controllers\API\AdminContentWorkflowController::class, 'queue']);
@@ -567,6 +569,13 @@ Route::prefix('admin')->group(function () {
             Route::post('tickets/{ticket}/notes', [\App\Http\Controllers\API\AdminSupportController::class, 'addNote'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::post('tickets/{ticket}/first-response', [\App\Http\Controllers\API\AdminSupportController::class, 'logFirstResponse'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
             Route::post('tickets/{ticket}/escalate', [\App\Http\Controllers\API\AdminSupportController::class, 'escalate'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/reply', [\App\Http\Controllers\API\AdminSupportController::class, 'reply'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::get('tickets/{ticket}/attachments', [\App\Http\Controllers\API\AdminSupportController::class, 'attachments'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/attachments', [\App\Http\Controllers\API\AdminSupportController::class, 'uploadAttachment'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::get('tickets/{ticket}/attachments/{attachment}/download', [\App\Http\Controllers\API\AdminSupportController::class, 'downloadAttachment'])->whereNumber('ticket')->whereUuid('attachment')->middleware('explicit.permission:support.tickets.manage');
+            Route::get('tickets/{ticket}/survey', [\App\Http\Controllers\API\AdminSupportController::class, 'survey'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('tickets/{ticket}/survey', [\App\Http\Controllers\API\AdminSupportController::class, 'submitSurvey'])->whereNumber('ticket')->middleware('explicit.permission:support.tickets.manage');
+            Route::post('sla/escalate-breached', [\App\Http\Controllers\API\AdminSupportController::class, 'escalateBreachedSla'])->middleware('explicit.permission:support.sla.manage');
         });
     });
 });

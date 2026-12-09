@@ -4,7 +4,9 @@ namespace App\Contracts\Services;
 
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 interface AdminSupportServiceInterface
 {
@@ -43,4 +45,18 @@ interface AdminSupportServiceInterface
     public function escalateTicket(User $actor, int $ticketId, array $data): object;
 
     public function revokeDeviceSession(User $actor, int $customerId, int $deviceId): array;
+
+    public function replyToCustomer(User $actor, int $ticketId, string $message): object;
+
+    public function listAttachments(int $ticketId): Collection;
+
+    public function uploadAttachment(User $actor, int $ticketId, UploadedFile $file): object;
+
+    public function downloadAttachment(int $ticketId, string $attachmentId): StreamedResponse;
+
+    public function submitSurvey(User $actor, int $ticketId, int $rating, ?string $feedback): object;
+
+    public function getSurvey(int $ticketId): ?object;
+
+    public function escalateBreachedSlaTickets(?User $actor = null, int $limit = 100): array;
 }
