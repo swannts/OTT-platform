@@ -133,27 +133,90 @@ export function AdvertisingCommercialsPage() {
         )}
 
         {tab === 'campaigns' && (
-          <Card>
-            <CardContent>
-              <TableContainer>
-                <Table size="small">
-                  <TableHead><TableRow><TableCell>Campaign</TableCell><TableCell>Format</TableCell><TableCell>Budget (minor)</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
-                  <TableBody>
-                    {(data?.display_campaigns || []).map((c) => (
-                      <TableRow key={c.id}>
-                        <TableCell>{c.name}</TableCell>
-                        <TableCell>{c.format}</TableCell>
-                        <TableCell>{c.budget_minor} {c.currency}</TableCell>
-                        <TableCell><Chip size="small" label={c.status} /></TableCell>
-                        <TableCell>{c.status === 'draft' && <Button size="small" onClick={async () => { await advertisingOpsApi.approveDisplayCampaign(c.id); await load(); }}>Approve</Button>}</TableCell>
-                      </TableRow>
-                    ))}
-                    {(data?.display_campaigns || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No display campaigns.</TableCell></TableRow>}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </CardContent>
-          </Card>
+          <Stack spacing={2}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Display Campaigns</Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Campaign</TableCell><TableCell>Format</TableCell><TableCell>Budget (minor)</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {(data?.display_campaigns || []).map((c) => (
+                        <TableRow key={c.id}>
+                          <TableCell>{c.name}</TableCell>
+                          <TableCell>{c.format}</TableCell>
+                          <TableCell>{c.budget_minor} {c.currency}</TableCell>
+                          <TableCell><Chip size="small" label={c.status} /></TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={1}>
+                              {c.status === 'draft' && <Button size="small" onClick={async () => { await advertisingOpsApi.approveDisplayCampaign(c.id); await load(); }}>Approve</Button>}
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={async () => {
+                                  try {
+                                    const m = await advertisingOpsApi.campaignMetrics(c.id);
+                                    setNotice(`${c.name}: ${m.verified_events?.impressions ?? 0} impressions, ${m.verified_events?.clicks ?? 0} clicks (${m.ctr_pct}% CTR), ${m.verified_events?.completions ?? 0} completions.`);
+                                  } catch (err) {
+                                    setError(err?.response?.data?.message || err?.message || 'Failed to load campaign metrics.');
+                                  }
+                                }}
+                              >
+                                Verified Metrics
+                              </Button>
+                            </Stack>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {(data?.display_campaigns || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No display campaigns.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" sx={{ mb: 1 }}>Advertisement Invoices</Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead><TableRow><TableCell>Invoice #</TableCell><TableCell>Amount (minor)</TableCell><TableCell>Verified Evidence</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {(data?.invoices || []).map((inv) => (
+                        <TableRow key={inv.id}>
+                          <TableCell>{inv.invoice_number}</TableCell>
+                          <TableCell>{inv.amount_minor} {inv.currency}</TableCell>
+                          <TableCell>{inv.verified_impressions ?? 0} imp · {inv.verified_clicks ?? 0} clk · {inv.verified_completions ?? 0} cmp</TableCell>
+                          <TableCell><Chip size="small" label={inv.status} color={inv.status === 'paid' ? 'success' : 'default'} /></TableCell>
+                          <TableCell>
+                            {inv.status === 'issued' && (
+                              <Button
+                                size="small"
+                                variant="contained"
+                                onClick={async () => {
+                                  const ref = window.prompt('Enter payment reference (min 3 chars):');
+                                  if (!ref || ref.trim().length < 3) return;
+                                  try {
+                                    await advertisingOpsApi.markInvoicePaid(inv.id, ref.trim());
+                                    setNotice(`Invoice ${inv.invoice_number} marked paid.`);
+                                    await load();
+                                  } catch (err) {
+                                    setError(err?.response?.data?.message || err?.message || 'Failed to mark invoice paid.');
+                                  }
+                                }}
+                              >
+                                Mark Paid
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {(data?.invoices || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No advertisement invoices.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Stack>
         )}
 
         {tab === 'experiments' && (
@@ -161,12 +224,37 @@ export function AdvertisingCommercialsPage() {
             <CardContent>
               <TableContainer>
                 <Table size="small">
-                  <TableHead><TableRow><TableCell>Experiment</TableCell><TableCell>Region</TableCell><TableCell>Device</TableCell><TableCell>Split</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+                  <TableHead><TableRow><TableCell>Experiment</TableCell><TableCell>Region</TableCell><TableCell>Device</TableCell><TableCell>Split</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                   <TableBody>
                     {(data?.homepage_experiments || []).map((e) => (
-                      <TableRow key={e.id}><TableCell>{e.name}</TableCell><TableCell>{e.target_region}</TableCell><TableCell>{e.target_device}</TableCell><TableCell>{e.traffic_split_pct}%</TableCell><TableCell><Chip size="small" label={e.status} /></TableCell></TableRow>
+                      <TableRow key={e.id}>
+                        <TableCell>{e.name}</TableCell>
+                        <TableCell>{e.target_region}</TableCell>
+                        <TableCell>{e.target_device}</TableCell>
+                        <TableCell>{e.traffic_split_pct}%</TableCell>
+                        <TableCell><Chip size="small" label={e.status} color={e.status === 'active' ? 'success' : 'default'} /></TableCell>
+                        <TableCell>
+                          {e.status === 'draft' && (
+                            <Button
+                              size="small"
+                              variant="contained"
+                              onClick={async () => {
+                                try {
+                                  await advertisingOpsApi.approveExperiment(e.id);
+                                  setNotice(`Experiment ${e.name} approved and activated.`);
+                                  await load();
+                                } catch (err) {
+                                  setError(err?.response?.data?.message || err?.message || 'Failed to approve experiment.');
+                                }
+                              }}
+                            >
+                              Approve
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
                     ))}
-                    {(data?.homepage_experiments || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No homepage experiments.</TableCell></TableRow>}
+                    {(data?.homepage_experiments || []).length === 0 && <TableRow><TableCell colSpan={6} align="center">No homepage experiments.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
               </TableContainer>

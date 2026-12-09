@@ -620,9 +620,39 @@ export function SecurityGovernancePage() {
                       {(data?.access_reviews || []).map((ar) => (
                         <TableRow key={ar.id}>
                           <TableCell>{ar.staff_email || ar.subject_staff_id}</TableCell>
-                          <TableCell><Chip size="small" label={ar.decision === 'revoke_required' ? 'Correction required' : ar.decision} color={ar.decision === 'revoke_required' ? 'warning' : 'success'} /></TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={0.75} alignItems="center">
+                              <Chip size="small" label={ar.decision === 'revoke_required' ? 'Correction required' : ar.decision} color={ar.decision === 'revoke_required' ? 'warning' : 'success'} />
+                              {ar.remediation_status && ar.remediation_status !== 'none' && (
+                                <Chip size="small" variant="outlined" label={ar.remediation_status} color={ar.remediation_status === 'verified' ? 'success' : 'warning'} />
+                              )}
+                            </Stack>
+                          </TableCell>
                           <TableCell>{ar.snapshot_role_count ?? '—'} roles · {ar.snapshot_permission_count ?? '—'} permissions<Typography variant="caption" display="block" color="text.secondary">{ar.snapshot_hash ? `SHA-256 ${ar.snapshot_hash.slice(0, 12)}…` : 'Legacy review without snapshot'}</Typography></TableCell>
-                          <TableCell>{ar.notes}</TableCell>
+                          <TableCell>
+                            {ar.notes}
+                            {ar.remediation_status === 'pending_remediation' && canApprove && Number(ar.subject_staff_id) !== Number(user?.id) && (
+                              <Box sx={{ mt: 0.75 }}>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={async () => {
+                                    const notes = window.prompt('Verification notes for permission correction (min 5 chars):', 'Verified revoked roles/permissions');
+                                    if (!notes || notes.trim().length < 5) return;
+                                    try {
+                                      await securityGovernanceApi.verifyAccessReviewRemediation(ar.id, notes.trim());
+                                      setNotice('Access review remediation verified against updated snapshot.');
+                                      await load();
+                                    } catch (err) {
+                                      setError(err?.response?.data?.message || err?.message || 'Failed to verify remediation.');
+                                    }
+                                  }}
+                                >
+                                  Verify Remediation
+                                </Button>
+                              </Box>
+                            )}
+                          </TableCell>
                           <TableCell>{ar.reviewed_at}</TableCell>
                         </TableRow>
                       ))}
@@ -683,10 +713,47 @@ export function SecurityGovernancePage() {
                   </TextField>
                   <TextField size="small" label="Reason for reassignment or waiver" value={draft.reason || ''} onChange={(event) => updateCampaignItemDraft(item.id, 'reason', event.target.value)} inputProps={{ maxLength: 500 }} />
                   <Stack direction="row" spacing={1} justifyContent="flex-end">
-                    <Button color="warning" onClick={() => resolveCampaignItem(item, 'waive')} disabled={Boolean(campaignItemBusyId) || (draft.reason || '').trim().length < 5}>Waive item</Button>
+                    <Button color="warning" onClick={() => resolveCampaignItem(item, 'waive')} disabled={Boolean(campaignItemBusyId) || (draft.reason || '').trim().length < 5}>Request Waiver</Button>
                     <Button variant="contained" onClick={() => resolveCampaignItem(item, 'reassign')} disabled={Boolean(campaignItemBusyId) || !draft.reviewerId || String(draft.reviewerId) === String(item.reviewer_staff_id) || (draft.reason || '').trim().length < 5}>Reassign</Button>
                   </Stack>
                 </>}
+                {item.status === 'pending_waiver' && canApprove && Number(item.waiver_requested_by) !== Number(user?.id) && Number(item.subject_staff_id) !== Number(user?.id) && (
+                  <Stack direction="row" spacing={1} justifyContent="flex-end">
+                    <Button
+                      size="small"
+                      variant="contained"
+                      color="success"
+                      onClick={async () => {
+                        try {
+                          await securityGovernanceApi.approveAccessReviewCampaignItemWaiver(managedCampaign.id, item.id, { decision: 'approve', reason: draft.reason || 'Independent waiver approved' });
+                          setNotice('Access review waiver approved.');
+                          await openCampaignManager(managedCampaign);
+                          await load();
+                        } catch (err) {
+                          setError(err?.response?.data?.message || err?.message || 'Failed to approve waiver.');
+                        }
+                      }}
+                    >
+                      Approve Waiver
+                    </Button>
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={async () => {
+                        try {
+                          await securityGovernanceApi.approveAccessReviewCampaignItemWaiver(managedCampaign.id, item.id, { decision: 'reject', reason: draft.reason || 'Waiver rejected' });
+                          setNotice('Access review waiver rejected.');
+                          await openCampaignManager(managedCampaign);
+                          await load();
+                        } catch (err) {
+                          setError(err?.response?.data?.message || err?.message || 'Failed to reject waiver.');
+                        }
+                      }}
+                    >
+                      Reject Waiver
+                    </Button>
+                  </Stack>
+                )}
               </Stack></CardContent></Card>;
             })}
             <Typography variant="subtitle1">Assignment history</Typography>

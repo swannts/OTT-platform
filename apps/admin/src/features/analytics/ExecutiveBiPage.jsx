@@ -101,8 +101,44 @@ export function ExecutiveBiPage() {
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Actual Collected (Net)</Typography><Typography variant="h5">{formatBdt(rev.net_collected_minor)}</Typography></CardContent></Card>
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Settled Net (SSLCOMMERZ)</Typography><Typography variant="h5">{formatBdt(rev.settled_net_minor)}</Typography></CardContent></Card>
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">CAC Estimate</Typography><Typography variant="h5">{unit.cac_estimate_minor !== null && unit.cac_estimate_minor !== undefined ? formatBdt(unit.cac_estimate_minor) : 'Unavailable'}</Typography></CardContent></Card>
+          <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">CLV Estimate ({unit.clv_estimate_status || 'pending'})</Typography><Typography variant="h5">{unit.clv_estimate_minor !== null && unit.clv_estimate_minor !== undefined ? formatBdt(unit.clv_estimate_minor) : 'Unavailable'}</Typography></CardContent></Card>
+          <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Revenue Forecast ({data?.revenue_forecast?.status || 'pending'})</Typography><Typography variant="h5">{data?.revenue_forecast?.next_period_estimate_minor !== null && data?.revenue_forecast?.next_period_estimate_minor !== undefined ? formatBdt(data.revenue_forecast.next_period_estimate_minor) : 'Insufficient history'}</Typography></CardContent></Card>
           <Card sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">New Paid Subscribers</Typography><Typography variant="h5">{unit.new_paid_subscribers ?? 0}</Typography></CardContent></Card>
         </Stack>
+
+        <Card>
+          <CardContent>
+            <Typography variant="h6" sx={{ mb: 1.5 }}>Advertising Revenue & Verified Delivery ({period})</Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <Card variant="outlined" sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Issued Invoices</Typography><Typography variant="h6">{formatBdt(data?.advertising_revenue?.issued_minor)}</Typography></CardContent></Card>
+              <Card variant="outlined" sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Paid Ad Revenue</Typography><Typography variant="h6">{formatBdt(data?.advertising_revenue?.paid_minor)}</Typography></CardContent></Card>
+              <Card variant="outlined" sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Verified Impressions</Typography><Typography variant="h6">{data?.advertising_revenue?.verified_impressions ?? 0}</Typography></CardContent></Card>
+              <Card variant="outlined" sx={{ flex: 1 }}><CardContent><Typography variant="caption" color="text.secondary">Verified Clicks / Completions</Typography><Typography variant="h6">{data?.advertising_revenue?.verified_clicks ?? 0} / {data?.advertising_revenue?.verified_completions ?? 0}</Typography></CardContent></Card>
+            </Stack>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent>
+            <Typography variant="h6" sx={{ mb: 2 }}>Content Profitability ({period})</Typography>
+            <TableContainer>
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Content</TableCell><TableCell>Eligible Revenue</TableCell><TableCell>Royalty Cost</TableCell><TableCell>Gross Margin</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {(data?.content_profitability || []).map((row, idx) => (
+                    <TableRow key={`${row.content_type}-${row.content_id}-${idx}`}>
+                      <TableCell>{row.content_type ? `${row.content_type} #${row.content_id}` : 'Partner-wide'}</TableCell>
+                      <TableCell>{formatBdt(row.eligible_revenue_minor)}</TableCell>
+                      <TableCell>{formatBdt(row.royalty_cost_minor)}</TableCell>
+                      <TableCell>{formatBdt(row.gross_margin_minor)}</TableCell>
+                    </TableRow>
+                  ))}
+                  {(data?.content_profitability || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No approved royalty profitability records for {period}.</TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </CardContent>
+        </Card>
 
         <Box>
           <Typography variant="h6" sx={{ mb: 1 }}>Customer and subscriber health</Typography>

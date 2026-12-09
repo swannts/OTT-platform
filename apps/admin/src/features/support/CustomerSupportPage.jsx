@@ -519,6 +519,64 @@ export function CustomerSupportPage() {
             <Button type="submit" variant="outlined" disabled={busy}>Log sent response</Button>
           </Stack></Form>}
           <Form methods={noteMethods} onSubmit={addNote}><Stack direction="row" spacing={1}><Field.Text name="note" multiline label="Add internal note *" size="small" /><Button type="submit" variant="contained" disabled={busy}>Add note</Button></Stack></Form>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 2 }} flexWrap="wrap">
+            <Button
+              size="small"
+              variant="contained"
+              disabled={busy}
+              onClick={() => {
+                const msg = window.prompt('Customer reply message:');
+                if (!msg || msg.trim().length < 2) return;
+                run(async () => { await supportApi.reply(selectedTicket.id, msg.trim()); await openTicket(selectedTicket.id); }, 'Customer reply recorded.');
+              }}
+            >
+              Send Customer Reply
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              component="label"
+              disabled={busy}
+            >
+              Upload Attachment
+              <input
+                type="file"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  run(async () => { await supportApi.uploadAttachment(selectedTicket.id, file); await openTicket(selectedTicket.id); }, 'Attachment uploaded.');
+                }}
+              />
+            </Button>
+            {(selectedTicket.status === 'resolved' || selectedTicket.status === 'closed') && (
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={busy}
+                onClick={() => {
+                  const rating = Number(window.prompt('Customer satisfaction rating (1-5):', '5'));
+                  if (!rating || rating < 1 || rating > 5) return;
+                  const feedback = window.prompt('Feedback (optional):', '') || '';
+                  run(async () => { await supportApi.submitSurvey(selectedTicket.id, { rating, feedback }); }, 'Satisfaction survey recorded.');
+                }}
+              >
+                Record CSAT Survey
+              </Button>
+            )}
+            <Button
+              size="small"
+              color="warning"
+              variant="outlined"
+              disabled={busy}
+              onClick={() => run(async () => {
+                const res = await supportApi.escalateBreachedSla(100);
+                setNotice(`Checked ${res.checked} tickets; escalated ${res.escalated_count} SLA-breached tickets.`);
+              })}
+            >
+              Escalate Breached SLAs
+            </Button>
+          </Stack>
           <Form methods={escalateMethods} onSubmit={escalate}><Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mt: 2 }}>
             <Field.Select name="target" label="Escalate to" size="small" fullWidth={false} sx={{ minWidth: 210 }}><MenuItem value="finance">Finance</MenuItem><MenuItem value="technical_operations">Technical Operations</MenuItem></Field.Select>
             <Field.Text name="reason" label="Escalation reason *" size="small" /><Button type="submit" variant="outlined" disabled={busy}>Escalate</Button>

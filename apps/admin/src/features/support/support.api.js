@@ -25,4 +25,15 @@ export const supportApi = {
   addNote: (id, note) => axios.post(`${API}/tickets/${id}/notes`, { note }).then((r) => r.data.data),
   logFirstResponse: (id, data) => axios.post(`${API}/tickets/${id}/first-response`, data).then((r) => r.data.data),
   escalate: (id, data) => axios.post(`${API}/tickets/${id}/escalate`, data).then((r) => r.data.data),
+  reply: (id, message) => axios.post(`${API}/tickets/${id}/reply`, { message }).then((r) => r.data.data),
+  attachments: (id) => axios.get(`${API}/tickets/${id}/attachments`).then((r) => r.data.data),
+  uploadAttachment: (id, file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return axios.post(`${API}/tickets/${id}/attachments`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data.data);
+  },
+  downloadAttachment: (id, attachmentId) => axios.get(`${API}/tickets/${id}/attachments/${attachmentId}/download`, { responseType: 'blob' }).then((r) => r.data),
+  survey: (id) => axios.get(`${API}/tickets/${id}/survey`).then((r) => r.data.data),
+  submitSurvey: (id, data) => axios.post(`${API}/tickets/${id}/survey`, data).then((r) => r.data.data),
+  escalateBreachedSla: (limit = 100) => axios.post(`${API}/sla/escalate-breached`, { limit }).then((r) => r.data.data),
 };

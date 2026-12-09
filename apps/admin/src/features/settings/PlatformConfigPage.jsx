@@ -22,6 +22,7 @@ import {
   TableHead,
   TableRow,
   Tabs,
+  TextField,
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
@@ -117,6 +118,7 @@ export function PlatformConfigPage() {
           <Tab value="translations" label="Translations (EN/BN)" />
           <Tab value="transcode-profiles" label="Transcode Profiles & Alerts" />
           <Tab value="approval-policies" label="Approval Policies & Recurring Tasks" />
+          <Tab value="platform-branding" label="Branding & App Config" />
         </Tabs>
 
         {tab === 'feature-flags' && (
@@ -128,7 +130,68 @@ export function PlatformConfigPage() {
                     <Field.Text name="flag_key" size="small" label="Flag Key *" fullWidth={false} />
                     <Field.Text name="description" size="small" label="Description" />
                     <Button type="submit" variant="contained">Save Flag</Button>
+                    {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
                   </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
                 </Form>
               </CardContent>
             </Card>
@@ -152,7 +215,68 @@ export function PlatformConfigPage() {
                 </TableContainer>
               </CardContent>
             </Card>
-          </Stack>
+            {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
         )}
 
         {tab === 'translations' && (
@@ -168,7 +292,68 @@ export function PlatformConfigPage() {
                     <Field.Text name="translation_key" size="small" label="Key *" fullWidth={false} />
                     <Field.Text name="translation_value" size="small" label="Value *" />
                     <Button type="submit" variant="contained">Save</Button>
+                    {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
                   </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
                 </Form>
               </CardContent>
             </Card>
@@ -187,7 +372,68 @@ export function PlatformConfigPage() {
                 </TableContainer>
               </CardContent>
             </Card>
-          </Stack>
+            {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
         )}
 
         {tab === 'transcode-profiles' && (
@@ -215,10 +461,132 @@ export function PlatformConfigPage() {
                   {(data?.playback_by_platform || []).map((p) => (
                     <Chip key={p.platform} label={`${p.platform}: ${p.session_count}`} />
                   ))}
+                  {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
                 </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
               </CardContent>
             </Card>
-          </Stack>
+            {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
         )}
 
         {tab === 'approval-policies' && (
@@ -232,7 +600,68 @@ export function PlatformConfigPage() {
                     <Field.Text name="default_sla_hours" size="small" label="SLA Hours" type="number" fullWidth={false} />
                     <Field.Text name="escalation_role" size="small" label="Escalation Role" helperText="Active admin role name. Only members with this approval domain permission are notified." fullWidth={false} />
                     <Button type="submit" variant="contained">Save Policy</Button>
+                    {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
                   </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
                 </Form>
               </CardContent>
             </Card>
@@ -251,7 +680,129 @@ export function PlatformConfigPage() {
                 </TableContainer>
               </CardContent>
             </Card>
-          </Stack>
+            {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+      </Stack>
+        )}
+        {tab === 'platform-branding' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Branding, SEO, Currency & Client App Configuration</Typography>
+              <Box
+                component="form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  const keys = [
+                    'seo_title', 'seo_description', 'maintenance_mode', 'maintenance_message',
+                    'invoice_prefix', 'invoice_footer', 'mobile_min_version', 'tv_min_version',
+                    'branding_logo_url', 'branding_favicon_url', 'branding_primary_color',
+                    'default_currency', 'mobile_app_store_url', 'tv_app_store_url', 'support_email',
+                  ];
+                  const settings = {};
+                  keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
+                  try {
+                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    setNotice('Platform branding and app settings updated.');
+                    await load();
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                  }
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="branding_logo_url" size="small" label="Branding Logo URL" defaultValue={data?.platform_settings?.branding_logo_url || ''} fullWidth />
+                    <TextField name="branding_favicon_url" size="small" label="Favicon URL" defaultValue={data?.platform_settings?.branding_favicon_url || ''} fullWidth />
+                    <TextField name="branding_primary_color" size="small" label="Primary Color (Hex)" defaultValue={data?.platform_settings?.branding_primary_color || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="seo_title" size="small" label="Global SEO Title" defaultValue={data?.platform_settings?.seo_title || ''} fullWidth />
+                    <TextField name="seo_description" size="small" label="Global SEO Description" defaultValue={data?.platform_settings?.seo_description || ''} fullWidth />
+                    <TextField name="default_currency" size="small" label="Default Currency" defaultValue={data?.platform_settings?.default_currency || 'BDT'} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_min_version" size="small" label="Mobile Min Version" defaultValue={data?.platform_settings?.mobile_min_version || ''} fullWidth />
+                    <TextField name="tv_min_version" size="small" label="TV Min Version" defaultValue={data?.platform_settings?.tv_min_version || ''} fullWidth />
+                    <TextField name="support_email" size="small" label="Support Email" defaultValue={data?.platform_settings?.support_email || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="mobile_app_store_url" size="small" label="Mobile Store URL" defaultValue={data?.platform_settings?.mobile_app_store_url || ''} fullWidth />
+                    <TextField name="tv_app_store_url" size="small" label="TV Store URL" defaultValue={data?.platform_settings?.tv_app_store_url || ''} fullWidth />
+                    <TextField name="invoice_prefix" size="small" label="Invoice Prefix" defaultValue={data?.platform_settings?.invoice_prefix || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="maintenance_mode" size="small" label="Maintenance Mode (0/1)" defaultValue={data?.platform_settings?.maintenance_mode || '0'} fullWidth />
+                    <TextField name="maintenance_message" size="small" label="Maintenance Message" defaultValue={data?.platform_settings?.maintenance_message || ''} fullWidth />
+                    <TextField name="invoice_footer" size="small" label="Invoice Footer" defaultValue={data?.platform_settings?.invoice_footer || ''} fullWidth />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                    <TextField name="reason" size="small" label="Change Reason *" required fullWidth />
+                    <Button type="submit" variant="contained">Save Platform Settings</Button>
+                  </Stack>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
         )}
       </Stack>
     </DashboardContent>

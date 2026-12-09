@@ -16,4 +16,11 @@ export const accountingApi = {
   storeDocument: (data) => axios.post(`${API}/documents`, data).then((r) => r.data.data),
   reviewDocument: (id, data) => axios.post(`${API}/documents/${id}/review`, data).then((r) => r.data.data),
   settleDocument: (id, data) => axios.post(`${API}/documents/${id}/settle`, data).then((r) => r.data.data),
+  adjustments: (params) => axios.get(`${API}/adjustments`, { params }).then((r) => r.data),
+  storeAdjustment: (data) => axios.post(`${API}/adjustments`, data).then((r) => r.data.data),
+  reviewAdjustment: (id, data) => axios.post(`${API}/adjustments/${id}/review`, data).then((r) => r.data.data),
+  policies: () => axios.get(`${API}/policies`).then((r) => r.data.data),
+  savePolicy: (data) => axios.post(`${API}/policies`, data).then((r) => r.data.data),
+  reconciliationReport: (params) => axios.get(`${API}/reconciliation-report`, { params }).then((r) => r.data.data),
+  exportGl: (params) => axios.get(`${API}/export`, { params, responseType: 'blob' }).then((r) => r.data),
 };

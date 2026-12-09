@@ -104,15 +104,31 @@ export function SubscriptionAdjustmentsPage() {
     setReviewBusy(true);
     setError('');
     try {
-      await subscriptionOpsApi.reviewAdjustment(reviewItem.id, { decision: reviewItem.decision, note: reviewNote.trim() });
-      setNotice(`Subscription adjustment ${reviewItem.decision === 'approve' ? 'approved' : 'rejected'}.`);
+      if (reviewItem.decision === 'revoke') {
+        await subscriptionOpsApi.revokeAdjustment(reviewItem.id, { reason: reviewNote.trim() });
+        setNotice('Applied subscription grant revoked and subsequent grants reflowed.');
+      } else {
+        await subscriptionOpsApi.reviewAdjustment(reviewItem.id, { decision: reviewItem.decision, note: reviewNote.trim() });
+        setNotice(`Subscription adjustment ${reviewItem.decision === 'approve' ? 'approved' : 'rejected'}.`);
+      }
       setReviewItem(null);
       setReviewNote('');
       await load();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to review subscription adjustment.');
+      setError(e?.response?.data?.message || e?.message || 'Failed to process subscription adjustment.');
     } finally {
       setReviewBusy(false);
+    }
+  };
+
+  const handleReconcile = async (customerId) => {
+    setError('');
+    try {
+      await subscriptionOpsApi.reconcileCustomer(customerId);
+      setNotice(`Entitlements reconciled for customer #${customerId}.`);
+      await load();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'Failed to reconcile customer entitlements.');
     }
   };
 
@@ -166,12 +182,20 @@ export function SubscriptionAdjustmentsPage() {
                       <TableCell>{r.reason}</TableCell>
                       <TableCell><Chip size="small" label={r.status} /></TableCell>
                       <TableCell>
-                        {r.status === 'pending_approval' && canApprove && Number(r.submitted_by) !== Number(user?.id) && (
-                          <Stack direction="row" spacing={1}>
-                            <Button size="small" onClick={() => { setReviewItem({ id: r.id, decision: 'approve' }); setReviewNote(''); }}>Approve</Button>
-                            <Button size="small" color="error" onClick={() => { setReviewItem({ id: r.id, decision: 'reject' }); setReviewNote(''); }}>Reject</Button>
-                          </Stack>
-                        )}
+                        <Stack direction="row" spacing={1}>
+                          {r.status === 'pending_approval' && canApprove && Number(r.submitted_by) !== Number(user?.id) && (
+                            <>
+                              <Button size="small" onClick={() => { setReviewItem({ id: r.id, decision: 'approve' }); setReviewNote(''); }}>Approve</Button>
+                              <Button size="small" color="error" onClick={() => { setReviewItem({ id: r.id, decision: 'reject' }); setReviewNote(''); }}>Reject</Button>
+                            </>
+                          )}
+                          {r.status === 'applied' && canApprove && (
+                            <Button size="small" color="warning" onClick={() => { setReviewItem({ id: r.id, decision: 'revoke' }); setReviewNote(''); }}>Revoke</Button>
+                          )}
+                          {canManage && r.user_id && (
+                            <Button size="small" variant="outlined" onClick={() => handleReconcile(r.user_id)}>Reconcile</Button>
+                          )}
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -183,7 +207,13 @@ export function SubscriptionAdjustmentsPage() {
         </Card>}
 
         <Dialog open={Boolean(reviewItem)} onClose={() => !reviewBusy && setReviewItem(null)} fullWidth maxWidth="sm">
-          <DialogTitle>{reviewItem?.decision === 'approve' ? 'Approve adjustment' : 'Reject adjustment'}</DialogTitle>
+          <DialogTitle>
+            {reviewItem?.decision === 'revoke'
+              ? 'Revoke applied grant'
+              : reviewItem?.decision === 'approve'
+                ? 'Approve adjustment'
+                : 'Reject adjustment'}
+          </DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               Record the reason for this entitlement decision. The requestor cannot review their own request.

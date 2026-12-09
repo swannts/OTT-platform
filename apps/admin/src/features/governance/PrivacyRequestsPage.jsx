@@ -158,7 +158,31 @@ export function PrivacyRequestsPage() {
         {selected && <Card sx={{ p: 3 }}><Stack spacing={2}><Typography variant="h6">Request details</Typography><Typography variant="body2">{selected.customer_note || 'No note provided.'}</Typography><Typography variant="caption" color="text.secondary">Request ID: {selected.id}</Typography><Stack spacing={1}><Typography variant="subtitle2">History</Typography>{history.map((event) => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.created_at).toLocaleString()} · {event.action.replaceAll('_', ' ')}{event.note ? ` — ${event.note}` : ''}</Typography>)}</Stack><Stack direction="row" flexWrap="wrap" gap={1}>
           {selected.status === 'received' && hasPermission(user, 'privacy.requests.manage') && <Button disabled={busy} variant="contained" onClick={() => run(privacyApi.startReview)}>Start review</Button>}
           {selected.status === 'in_review' && hasPermission(user, 'privacy.requests.approve') && <><Button disabled={busy} onClick={() => openAction('approve')}>Approve</Button><Button disabled={busy} color="error" onClick={() => openAction('reject')}>Reject</Button></>}
-          {selected.status === 'approved' && hasPermission(user, 'privacy.requests.manage') && <Button disabled={busy} variant="contained" onClick={() => openAction('resolve')}>Record resolution</Button>}
+          {selected.status === 'approved' && hasPermission(user, 'privacy.requests.manage') && <Button disabled={busy} variant="contained" onClick={() => openAction('resolve')}>Record & execute resolution</Button>}
+          {(selected.status === 'approved' || selected.status === 'resolved') && hasPermission(user, 'privacy.requests.manage') && (
+            <Button disabled={busy} variant="outlined" onClick={() => run(privacyApi.retryExecution)}>Retry execution</Button>
+          )}
+          {selected.request_type === 'export' && selected.status === 'resolved' && selected.export_path && hasPermission(user, 'privacy.requests.view') && (
+            <Button
+              disabled={busy}
+              variant="outlined"
+              onClick={async () => {
+                try {
+                  const blob = await privacyApi.downloadExport(selected.id);
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `privacy-export-${selected.id}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                } catch (failure) {
+                  setError(failure?.response?.data?.message || failure?.message || 'Unable to download privacy export.');
+                }
+              }}
+            >
+              Download export JSON
+            </Button>
+          )}
         </Stack><Typography variant="caption" color="text.secondary">Review and approval must be performed by different staff accounts. Resolution must be independently attested with an evidence reference.</Typography></Stack></Card>}
         <Dialog open={Boolean(action)} onClose={() => !busy && setAction('')} fullWidth maxWidth="sm"><Form methods={actionMethods} onSubmit={submitAction}><DialogTitle>{action === 'resolve' ? 'Record resolution' : action === 'approve' ? 'Approve privacy request' : 'Reject privacy request'}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Field.Text name="note" autoFocus multiline minRows={3} label={action === 'resolve' ? 'Resolution summary *' : action === 'approve' ? 'Review note *' : 'Rejection reason *'} inputProps={{ maxLength: 2000 }} />{action === 'resolve' && <Field.Text name="evidence" label="Evidence reference *" helperText="Reference a secure export record, deletion job, or internal case." inputProps={{ maxLength: 255 }} />}</Stack></DialogContent><DialogActions><Button disabled={busy} onClick={() => setAction('')}>Cancel</Button><Button type="submit" disabled={busy} variant="contained">{busy ? 'Saving…' : 'Save'}</Button></DialogActions></Form></Dialog>
       </Stack>

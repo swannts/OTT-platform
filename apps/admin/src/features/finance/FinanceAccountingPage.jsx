@@ -155,6 +155,25 @@ export function FinanceAccountingPage() {
               <Field.Text name="period" size="small" label="Period (YYYY-MM)" fullWidth={false} sx={{ width: 150 }} onChange={(e) => { periodMethods.setValue('period', e.target.value); setPeriod(e.target.value); }} />
               <Button variant="outlined" size="small" onClick={() => handlePeriodAction('close')}>Close Period</Button>
               <Button variant="contained" size="small" color="warning" onClick={() => handlePeriodAction('lock')}>Lock Period</Button>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={async () => {
+                  try {
+                    const blob = await accountingApi.exportGl({ period });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `gl-export-${period || 'all'}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch (err) {
+                    setError(err?.response?.data?.message || err?.message || 'Failed to export GL CSV.');
+                  }
+                }}
+              >
+                Export GL CSV
+              </Button>
             </Stack>
           </Form>
         </Stack>
@@ -168,6 +187,7 @@ export function FinanceAccountingPage() {
           <Tab value="ledger" label="General Ledger" />
           <Tab value="ap-ar" label="AP / AR / Credit Notes" />
           <Tab value="tax-rules" label="VAT & Tax Rules" />
+          <Tab value="adjustments-policies" label="Adjustments, Policies & Reconciliation" />
         </Tabs>
 
         {tab === 'trial-balance' && (
@@ -387,6 +407,66 @@ export function FinanceAccountingPage() {
               </CardContent>
             </Card>
           </Stack>
+        )}
+        {tab === 'adjustments-policies' && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 1 }}>Governed Adjustments, Settlement Corrections & Accounting Policies</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Submit maker-checker GL adjustments or historical settlement corrections, review pending adjustments, save accounting policies, and inspect period reconciliation reports.
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} flexWrap="wrap">
+                <Button
+                  variant="outlined"
+                  onClick={async () => {
+                    try {
+                      const rep = await accountingApi.reconciliationReport({ period });
+                      setNotice(`Reconciliation (${rep.period}): ${rep.collected_payments?.length || 0} currency payment groups, ${rep.trial_balance?.length || 0} GL accounts, ${rep.open_ap_ar?.length || 0} open AP/AR groups.`);
+                    } catch (err) {
+                      setError(err?.response?.data?.message || err?.message || 'Failed to load reconciliation report.');
+                    }
+                  }}
+                >
+                  Run Period Reconciliation Report
+                </Button>
+                <Button
+                  variant="outlined"
+                  onClick={async () => {
+                    const key = window.prompt('Policy key (e.g. expense_debit_account):');
+                    if (!key) return;
+                    const account = window.prompt('Account code value (e.g. 5200):', '5200');
+                    if (!account) return;
+                    try {
+                      await accountingApi.savePolicy({ policy_key: key.trim(), policy_value: { account_code: account.trim() } });
+                      setNotice(`Accounting policy [${key.trim()}] saved.`);
+                    } catch (err) {
+                      setError(err?.response?.data?.message || err?.message || 'Failed to save accounting policy.');
+                    }
+                  }}
+                >
+                  Save Accounting Policy
+                </Button>
+                <Button
+                  variant="contained"
+                  onClick={async () => {
+                    const aid = window.prompt('Adjustment UUID to approve:');
+                    if (!aid) return;
+                    const note = window.prompt('Approval note (min 3 chars):', 'Approved after verification');
+                    if (!note) return;
+                    try {
+                      await accountingApi.reviewAdjustment(aid.trim(), { decision: 'approve', note: note.trim() });
+                      setNotice(`Accounting adjustment ${aid} approved and posted to GL.`);
+                      await load();
+                    } catch (err) {
+                      setError(err?.response?.data?.message || err?.message || 'Failed to approve adjustment.');
+                    }
+                  }}
+                >
+                  Approve Pending Adjustment
+                </Button>
+              </Stack>
+            </CardContent>
+          </Card>
         )}
       </Stack>
     </DashboardContent>
