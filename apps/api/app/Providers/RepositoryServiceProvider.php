@@ -27,6 +27,9 @@ use App\Contracts\Repositories\FinanceRefundRepositoryInterface;
 use App\Contracts\Repositories\FinanceRepositoryInterface;
 use App\Contracts\Repositories\GeneralSettingsRepositoryInterface;
 use App\Contracts\Repositories\LiveTvOperationsRepositoryInterface;
+use App\Contracts\Repositories\MediaQualityRepositoryInterface;
+use App\Contracts\Repositories\MediaSavedSearchRepositoryInterface;
+use App\Contracts\Repositories\MediaUploadBatchRepositoryInterface;
 use App\Contracts\Repositories\NotificationTemplateRepositoryInterface;
 use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\PayPerViewOperationsRepositoryInterface;
@@ -71,6 +74,9 @@ use App\Contracts\Services\AdminAnalyticsOpsServiceInterface;
 use App\Contracts\Services\AdminAuthServiceInterface;
 use App\Contracts\Services\AdminGeneralSettingsServiceInterface;
 use App\Contracts\Services\AdminMarketingServiceInterface;
+use App\Contracts\Services\AdminMediaQualityServiceInterface;
+use App\Contracts\Services\AdminMediaSavedSearchServiceInterface;
+use App\Contracts\Services\AdminMediaUploadBatchServiceInterface;
 use App\Contracts\Services\AdminNotificationsServiceInterface;
 use App\Contracts\Services\AdminNotificationTemplateServiceInterface;
 use App\Contracts\Services\AdminTechnicalOperationsServiceInterface;
@@ -109,6 +115,9 @@ use App\Repositories\Finance\FinanceRefundRepository;
 use App\Repositories\Finance\FinanceRepository;
 use App\Repositories\Finance\RoyaltyRepository;
 use App\Repositories\Media\DrmRepository;
+use App\Repositories\Media\MediaQualityRepository;
+use App\Repositories\Media\MediaSavedSearchRepository;
+use App\Repositories\Media\MediaUploadBatchRepository;
 use App\Repositories\Operations\EnterpriseOpsRepository;
 use App\Repositories\Operations\LiveTvOperationsRepository;
 use App\Repositories\Operations\OperationsSummaryRepository;
@@ -123,6 +132,9 @@ use App\Services\Advertising\AdminAdvertisingOpsService;
 use App\Services\Advertising\AdminVastCampaignService;
 use App\Services\Analytics\AdminAnalyticsOpsService;
 use App\Services\Marketing\AdminMarketingService;
+use App\Services\Media\AdminMediaQualityService;
+use App\Services\Media\AdminMediaSavedSearchService;
+use App\Services\Media\AdminMediaUploadBatchService;
 use App\Services\Notifications\AdminNotificationsService;
 use App\Services\Notifications\AdminNotificationTemplateService;
 use App\Services\Settings\AdminGeneralSettingsService;
@@ -245,5 +257,11 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminNotificationTemplateServiceInterface::class => AdminNotificationTemplateService::class,
         AdminAuthRepositoryInterface::class => AdminAuthRepository::class,
         AdminAuthServiceInterface::class => AdminAuthService::class,
+        MediaSavedSearchRepositoryInterface::class => MediaSavedSearchRepository::class,
+        AdminMediaSavedSearchServiceInterface::class => AdminMediaSavedSearchService::class,
+        MediaUploadBatchRepositoryInterface::class => MediaUploadBatchRepository::class,
+        AdminMediaUploadBatchServiceInterface::class => AdminMediaUploadBatchService::class,
+        MediaQualityRepositoryInterface::class => MediaQualityRepository::class,
+        AdminMediaQualityServiceInterface::class => AdminMediaQualityService::class,
     ];
 }
