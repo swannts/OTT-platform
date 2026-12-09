@@ -6,37 +6,30 @@ import { VideosSection } from '@/features/videos';
 
 export const revalidate = 60; // ISR cache for 60 seconds
 
-export const metadata: Metadata = {
-  title: 'Islamic Lectures, Waz & Bayan | NOOR',
-  description:
-    'Watch insightful Islamic lectures, Friday Khutbahs, Waz & Bayan, and scholarly discourses by renowned scholars on NOOR.',
-  keywords: [
-    'Islamic lectures',
-    'Waz and Bayan',
-    'Friday Khutbah',
-    'Islamic scholars',
-    'Quran recitation',
-    'Islamic reminders',
-    'NOOR Islamic Cinema',
-  ],
-  openGraph: {
-    title: 'Islamic Lectures, Waz & Bayan | NOOR',
-    description:
-      'Watch insightful Islamic lectures, Friday Khutbahs, and scholarly discourses on NOOR.',
-    url: 'https://noorcinema.com/videos',
-    siteName: 'NOOR Islamic Cinema',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Islamic Lectures, Waz & Bayan | NOOR',
-    description:
-      'Watch insightful Islamic lectures, Friday Khutbahs, and scholarly discourses on NOOR.',
-  },
-  alternates: {
-    canonical: '/videos',
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const siteMeta = await getSiteMeta();
+  const title = `Videos | ${siteMeta.siteName}`;
+  const description = siteMeta.siteDescription;
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/videos` } : {}),
+      siteName: siteMeta.siteName,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+    },
+    alternates: {
+      canonical: '/videos',
+    },
+  };
+}
 
 export default async function VideosPage() {
   const [videos, siteMeta] = await Promise.all([getVideosDal(1), getSiteMeta()]);

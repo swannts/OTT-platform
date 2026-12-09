@@ -7,40 +7,30 @@ import { HomeSection } from '@/features/home';
 
 export const revalidate = 0;
 
-export const metadata: Metadata = {
-  title: 'NOOR - Islamic Video Streaming & Live TV | Halal Cinema & Sacred Documentaries',
-  description:
-    'Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures on NOOR. Pure, ad-free halal family entertainment.',
-  keywords: [
-    'Islamic movies',
-    'Halal streaming',
-    'Makkah live TV',
-    'Madinah live TV',
-    'Islamic documentaries',
-    'Prophetic series',
-    'Quran recitation',
-    'Islamic lectures',
-    'NOOR Islamic Cinema',
-  ],
-  openGraph: {
-    title: 'NOOR - Islamic Video Streaming & Live TV',
-    description:
-      'Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures on NOOR.',
-    url: 'https://noorcinema.com',
-    siteName: 'NOOR Islamic Cinema',
-    locale: 'en_US',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'NOOR - Islamic Video Streaming & Live TV',
-    description:
-      'Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures.',
-  },
-  alternates: {
-    canonical: '/',
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const siteMeta = await getSiteMeta();
+  const title = siteMeta.siteName;
+  const description = siteMeta.siteDescription;
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      ...(siteMeta.siteUrl ? { url: siteMeta.siteUrl } : {}),
+      siteName: siteMeta.siteName,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+    },
+    alternates: {
+      canonical: '/',
+    },
+  };
+}
 
 export default async function HomePage() {
   const cookieStore = await cookies();

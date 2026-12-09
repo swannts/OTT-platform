@@ -6,37 +6,30 @@ import { MoviesSection } from '@/features/movies';
 
 export const revalidate = 60; // ISR cache for 60 seconds
 
-export const metadata: Metadata = {
-  title: 'Islamic Movies & Sacred Cinema | NOOR',
-  description:
-    'Explore our curated collection of inspirational Islamic movies, halal family cinema, historical epics, and sacred documentaries. Stream in HD with authentic Islamic storytelling.',
-  keywords: [
-    'Islamic movies',
-    'Halal cinema',
-    'Islamic films',
-    'Makkah documentary',
-    'Prophet stories',
-    'Halal streaming',
-    'NOOR Islamic Cinema',
-  ],
-  openGraph: {
-    title: 'Islamic Movies & Sacred Cinema | NOOR',
-    description:
-      'Explore our curated collection of inspirational Islamic movies, halal family cinema, and sacred documentaries.',
-    url: 'https://noorcinema.com/movies',
-    siteName: 'NOOR Islamic Cinema',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Islamic Movies & Sacred Cinema | NOOR',
-    description:
-      'Explore our curated collection of inspirational Islamic movies, halal family cinema, and sacred documentaries.',
-  },
-  alternates: {
-    canonical: '/movies',
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const siteMeta = await getSiteMeta();
+  const title = `Movies | ${siteMeta.siteName}`;
+  const description = siteMeta.siteDescription;
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/movies` } : {}),
+      siteName: siteMeta.siteName,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+    },
+    alternates: {
+      canonical: '/movies',
+    },
+  };
+}
 
 export default async function MoviesPage() {
   const [movies, siteMeta] = await Promise.all([getMoviesDal({ page: 1 }), getSiteMeta()]);

@@ -6,33 +6,30 @@ import { TvShowsSection } from '@/features/tv-shows';
 
 export const revalidate = 3600; // The catalog changes infrequently; refresh it hourly.
 
-const pageDescription = 'Browse TV shows and series currently available to stream on NOOR.';
-
-export const metadata: Metadata = {
-  title: 'TV Shows & Series | NOOR',
-  description: pageDescription,
-  keywords: [
-    'TV shows',
-    'TV series',
-    'streaming series',
-    'NOOR',
-  ],
-  openGraph: {
-    title: 'TV Shows & Series | NOOR',
-    description: pageDescription,
-    url: 'https://noorcinema.com/tv-shows',
-    siteName: 'NOOR Islamic Cinema',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'TV Shows & Series | NOOR',
-    description: pageDescription,
-  },
-  alternates: {
-    canonical: '/tv-shows',
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const siteMeta = await getSiteMeta();
+  const title = `TV Shows & Series | ${siteMeta.siteName}`;
+  const description = siteMeta.siteDescription || 'Browse TV shows and series.';
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/tv-shows` } : {}),
+      siteName: siteMeta.siteName,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+    },
+    alternates: {
+      canonical: '/tv-shows',
+    },
+  };
+}
 
 export default async function TvShowsPage() {
   const [{ items: shows, nextCursor, hasMore }, siteMeta] = await Promise.all([
@@ -45,7 +42,7 @@ export default async function TvShowsPage() {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
     name: 'TV Shows & Series',
-    description: pageDescription,
+    description: siteMeta.siteDescription || 'Browse TV shows and series.',
     ...(siteMeta.siteUrl ? { url: `${siteMeta.siteUrl}/tv-shows` } : {}),
     isPartOf: {
       '@type': 'WebSite',
