@@ -31,6 +31,7 @@ use App\Contracts\Repositories\SubscriptionRepositoryInterface;
 use App\Contracts\Repositories\SupportRepositoryInterface;
 use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
 use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
+use App\Contracts\Repositories\VastCampaignRepositoryInterface;
 use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Contracts\Services\AdminAdvertisingOpsServiceInterface;
@@ -61,6 +62,7 @@ use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Contracts\Services\AdminSupportServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\AdminTechnicalOperationsServiceInterface;
+use App\Contracts\Services\AdminVastCampaignServiceInterface;
 use App\Contracts\Services\AdminVideoCatalogServiceInterface;
 use App\Contracts\Services\CatalogImportRunServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
@@ -68,6 +70,7 @@ use App\Contracts\Services\ContentReleaseCalendarServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
 use App\Repositories\Advertising\AdvertisingOpsRepository;
+use App\Repositories\Advertising\VastCampaignRepository;
 use App\Repositories\Cms\AdminCmsFaqRepository;
 use App\Repositories\Cms\AdminCmsPageRepository;
 use App\Repositories\Content\CatalogImportRunRepository;
@@ -99,6 +102,7 @@ use App\Repositories\Support\SupportRepository;
 use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
 use App\Services\Advertising\AdminAdvertisingOpsService;
+use App\Services\Advertising\AdminVastCampaignService;
 use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
@@ -195,6 +199,8 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminSubscriptionServiceInterface::class => AdminSubscriptionService::class,
         AdvertisingOpsRepositoryInterface::class => AdvertisingOpsRepository::class,
         AdminAdvertisingOpsServiceInterface::class => AdminAdvertisingOpsService::class,
+        VastCampaignRepositoryInterface::class => VastCampaignRepository::class,
+        AdminVastCampaignServiceInterface::class => AdminVastCampaignService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
