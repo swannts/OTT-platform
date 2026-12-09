@@ -12,7 +12,7 @@ export interface QueuedAnalyticsEvent {
   viewer_key: string;
   playback_session_id?: string | null;
   content_type?: string | null;
-  content_id?: number | null;
+  content_id?: string | number | null;
   media_version?: string | null;
   device_class?: string | null;
   search_query?: string | null;

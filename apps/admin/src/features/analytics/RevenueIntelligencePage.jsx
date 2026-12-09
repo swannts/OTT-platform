@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Box,
+  Button,
   Card,
   CardContent,
   MenuItem,
@@ -23,6 +24,7 @@ import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
   AnalyticsSeriesChart,
+  exportRowsToCsv,
   formatBdtMinor,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
@@ -80,6 +82,20 @@ export function RevenueIntelligencePage() {
             <MenuItem value="weekly">Weekly</MenuItem>
             <MenuItem value="monthly">Monthly</MenuItem>
           </TextField>
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={!seriesRows.length}
+            onClick={() =>
+              exportRowsToCsv(
+                `revenue-${from}-to-${to}.csv`,
+                ['Bucket', 'Purchase Type', 'Transactions', 'Gross BDT'],
+                seriesRows.map((r) => [r.bucket, r.purchase_type, r.tx_count, (Number(r.gross_minor || 0) / 100).toFixed(2)]),
+              )
+            }
+          >
+            Export CSV
+          </Button>
         </AnalyticsDateFilterBar>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>

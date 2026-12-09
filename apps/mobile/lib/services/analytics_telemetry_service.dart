@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:nb_utils/nb_utils.dart';
-import 'package:streamit_laravel/network/network_utils.dart';
-import 'package:streamit_laravel/utils/api_end_points.dart';
+import 'package:swann_ott/network/network_utils.dart';
+import 'package:swann_ott/utils/api_end_points.dart';
 
 class AnalyticsTelemetryService {
   AnalyticsTelemetryService._();
@@ -49,7 +49,9 @@ class AnalyticsTelemetryService {
     String appId = 'mobile',
     String? playbackSessionId,
     String? contentType,
-    int? contentId,
+    String? contentId,
+    int? profileId,
+    String? mediaVersion,
     int? positionSeconds,
     int? watchedSeconds,
     int? bufferMs,
@@ -82,6 +84,8 @@ class AnalyticsTelemetryService {
       if (playbackSessionId != null) 'playback_session_id': playbackSessionId,
       if (contentType != null) 'content_type': contentType,
       if (contentId != null) 'content_id': contentId,
+      if (profileId != null) 'profile_id': profileId,
+      if (mediaVersion != null) 'media_version': mediaVersion,
       if (positionSeconds != null) 'position_seconds': positionSeconds,
       if (watchedSeconds != null) 'watched_seconds': watchedSeconds,
       if (bufferMs != null) 'buffer_ms': bufferMs,

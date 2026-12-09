@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
 final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterface
 {
     /** @var array<string, list<string>> */
-    private const ALLOWED_EVENT_TYPES = [
+    private const CLIENT_ALLOWED_EVENT_TYPES = [
         'content' => [
             'content_impression',
             'content_clicked',
@@ -38,11 +38,6 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             'playback_ended',
             'playback_error',
         ],
-        'customer' => [
-            'customer_registered',
-            'customer_authenticated',
-            'customer_reactivated',
-        ],
         'search' => [
             'search_performed',
         ],
@@ -53,15 +48,6 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             'advertisement_clicked',
             'advertisement_completed',
             'advertisement_skipped',
-        ],
-        'operational' => [
-            'media_upload_started',
-            'media_upload_completed',
-            'media_upload_failed',
-            'media_processing_started',
-            'media_processing_completed',
-            'media_processing_failed',
-            'infrastructure_incident_created',
         ],
     ];
 
@@ -117,7 +103,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             $category = (string) ($event['event_category'] ?? '');
             $eventType = (string) ($event['event_type'] ?? '');
 
-            if ($category === 'financial' || ! isset(self::ALLOWED_EVENT_TYPES[$category]) || ! in_array($eventType, self::ALLOWED_EVENT_TYPES[$category], true)) {
+            if (! isset(self::CLIENT_ALLOWED_EVENT_TYPES[$category]) || ! in_array($eventType, self::CLIENT_ALLOWED_EVENT_TYPES[$category], true)) {
                 $rejected++;
                 continue;
             }
@@ -134,7 +120,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             }
 
             $contentType = isset($event['content_type']) ? (string) $event['content_type'] : null;
-            $contentId = isset($event['content_id']) ? (int) $event['content_id'] : null;
+            $contentId = isset($event['content_id']) && $event['content_id'] !== '' ? (string) $event['content_id'] : null;
 
             if ($contentType !== null && $contentId !== null) {
                 $contentKey = $contentType.':'.$contentId;
@@ -208,7 +194,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
 
             $viewerKey = $actor !== null
                 ? 'user:'.$actor->getKey()
-                : 'anon:'.hash('sha256', substr((string) $event['viewer_key'], 0, 128));
+                : 'anon:'.hash_hmac('sha256', substr((string) $event['viewer_key'], 0, 128), (string) config('app.key'));
 
             $rows[] = [
                 'id' => (string) Str::uuid7(),
@@ -322,7 +308,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
         $byType = [];
         foreach ($events as $event) {
             if (! empty($event['content_type']) && ! empty($event['content_id'])) {
-                $byType[(string) $event['content_type']][] = (int) $event['content_id'];
+                $byType[(string) $event['content_type']][] = (string) $event['content_id'];
             }
         }
 

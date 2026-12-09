@@ -5,24 +5,29 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Models\User;
+use App\Services\Analytics\AnalyticsAlertService;
 use App\Services\Analytics\AnalyticsIngestionService;
 use App\Services\Analytics\AnalyticsRollupService;
 use App\Services\Analytics\EnterpriseAnalyticsHubService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 final class AnalyticsIntegrityTest extends TestCase
 {
     use DatabaseTransactions;
 
-    public function test_ingestion_rejects_foreign_playback_session_and_missing_session_for_heartbeat(): void
+    public function test_ingestion_rejects_foreign_playback_session_and_public_operational_events(): void
     {
         $owner = User::factory()->create();
         $other = User::factory()->create();
-        $videoId = DB::table('videos')->insertGetId([
-            'name' => 'Test Video',
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'UUID Movie',
+            'type' => 'movie',
             'duration' => '01:00:00',
             'status' => 1,
             'created_at' => now('UTC'),
@@ -32,8 +37,8 @@ final class AnalyticsIntegrityTest extends TestCase
         DB::table('playback_sessions')->insert([
             'session_id' => $sessionId,
             'user_id' => $owner->getKey(),
-            'content_type' => 'video',
-            'content_id' => $videoId,
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
             'expires_at' => now('UTC')->addHour(),
             'created_at' => now('UTC'),
             'updated_at' => now('UTC'),
@@ -50,20 +55,17 @@ final class AnalyticsIntegrityTest extends TestCase
                 'occurred_at' => now('UTC')->toIso8601String(),
                 'viewer_key' => 'spoofed-viewer',
                 'playback_session_id' => $sessionId,
-                'content_type' => 'video',
-                'content_id' => $videoId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
                 'position_seconds' => 20,
                 'watched_seconds' => 15,
             ],
             [
                 'event_id' => (string) Str::uuid(),
-                'event_category' => 'playback',
-                'event_type' => 'playback_heartbeat',
+                'event_category' => 'operational',
+                'event_type' => 'media_processing_failed',
                 'occurred_at' => now('UTC')->toIso8601String(),
                 'viewer_key' => 'spoofed-viewer-2',
-                'content_type' => 'video',
-                'content_id' => $videoId,
-                'position_seconds' => 20,
             ],
             [
                 'event_id' => (string) Str::uuid(),
@@ -78,11 +80,14 @@ final class AnalyticsIntegrityTest extends TestCase
         $this->assertSame(3, $res['rejected']);
     }
 
-    public function test_rollup_deduplicates_unique_viewers_and_watched_intervals_across_batches(): void
+    public function test_rollup_distributes_retention_buckets_and_deduplicates_unique_viewers(): void
     {
         $owner = User::factory()->create();
-        $videoId = DB::table('videos')->insertGetId([
-            'name' => 'Rollup Integrity Video',
+        $movieUuid = (string) Str::uuid();
+        DB::table('entertainments')->insert([
+            'id' => $movieUuid,
+            'name' => 'UUID Retention Movie',
+            'type' => 'movie',
             'duration' => '00:30:00',
             'status' => 1,
             'created_at' => now('UTC'),
@@ -92,8 +97,8 @@ final class AnalyticsIntegrityTest extends TestCase
         DB::table('playback_sessions')->insert([
             'session_id' => $sessionId,
             'user_id' => $owner->getKey(),
-            'content_type' => 'video',
-            'content_id' => $videoId,
+            'content_type' => 'movie',
+            'content_id' => $movieUuid,
             'expires_at' => now('UTC')->addHour(),
             'created_at' => now('UTC')->subMinutes(5),
             'updated_at' => now('UTC'),
@@ -110,46 +115,47 @@ final class AnalyticsIntegrityTest extends TestCase
                 'occurred_at' => $now->copy()->subSeconds(60)->toIso8601String(),
                 'viewer_key' => 'client-ignored',
                 'playback_session_id' => $sessionId,
-                'content_type' => 'video',
-                'content_id' => $videoId,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
                 'position_seconds' => 0,
             ],
             [
                 'event_id' => (string) Str::uuid(),
                 'event_category' => 'playback',
                 'event_type' => 'playback_heartbeat',
-                'occurred_at' => $now->copy()->subSeconds(40)->toIso8601String(),
+                'occurred_at' => $now->copy()->subSeconds(45)->toIso8601String(),
                 'viewer_key' => 'client-ignored',
                 'playback_session_id' => $sessionId,
-                'content_type' => 'video',
-                'content_id' => $videoId,
-                'position_seconds' => 20,
-                'watched_seconds' => 20,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 15,
+                'watched_seconds' => 15,
             ],
+            // Interval [15, 45] crosses bucket 0 (15s) and bucket 1 (15s)
             [
                 'event_id' => (string) Str::uuid(),
                 'event_category' => 'playback',
                 'event_type' => 'playback_heartbeat',
-                'occurred_at' => $now->copy()->subSeconds(20)->toIso8601String(),
+                'occurred_at' => $now->copy()->subSeconds(15)->toIso8601String(),
                 'viewer_key' => 'client-ignored',
                 'playback_session_id' => $sessionId,
-                'content_type' => 'video',
-                'content_id' => $videoId,
-                'position_seconds' => 40,
-                'watched_seconds' => 20,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 45,
+                'watched_seconds' => 30,
             ],
-            // Overlapping duplicate heartbeat at position 40 should add 0 watch seconds
+            // Duplicate heartbeat at position 45 adds 0s
             [
                 'event_id' => (string) Str::uuid(),
                 'event_category' => 'playback',
                 'event_type' => 'playback_heartbeat',
-                'occurred_at' => $now->copy()->subSeconds(10)->toIso8601String(),
+                'occurred_at' => $now->copy()->subSeconds(5)->toIso8601String(),
                 'viewer_key' => 'client-ignored',
                 'playback_session_id' => $sessionId,
-                'content_type' => 'video',
-                'content_id' => $videoId,
-                'position_seconds' => 40,
-                'watched_seconds' => 20,
+                'content_type' => 'movie',
+                'content_id' => $movieUuid,
+                'position_seconds' => 45,
+                'watched_seconds' => 15,
             ],
         ]);
         $this->assertSame(4, $ingested['accepted'], json_encode($ingested));
@@ -159,21 +165,39 @@ final class AnalyticsIntegrityTest extends TestCase
         $rollupRes = $rollup->runIncremental(500);
         $this->assertSame('completed', $rollupRes['status'], json_encode($rollupRes));
         $this->assertSame(4, $rollupRes['events_processed'], json_encode($rollupRes));
+        $this->assertNotEmpty($rollupRes['run_id']);
 
         $dhakaDate = $now->copy()->setTimezone('Asia/Dhaka')->toDateString();
         $daily = DB::table('analytics_content_daily')
             ->where('metric_date', $dhakaDate)
-            ->where('content_type', 'video')
-            ->where('content_id', $videoId)
+            ->where('content_type', 'movie')
+            ->where('content_id', $movieUuid)
             ->first();
 
         $this->assertNotNull($daily);
         $this->assertSame(1, (int) $daily->unique_viewers);
         $this->assertSame(1, (int) $daily->qualified_views);
-        $this->assertSame(40, (int) $daily->total_watch_seconds);
+        $this->assertSame(45, (int) $daily->total_watch_seconds);
+
+        $bucket0 = DB::table('analytics_content_retention')
+            ->where('content_type', 'movie')
+            ->where('content_id', $movieUuid)
+            ->where('bucket_index', 0)
+            ->first();
+        $bucket1 = DB::table('analytics_content_retention')
+            ->where('content_type', 'movie')
+            ->where('content_id', $movieUuid)
+            ->where('bucket_index', 1)
+            ->first();
+
+        $this->assertNotNull($bucket0);
+        $this->assertNotNull($bucket1);
+        $this->assertSame(30, (int) $bucket0->watch_seconds);
+        $this->assertSame(15, (int) $bucket1->watch_seconds);
+        $this->assertSame(1, (int) $bucket1->viewers_reached);
     }
 
-    public function test_subscription_intelligence_and_profitability_use_authoritative_tables(): void
+    public function test_subscription_profitability_alerts_and_department_dashboard_auth(): void
     {
         /** @var EnterpriseAnalyticsHubService $hub */
         $hub = app(EnterpriseAnalyticsHubService::class);
@@ -182,11 +206,24 @@ final class AnalyticsIntegrityTest extends TestCase
             now('Asia/Dhaka')->subDays(7)->toDateString(),
             now('Asia/Dhaka')->toDateString()
         );
-        $this->assertArrayHasKey('summary', $subs);
         $this->assertArrayHasKey('active_paid_unique_users', $subs['summary']);
 
         $prof = $hub->contentProfitability(now('Asia/Dhaka')->format('Y-m'));
         $this->assertSame('BDT', $prof['currency']);
-        $this->assertArrayHasKey('subscription_pool_minor', $prof);
+        $this->assertArrayHasKey('advertising_pool_minor', $prof);
+
+        /** @var AnalyticsAlertService $alerts */
+        $alerts = app(AnalyticsAlertService::class);
+        $alertRes = $alerts->evaluateAll();
+        $this->assertSame('completed', $alertRes['status']);
+
+        $user = User::factory()->create();
+        $this->expectException(HttpException::class);
+        $hub->storeDashboard($user, [
+            'name' => 'Unauthorized Dept Board',
+            'scope' => 'department',
+            'department_id' => (string) Str::uuid(),
+            'widgets' => [['key' => 'kpi_revenue']],
+        ]);
     }
 }

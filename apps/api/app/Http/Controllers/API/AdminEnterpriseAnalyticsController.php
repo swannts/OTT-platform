@@ -38,7 +38,7 @@ final class AdminEnterpriseAnalyticsController extends Controller
         return response()->json([
             'data' => $this->hub->contentRetention(
                 $request->string('content_type')->toString() ?: 'movie',
-                $request->integer('content_id', 1),
+                $request->string('content_id')->toString() ?: '1',
                 $request->string('media_version')->toString() ?: 'v1',
                 $request->filled('from') ? $request->string('from')->toString() : null,
                 $request->filled('to') ? $request->string('to')->toString() : null
@@ -63,13 +63,13 @@ final class AdminEnterpriseAnalyticsController extends Controller
             'data' => $this->hub->authorizedContentPreview(
                 $request->user(),
                 $request->string('content_type')->toString() ?: 'movie',
-                $request->integer('content_id', 1),
+                $request->string('content_id')->toString() ?: '1',
                 $request->integer('position_seconds', 0)
             ),
         ]);
     }
 
-    public function seriesProgression(EnterpriseAnalyticsQueryRequest $request, int $entertainment): JsonResponse
+    public function seriesProgression(EnterpriseAnalyticsQueryRequest $request, string $entertainment): JsonResponse
     {
         return response()->json([
             'data' => $this->hub->seriesProgression($entertainment),

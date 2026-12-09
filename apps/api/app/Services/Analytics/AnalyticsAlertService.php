@@ -64,25 +64,18 @@ final class AnalyticsAlertService
                 }
 
                 $observed = (float) $measurement['value'];
-                $threshold = (float) ($rule->critical_threshold ?? $rule->warning_threshold ?? 0);
                 $operator = (string) ($rule->operator ?? '>=');
+                $criticalBreached = $rule->critical_threshold !== null
+                    && $this->matchesOperator($observed, (float) $rule->critical_threshold, $operator);
+                $warningBreached = $rule->warning_threshold !== null
+                    && $this->matchesOperator($observed, (float) $rule->warning_threshold, $operator);
 
-                $breached = match ($operator) {
-                    '>' => $observed > $threshold,
-                    '<' => $observed < $threshold,
-                    '<=' => $observed <= $threshold,
-                    default => $observed >= $threshold,
-                };
-
-                if (! $breached) {
+                if (! $criticalBreached && ! $warningBreached) {
                     continue;
                 }
 
-                $severity = (string) ($rule->severity ?? 'warning');
-                if ($rule->critical_threshold !== null && $this->matchesOperator($observed, (float) $rule->critical_threshold, $operator)) {
-                    $severity = 'critical';
-                }
-
+                $severity = $criticalBreached ? 'critical' : ((string) ($rule->severity ?: 'warning'));
+                $threshold = $criticalBreached ? (float) $rule->critical_threshold : (float) $rule->warning_threshold;
                 $dedupeKey = $rule->id.':'.$rule->metric_key;
                 $cooldownMin = max(5, (int) ($rule->cooldown_minutes ?? 60));
 
@@ -97,7 +90,10 @@ final class AnalyticsAlertService
                         return false;
                     }
 
-                    $incidentId = $this->createDepartmentalTaskIfSupported($rule, $observed, $threshold, $severity, $now);
+                    $incidentId = $severity === 'critical'
+                        ? $this->createOperationalIncidentIfSupported($rule, $observed, $threshold, $now)
+                        : null;
+                    $taskId = $this->createDepartmentalTaskIfSupported($rule, $observed, $threshold, $severity, $now);
 
                     DB::table('analytics_alert_events')->insert([
                         'id' => (string) Str::uuid7(),
@@ -105,10 +101,11 @@ final class AnalyticsAlertService
                         'dedupe_key' => $dedupeKey,
                         'severity' => $severity,
                         'metric_key' => $rule->metric_key,
-                        'observed_value' => $observed,
-                        'threshold_value' => $threshold,
+                        'observed_value' => (int) round($observed),
+                        'threshold_value' => (int) round($threshold),
                         'status' => 'open',
                         'incident_id' => $incidentId,
+                        'task_id' => $taskId,
                         'context' => json_encode($measurement),
                         'triggered_at' => $now,
                         'created_at' => $now,
@@ -156,13 +153,14 @@ final class AnalyticsAlertService
             'payment_failure_rate_pct' => $this->measurePaymentFailureRate($since, $now),
             'settlement_delay_hours' => $this->measureSettlementDelay($now),
             'refund_rate_pct' => $this->measureRefundRate($since, $now),
-            'subscription_churn_rate_pct', 'renewal_decline_pct' => $this->measureSubscriptionChurn($since, $priorStart, $now, $metricKey),
+            'subscription_churn_rate_pct' => $this->measureSubscriptionChurn($since, $now),
+            'renewal_decline_pct' => $this->measureRenewalDecline($since, $priorStart, $now),
             'playback_error_rate_pct' => $this->measurePlaybackErrorRate($since, $now),
             'startup_latency_p95_ms' => $this->measureStartupLatencyP95($since, $now),
             'rebuffering_ratio_pct' => $this->measureRebufferingRatio($since, $now),
             'livetv_outage_count' => $this->measureLivetvOutages(),
             'cdn_error_rate_pct' => $this->measureCdnErrorRate($since, $now),
-            'storage_utilization_pct' => $this->measureLatestOperationalMetric('storage_utilization_pct'),
+            'storage_utilization_pct' => $this->measureStorageUtilization(),
             'queue_backlog_depth' => $this->measureQueueBacklog(),
             'licensing_expiring_days' => $this->measureLicensingExpiringDays($now),
             'ad_overspend_pct' => $this->measureAdOverspendPct(),
@@ -185,8 +183,10 @@ final class AnalyticsAlertService
 
     private function measurePaymentFailureRate(Carbon $since, Carbon $now): ?array
     {
-        $failed = (int) DB::table('analytics_events')->where('event_type', 'payment_failed')->whereBetween('occurred_at', [$since, $now])->count();
-        $succeeded = (int) DB::table('verified_payments')->whereBetween('created_at', [$since, $now])->count();
+        $failed = Schema::hasTable('payment_provider_events')
+            ? (int) DB::table('payment_provider_events')->where('status', 'failed')->whereBetween('created_at', [$since, $now])->count()
+            : 0;
+        $succeeded = (int) DB::table('verified_payments')->whereNotNull('fulfilled_at')->whereBetween('fulfilled_at', [$since, $now])->count();
         $total = $failed + $succeeded;
         if ($total === 0) {
             return null;
@@ -197,10 +197,10 @@ final class AnalyticsAlertService
 
     private function measureSettlementDelay(Carbon $now): ?array
     {
-        if (! Schema::hasTable('merchant_settlement_batches')) {
+        if (! Schema::hasTable('finance_settlement_batches')) {
             return null;
         }
-        $oldest = DB::table('merchant_settlement_batches')->where('status', '!=', 'reconciled')->min('created_at');
+        $oldest = DB::table('finance_settlement_batches')->where('status', '!=', 'posted')->min('created_at');
         if (! $oldest) {
             return ['value' => 0.0, 'sample_size' => 1];
         }
@@ -210,8 +210,8 @@ final class AnalyticsAlertService
 
     private function measureRefundRate(Carbon $since, Carbon $now): ?array
     {
-        $gross = (int) DB::table('verified_payments')->whereNotNull('fulfilled_at')->whereBetween('fulfilled_at', [$since, $now])->sum('amount_minor');
-        $refunded = (int) DB::table('refund_requests')->where('status', 'executed')->whereBetween('executed_at', [$since, $now])->sum('amount_minor');
+        $gross = (int) DB::table('verified_payments')->whereNotNull('fulfilled_at')->whereBetween('fulfilled_at', [$since, $now])->where('currency', 'BDT')->sum('amount_minor');
+        $refunded = (int) DB::table('refund_requests')->where('status', 'executed')->whereBetween('executed_at', [$since, $now])->where('currency', 'BDT')->sum('amount_minor');
         if ($gross <= 0) {
             return null;
         }
@@ -219,17 +219,56 @@ final class AnalyticsAlertService
         return ['value' => round(($refunded / $gross) * 100, 2), 'sample_size' => 1];
     }
 
-    private function measureSubscriptionChurn(Carbon $since, Carbon $priorStart, Carbon $now, string $metricKey): ?array
+    private function renewalRateForWindow(Carbon $start, Carbon $end): ?array
     {
-        $expiring = DB::table('subscriptions')->whereNull('deleted_at')->whereBetween('end_date', [$since, $now])->pluck('user_id')->unique();
+        $expiring = DB::table('subscriptions')
+            ->whereNull('deleted_at')
+            ->whereBetween('end_date', [$start, $end])
+            ->where(fn ($q) => $q->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%'))
+            ->where(fn ($q) => $q->where('is_trial', 0)->orWhereNull('is_trial'))
+            ->pluck('user_id')
+            ->unique();
+
         $total = $expiring->count();
         if ($total === 0) {
             return null;
         }
-        $renewed = DB::table('subscriptions')->whereNull('deleted_at')->whereIn('user_id', $expiring)->where('created_at', '>=', $since)->distinct()->count('user_id');
-        $churnPct = round((($total - $renewed) / $total) * 100, 2);
 
-        return ['value' => $metricKey === 'renewal_decline_pct' ? max(0.0, 100.0 - round(($renewed / $total) * 100, 2)) : $churnPct, 'sample_size' => $total];
+        $renewed = (int) DB::table('subscriptions')
+            ->whereNull('deleted_at')
+            ->whereIn('user_id', $expiring)
+            ->where(fn ($q) => $q->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%'))
+            ->where(fn ($q) => $q->where('is_trial', 0)->orWhereNull('is_trial'))
+            ->where('created_at', '>=', $start)
+            ->distinct()
+            ->count('user_id');
+
+        return ['total' => $total, 'renewed' => $renewed, 'rate' => ($renewed / $total) * 100];
+    }
+
+    private function measureSubscriptionChurn(Carbon $since, Carbon $now): ?array
+    {
+        $curr = $this->renewalRateForWindow($since, $now);
+        if ($curr === null) {
+            return null;
+        }
+
+        return ['value' => round(max(0.0, 100.0 - $curr['rate']), 2), 'sample_size' => $curr['total']];
+    }
+
+    private function measureRenewalDecline(Carbon $since, Carbon $priorStart, Carbon $now): ?array
+    {
+        $curr = $this->renewalRateForWindow($since, $now);
+        $prior = $this->renewalRateForWindow($priorStart, $since);
+        if ($curr === null || $prior === null) {
+            return null;
+        }
+
+        return [
+            'value' => round(max(0.0, $prior['rate'] - $curr['rate']), 2),
+            'sample_size' => $curr['total'],
+            'meta' => ['current_rate_pct' => round($curr['rate'], 2), 'prior_rate_pct' => round($prior['rate'], 2)],
+        ];
     }
 
     private function measurePlaybackErrorRate(Carbon $since, Carbon $now): ?array
@@ -282,10 +321,10 @@ final class AnalyticsAlertService
 
     private function measureLivetvOutages(): ?array
     {
-        if (! Schema::hasTable('live_tv_health_probes')) {
+        if (! Schema::hasTable('live_tv_health_checks')) {
             return null;
         }
-        $failed = (int) DB::table('live_tv_health_probes')
+        $failed = (int) DB::table('live_tv_health_checks')
             ->where('checked_at', '>=', now('UTC')->subMinutes(30))
             ->where('status', '!=', 'healthy')
             ->distinct()
@@ -309,32 +348,37 @@ final class AnalyticsAlertService
         return ['value' => round(($cdnErr / $total) * 100, 2), 'sample_size' => $total];
     }
 
-    private function measureLatestOperationalMetric(string $metric): ?array
+    private function measureStorageUtilization(): ?array
     {
-        if (! Schema::hasTable('operational_health_checks')) {
+        $path = storage_path();
+        $total = @disk_total_space($path);
+        $free = @disk_free_space($path);
+        if (! $total || $total <= 0 || $free === false) {
             return null;
         }
-        $val = DB::table('operational_health_checks')->where('check_key', $metric)->orderByDesc('checked_at')->value('numeric_value');
 
-        return $val !== null ? ['value' => (float) $val, 'sample_size' => 1] : null;
+        return ['value' => round((($total - $free) / $total) * 100, 2), 'sample_size' => 1];
     }
 
     private function measureQueueBacklog(): ?array
     {
-        if (! Schema::hasTable('media_transcoding_jobs')) {
+        if (! Schema::hasTable('media_processing_jobs')) {
             return null;
         }
-        $depth = (int) DB::table('media_transcoding_jobs')->whereIn('status', ['queued', 'pending', 'failed'])->count();
+        $depth = (int) DB::table('media_processing_jobs')->whereIn('status', ['queued', 'pending', 'failed'])->count();
 
         return ['value' => (float) $depth, 'sample_size' => 1];
     }
 
     private function measureLicensingExpiringDays(Carbon $now): ?array
     {
-        if (! Schema::hasTable('licensor_contracts')) {
+        if (! Schema::hasTable('content_rights_contracts')) {
             return null;
         }
-        $nextExpiry = DB::table('licensor_contracts')->where('status', 'active')->where('end_date', '>=', $now->toDateString())->min('end_date');
+        $nextExpiry = DB::table('content_rights_contracts')
+            ->where('rights_end_date', '>=', $now->toDateString())
+            ->min('rights_end_date');
+
         if (! $nextExpiry) {
             return null;
         }
@@ -344,16 +388,23 @@ final class AnalyticsAlertService
 
     private function measureAdOverspendPct(): ?array
     {
-        if (! Schema::hasTable('ad_campaigns')) {
+        if (! Schema::hasTable('ad_display_campaigns') || ! Schema::hasTable('ad_invoices')) {
             return null;
         }
-        $campaigns = DB::table('ad_campaigns')->where('status', 'active')->where('budget_minor', '>', 0)->get(['budget_minor', 'spent_minor']);
+        $campaigns = DB::table('ad_display_campaigns as c')
+            ->leftJoin('ad_invoices as i', 'i.campaign_id', '=', 'c.id')
+            ->where('c.status', 'active')
+            ->where('c.budget_minor', '>', 0)
+            ->selectRaw('c.id, c.budget_minor, COALESCE(SUM(i.amount_minor), 0) as invoiced_minor')
+            ->groupBy('c.id', 'c.budget_minor')
+            ->get();
+
         if ($campaigns->isEmpty()) {
             return null;
         }
         $maxPct = 0.0;
         foreach ($campaigns as $c) {
-            $maxPct = max($maxPct, ((int) $c->spent_minor / (int) $c->budget_minor) * 100);
+            $maxPct = max($maxPct, ((int) $c->invoiced_minor / (int) $c->budget_minor) * 100);
         }
 
         return ['value' => round($maxPct, 2), 'sample_size' => $campaigns->count()];
@@ -361,16 +412,29 @@ final class AnalyticsAlertService
 
     private function measureMissedTargetPct(): ?array
     {
-        if (! Schema::hasTable('executive_targets')) {
+        if (! Schema::hasTable('executive_business_targets')) {
             return null;
         }
-        $missed = (int) DB::table('executive_targets')->where('status', 'behind')->count();
-        $total = (int) DB::table('executive_targets')->count();
-        if ($total === 0) {
+        $currentPeriod = now('Asia/Dhaka')->format('Y-m');
+        $targets = DB::table('executive_business_targets')->where('period', $currentPeriod)->get();
+        if ($targets->isEmpty()) {
             return null;
         }
 
-        return ['value' => round(($missed / $total) * 100, 2), 'sample_size' => $total];
+        $actualRevenue = (int) DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->where('currency', 'BDT')
+            ->where('fulfilled_at', '>=', now('Asia/Dhaka')->startOfMonth()->utc())
+            ->sum('amount_minor');
+
+        $behind = 0;
+        foreach ($targets as $t) {
+            if (str_contains((string) $t->metric_key, 'revenue') && (int) $t->target_value > 0 && $actualRevenue < (int) $t->target_value) {
+                $behind++;
+            }
+        }
+
+        return ['value' => round(($behind / $targets->count()) * 100, 2), 'sample_size' => $targets->count()];
     }
 
     private function measureStaleAnalyticsMinutes(Carbon $now): ?array
@@ -381,6 +445,24 @@ final class AnalyticsAlertService
         }
 
         return ['value' => (float) Carbon::parse((string) $lastFinished, 'UTC')->diffInMinutes($now), 'sample_size' => 1];
+    }
+
+    private function createOperationalIncidentIfSupported(object $rule, float $observed, float $threshold, Carbon $now): ?int
+    {
+        if (! Schema::hasTable('operations_incidents')) {
+            return null;
+        }
+
+        return (int) DB::table('operations_incidents')->insertGetId([
+            'title' => "[critical] {$rule->name} ({$rule->metric_key})",
+            'summary' => "Observed {$observed} vs threshold {$threshold}.",
+            'severity' => 'critical',
+            'status' => 'open',
+            'affected_services' => json_encode(['analytics', $rule->metric_key]),
+            'opened_by' => $rule->created_by ?? null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
     }
 
     private function createDepartmentalTaskIfSupported(object $rule, float $observed, float $threshold, string $severity, Carbon $now): ?string

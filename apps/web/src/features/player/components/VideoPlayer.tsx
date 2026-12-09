@@ -101,7 +101,7 @@ export default function VideoPlayer({
       event_type: 'playback_error',
       playback_session_id: playbackSessionId,
       content_type: contentType,
-      content_id: Number(contentId) || null,
+      content_id: String(contentId),
       position_seconds: Math.floor(currentTimeRef.current || 0),
       metadata: { error_code: errorCode },
     });
@@ -122,7 +122,7 @@ export default function VideoPlayer({
       event_type: 'playback_started',
       playback_session_id: playbackSessionId,
       content_type: contentType,
-      content_id: Number(contentId) || null,
+      content_id: String(contentId),
       position_seconds: Math.floor(currentTimeRef.current || 0),
       buffer_ms: durationMs,
     });
@@ -176,7 +176,7 @@ export default function VideoPlayer({
       event_type: 'playback_buffering_started',
       playback_session_id: playbackSessionId,
       content_type: contentType,
-      content_id: Number(contentId) || null,
+      content_id: String(contentId),
       position_seconds: Math.floor(currentTimeRef.current || 0),
     });
   }, [contentId, contentType, playbackSessionId]);
@@ -237,6 +237,15 @@ export default function VideoPlayer({
       if (playbackSessionId && qualityMatch) {
         const qualityLabel = `${qualityMatch[1]}p` as '480p' | '720p' | '1080p' | '1440p' | '2160p';
         void api.recordPlaybackEvent(playbackSessionId, 'quality_changed', undefined, qualityLabel).catch(() => undefined);
+        trackAnalyticsEvent({
+          event_category: 'playback',
+          event_type: 'playback_quality_changed',
+          playback_session_id: playbackSessionId,
+          content_type: contentType,
+          content_id: String(contentId),
+          position_seconds: Math.floor(currentTimeRef.current || 0),
+          resolution: qualityLabel,
+        });
       }
 
       const currentProgress =

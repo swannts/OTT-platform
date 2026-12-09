@@ -9,6 +9,7 @@ import 'package:swann_ott/ads/managers/ad_manager.dart';
 import 'package:swann_ott/network/core_api.dart';
 import 'package:swann_ott/screens/content/model/content_model.dart';
 import 'package:swann_ott/screens/content/model/playback_authorization.dart';
+import 'package:swann_ott/services/analytics_telemetry_service.dart';
 import 'package:swann_ott/utils/api_end_points.dart';
 import 'package:swann_ott/utils/colors.dart';
 import 'package:swann_ott/utils/common_base.dart';
@@ -292,13 +293,39 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         .toList(growable: false);
     _playbackSessionId = authorization.sessionId;
     _drmConfig = authorization.drm;
+    AnalyticsTelemetryService.instance.track(
+      category: 'playback',
+      type: 'playback_started',
+      appId: Platform.isAndroid || Platform.isIOS ? 'mobile' : 'tv',
+      playbackSessionId: authorization.sessionId,
+      contentType: contentType,
+      contentId: contentId,
+      profileId: profileId,
+      positionSeconds: playerManager.currentPosition.value.inSeconds,
+    );
     _startPlaybackHeartbeat();
   }
 
   void _startPlaybackHeartbeat() {
     _playbackHeartbeat?.cancel();
-    _playbackHeartbeat = Timer.periodic(const Duration(seconds: 45), (_) {
-      unawaited(_refreshPlaybackSession());
+    _playbackHeartbeat = Timer.periodic(const Duration(seconds: 15), (_) {
+      final sessionId = _playbackSessionId;
+      if (sessionId != null && playerManager.isPlaying.value) {
+        AnalyticsTelemetryService.instance.track(
+          category: 'playback',
+          type: 'playback_heartbeat',
+          appId: Platform.isAndroid || Platform.isIOS ? 'mobile' : 'tv',
+          playbackSessionId: sessionId,
+          contentType: videoModel.details.type.toLowerCase(),
+          contentId: videoModel.playbackContentId,
+          profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
+          positionSeconds: playerManager.currentPosition.value.inSeconds,
+          watchedSeconds: 15,
+        );
+      }
+      if (DateTime.now().second % 45 < 15) {
+        unawaited(_refreshPlaybackSession());
+      }
     });
   }
 
@@ -342,6 +369,17 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     final sessionId = _playbackSessionId;
     _playbackSessionId = null;
     if (sessionId == null) return;
+    AnalyticsTelemetryService.instance.track(
+      category: 'playback',
+      type: 'playback_ended',
+      appId: Platform.isAndroid || Platform.isIOS ? 'mobile' : 'tv',
+      playbackSessionId: sessionId,
+      contentType: videoModel.details.type.toLowerCase(),
+      contentId: videoModel.playbackContentId,
+      profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
+      positionSeconds: playerManager.currentPosition.value.inSeconds,
+    );
+    await AnalyticsTelemetryService.instance.flush();
     try {
       await CoreServiceApis.endPlaybackSession(sessionId);
     } catch (error) {

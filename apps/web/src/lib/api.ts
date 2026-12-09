@@ -717,9 +717,9 @@ class ApiClient {
     occurred_at: string;
     app_id?: 'web' | 'mobile' | 'tv' | 'admin';
     viewer_key: string;
-    playback_session_id?: string;
-    content_type?: string;
-    content_id?: number;
+    playback_session_id?: string | null;
+    content_type?: string | null;
+    content_id?: string | number | null;
     position_seconds?: number;
     watched_seconds?: number;
     buffer_ms?: number;

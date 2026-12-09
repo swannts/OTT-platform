@@ -47,8 +47,10 @@ export function ContentIntelligencePage() {
   const [error, setError] = useState('');
 
   const [retSelected, setRetSelected] = useState(null);
+  const [compareSelected, setCompareSelected] = useState(null);
   const [retVersion, setRetVersion] = useState('v1');
   const [retData, setRetData] = useState(null);
+  const [compareRetData, setCompareRetData] = useState(null);
   const [retAsTable, setRetAsTable] = useState(false);
   const [previewInfo, setPreviewInfo] = useState(null);
 
@@ -76,7 +78,7 @@ export function ContentIntelligencePage() {
     return () => clearTimeout(id);
   }, [loadContent]);
 
-  const loadRetention = async (selected = retSelected, version = retVersion) => {
+  const loadRetention = async (selected = retSelected, version = retVersion, compare = compareSelected) => {
     if (!selected) {
       setError('Select a content title first.');
       return;
@@ -84,15 +86,26 @@ export function ContentIntelligencePage() {
     setError('');
     setPreviewInfo(null);
     try {
-      setRetData(
-        await analyticsHubApi.retention({
+      const [primary, secondary] = await Promise.all([
+        analyticsHubApi.retention({
           content_type: selected.content_type,
-          content_id: Number(selected.content_id),
+          content_id: String(selected.content_id),
           media_version: version || 'v1',
           from,
           to,
         }),
-      );
+        compare
+          ? analyticsHubApi.retention({
+              content_type: compare.content_type,
+              content_id: String(compare.content_id),
+              media_version: 'v1',
+              from,
+              to,
+            })
+          : Promise.resolve(null),
+      ]);
+      setRetData(primary);
+      setCompareRetData(secondary);
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load video retention.');
     }
@@ -105,7 +118,7 @@ export function ContentIntelligencePage() {
     }
     setError('');
     try {
-      setSeriesData(await analyticsHubApi.seriesProgression(Number(seriesSelected.content_id)));
+      setSeriesData(await analyticsHubApi.seriesProgression(String(seriesSelected.content_id)));
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load series progression.');
     }
@@ -219,6 +232,7 @@ export function ContentIntelligencePage() {
                         <TableCell>Watch Hours</TableCell>
                         <TableCell>Completion</TableCell>
                         <TableCell>Errors</TableCell>
+                        <TableCell>Drill-Down</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -242,10 +256,23 @@ export function ContentIntelligencePage() {
                           <TableCell>{row.watch_hours}</TableCell>
                           <TableCell>{row.completion_rate_pct !== null ? `${row.completion_rate_pct}%` : '—'}</TableCell>
                           <TableCell>{row.playback_errors}</TableCell>
+                          <TableCell>
+                            <Button
+                              size="small"
+                              onClick={() => {
+                                const sel = { content_type: row.content_type, content_id: row.content_id, title: row.title, poster_url: row.poster_url };
+                                setRetSelected(sel);
+                                handleTabChange(null, 'retention');
+                                void loadRetention(sel, 'v1', compareSelected);
+                              }}
+                            >
+                              Retention
+                            </Button>
+                          </TableCell>
                         </TableRow>
                       ))}
                       {(data?.leaderboard || []).length === 0 && (
-                        <TableRow><TableCell colSpan={8} align="center">No rolled-up content metrics in this window.</TableCell></TableRow>
+                        <TableRow><TableCell colSpan={9} align="center">No rolled-up content metrics in this window.</TableCell></TableRow>
                       )}
                     </TableBody>
                   </Table>
@@ -262,6 +289,11 @@ export function ContentIntelligencePage() {
                 value={retSelected}
                 onChange={(opt) => setRetSelected(opt)}
                 label="Select Content Title *"
+              />
+              <ContentAutocompleteSelector
+                value={compareSelected}
+                onChange={(opt) => setCompareSelected(opt)}
+                label="Compare With (Optional)"
               />
               <TextField select size="small" label="Media Version" value={retVersion} onChange={(e) => setRetVersion(e.target.value)} sx={{ minWidth: 130 }}>
                 {(retData?.available_versions || ['v1']).map((v) => (
@@ -348,7 +380,15 @@ export function ContentIntelligencePage() {
                 subheader="Distinct viewers reaching each 30-second segment (reconstructed from non-overlapping playback intervals)"
                 type="line"
                 categories={(retData?.buckets || []).map((b) => `${b.bucket_start_sec}s`)}
-                series={[{ name: 'Retention %', data: (retData?.buckets || []).map((b) => Number(b.retention_pct ?? 0)) }]}
+                series={[
+                  { name: retData?.title || 'Primary Retention %', data: (retData?.buckets || []).map((b) => Number(b.retention_pct ?? 0)) },
+                  ...(compareRetData
+                    ? [{ name: compareRetData.title || 'Comparison Retention %', data: (retData?.buckets || []).map((b) => {
+                        const match = (compareRetData.buckets || []).find((cb) => cb.bucket_index === b.bucket_index);
+                        return Number(match?.retention_pct ?? 0);
+                      }) }]
+                    : []),
+                ]}
                 emptyText="Select a content title and click Apply Window to inspect retention."
               />
             )}

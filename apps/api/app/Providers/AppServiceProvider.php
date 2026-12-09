@@ -108,6 +108,25 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
+        \Modules\Subscriptions\Models\Subscription::created(function (\Modules\Subscriptions\Models\Subscription $sub): void {
+            try {
+                $isGoverned = str_starts_with((string) ($sub->payment_id ?? ''), 'governed:') || (bool) ($sub->is_manual ?? false);
+                app(\App\Services\Analytics\AnalyticsIngestionService::class)->recordServerEvent([
+                    'event_category' => 'financial',
+                    'event_type' => 'subscription_activated',
+                    'user_id' => $sub->user_id,
+                    'metadata' => [
+                        'subscription_id' => $sub->id,
+                        'plan_id' => $sub->plan_id,
+                        'is_governed' => $isGoverned,
+                        'is_trial' => (bool) ($sub->is_trial ?? false),
+                    ],
+                ]);
+            } catch (\Throwable) {
+                // Non-blocking telemetry
+            }
+        });
+
 
         if(env('APP_ENV') === 'production') {
             Event::listen(CommandStarting::class, function (CommandStarting $event) {

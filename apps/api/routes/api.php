@@ -545,7 +545,7 @@ Route::prefix('admin')->group(function () {
             Route::get('content/search', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'contentSearch'])->middleware('explicit.permission:analytics.content.view');
             Route::get('content/preview-position', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'previewPosition'])->middleware('explicit.permission:analytics.content.view');
             Route::get('content/retention', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'retention'])->middleware('explicit.permission:analytics.content.view');
-            Route::get('content/series/{entertainment}/progression', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'seriesProgression'])->whereNumber('entertainment')->middleware('explicit.permission:analytics.content.view');
+            Route::get('content/series/{entertainment}/progression', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'seriesProgression'])->middleware('explicit.permission:analytics.content.view');
             Route::get('content/profitability', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'profitability'])->middleware('explicit.permission:analytics.revenue.view');
             Route::post('content/costs', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeCost'])->middleware('explicit.permission:finance.budgets.manage');
             Route::get('attribution-policies', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'attributionPolicies'])->middleware('explicit.permission:analytics.revenue.view');
