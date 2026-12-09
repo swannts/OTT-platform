@@ -68,6 +68,8 @@ interface SupportRepositoryInterface
 
     public function findTicketAttachment(int $ticketId, string $attachmentId): ?object;
 
+    public function updateTicketAttachment(string $attachmentId, array $attributes): void;
+
     public function upsertTicketSurvey(int $ticketId, int $rating, ?string $feedback): object;
 
     public function findTicketSurvey(int $ticketId): ?object;

@@ -37,6 +37,21 @@ class PublicExperienceService implements PublicExperienceServiceInterface
             'maintenance_message' => $maintenance ? (string) Setting::get('maintenance_message', '') : '',
             'feature_flags' => $flags,
             'translations' => $translations,
+            'branding' => [
+                'logo_url' => (string) Setting::get('branding_logo_url', ''),
+                'favicon_url' => (string) Setting::get('branding_favicon_url', ''),
+                'primary_color' => (string) Setting::get('branding_primary_color', ''),
+                'default_currency' => (string) Setting::get('default_currency', 'BDT'),
+                'support_email' => (string) Setting::get('support_email', ''),
+                'seo_title' => (string) Setting::get('seo_title', ''),
+                'seo_description' => (string) Setting::get('seo_description', ''),
+            ],
+            'app_config' => [
+                'mobile_min_version' => (string) Setting::get('mobile_min_version', ''),
+                'tv_min_version' => (string) Setting::get('tv_min_version', ''),
+                'mobile_app_store_url' => (string) Setting::get('mobile_app_store_url', ''),
+                'tv_app_store_url' => (string) Setting::get('tv_app_store_url', ''),
+            ],
         ];
     }
 

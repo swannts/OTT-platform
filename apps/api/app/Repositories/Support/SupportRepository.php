@@ -308,7 +308,7 @@ final class SupportRepository implements SupportRepositoryInterface
         return DB::table('support_ticket_attachments')
             ->where('ticket_id', $ticketId)
             ->orderByDesc('created_at')
-            ->get(['id', 'ticket_id', 'note_id', 'uploaded_by', 'uploader_kind', 'original_name', 'mime_type', 'size_bytes', 'sha256_hash', 'created_at']);
+            ->get(['id', 'ticket_id', 'note_id', 'uploaded_by', 'uploader_kind', 'original_name', 'mime_type', 'size_bytes', 'sha256_hash', 'scan_status', 'scan_reason', 'scanned_at', 'quarantined_at', 'created_at']);
     }
 
     public function insertTicketAttachment(array $attributes): void
@@ -322,6 +322,11 @@ final class SupportRepository implements SupportRepositoryInterface
             ->where('ticket_id', $ticketId)
             ->where('id', $attachmentId)
             ->first();
+    }
+
+    public function updateTicketAttachment(string $attachmentId, array $attributes): void
+    {
+        DB::table('support_ticket_attachments')->where('id', $attachmentId)->update($attributes);
     }
 
     public function upsertTicketSurvey(int $ticketId, int $rating, ?string $feedback): object

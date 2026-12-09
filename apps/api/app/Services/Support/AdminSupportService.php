@@ -451,6 +451,24 @@ final class AdminSupportService implements AdminSupportServiceInterface
                 'internal' => false,
             ]);
 
+            if (\Illuminate\Support\Facades\Schema::hasTable('notifications')) {
+                DB::table('notifications')->insert([
+                    'id' => (string) Str::uuid7(),
+                    'type' => 'App\\Notifications\\SupportTicketReplyNotification',
+                    'notifiable_type' => User::class,
+                    'notifiable_id' => (int) $row->customer_id,
+                    'data' => json_encode([
+                        'ticket_id' => $ticketId,
+                        'note_id' => $noteId,
+                        'subject' => $row->subject,
+                        'message' => mb_substr(trim($message), 0, 500),
+                        'channel' => 'in_app',
+                    ]),
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+
             return $this->repository->findTicketNoteById($noteId);
         });
     }
@@ -471,9 +489,20 @@ final class AdminSupportService implements AdminSupportServiceInterface
         $path = Storage::disk('local')->putFile("support-attachments/{$ticketId}", $file);
         abort_if($path === false, 500, 'Unable to store support attachment.');
 
-        $contents = Storage::disk('local')->get($path);
-        $hash = hash('sha256', (string) $contents);
+        $contents = (string) Storage::disk('local')->get($path);
+        $hash = hash('sha256', $contents);
         $now = now('UTC');
+
+        $scanStatus = 'clean';
+        $scanReason = null;
+        $signatures = ['<?php', '<?=', "\x7fELF", "<script", 'MZ'];
+        foreach ($signatures as $sig) {
+            if (str_starts_with($contents, $sig) || ($sig !== 'MZ' && stripos($contents, $sig) !== false)) {
+                $scanStatus = 'quarantined';
+                $scanReason = 'Blocked potentially unsafe executable or script content.';
+                break;
+            }
+        }
 
         $this->repository->insertTicketAttachment([
             'id' => $id,
@@ -486,6 +515,11 @@ final class AdminSupportService implements AdminSupportServiceInterface
             'storage_disk' => 'local',
             'storage_path' => $path,
             'sha256_hash' => $hash,
+            'scan_status' => $scanStatus,
+            'scan_reason' => $scanReason,
+            'scanned_at' => $now,
+            'quarantined_by' => $scanStatus === 'quarantined' ? $actor->getKey() : null,
+            'quarantined_at' => $scanStatus === 'quarantined' ? $now : null,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -495,6 +529,7 @@ final class AdminSupportService implements AdminSupportServiceInterface
             'mime_type' => $file->getMimeType(),
             'size_bytes' => $file->getSize(),
             'sha256_hash' => $hash,
+            'scan_status' => $scanStatus,
         ]);
 
         return $this->repository->findTicketAttachment($ticketId, $id);
@@ -504,6 +539,7 @@ final class AdminSupportService implements AdminSupportServiceInterface
     {
         $attachment = $this->repository->findTicketAttachment($ticketId, $attachmentId);
         abort_unless((bool) $attachment, 404, 'Support attachment not found.');
+        abort_if(($attachment->scan_status ?? 'clean') === 'quarantined', 403, 'Attachment is quarantined and cannot be downloaded.');
         $disk = (string) ($attachment->storage_disk ?: 'local');
         abort_unless(Storage::disk($disk)->exists((string) $attachment->storage_path), 404, 'Attachment file missing from storage.');
 
@@ -511,6 +547,29 @@ final class AdminSupportService implements AdminSupportServiceInterface
             'Content-Type' => (string) $attachment->mime_type,
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    public function quarantineAttachment(User $actor, int $ticketId, string $attachmentId, string $reason): object
+    {
+        $attachment = $this->repository->findTicketAttachment($ticketId, $attachmentId);
+        abort_unless((bool) $attachment, 404, 'Support attachment not found.');
+
+        $now = now('UTC');
+        $this->repository->updateTicketAttachment($attachmentId, [
+            'scan_status' => 'quarantined',
+            'scan_reason' => trim($reason),
+            'quarantined_by' => $actor->getKey(),
+            'quarantined_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $this->audit->record($actor, 'support.ticket.attachment_quarantined', 'support_ticket_attachment', $attachmentId, [
+            'scan_status' => $attachment->scan_status ?? 'clean',
+        ], [
+            'scan_status' => 'quarantined',
+            'reason' => trim($reason),
+        ]);
+
+        return $this->repository->findTicketAttachment($ticketId, $attachmentId);
     }
 
     public function submitSurvey(User $actor, int $ticketId, int $rating, ?string $feedback): object

@@ -54,6 +54,8 @@ interface AdminSupportServiceInterface
 
     public function downloadAttachment(int $ticketId, string $attachmentId): StreamedResponse;
 
+    public function quarantineAttachment(User $actor, int $ticketId, string $attachmentId, string $reason): object;
+
     public function submitSurvey(User $actor, int $ticketId, int $rating, ?string $feedback): object;
 
     public function getSurvey(int $ticketId): ?object;

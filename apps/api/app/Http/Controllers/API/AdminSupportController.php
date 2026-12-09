@@ -14,6 +14,7 @@ use App\Http\Requests\API\Support\ListSupportCustomerPaymentsRequest;
 use App\Http\Requests\API\Support\ListSupportCustomerPlaybackRequest;
 use App\Http\Requests\API\Support\ListSupportTicketsRequest;
 use App\Http\Requests\API\Support\LogSupportFirstResponseRequest;
+use App\Http\Requests\API\Support\QuarantineSupportAttachmentRequest;
 use App\Http\Requests\API\Support\ReplySupportTicketRequest;
 use App\Http\Requests\API\Support\RevokeSupportSessionRequest;
 use App\Http\Requests\API\Support\SaveSupportSlaPolicyRequest;
@@ -170,6 +171,13 @@ final class AdminSupportController extends Controller
     public function downloadAttachment(ShowSupportTicketRequest $request, int $ticket, string $attachment): StreamedResponse
     {
         return $this->support->downloadAttachment($ticket, $attachment);
+    }
+
+    public function quarantineAttachment(QuarantineSupportAttachmentRequest $request, int $ticket, string $attachment): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->support->quarantineAttachment($request->user(), $ticket, $attachment, (string) $request->validated('reason')),
+        ]);
     }
 
     public function submitSurvey(SubmitSupportSurveyRequest $request, int $ticket): JsonResponse
