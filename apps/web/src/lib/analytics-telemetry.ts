@@ -18,6 +18,7 @@ export interface QueuedAnalyticsEvent {
   search_query?: string | null;
   search_results_count?: number | null;
   position_seconds?: number | null;
+  sequence_number?: number | null;
   watched_seconds?: number | null;
   buffer_ms?: number | null;
   bitrate_kbps?: number | null;
@@ -31,6 +32,7 @@ const STORAGE_VIEWER_KEY = 'noor_analytics_viewer_key';
 
 const queue: QueuedAnalyticsEvent[] = [];
 const seenIds = new Set<string>();
+const sessionSeq = new Map<string, number>();
 let flushTimer: number | null = null;
 let flushing = false;
 let initialized = false;
@@ -112,6 +114,12 @@ export function trackAnalyticsEvent(
     if (first) seenIds.delete(first);
   }
 
+  let seq = event.sequence_number ?? null;
+  if (seq === null && event.playback_session_id) {
+    seq = (sessionSeq.get(event.playback_session_id) ?? 0) + 1;
+    sessionSeq.set(event.playback_session_id, seq);
+  }
+
   queue.push({
     ...event,
     event_id: eventId,
@@ -120,6 +128,7 @@ export function trackAnalyticsEvent(
     occurred_at: event.occurred_at || new Date().toISOString(),
     viewer_key: getViewerKey(),
     device_class: event.device_class ?? getDeviceClass(),
+    sequence_number: seq,
   });
 
   if (queue.length >= MAX_BATCH_SIZE) {

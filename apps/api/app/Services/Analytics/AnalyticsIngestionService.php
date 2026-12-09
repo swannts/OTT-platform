@@ -221,6 +221,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 'search_query' => isset($event['search_query']) ? mb_substr(trim((string) $event['search_query']), 0, 160) : null,
                 'search_results_count' => $event['search_results_count'] ?? null,
                 'position_seconds' => $positionSeconds,
+                'sequence_number' => isset($event['sequence_number']) ? max(0, (int) $event['sequence_number']) : null,
                 'watched_seconds' => $watchedSeconds,
                 'buffer_ms' => $bufferMs,
                 'bitrate_kbps' => $event['bitrate_kbps'] ?? null,

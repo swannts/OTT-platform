@@ -145,12 +145,22 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->values()
             ->all();
 
-        $buckets = DB::table('analytics_content_retention')
-            ->where('content_type', $contentType)
-            ->where('content_id', $contentId)
-            ->where('media_version', $mediaVersion)
-            ->orderBy('bucket_index')
-            ->get();
+        $buckets = ($from !== null && $to !== null)
+            ? DB::table('analytics_content_retention_daily')
+                ->where('content_type', $contentType)
+                ->where('content_id', $contentId)
+                ->where('media_version', $mediaVersion)
+                ->whereBetween('metric_date', [$from, $to])
+                ->selectRaw('bucket_index, MIN(bucket_start_sec) as bucket_start_sec, MIN(bucket_end_sec) as bucket_end_sec, SUM(watch_seconds) as watch_seconds, SUM(replay_count) as replay_count, SUM(seek_forward_count) as seek_forward_count, SUM(seek_backward_count) as seek_backward_count, SUM(abandonment_count) as abandonment_count')
+                ->groupBy('bucket_index')
+                ->orderBy('bucket_index')
+                ->get()
+            : DB::table('analytics_content_retention')
+                ->where('content_type', $contentType)
+                ->where('content_id', $contentId)
+                ->where('media_version', $mediaVersion)
+                ->orderBy('bucket_index')
+                ->get();
 
         $reachByBucket = [];
         if ($from !== null && $to !== null) {
@@ -353,25 +363,27 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->where('entertainment_id', $entertainmentId)
             ->whereNull('deleted_at')
             ->orderBy('season_id')
+            ->orderBy('episode_number')
             ->orderBy('id')
-            ->get(['id', 'name', 'season_id']);
+            ->get(['id', 'name', 'season_id', 'episode_number']);
 
         if ($episodes->isEmpty()) {
             return ['entertainment_id' => $entertainmentId, 'episodes' => []];
         }
 
-        $epIds = $episodes->pluck('id')->all();
-        $firstEpisodeId = (int) $episodes->first()->id;
+        $epIds = $episodes->pluck('id')->map(fn ($v) => (string) $v)->all();
+        $firstEpisodeId = (string) $episodes->first()->id;
 
-        $firstEpViewers = DB::table('analytics_events')
+        $firstEpStarts = DB::table('analytics_events')
             ->where('content_type', 'episode')
             ->where('content_id', $firstEpisodeId)
             ->where('event_type', 'playback_started')
-            ->distinct()
-            ->pluck('viewer_key')
+            ->selectRaw('viewer_key, MIN(occurred_at) as baseline_started_at')
+            ->groupBy('viewer_key')
+            ->pluck('baseline_started_at', 'viewer_key')
             ->all();
 
-        $cohortSize = count($firstEpViewers);
+        $cohortSize = count($firstEpStarts);
 
         $stats = DB::table('analytics_content_daily')
             ->where('content_type', 'episode')
@@ -381,29 +393,39 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->get()
             ->keyBy('content_id');
 
-        $retainedCounts = $cohortSize > 0
-            ? DB::table('analytics_events')
+        $retainedCounts = [];
+        if ($cohortSize > 0) {
+            $epViewerTimes = DB::table('analytics_events')
                 ->where('content_type', 'episode')
                 ->whereIn('content_id', $epIds)
                 ->where('event_type', 'playback_started')
-                ->whereIn('viewer_key', $firstEpViewers)
-                ->selectRaw('content_id, COUNT(DISTINCT viewer_key) as cohort_viewers')
-                ->groupBy('content_id')
-                ->pluck('cohort_viewers', 'content_id')
-            : collect();
+                ->whereIn('viewer_key', array_keys($firstEpStarts))
+                ->selectRaw('content_id, viewer_key, MAX(occurred_at) as latest_started_at')
+                ->groupBy('content_id', 'viewer_key')
+                ->get();
+
+            foreach ($epViewerTimes as $row) {
+                $baselineAt = $firstEpStarts[$row->viewer_key] ?? null;
+                if ($baselineAt !== null && ($row->content_id === $firstEpisodeId || $row->latest_started_at >= $baselineAt)) {
+                    $retainedCounts[$row->content_id] = ($retainedCounts[$row->content_id] ?? 0) + 1;
+                }
+            }
+        }
 
         return [
             'entertainment_id' => $entertainmentId,
             'cohort_baseline_episode_id' => $firstEpisodeId,
             'cohort_size' => $cohortSize,
             'episodes' => $episodes->map(function (object $ep) use ($stats, $retainedCounts, $cohortSize): array {
-                $s = $stats->get($ep->id);
-                $cohortViewers = (int) ($retainedCounts[$ep->id] ?? 0);
+                $epId = (string) $ep->id;
+                $s = $stats->get($epId);
+                $cohortViewers = (int) ($retainedCounts[$epId] ?? 0);
 
                 return [
-                    'episode_id' => (int) $ep->id,
+                    'episode_id' => $epId,
+                    'episode_number' => $ep->episode_number,
                     'name' => $ep->name,
-                    'season_id' => $ep->season_id ? (int) $ep->season_id : null,
+                    'season_id' => $ep->season_id ? (string) $ep->season_id : null,
                     'starts' => (int) ($s->starts ?? 0),
                     'completions' => (int) ($s->completions ?? 0),
                     'watch_hours' => round(((int) ($s->watch_seconds ?? 0)) / 3600, 2),

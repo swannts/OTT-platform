@@ -37,6 +37,7 @@ final class IngestAnalyticsBatchRequest extends ApiFormRequest
             'events.*.search_query' => ['sometimes', 'nullable', 'string', 'max:160'],
             'events.*.search_results_count' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'events.*.position_seconds' => ['sometimes', 'nullable', 'integer', 'min:0'],
+            'events.*.sequence_number' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'events.*.watched_seconds' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:300'],
             'events.*.buffer_ms' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'events.*.bitrate_kbps' => ['sometimes', 'nullable', 'integer', 'min:0'],

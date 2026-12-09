@@ -720,8 +720,9 @@ class ApiClient {
     playback_session_id?: string | null;
     content_type?: string | null;
     content_id?: string | number | null;
-    position_seconds?: number;
-    watched_seconds?: number;
+    position_seconds?: number | null;
+    sequence_number?: number | null;
+    watched_seconds?: number | null;
     buffer_ms?: number;
     bitrate_kbps?: number;
     resolution?: string;

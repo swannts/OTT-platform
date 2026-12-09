@@ -3,7 +3,7 @@
 **Repository:** `ott-platform`  
 **Working branch:** `feat/admin-management-completion`  
 **Target market:** Bangladesh (BDT, `Asia/Dhaka` business reporting, UTC storage, English & Bangla, SSLCOMMERZ-only new purchases)  
-**Evidence baseline:** Verified against source files, `php -l`, `php artisan analytics:rollup`, `php artisan analytics:evaluate-alerts`, `vendor/bin/phpunit tests/Unit/AnalyticsIntegrityTest.php` (3 tests, 20 assertions), and `npx eslint` on `apps/admin/src/features/analytics/*`.
+**Evidence baseline:** Verified against source files, `php -l`, `php artisan analytics:rollup`, `php artisan analytics:evaluate-alerts`, `vendor/bin/phpunit tests/Unit/AnalyticsIntegrityTest.php` (4 tests, 27 assertions), and `npx eslint` on `apps/admin/src/features/analytics/*`.
 
 ## Analytics & Monitoring Registry (Reconciled Evidence Matrix)
 

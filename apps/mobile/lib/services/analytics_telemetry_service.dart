@@ -16,6 +16,7 @@ class AnalyticsTelemetryService {
 
   final List<Map<String, dynamic>> _queue = <Map<String, dynamic>>[];
   final Set<String> _seenEventIds = <String>{};
+  final Map<String, int> _sessionSequences = <String, int>{};
   Timer? _flushTimer;
   bool _flushing = false;
 
@@ -73,6 +74,12 @@ class AnalyticsTelemetryService {
       _queue.removeAt(0);
     }
 
+    int? seq;
+    if (playbackSessionId != null) {
+      seq = (_sessionSequences[playbackSessionId] ?? 0) + 1;
+      _sessionSequences[playbackSessionId] = seq;
+    }
+
     _queue.add(<String, dynamic>{
       'event_id': eventId,
       'schema_version': '1.0',
@@ -82,6 +89,7 @@ class AnalyticsTelemetryService {
       'app_id': appId,
       'viewer_key': _viewerKey(),
       if (playbackSessionId != null) 'playback_session_id': playbackSessionId,
+      if (seq != null) 'sequence_number': seq,
       if (contentType != null) 'content_type': contentType,
       if (contentId != null) 'content_id': contentId,
       if (profileId != null) 'profile_id': profileId,
