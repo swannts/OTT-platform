@@ -52,6 +52,9 @@ use App\Contracts\Repositories\SupportRepositoryInterface;
 use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
 use App\Contracts\Repositories\MarketingRepositoryInterface;
 use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
+use App\Contracts\Repositories\MarketingConsentRepositoryInterface;
+use App\Contracts\Repositories\PublicBlogRepositoryInterface;
+use App\Contracts\Repositories\PublicExperienceRepositoryInterface;
 use App\Contracts\Repositories\VastCampaignRepositoryInterface;
 use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
@@ -111,11 +114,17 @@ use App\Contracts\Services\CatalogServiceInterface;
 use App\Contracts\Services\ContentReleaseCalendarServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
+use App\Contracts\Services\MarketingConsentServiceInterface;
+use App\Contracts\Services\PublicBlogServiceInterface;
+use App\Contracts\Services\PublicExperienceServiceInterface;
 use App\Repositories\Advertising\AdvertisingOpsRepository;
 use App\Repositories\Advertising\VastCampaignRepository;
 use App\Repositories\Admin\AdminAuthRepository;
 use App\Repositories\Analytics\AnalyticsReportRepository;
+use App\Repositories\Marketing\MarketingConsentRepository;
 use App\Repositories\Marketing\MarketingRepository;
+use App\Repositories\Public\PublicBlogRepository;
+use App\Repositories\Public\PublicExperienceRepository;
 use App\Repositories\Notifications\AdminNotificationsRepository;
 use App\Repositories\Notifications\NotificationTemplateRepository;
 use App\Repositories\Settings\GeneralSettingsRepository;
@@ -168,6 +177,9 @@ use App\Services\Advertising\AdminAdvertisingOpsService;
 use App\Services\Advertising\AdminVastCampaignService;
 use App\Services\Analytics\AdminAnalyticsOpsService;
 use App\Services\Marketing\AdminMarketingService;
+use App\Services\Marketing\MarketingConsentService;
+use App\Services\Public\PublicBlogService;
+use App\Services\Public\PublicExperienceService;
 use App\Services\Media\AdminMediaArtworkService;
 use App\Services\Media\AdminMediaAssetService;
 use App\Services\Media\AdminMediaProcessingService;
@@ -335,5 +347,11 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminCustomerServiceInterface::class => AdminCustomerService::class,
         SecurityGovernanceRepositoryInterface::class => SecurityGovernanceRepository::class,
         AdminSecurityGovernanceServiceInterface::class => AdminSecurityGovernanceService::class,
+        PublicBlogRepositoryInterface::class => PublicBlogRepository::class,
+        PublicBlogServiceInterface::class => PublicBlogService::class,
+        MarketingConsentRepositoryInterface::class => MarketingConsentRepository::class,
+        MarketingConsentServiceInterface::class => MarketingConsentService::class,
+        PublicExperienceRepositoryInterface::class => PublicExperienceRepository::class,
+        PublicExperienceServiceInterface::class => PublicExperienceService::class,
     ];
 }

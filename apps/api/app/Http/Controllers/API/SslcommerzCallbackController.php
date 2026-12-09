@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\Webhooks\SslcommerzCallbackRequest;
 use App\Models\VerifiedPayment;
 use App\Services\Payments\ProviderWebhookService;
 use App\Services\Payments\SslcommerzValidationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
 class SslcommerzCallbackController extends Controller
@@ -18,7 +18,7 @@ class SslcommerzCallbackController extends Controller
         private readonly ProviderWebhookService $webhooks,
     ) {}
 
-    public function success(Request $request): RedirectResponse
+    public function success(SslcommerzCallbackRequest $request): RedirectResponse
     {
         $tranId = trim((string) $request->input('tran_id', ''));
         $valId = trim((string) $request->input('val_id', ''));
@@ -46,7 +46,7 @@ class SslcommerzCallbackController extends Controller
         }
     }
 
-    public function fail(Request $request): RedirectResponse
+    public function fail(SslcommerzCallbackRequest $request): RedirectResponse
     {
         $tranId = trim((string) $request->input('tran_id', ''));
         $status = $tranId !== ''
@@ -58,7 +58,7 @@ class SslcommerzCallbackController extends Controller
         return $this->frontendRedirect($redirectStatus, $tranId);
     }
 
-    public function cancel(Request $request): RedirectResponse
+    public function cancel(SslcommerzCallbackRequest $request): RedirectResponse
     {
         $tranId = trim((string) $request->input('tran_id', ''));
         $status = $tranId !== ''
@@ -70,7 +70,7 @@ class SslcommerzCallbackController extends Controller
         return $this->frontendRedirect($redirectStatus, $tranId);
     }
 
-    public function ipn(Request $request): JsonResponse
+    public function ipn(SslcommerzCallbackRequest $request): JsonResponse
     {
         $tranId = trim((string) $request->input('tran_id', ''));
         $valId = trim((string) $request->input('val_id', ''));
@@ -127,7 +127,7 @@ class SslcommerzCallbackController extends Controller
         }
     }
 
-    public function transactionStatus(Request $request, string $tranId): JsonResponse
+    public function transactionStatus(SslcommerzCallbackRequest $request, string $tranId): JsonResponse
     {
         $payment = VerifiedPayment::query()
             ->where('gateway', 'sslcommerz')
@@ -142,7 +142,6 @@ class SslcommerzCallbackController extends Controller
                 $payment = $result['payment'];
                 $metaStatus = $result['status'];
             } catch (\Throwable) {
-                // Keep pending status when provider hasn't finalized or is unreachable.
             }
         }
 
