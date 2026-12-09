@@ -11,7 +11,11 @@ interface EnterpriseAnalyticsHubServiceInterface
 
     public function contentIntelligence(string $from, string $to, ?string $contentType = null): array;
 
-    public function contentRetention(string $contentType, int $contentId, string $mediaVersion = 'v1'): array;
+    public function contentRetention(string $contentType, int $contentId, string $mediaVersion = 'v1', ?string $from = null, ?string $to = null): array;
+
+    public function authorizedContentPreview(User $actor, string $contentType, int $contentId, int $positionSeconds = 0): array;
+
+    public function searchContentCatalog(?string $query = null, ?string $contentType = null, int $limit = 25): array;
 
     public function seriesProgression(int $entertainmentId): array;
 

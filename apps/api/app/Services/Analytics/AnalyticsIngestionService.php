@@ -1,21 +1,99 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services\Analytics;
 
 use App\Contracts\Repositories\EnterpriseAnalyticsRepositoryInterface;
 use App\Contracts\Services\AnalyticsIngestionServiceInterface;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterface
 {
+    /** @var array<string, list<string>> */
+    private const ALLOWED_EVENT_TYPES = [
+        'content' => [
+            'content_impression',
+            'content_clicked',
+            'content_detail_viewed',
+            'content_watchlisted',
+            'content_favorited',
+            'recommendation_impression',
+            'recommendation_clicked',
+        ],
+        'playback' => [
+            'playback_requested',
+            'playback_started',
+            'playback_heartbeat',
+            'playback_paused',
+            'playback_resumed',
+            'playback_seeked',
+            'playback_buffering_started',
+            'playback_buffering_ended',
+            'playback_quality_changed',
+            'playback_completed',
+            'playback_ended',
+            'playback_error',
+        ],
+        'customer' => [
+            'customer_registered',
+            'customer_authenticated',
+            'customer_reactivated',
+        ],
+        'search' => [
+            'search_performed',
+        ],
+        'advertising' => [
+            'advertisement_requested',
+            'advertisement_delivery_authorized',
+            'advertisement_impression',
+            'advertisement_clicked',
+            'advertisement_completed',
+            'advertisement_skipped',
+        ],
+        'operational' => [
+            'media_upload_started',
+            'media_upload_completed',
+            'media_upload_failed',
+            'media_processing_started',
+            'media_processing_completed',
+            'media_processing_failed',
+            'infrastructure_incident_created',
+        ],
+    ];
+
+    /** @var list<string> */
+    private const SESSION_REQUIRED_PLAYBACK_EVENTS = [
+        'playback_started',
+        'playback_heartbeat',
+        'playback_paused',
+        'playback_resumed',
+        'playback_seeked',
+        'playback_buffering_started',
+        'playback_buffering_ended',
+        'playback_quality_changed',
+        'playback_completed',
+        'playback_ended',
+    ];
+
     public function __construct(
         private readonly EnterpriseAnalyticsRepositoryInterface $repository,
     ) {}
 
     public function ingestBatch(?User $actor, array $events): array
     {
+        if ($actor !== null && $this->hasRevokedAnalyticsConsent((int) $actor->getKey())) {
+            return [
+                'accepted' => 0,
+                'deduplicated' => 0,
+                'rejected' => count($events),
+                'consent_blocked' => true,
+            ];
+        }
+
         $sessionIds = collect($events)
             ->pluck('playback_session_id')
             ->filter()
@@ -24,50 +102,131 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             ->all();
 
         $sessions = $this->repository->findPlaybackSessionMap($sessionIds);
+        $actorProfileIds = $actor !== null
+            ? DB::table('user_multi_profiles')->where('user_id', $actor->getKey())->whereNull('deleted_at')->pluck('id')->map(fn ($v) => (int) $v)->all()
+            : [];
+        $contentDurations = $this->resolveContentDurations($events);
+
         $now = now('UTC');
+        $minAllowedAt = $now->copy()->subDays(30);
+        $maxAllowedAt = $now->copy()->addMinutes(5);
         $rows = [];
         $rejected = 0;
 
         foreach ($events as $event) {
-            if (($event['event_category'] ?? '') === 'financial') {
+            $category = (string) ($event['event_category'] ?? '');
+            $eventType = (string) ($event['event_type'] ?? '');
+
+            if ($category === 'financial' || ! isset(self::ALLOWED_EVENT_TYPES[$category]) || ! in_array($eventType, self::ALLOWED_EVENT_TYPES[$category], true)) {
                 $rejected++;
                 continue;
             }
 
-            if (! empty($event['playback_session_id'])) {
-                $session = $sessions->get($event['playback_session_id']);
-                if (! $session
-                    || (string) $session->content_id !== (string) ($event['content_id'] ?? '')
-                    || (string) $session->content_type !== (string) ($event['content_type'] ?? '')) {
+            if ($category === 'playback' && in_array($eventType, self::SESSION_REQUIRED_PLAYBACK_EVENTS, true) && empty($event['playback_session_id'])) {
+                $rejected++;
+                continue;
+            }
+
+            $occurredAt = Carbon::parse((string) $event['occurred_at'], 'UTC');
+            if ($occurredAt->lt($minAllowedAt) || $occurredAt->gt($maxAllowedAt)) {
+                $rejected++;
+                continue;
+            }
+
+            $contentType = isset($event['content_type']) ? (string) $event['content_type'] : null;
+            $contentId = isset($event['content_id']) ? (int) $event['content_id'] : null;
+
+            if ($contentType !== null && $contentId !== null) {
+                $contentKey = $contentType.':'.$contentId;
+                if (! array_key_exists($contentKey, $contentDurations)) {
+                    $rejected++;
+                    continue;
+                }
+                $maxDuration = $contentDurations[$contentKey];
+                if ($maxDuration !== null && isset($event['position_seconds']) && (int) $event['position_seconds'] > ($maxDuration + 30)) {
                     $rejected++;
                     continue;
                 }
             }
 
-            $occurredAt = Carbon::parse((string) $event['occurred_at'], 'UTC');
-            if ($occurredAt->gt($now->copy()->addMinutes(5))) {
-                $occurredAt = $now->copy();
+            $profileId = isset($event['profile_id']) ? (int) $event['profile_id'] : null;
+            if ($profileId !== null) {
+                if ($actor === null || ! in_array($profileId, $actorProfileIds, true)) {
+                    $rejected++;
+                    continue;
+                }
+            }
+
+            if (! empty($event['playback_session_id'])) {
+                $session = $sessions->get($event['playback_session_id']);
+                if (! $session) {
+                    $rejected++;
+                    continue;
+                }
+
+                if ($session->user_id !== null && ($actor === null || (int) $session->user_id !== (int) $actor->getKey())) {
+                    $rejected++;
+                    continue;
+                }
+
+                if ($session->profile_id !== null && $profileId !== null && (int) $session->profile_id !== $profileId) {
+                    $rejected++;
+                    continue;
+                }
+
+                if ((string) $session->content_id !== (string) ($contentId ?? '')
+                    || (string) $session->content_type !== (string) ($contentType ?? '')) {
+                    $rejected++;
+                    continue;
+                }
+
+                if ($session->created_at !== null && $occurredAt->lt(Carbon::parse((string) $session->created_at, 'UTC')->subSeconds(60))) {
+                    $rejected++;
+                    continue;
+                }
+
+                if ($session->ended_at !== null && $occurredAt->gt(Carbon::parse((string) $session->ended_at, 'UTC')->addSeconds(120))) {
+                    $rejected++;
+                    continue;
+                }
             }
 
             $watchedSeconds = isset($event['watched_seconds']) ? min(300, max(0, (int) $event['watched_seconds'])) : null;
+            $positionSeconds = isset($event['position_seconds']) ? max(0, (int) $event['position_seconds']) : null;
+            $bufferMs = isset($event['buffer_ms']) ? min(300000, max(0, (int) $event['buffer_ms'])) : null;
+
+            $metadata = $event['metadata'] ?? null;
+            if (is_array($metadata)) {
+                $encodedMeta = json_encode($metadata);
+                if ($encodedMeta === false || strlen($encodedMeta) > 4096) {
+                    $rejected++;
+                    continue;
+                }
+            } else {
+                $encodedMeta = null;
+            }
+
+            $viewerKey = $actor !== null
+                ? 'user:'.$actor->getKey()
+                : 'anon:'.hash('sha256', substr((string) $event['viewer_key'], 0, 128));
 
             $rows[] = [
                 'id' => (string) Str::uuid7(),
                 'event_id' => $event['event_id'],
                 'schema_version' => $event['schema_version'] ?? '1.0',
-                'event_category' => $event['event_category'],
-                'event_type' => $event['event_type'],
+                'event_category' => $category,
+                'event_type' => $eventType,
                 'occurred_at' => $occurredAt,
                 'received_at' => $now,
                 'app_id' => $event['app_id'] ?? 'web',
                 'app_version' => $event['app_version'] ?? null,
-                'viewer_key' => $event['viewer_key'],
+                'viewer_key' => $viewerKey,
                 'user_id' => $actor?->getKey(),
-                'profile_id' => $event['profile_id'] ?? null,
+                'profile_id' => $profileId,
                 'playback_session_id' => $event['playback_session_id'] ?? null,
-                'content_type' => $event['content_type'] ?? null,
-                'content_id' => $event['content_id'] ?? null,
-                'media_version' => $event['media_version'] ?? null,
+                'content_type' => $contentType,
+                'content_id' => $contentId,
+                'media_version' => $event['media_version'] ?? 'v1',
                 'device_class' => $event['device_class'] ?? null,
                 'os_name' => $event['os_name'] ?? null,
                 'browser_name' => $event['browser_name'] ?? null,
@@ -75,13 +234,15 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 'division_name' => $event['division_name'] ?? null,
                 'search_query' => isset($event['search_query']) ? mb_substr(trim((string) $event['search_query']), 0, 160) : null,
                 'search_results_count' => $event['search_results_count'] ?? null,
-                'position_seconds' => $event['position_seconds'] ?? null,
+                'position_seconds' => $positionSeconds,
                 'watched_seconds' => $watchedSeconds,
-                'buffer_ms' => $event['buffer_ms'] ?? null,
+                'buffer_ms' => $bufferMs,
                 'bitrate_kbps' => $event['bitrate_kbps'] ?? null,
                 'resolution' => $event['resolution'] ?? null,
-                'metadata' => isset($event['metadata']) ? json_encode($event['metadata']) : null,
+                'metadata' => $encodedMeta,
                 'processed_at' => null,
+                'is_server_verified' => false,
+                'telemetry_source' => 'client',
                 'created_at' => $now,
             ];
         }
@@ -93,5 +254,140 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             'deduplicated' => count($rows) - $inserted,
             'rejected' => $rejected,
         ];
+    }
+
+    /**
+     * Authoritative server-side event emission (payments, subscriptions, Live TV probes, Go worker).
+     *
+     * @param array<string, mixed> $event
+     */
+    public function recordServerEvent(array $event): bool
+    {
+        $now = now('UTC');
+        $row = [
+            'id' => (string) Str::uuid7(),
+            'event_id' => (string) ($event['event_id'] ?? Str::uuid7()),
+            'schema_version' => (string) ($event['schema_version'] ?? '1.0'),
+            'event_category' => (string) $event['event_category'],
+            'event_type' => (string) $event['event_type'],
+            'occurred_at' => isset($event['occurred_at']) ? Carbon::parse((string) $event['occurred_at'], 'UTC') : $now,
+            'received_at' => $now,
+            'app_id' => (string) ($event['app_id'] ?? 'api'),
+            'app_version' => $event['app_version'] ?? null,
+            'viewer_key' => (string) ($event['viewer_key'] ?? (isset($event['user_id']) ? 'user:'.$event['user_id'] : 'system')),
+            'user_id' => $event['user_id'] ?? null,
+            'profile_id' => $event['profile_id'] ?? null,
+            'playback_session_id' => $event['playback_session_id'] ?? null,
+            'content_type' => $event['content_type'] ?? null,
+            'content_id' => $event['content_id'] ?? null,
+            'media_version' => $event['media_version'] ?? null,
+            'device_class' => $event['device_class'] ?? null,
+            'os_name' => $event['os_name'] ?? null,
+            'browser_name' => $event['browser_name'] ?? null,
+            'country_code' => isset($event['country_code']) ? strtoupper((string) $event['country_code']) : null,
+            'division_name' => $event['division_name'] ?? null,
+            'search_query' => null,
+            'search_results_count' => null,
+            'position_seconds' => $event['position_seconds'] ?? null,
+            'watched_seconds' => $event['watched_seconds'] ?? null,
+            'buffer_ms' => $event['buffer_ms'] ?? null,
+            'bitrate_kbps' => $event['bitrate_kbps'] ?? null,
+            'resolution' => $event['resolution'] ?? null,
+            'metadata' => isset($event['metadata']) ? json_encode($event['metadata']) : null,
+            'processed_at' => null,
+            'is_server_verified' => true,
+            'telemetry_source' => (string) ($event['telemetry_source'] ?? 'server'),
+            'created_at' => $now,
+        ];
+
+        return $this->repository->insertAnalyticsEventsIgnore([$row]) > 0;
+    }
+
+    private function hasRevokedAnalyticsConsent(int $userId): bool
+    {
+        $row = DB::table('marketing_consents')
+            ->where('user_id', $userId)
+            ->where('channel', 'analytics')
+            ->first(['consented']);
+
+        return $row !== null && ! (bool) $row->consented;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $events
+     * @return array<string, ?int>
+     */
+    private function resolveContentDurations(array $events): array
+    {
+        $byType = [];
+        foreach ($events as $event) {
+            if (! empty($event['content_type']) && ! empty($event['content_id'])) {
+                $byType[(string) $event['content_type']][] = (int) $event['content_id'];
+            }
+        }
+
+        $durations = [];
+
+        $entIds = array_values(array_unique(array_merge($byType['movie'] ?? [], $byType['tvshow'] ?? [], $byType['trailer'] ?? [], $byType['clip'] ?? [])));
+        if ($entIds !== []) {
+            $rows = DB::table('entertainments')->whereIn('id', $entIds)->whereNull('deleted_at')->get(['id', 'type', 'duration']);
+            foreach ($rows as $row) {
+                $sec = $this->parseDurationToSeconds($row->duration);
+                foreach (['movie', 'tvshow', 'trailer', 'clip'] as $t) {
+                    $durations[$t.':'.$row->id] = $sec;
+                }
+            }
+        }
+
+        if (! empty($byType['episode'])) {
+            $rows = DB::table('episodes')->whereIn('id', array_unique($byType['episode']))->whereNull('deleted_at')->get(['id', 'duration']);
+            foreach ($rows as $row) {
+                $durations['episode:'.$row->id] = $this->parseDurationToSeconds($row->duration);
+            }
+        }
+
+        if (! empty($byType['video'])) {
+            $rows = DB::table('videos')->whereIn('id', array_unique($byType['video']))->whereNull('deleted_at')->get(['id', 'duration']);
+            foreach ($rows as $row) {
+                $durations['video:'.$row->id] = $this->parseDurationToSeconds($row->duration);
+            }
+        }
+
+        if (! empty($byType['livetv'])) {
+            $ids = DB::table('live_tv_channel')->whereIn('id', array_unique($byType['livetv']))->whereNull('deleted_at')->pluck('id');
+            foreach ($ids as $id) {
+                $durations['livetv:'.$id] = null;
+            }
+        }
+
+        if (! empty($byType['season'])) {
+            $ids = DB::table('seasons')->whereIn('id', array_unique($byType['season']))->whereNull('deleted_at')->pluck('id');
+            foreach ($ids as $id) {
+                $durations['season:'.$id] = null;
+            }
+        }
+
+        return $durations;
+    }
+
+    private function parseDurationToSeconds(mixed $raw): ?int
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (is_numeric($raw)) {
+            $val = (int) $raw;
+
+            return $val > 0 ? ($val > 600 ? $val : $val * 60) : null;
+        }
+        $parts = array_map('intval', explode(':', trim((string) $raw)));
+        if (count($parts) === 3) {
+            return ($parts[0] * 3600) + ($parts[1] * 60) + $parts[2];
+        }
+        if (count($parts) === 2) {
+            return ($parts[0] * 60) + $parts[1];
+        }
+
+        return null;
     }
 }

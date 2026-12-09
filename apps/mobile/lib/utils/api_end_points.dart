@@ -9,6 +9,7 @@ class APIEndPoints {
   static const String playbackDetails = 'playback/details';
   static const String playbackDiagnostics = 'playback/diagnostics';
   static const String playbackSessions = 'playback/sessions';
+  static const String analyticsEventsBatch = 'v3/analytics/events/batch';
   static const String branding = 'branding';
   static const String deviceSessionRevoke = 'device-sessions/revoke';
   static const String deviceSessionsRevokeAll = 'device-sessions/revoke-all';

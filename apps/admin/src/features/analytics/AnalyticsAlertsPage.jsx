@@ -20,12 +20,37 @@ import {
   Typography,
 } from '@mui/material';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { useAuthContext } from 'src/auth/hooks';
+import { hasPermission } from 'src/features/rbac/permissions.utils';
+import { PERMISSIONS } from 'src/features/rbac/permissions';
 import { analyticsHubApi } from './analyticsHub.api';
 
+const ALERT_METRICS = [
+  'revenue_decline_pct',
+  'payment_failure_rate_pct',
+  'settlement_delay_hours',
+  'refund_rate_pct',
+  'subscription_churn_rate_pct',
+  'renewal_decline_pct',
+  'playback_error_rate_pct',
+  'startup_latency_p95_ms',
+  'rebuffering_ratio_pct',
+  'livetv_outage_count',
+  'cdn_error_rate_pct',
+  'storage_utilization_pct',
+  'queue_backlog_depth',
+  'licensing_expiring_days',
+  'ad_overspend_pct',
+  'missed_target_pct',
+  'stale_analytics_minutes',
+];
+
 export function AnalyticsAlertsPage() {
+  const { user } = useAuthContext();
+  const canManageAlerts = hasPermission(user, PERMISSIONS.OPERATIONS_INCIDENTS_MANAGE);
   const [data, setData] = useState({ rules: [], events: [] });
   const [name, setName] = useState('');
-  const [metricKey, setMetricKey] = useState('failed_jobs');
+  const [metricKey, setMetricKey] = useState('playback_error_rate_pct');
   const [warningThreshold, setWarningThreshold] = useState('5');
   const [criticalThreshold, setCriticalThreshold] = useState('20');
   const [severity, setSeverity] = useState('warning');
@@ -79,24 +104,30 @@ export function AnalyticsAlertsPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
-        <Card>
-          <CardContent>
-            <Box component="form" onSubmit={handleCreateRule}>
-              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                <TextField size="small" label="Rule Name *" value={name} onChange={(e) => setName(e.target.value)} required />
-                <TextField size="small" label="Metric Key *" value={metricKey} onChange={(e) => setMetricKey(e.target.value)} required />
-                <TextField size="small" type="number" label="Warning" value={warningThreshold} onChange={(e) => setWarningThreshold(e.target.value)} />
-                <TextField size="small" type="number" label="Critical" value={criticalThreshold} onChange={(e) => setCriticalThreshold(e.target.value)} />
-                <TextField select size="small" label="Severity" value={severity} onChange={(e) => setSeverity(e.target.value)} sx={{ minWidth: 120 }}>
-                  <MenuItem value="info">Info</MenuItem>
-                  <MenuItem value="warning">Warning</MenuItem>
-                  <MenuItem value="critical">Critical</MenuItem>
-                </TextField>
-                <Button type="submit" variant="contained">Add Alert Rule</Button>
-              </Stack>
-            </Box>
-          </CardContent>
-        </Card>
+        {canManageAlerts && (
+          <Card>
+            <CardContent>
+              <Box component="form" onSubmit={handleCreateRule}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                  <TextField size="small" label="Rule Name *" value={name} onChange={(e) => setName(e.target.value)} required />
+                  <TextField select size="small" label="Metric Key *" value={metricKey} onChange={(e) => setMetricKey(e.target.value)} sx={{ minWidth: 230 }} required>
+                    {ALERT_METRICS.map((m) => (
+                      <MenuItem key={m} value={m}>{m}</MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField size="small" type="number" label="Warning" value={warningThreshold} onChange={(e) => setWarningThreshold(e.target.value)} />
+                  <TextField size="small" type="number" label="Critical" value={criticalThreshold} onChange={(e) => setCriticalThreshold(e.target.value)} />
+                  <TextField select size="small" label="Severity" value={severity} onChange={(e) => setSeverity(e.target.value)} sx={{ minWidth: 120 }}>
+                    <MenuItem value="info">Info</MenuItem>
+                    <MenuItem value="warning">Warning</MenuItem>
+                    <MenuItem value="critical">Critical</MenuItem>
+                  </TextField>
+                  <Button type="submit" variant="contained">Add Alert Rule</Button>
+                </Stack>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardContent>
@@ -113,10 +144,10 @@ export function AnalyticsAlertsPage() {
                       <TableCell><Chip size="small" label={ev.severity} color={ev.severity === 'critical' ? 'error' : 'warning'} /></TableCell>
                       <TableCell><Chip size="small" label={ev.status} /></TableCell>
                       <TableCell>
-                        {ev.status === 'open' && (
+                        {canManageAlerts && ev.status === 'open' && (
                           <Button size="small" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'acknowledge'); await load(); }}>Acknowledge</Button>
                         )}
-                        {ev.status !== 'resolved' && (
+                        {canManageAlerts && ev.status !== 'resolved' && (
                           <Button size="small" color="success" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'resolve'); await load(); }}>Resolve</Button>
                         )}
                       </TableCell>

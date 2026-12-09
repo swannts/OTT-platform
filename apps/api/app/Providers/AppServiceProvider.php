@@ -69,6 +69,45 @@ class AppServiceProvider extends ServiceProvider
             return Password::min(8)->letters()->numbers();
         });
 
+        \App\Models\VerifiedPayment::created(function (\App\Models\VerifiedPayment $payment): void {
+            try {
+                app(\App\Services\Analytics\AnalyticsIngestionService::class)->recordServerEvent([
+                    'event_category' => 'financial',
+                    'event_type' => 'payment_verified',
+                    'user_id' => $payment->user_id,
+                    'content_type' => $payment->purchase_type === 'ppv' ? 'movie' : null,
+                    'content_id' => $payment->purchase_type === 'ppv' ? $payment->purchase_id : null,
+                    'metadata' => [
+                        'payment_id' => $payment->id,
+                        'amount_minor' => $payment->amount_minor,
+                        'currency' => $payment->currency,
+                        'purchase_type' => $payment->purchase_type,
+                    ],
+                ]);
+            } catch (\Throwable) {
+                // Non-blocking telemetry
+            }
+        });
+
+        \App\Models\RefundRequest::updated(function (\App\Models\RefundRequest $refund): void {
+            if ($refund->wasChanged('status') && $refund->status === 'executed') {
+                try {
+                    app(\App\Services\Analytics\AnalyticsIngestionService::class)->recordServerEvent([
+                        'event_category' => 'financial',
+                        'event_type' => 'refund_completed',
+                        'user_id' => $refund->requested_by,
+                        'metadata' => [
+                            'refund_id' => $refund->id,
+                            'amount_minor' => $refund->amount_minor,
+                            'currency' => $refund->currency,
+                        ],
+                    ]);
+                } catch (\Throwable) {
+                    // Non-blocking telemetry
+                }
+            }
+        });
+
 
         if(env('APP_ENV') === 'production') {
             Event::listen(CommandStarting::class, function (CommandStarting $event) {

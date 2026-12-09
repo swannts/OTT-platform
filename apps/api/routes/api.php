@@ -542,6 +542,8 @@ Route::prefix('admin')->group(function () {
         Route::prefix('analytics/hub')->group(function (): void {
             Route::get('metric-definitions', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'metricDefinitions']);
             Route::get('content', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'content'])->middleware('explicit.permission:analytics.content.view');
+            Route::get('content/search', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'contentSearch'])->middleware('explicit.permission:analytics.content.view');
+            Route::get('content/preview-position', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'previewPosition'])->middleware('explicit.permission:analytics.content.view');
             Route::get('content/retention', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'retention'])->middleware('explicit.permission:analytics.content.view');
             Route::get('content/series/{entertainment}/progression', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'seriesProgression'])->whereNumber('entertainment')->middleware('explicit.permission:analytics.content.view');
             Route::get('content/profitability', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'profitability'])->middleware('explicit.permission:analytics.revenue.view');
@@ -557,7 +559,7 @@ Route::prefix('admin')->group(function () {
             Route::post('custom-dashboards', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeDashboard']);
             Route::delete('custom-dashboards/{dashboard}', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'deleteDashboard'])->whereUuid('dashboard');
             Route::get('alerts', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'alerts'])->middleware('explicit.permission:operations.health.view');
-            Route::post('alerts/rules', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeAlertRule'])->middleware('explicit.permission:operations.health.view');
+            Route::post('alerts/rules', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeAlertRule'])->middleware('explicit.permission:operations.incidents.manage');
             Route::post('alerts/events/{event}/decide', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'decideAlertEvent'])->whereUuid('event')->middleware('explicit.permission:operations.incidents.manage');
         });
         Route::get('operations/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'operations'])->middleware('explicit.permission:operations.health.view');

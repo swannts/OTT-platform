@@ -130,20 +130,53 @@ export function PresetWindowSelect({ onSelect }) {
     <TextField
       select
       size="small"
-      label="Preset"
+      label="Preset (Asia/Dhaka)"
       defaultValue="30d"
       onChange={(e) => {
         const now = new Date();
-        const to = now.toISOString().slice(0, 10);
-        const days = e.target.value === '7d' ? 6 : e.target.value === '90d' ? 89 : 29;
-        const fromDate = new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10);
-        onSelect(fromDate, to);
+        const dhakaNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Dhaka' }));
+        const fmt = (d) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const val = e.target.value;
+        if (val === 'today') {
+          const d = fmt(dhakaNow);
+          onSelect(d, d);
+          return;
+        }
+        if (val === 'yesterday') {
+          const y = new Date(dhakaNow.getTime() - 86400000);
+          const d = fmt(y);
+          onSelect(d, d);
+          return;
+        }
+        const to = fmt(dhakaNow);
+        const days = val === '7d' ? 6 : val === '90d' ? 89 : 29;
+        const fromDate = new Date(dhakaNow.getTime() - days * 86400000);
+        onSelect(fmt(fromDate), to);
       }}
-      sx={{ minWidth: 130 }}
+      sx={{ minWidth: 160 }}
     >
+      <MenuItem value="today">Today</MenuItem>
+      <MenuItem value="yesterday">Yesterday</MenuItem>
       <MenuItem value="7d">Last 7 days</MenuItem>
       <MenuItem value="30d">Last 30 days</MenuItem>
       <MenuItem value="90d">Last 90 days</MenuItem>
     </TextField>
   );
+}
+
+export function exportRowsToCsv(filename, headers, rows) {
+  const safeCell = (val) => {
+    const str = String(val ?? '');
+    const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
+  const csv = [headers.map(safeCell).join(','), ...rows.map((r) => r.map(safeCell).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }

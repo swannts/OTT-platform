@@ -28,38 +28,60 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
     public function contentIntelligence(string $from, string $to, ?string $contentType = null): array
     {
-        $cacheKey = "analytics:hub:content:{$from}:{$to}:".($contentType ?: 'all');
+        $cacheKey = "analytics:hub:content:v2:{$from}:{$to}:".($contentType ?: 'all');
 
         return Cache::remember($cacheKey, now()->addMinutes(2), function () use ($from, $to, $contentType): array {
-            $leaderboard = DB::table('analytics_content_daily')
+            $uniqueMap = DB::table('analytics_daily_viewer_uniques')
                 ->whereBetween('metric_date', [$from, $to])
                 ->when($contentType, fn ($q) => $q->where('content_type', $contentType))
-                ->selectRaw('content_type, content_id, SUM(impressions) as impressions, SUM(detail_visits) as detail_visits, SUM(playback_requests) as playback_requests, SUM(playback_starts) as playback_starts, SUM(qualified_views) as qualified_views, SUM(unique_viewers) as unique_viewers_sum, SUM(total_watch_seconds) as total_watch_seconds, SUM(completions) as completions, SUM(watchlist_adds) as watchlist_adds, SUM(favorites) as favorites, SUM(playback_errors) as playback_errors')
+                ->selectRaw('content_type, content_id, COUNT(DISTINCT viewer_key) as unique_viewers')
+                ->groupBy('content_type', 'content_id')
+                ->get()
+                ->keyBy(fn (object $r): string => "{$r->content_type}:{$r->content_id}");
+
+            $windowUniqueViewers = (int) DB::table('analytics_daily_viewer_uniques')
+                ->whereBetween('metric_date', [$from, $to])
+                ->when($contentType, fn ($q) => $q->where('content_type', $contentType))
+                ->distinct()
+                ->count('viewer_key');
+
+            $rawLeaderboard = DB::table('analytics_content_daily')
+                ->whereBetween('metric_date', [$from, $to])
+                ->when($contentType, fn ($q) => $q->where('content_type', $contentType))
+                ->selectRaw('content_type, content_id, SUM(impressions) as impressions, SUM(detail_visits) as detail_visits, SUM(playback_requests) as playback_requests, SUM(playback_starts) as playback_starts, SUM(qualified_views) as qualified_views, SUM(total_watch_seconds) as total_watch_seconds, SUM(completions) as completions, SUM(early_abandonments) as early_abandonments, SUM(watchlist_adds) as watchlist_adds, SUM(favorites) as favorites, SUM(playback_errors) as playback_errors')
                 ->groupBy('content_type', 'content_id')
                 ->orderByDesc('qualified_views')
                 ->limit(50)
-                ->get()
-                ->map(function (object $row): array {
-                    $starts = (int) $row->playback_starts;
-                    $impressions = (int) $row->impressions;
+                ->get();
 
-                    return [
-                        'content_type' => $row->content_type,
-                        'content_id' => (int) $row->content_id,
-                        'impressions' => $impressions,
-                        'detail_visits' => (int) $row->detail_visits,
-                        'selection_rate_pct' => $impressions > 0 ? round(((int) $row->detail_visits / $impressions) * 100, 2) : null,
-                        'playback_requests' => (int) $row->playback_requests,
-                        'playback_starts' => $starts,
-                        'qualified_views' => (int) $row->qualified_views,
-                        'watch_hours' => round(((int) $row->total_watch_seconds) / 3600, 2),
-                        'completion_rate_pct' => $starts > 0 ? round(((int) $row->completions / $starts) * 100, 2) : null,
-                        'watchlist_adds' => (int) $row->watchlist_adds,
-                        'favorites' => (int) $row->favorites,
-                        'playback_errors' => (int) $row->playback_errors,
-                    ];
-                })
-                ->all();
+            $metaMap = $this->resolveContentMetadata($rawLeaderboard->map(fn ($r) => [(string) $r->content_type, (int) $r->content_id])->all());
+
+            $leaderboard = $rawLeaderboard->map(function (object $row) use ($uniqueMap, $metaMap): array {
+                $starts = (int) $row->playback_starts;
+                $impressions = (int) $row->impressions;
+                $key = "{$row->content_type}:{$row->content_id}";
+                $meta = $metaMap[$key] ?? ['title' => ucfirst((string) $row->content_type)." #{$row->content_id}", 'poster_url' => null];
+
+                return [
+                    'content_type' => $row->content_type,
+                    'content_id' => (int) $row->content_id,
+                    'title' => $meta['title'],
+                    'poster_url' => $meta['poster_url'],
+                    'impressions' => $impressions,
+                    'detail_visits' => (int) $row->detail_visits,
+                    'selection_rate_pct' => $impressions > 0 ? round(((int) $row->detail_visits / $impressions) * 100, 2) : null,
+                    'playback_requests' => (int) $row->playback_requests,
+                    'playback_starts' => $starts,
+                    'qualified_views' => (int) $row->qualified_views,
+                    'unique_viewers' => (int) ($uniqueMap->get($key)->unique_viewers ?? 0),
+                    'watch_hours' => round(((int) $row->total_watch_seconds) / 3600, 2),
+                    'completion_rate_pct' => $starts > 0 ? round(((int) $row->completions / $starts) * 100, 2) : null,
+                    'early_abandonments' => (int) $row->early_abandonments,
+                    'watchlist_adds' => (int) $row->watchlist_adds,
+                    'favorites' => (int) $row->favorites,
+                    'playback_errors' => (int) $row->playback_errors,
+                ];
+            })->all();
 
             $dailyTrend = DB::table('analytics_content_daily')
                 ->whereBetween('metric_date', [$from, $to])
@@ -73,11 +95,12 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 'published_movies' => Schema::hasTable('entertainments') ? DB::table('entertainments')->where('type', 'movie')->where('status', 1)->whereNull('deleted_at')->count() : 0,
                 'published_series' => Schema::hasTable('entertainments') ? DB::table('entertainments')->where('type', 'tvshow')->where('status', 1)->whereNull('deleted_at')->count() : 0,
                 'published_episodes' => Schema::hasTable('episodes') ? DB::table('episodes')->where('status', 1)->whereNull('deleted_at')->count() : 0,
-                'active_livetv_channels' => Schema::hasTable('live_tv_channels') ? DB::table('live_tv_channels')->where('status', 1)->whereNull('deleted_at')->count() : 0,
+                'active_livetv_channels' => Schema::hasTable('live_tv_channel') ? DB::table('live_tv_channel')->where('status', 1)->whereNull('deleted_at')->count() : 0,
             ];
 
             return [
                 'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+                'window_unique_viewers' => $windowUniqueViewers,
                 'catalog_counts' => $catalogCounts,
                 'daily_trend' => $dailyTrend,
                 'leaderboard' => $leaderboard,
@@ -85,8 +108,16 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         });
     }
 
-    public function contentRetention(string $contentType, int $contentId, string $mediaVersion = 'v1'): array
+    public function contentRetention(string $contentType, int $contentId, string $mediaVersion = 'v1', ?string $from = null, ?string $to = null): array
     {
+        $availableVersions = DB::table('analytics_content_retention')
+            ->where('content_type', $contentType)
+            ->where('content_id', $contentId)
+            ->distinct()
+            ->pluck('media_version')
+            ->values()
+            ->all();
+
         $buckets = DB::table('analytics_content_retention')
             ->where('content_type', $contentType)
             ->where('content_id', $contentId)
@@ -94,26 +125,199 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->orderBy('bucket_index')
             ->get();
 
-        $baseline = $buckets->max('viewers_reached') ?: 0;
+        $reachByBucket = [];
+        if ($from !== null && $to !== null) {
+            $reachByBucket = DB::table('analytics_retention_viewer_reach')
+                ->where('content_type', $contentType)
+                ->where('content_id', $contentId)
+                ->where('media_version', $mediaVersion)
+                ->whereBetween('metric_date', [$from, $to])
+                ->selectRaw('bucket_index, COUNT(DISTINCT viewer_key) as viewers_reached')
+                ->groupBy('bucket_index')
+                ->pluck('viewers_reached', 'bucket_index')
+                ->all();
+        }
 
-        return [
-            'content_type' => $contentType,
-            'content_id' => $contentId,
-            'media_version' => $mediaVersion,
-            'starting_viewers' => (int) $baseline,
-            'buckets' => $buckets->map(fn (object $b): array => [
+        $totalDistinctRetentionViewers = (int) DB::table('analytics_retention_viewer_reach')
+            ->where('content_type', $contentType)
+            ->where('content_id', $contentId)
+            ->where('media_version', $mediaVersion)
+            ->when($from && $to, fn ($q) => $q->whereBetween('metric_date', [$from, $to]))
+            ->distinct()
+            ->count('viewer_key');
+
+        $totalContentViewers = (int) DB::table('analytics_daily_viewer_uniques')
+            ->where('content_type', $contentType)
+            ->where('content_id', $contentId)
+            ->when($from && $to, fn ($q) => $q->whereBetween('metric_date', [$from, $to]))
+            ->distinct()
+            ->count('viewer_key');
+
+        $mapped = $buckets->map(function (object $b) use ($reachByBucket, $from, $to): array {
+            $reached = ($from !== null && $to !== null)
+                ? (int) ($reachByBucket[$b->bucket_index] ?? 0)
+                : (int) $b->viewers_reached;
+
+            return [
                 'bucket_index' => (int) $b->bucket_index,
                 'bucket_start_sec' => (int) $b->bucket_start_sec,
                 'bucket_end_sec' => (int) $b->bucket_end_sec,
-                'viewers_reached' => (int) $b->viewers_reached,
-                'retention_pct' => $baseline > 0 ? round(((int) $b->viewers_reached / $baseline) * 100, 2) : null,
+                'viewers_reached' => $reached,
                 'watch_seconds' => (int) $b->watch_seconds,
                 'replay_count' => (int) $b->replay_count,
                 'seek_forward_count' => (int) $b->seek_forward_count,
                 'seek_backward_count' => (int) $b->seek_backward_count,
                 'abandonment_count' => (int) $b->abandonment_count,
-            ])->all(),
+            ];
+        })->all();
+
+        $baseline = $totalDistinctRetentionViewers > 0
+            ? $totalDistinctRetentionViewers
+            : (int) (collect($mapped)->max('viewers_reached') ?? 0);
+
+        foreach ($mapped as &$item) {
+            $item['retention_pct'] = $baseline > 0 ? round(($item['viewers_reached'] / $baseline) * 100, 2) : null;
+        }
+        unset($item);
+
+        $meta = $this->resolveContentMetadata([[$contentType, $contentId]])["{$contentType}:{$contentId}"] ?? null;
+
+        return [
+            'content_type' => $contentType,
+            'content_id' => $contentId,
+            'title' => $meta['title'] ?? ucfirst($contentType)." #{$contentId}",
+            'poster_url' => $meta['poster_url'] ?? null,
+            'media_version' => $mediaVersion,
+            'available_versions' => $availableVersions !== [] ? $availableVersions : [$mediaVersion],
+            'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+            'sample_size' => $baseline,
+            'telemetry_coverage_pct' => $totalContentViewers > 0 ? min(100.0, round(($baseline / $totalContentViewers) * 100, 2)) : null,
+            'starting_viewers' => $baseline,
+            'buckets' => $mapped,
         ];
+    }
+
+    public function authorizedContentPreview(User $actor, string $contentType, int $contentId, int $positionSeconds = 0): array
+    {
+        $meta = $this->resolveContentMetadata([[$contentType, $contentId]])["{$contentType}:{$contentId}"] ?? null;
+        if ($meta === null) {
+            abort(404, 'Content item not found.');
+        }
+
+        $assetId = match ($contentType) {
+            'movie', 'tvshow', 'trailer', 'clip' => DB::table('entertainments')->where('id', $contentId)->value('media_asset_id'),
+            'episode' => DB::table('episodes')->where('id', $contentId)->value('media_asset_id'),
+            'video' => DB::table('videos')->where('id', $contentId)->value('media_asset_id'),
+            default => null,
+        };
+
+        $this->audit->record($actor, 'analytics.retention.preview_opened', $contentType, (string) $contentId, null, [
+            'position_seconds' => $positionSeconds,
+            'media_asset_id' => $assetId,
+        ]);
+
+        return [
+            'content_type' => $contentType,
+            'content_id' => $contentId,
+            'title' => $meta['title'],
+            'position_seconds' => max(0, $positionSeconds),
+            'media_asset_id' => $assetId,
+            'preview_available' => $assetId !== null,
+            'admin_media_endpoint' => $assetId !== null ? "/api/admin/media/assets/{$assetId}" : null,
+        ];
+    }
+
+    public function searchContentCatalog(?string $query = null, ?string $contentType = null, int $limit = 25): array
+    {
+        $q = trim((string) $query);
+        $items = [];
+        $types = $contentType ? [$contentType] : ['movie', 'tvshow', 'episode', 'video', 'livetv'];
+
+        foreach ($types as $type) {
+            if (in_array($type, ['movie', 'tvshow'], true)) {
+                $rows = DB::table('entertainments')
+                    ->where('type', $type)
+                    ->whereNull('deleted_at')
+                    ->when($q !== '', fn ($b) => $b->where(fn ($w) => $w->where('name', 'like', "%{$q}%")->orWhere('id', (int) $q)))
+                    ->orderByDesc('id')
+                    ->limit($limit)
+                    ->get(['id', 'name', 'poster_url', 'type']);
+                foreach ($rows as $r) {
+                    $items[] = ['content_type' => $type, 'content_id' => (int) $r->id, 'title' => $r->name, 'poster_url' => $r->poster_url];
+                }
+            } elseif ($type === 'episode') {
+                $rows = DB::table('episodes')
+                    ->whereNull('deleted_at')
+                    ->when($q !== '', fn ($b) => $b->where(fn ($w) => $w->where('name', 'like', "%{$q}%")->orWhere('id', (int) $q)))
+                    ->orderByDesc('id')
+                    ->limit($limit)
+                    ->get(['id', 'name', 'poster_url']);
+                foreach ($rows as $r) {
+                    $items[] = ['content_type' => 'episode', 'content_id' => (int) $r->id, 'title' => $r->name, 'poster_url' => $r->poster_url];
+                }
+            } elseif ($type === 'video') {
+                $rows = DB::table('videos')
+                    ->whereNull('deleted_at')
+                    ->when($q !== '', fn ($b) => $b->where(fn ($w) => $w->where('name', 'like', "%{$q}%")->orWhere('id', (int) $q)))
+                    ->orderByDesc('id')
+                    ->limit($limit)
+                    ->get(['id', 'name', 'poster_url']);
+                foreach ($rows as $r) {
+                    $items[] = ['content_type' => 'video', 'content_id' => (int) $r->id, 'title' => $r->name, 'poster_url' => $r->poster_url];
+                }
+            } elseif ($type === 'livetv') {
+                $rows = DB::table('live_tv_channel')
+                    ->whereNull('deleted_at')
+                    ->when($q !== '', fn ($b) => $b->where(fn ($w) => $w->where('name', 'like', "%{$q}%")->orWhere('id', (int) $q)))
+                    ->orderByDesc('id')
+                    ->limit($limit)
+                    ->get(['id', 'name', 'poster_url']);
+                foreach ($rows as $r) {
+                    $items[] = ['content_type' => 'livetv', 'content_id' => (int) $r->id, 'title' => $r->name, 'poster_url' => $r->poster_url];
+                }
+            }
+        }
+
+        return array_slice($items, 0, $limit);
+    }
+
+    /**
+     * @param list<array{0: string, 1: int}> $pairs
+     * @return array<string, array{title: string, poster_url: ?string}>
+     */
+    private function resolveContentMetadata(array $pairs): array
+    {
+        $byType = [];
+        foreach ($pairs as [$type, $id]) {
+            $byType[$type][] = $id;
+        }
+        $map = [];
+
+        $entIds = array_values(array_unique(array_merge($byType['movie'] ?? [], $byType['tvshow'] ?? [], $byType['trailer'] ?? [], $byType['clip'] ?? [])));
+        if ($entIds !== []) {
+            foreach (DB::table('entertainments')->whereIn('id', $entIds)->get(['id', 'name', 'poster_url']) as $r) {
+                foreach (['movie', 'tvshow', 'trailer', 'clip'] as $t) {
+                    $map["{$t}:{$r->id}"] = ['title' => (string) $r->name, 'poster_url' => $r->poster_url];
+                }
+            }
+        }
+        if (! empty($byType['episode'])) {
+            foreach (DB::table('episodes')->whereIn('id', array_unique($byType['episode']))->get(['id', 'name', 'poster_url']) as $r) {
+                $map["episode:{$r->id}"] = ['title' => (string) $r->name, 'poster_url' => $r->poster_url];
+            }
+        }
+        if (! empty($byType['video'])) {
+            foreach (DB::table('videos')->whereIn('id', array_unique($byType['video']))->get(['id', 'name', 'poster_url']) as $r) {
+                $map["video:{$r->id}"] = ['title' => (string) $r->name, 'poster_url' => $r->poster_url];
+            }
+        }
+        if (! empty($byType['livetv'])) {
+            foreach (DB::table('live_tv_channel')->whereIn('id', array_unique($byType['livetv']))->get(['id', 'name', 'poster_url']) as $r) {
+                $map["livetv:{$r->id}"] = ['title' => (string) $r->name, 'poster_url' => $r->poster_url];
+            }
+        }
+
+        return $map;
     }
 
     public function seriesProgression(int $entertainmentId): array
@@ -246,15 +450,89 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
     public function contentProfitability(string $period): array
     {
+        $periodStartDhaka = Carbon::createFromFormat('Y-m', $period, 'Asia/Dhaka')->startOfMonth();
+        $periodEndDhaka = $periodStartDhaka->copy()->endOfMonth();
+        $startUtc = $periodStartDhaka->copy()->utc()->toDateTimeString();
+        $endUtc = $periodEndDhaka->copy()->utc()->toDateTimeString();
+
+        // 1. Direct PPV / content revenue from authoritative verified_payments minus executed refunds (BDT)
+        $directPayments = DB::table('verified_payments as vp')
+            ->leftJoin('refund_requests as rr', function ($j): void {
+                $j->on('rr.verified_payment_id', '=', 'vp.id')->where('rr.status', '=', 'executed');
+            })
+            ->whereNotNull('vp.fulfilled_at')
+            ->whereBetween('vp.fulfilled_at', [$startUtc, $endUtc])
+            ->where('vp.currency', 'BDT')
+            ->where(function ($q): void {
+                $q->whereIn('vp.purchase_type', ['ppv', 'movie', 'episode', 'video'])
+                    ->orWhere('vp.fulfillment_type', 'ppv_entitlement');
+            })
+            ->selectRaw('vp.purchase_type, vp.purchase_id, COALESCE(SUM(vp.amount_minor), 0) as gross_minor, COALESCE(SUM(rr.amount_minor), 0) as refunded_minor')
+            ->groupBy('vp.purchase_type', 'vp.purchase_id')
+            ->get();
+
+        $directMap = [];
+        foreach ($directPayments as $dp) {
+            $cType = $dp->purchase_type === 'ppv' ? 'movie' : (string) $dp->purchase_type;
+            $key = "{$cType}:{$dp->purchase_id}";
+            $directMap[$key] = ($directMap[$key] ?? 0) + max(0, (int) $dp->gross_minor - (int) $dp->refunded_minor);
+        }
+
+        // 2. Subscription revenue pool & active attribution policy (with pool cap)
+        $subGross = (int) DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->whereBetween('fulfilled_at', [$startUtc, $endUtc])
+            ->where('currency', 'BDT')
+            ->where('purchase_type', 'subscription')
+            ->sum('amount_minor');
+
+        $subRefunds = (int) DB::table('refund_requests as rr')
+            ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
+            ->where('rr.status', 'executed')
+            ->whereBetween('rr.executed_at', [$startUtc, $endUtc])
+            ->where('vp.currency', 'BDT')
+            ->where('vp.purchase_type', 'subscription')
+            ->sum('rr.amount_minor');
+
+        $subPoolMinor = max(0, $subGross - $subRefunds);
+        $policies = $this->repository->listAttributionPolicies();
+        $activePolicy = $policies->firstWhere('is_active', true);
+        $attributedMap = [];
+
+        if ($activePolicy && $subPoolMinor > 0 && in_array($activePolicy->method, ['qualified_watch_time', 'qualified_views'], true)) {
+            $metricCol = $activePolicy->method === 'qualified_watch_time' ? 'SUM(total_watch_seconds)' : 'SUM(qualified_views)';
+            $shares = DB::table('analytics_content_daily')
+                ->whereBetween('metric_date', [$periodStartDhaka->toDateString(), $periodEndDhaka->toDateString()])
+                ->selectRaw("content_type, content_id, {$metricCol} as weight")
+                ->groupBy('content_type', 'content_id')
+                ->having('weight', '>', 0)
+                ->get();
+
+            $totalWeight = (int) $shares->sum('weight');
+            if ($totalWeight > 0) {
+                $allocatedSum = 0;
+                foreach ($shares as $share) {
+                    $allocMinor = (int) floor($subPoolMinor * ((int) $share->weight / $totalWeight));
+                    if ($allocatedSum + $allocMinor > $subPoolMinor) {
+                        $allocMinor = max(0, $subPoolMinor - $allocatedSum);
+                    }
+                    $allocatedSum += $allocMinor;
+                    $attributedMap["{$share->content_type}:{$share->content_id}"] = $allocMinor;
+                }
+            }
+        }
+
+        // 3. Approved/settled royalty obligations (cost, not revenue)
         $royalties = DB::table('royalty_statements as s')
             ->join('royalty_rules as r', 'r.id', '=', 's.rule_id')
             ->where('s.period', $period)
             ->whereIn('s.status', ['approved', 'settled'])
-            ->selectRaw('r.content_type, r.content_id, COALESCE(SUM(s.eligible_revenue_minor), 0) as revenue_minor, COALESCE(SUM(s.net_payable_minor), 0) as royalty_cost_minor')
+            ->selectRaw('r.content_type, r.content_id, COALESCE(SUM(s.eligible_revenue_minor), 0) as royalty_eligible_minor, COALESCE(SUM(s.net_payable_minor), 0) as royalty_cost_minor')
             ->groupBy('r.content_type', 'r.content_id')
             ->get()
             ->keyBy(fn (object $r): string => "{$r->content_type}:{$r->content_id}");
 
+        // 4. Recorded content cost allocations
         $costs = DB::table('analytics_content_cost_allocations')
             ->where('period', $period)
             ->selectRaw('content_type, content_id, COALESCE(SUM(amount_minor), 0) as allocated_cost_minor')
@@ -262,30 +540,56 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->get()
             ->keyBy(fn (object $c): string => "{$c->content_type}:{$c->content_id}");
 
-        $keys = $royalties->keys()->merge($costs->keys())->unique()->values();
-        $rows = $keys->map(function (string $key) use ($royalties, $costs): array {
+        $keys = collect(array_keys($directMap))
+            ->merge(array_keys($attributedMap))
+            ->merge($royalties->keys())
+            ->merge($costs->keys())
+            ->unique()
+            ->values();
+
+        $pairs = $keys->map(function (string $k): array {
+            [$t, $i] = explode(':', $k, 2);
+
+            return [$t, (int) $i];
+        })->all();
+        $metaMap = $this->resolveContentMetadata($pairs);
+
+        $rows = $keys->map(function (string $key) use ($directMap, $attributedMap, $royalties, $costs, $metaMap): array {
             [$type, $id] = explode(':', $key, 2);
-            $rev = (int) ($royalties->get($key)->revenue_minor ?? 0);
+            $directRev = (int) ($directMap[$key] ?? 0);
+            $attrRev = (int) ($attributedMap[$key] ?? 0);
+            $rev = $directRev + $attrRev;
             $roy = (int) ($royalties->get($key)->royalty_cost_minor ?? 0);
+            $royEligible = (int) ($royalties->get($key)->royalty_eligible_minor ?? 0);
             $alloc = (int) ($costs->get($key)->allocated_cost_minor ?? 0);
             $totalCost = $roy + $alloc;
+            $meta = $metaMap[$key] ?? ['title' => ucfirst($type)." #{$id}", 'poster_url' => null];
 
             return [
                 'content_type' => $type ?: null,
                 'content_id' => $id ? (int) $id : null,
+                'title' => $meta['title'],
+                'poster_url' => $meta['poster_url'],
+                'currency' => 'BDT',
+                'direct_revenue_minor' => $directRev,
+                'attributed_subscription_revenue_minor' => $attrRev,
                 'revenue_minor' => $rev,
+                'royalty_eligible_revenue_minor' => $royEligible,
                 'royalty_cost_minor' => $roy,
                 'allocated_cost_minor' => $alloc,
                 'total_cost_minor' => $totalCost,
                 'contribution_profit_minor' => $rev - $totalCost,
                 'roi_pct' => $totalCost > 0 ? round((($rev - $totalCost) / $totalCost) * 100, 2) : null,
-                'cost_completeness' => $alloc > 0 || $roy > 0 ? 'recorded' : 'incomplete_costs',
+                'cost_completeness' => ($alloc > 0 || $roy > 0) ? 'recorded' : 'incomplete_costs',
             ];
-        })->all();
+        })->sortByDesc('revenue_minor')->values()->all();
 
         return [
             'period' => $period,
-            'attribution_policies' => $this->repository->listAttributionPolicies(),
+            'currency' => 'BDT',
+            'subscription_pool_minor' => $subPoolMinor,
+            'active_attribution_policy' => $activePolicy,
+            'attribution_policies' => $policies,
             'items' => $rows,
         ];
     }
@@ -338,18 +642,132 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         $startUtc = Carbon::parse($from, 'Asia/Dhaka')->startOfDay()->utc()->toDateTimeString();
         $endUtc = Carbon::parse($to, 'Asia/Dhaka')->endOfDay()->utc()->toDateTimeString();
 
+        $refundedSubIds = DB::table('refund_requests as rr')
+            ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
+            ->where('rr.status', 'executed')
+            ->where('rr.revoke_entitlement', 1)
+            ->where('vp.fulfillment_type', 'subscription')
+            ->pluck('vp.fulfillment_id')
+            ->filter()
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
         $byStatus = DB::table('subscriptions')
             ->whereNull('deleted_at')
             ->selectRaw("status, SUM(CASE WHEN payment_id LIKE 'governed:%' THEN 1 ELSE 0 END) as governed_count, SUM(CASE WHEN is_trial = 1 THEN 1 ELSE 0 END) as trial_count, SUM(CASE WHEN (payment_id IS NULL OR payment_id NOT LIKE 'governed:%') AND (is_trial = 0 OR is_trial IS NULL) THEN 1 ELSE 0 END) as paid_count")
             ->groupBy('status')
             ->get();
 
+        $activePaidSubsQuery = DB::table('subscriptions')
+            ->where('status', 'active')
+            ->whereNull('deleted_at')
+            ->where(fn ($q) => $q->whereNull('start_date')->orWhere('start_date', '<=', $now))
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>', $now))
+            ->where(fn ($q) => $q->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%'))
+            ->where(fn ($q) => $q->where('is_trial', 0)->orWhereNull('is_trial'));
+
+        if ($refundedSubIds !== []) {
+            $activePaidSubsQuery->whereNotIn('id', $refundedSubIds);
+        }
+
+        $activePaidUniqueUsers = (int) (clone $activePaidSubsQuery)->distinct()->count('user_id');
+
+        $activeTrialsUniqueUsers = (int) DB::table('subscriptions')
+            ->where('status', 'active')
+            ->whereNull('deleted_at')
+            ->where('is_trial', 1)
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>', $now))
+            ->distinct()
+            ->count('user_id');
+
+        $scheduledCount = (int) DB::table('subscriptions')
+            ->whereNull('deleted_at')
+            ->where('start_date', '>', $now)
+            ->whereIn('status', ['active', 'scheduled', 'pending'])
+            ->count();
+
+        $governedStats = Schema::hasTable('governed_entitlement_periods')
+            ? [
+                'active_complimentary_users' => (int) DB::table('governed_entitlement_periods')
+                    ->whereNull('revoked_at')
+                    ->where('period_start_at', '<=', $now)
+                    ->where('period_end_at', '>', $now)
+                    ->distinct()
+                    ->count('user_id'),
+                'scheduled_governed_grants' => (int) DB::table('governed_entitlement_periods')
+                    ->whereNull('revoked_at')
+                    ->where('period_start_at', '>', $now)
+                    ->count(),
+                'revoked_governed_grants' => (int) DB::table('governed_entitlement_periods')
+                    ->whereNotNull('revoked_at')
+                    ->count(),
+            ]
+            : ['active_complimentary_users' => 0, 'scheduled_governed_grants' => 0, 'revoked_governed_grants' => 0];
+
+        // Prepaid renewal cohort: users whose paid subscription ended within [$startUtc, $endUtc]
+        $expiringUsers = DB::table('subscriptions')
+            ->whereNull('deleted_at')
+            ->whereBetween('end_date', [$startUtc, $endUtc])
+            ->where(fn ($q) => $q->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%'))
+            ->where(fn ($q) => $q->where('is_trial', 0)->orWhereNull('is_trial'))
+            ->selectRaw('user_id, MAX(end_date) as expired_at')
+            ->groupBy('user_id')
+            ->get();
+
+        $renewedUsers = 0;
+        if ($expiringUsers->isNotEmpty()) {
+            $expiringMap = $expiringUsers->pluck('expired_at', 'user_id')->all();
+            $subsequent = DB::table('subscriptions')
+                ->whereNull('deleted_at')
+                ->whereIn('user_id', array_keys($expiringMap))
+                ->where(fn ($q) => $q->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%'))
+                ->where(fn ($q) => $q->where('is_trial', 0)->orWhereNull('is_trial'))
+                ->get(['user_id', 'created_at', 'start_date']);
+            $renewedSet = [];
+            foreach ($subsequent as $s) {
+                $exp = $expiringMap[$s->user_id] ?? null;
+                if ($exp && ($s->created_at >= $exp || $s->start_date >= $exp)) {
+                    $renewedSet[$s->user_id] = true;
+                }
+            }
+            $renewedUsers = count($renewedSet);
+        }
+
+        $eligibleExpiries = $expiringUsers->count();
+        $renewalRatePct = $eligibleExpiries > 0 ? round(($renewedUsers / $eligibleExpiries) * 100, 2) : null;
+        $churnRatePct = $eligibleExpiries > 0 ? round((($eligibleExpiries - $renewedUsers) / $eligibleExpiries) * 100, 2) : null;
+
+        // Net subscription revenue & ARPU in BDT minor units
+        $subGrossMinor = (int) DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->whereBetween('fulfilled_at', [$startUtc, $endUtc])
+            ->where('currency', 'BDT')
+            ->where('purchase_type', 'subscription')
+            ->sum('amount_minor');
+
+        $subRefundMinor = (int) DB::table('refund_requests as rr')
+            ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
+            ->where('rr.status', 'executed')
+            ->whereBetween('rr.executed_at', [$startUtc, $endUtc])
+            ->where('vp.currency', 'BDT')
+            ->where('vp.purchase_type', 'subscription')
+            ->sum('rr.amount_minor');
+
+        $netSubRevenueMinor = max(0, $subGrossMinor - $subRefundMinor);
+        $payingUsersInWindow = (int) DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->whereBetween('fulfilled_at', [$startUtc, $endUtc])
+            ->where('currency', 'BDT')
+            ->where('purchase_type', 'subscription')
+            ->distinct()
+            ->count('user_id');
+
         $planDistribution = DB::table('subscriptions as s')
-            ->leftJoin('plans as p', 'p.id', '=', 's.plan_id')
+            ->leftJoin('plan as p', 'p.id', '=', 's.plan_id')
             ->where('s.status', 'active')
             ->whereNull('s.deleted_at')
             ->where(fn ($q) => $q->whereNull('s.end_date')->orWhere('s.end_date', '>', $now))
-            ->selectRaw('s.plan_id, COALESCE(p.name, s.name, CONCAT("Plan #", s.plan_id)) as plan_name, COUNT(*) as active_count')
+            ->selectRaw('s.plan_id, COALESCE(p.name, s.name, CONCAT("Plan #", s.plan_id)) as plan_name, COUNT(*) as active_count, COUNT(DISTINCT s.user_id) as unique_users')
             ->groupBy('s.plan_id', 'p.name', 's.name')
             ->orderByDesc('active_count')
             ->get();
@@ -364,6 +782,22 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         return [
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+            'summary' => [
+                'active_paid_unique_users' => $activePaidUniqueUsers,
+                'active_complimentary_users' => $governedStats['active_complimentary_users'],
+                'active_trial_users' => $activeTrialsUniqueUsers,
+                'scheduled_subscriptions' => $scheduledCount + $governedStats['scheduled_governed_grants'],
+                'refunded_subscriptions' => count($refundedSubIds),
+                'revoked_governed_grants' => $governedStats['revoked_governed_grants'],
+                'eligible_expiries' => $eligibleExpiries,
+                'renewed_users' => $renewedUsers,
+                'renewal_rate_pct' => $renewalRatePct,
+                'churn_rate_pct' => $churnRatePct,
+                'net_subscription_revenue_minor' => $netSubRevenueMinor,
+                'paying_users_in_window' => $payingUsersInWindow,
+                'arpu_minor' => $payingUsersInWindow > 0 ? (int) round($netSubRevenueMinor / $payingUsersInWindow) : null,
+                'currency' => 'BDT',
+            ],
             'status_breakdown' => $byStatus,
             'plan_distribution' => $planDistribution,
             'coupon_redemptions' => $couponRedemptions,

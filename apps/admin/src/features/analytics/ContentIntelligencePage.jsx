@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Avatar,
   Box,
   Button,
   Card,
@@ -28,9 +29,11 @@ import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
   AnalyticsSeriesChart,
+  exportRowsToCsv,
   formatBdtMinor,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
+import { ContentAutocompleteSelector } from './components/ContentAutocompleteSelector';
 
 const TABS = ['overview', 'retention', 'series', 'profitability'];
 
@@ -43,11 +46,13 @@ export function ContentIntelligencePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const [retType, setRetType] = useState('movie');
-  const [retId, setRetId] = useState('1');
+  const [retSelected, setRetSelected] = useState(null);
+  const [retVersion, setRetVersion] = useState('v1');
   const [retData, setRetData] = useState(null);
+  const [retAsTable, setRetAsTable] = useState(false);
+  const [previewInfo, setPreviewInfo] = useState(null);
 
-  const [seriesId, setSeriesId] = useState('1');
+  const [seriesSelected, setSeriesSelected] = useState(null);
   const [seriesData, setSeriesData] = useState(null);
 
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
@@ -71,19 +76,36 @@ export function ContentIntelligencePage() {
     return () => clearTimeout(id);
   }, [loadContent]);
 
-  const loadRetention = async () => {
+  const loadRetention = async (selected = retSelected, version = retVersion) => {
+    if (!selected) {
+      setError('Select a content title first.');
+      return;
+    }
     setError('');
+    setPreviewInfo(null);
     try {
-      setRetData(await analyticsHubApi.retention({ content_type: retType, content_id: Number(retId) || 1 }));
+      setRetData(
+        await analyticsHubApi.retention({
+          content_type: selected.content_type,
+          content_id: Number(selected.content_id),
+          media_version: version || 'v1',
+          from,
+          to,
+        }),
+      );
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load video retention.');
     }
   };
 
   const loadSeries = async () => {
+    if (!seriesSelected) {
+      setError('Select a TV series first.');
+      return;
+    }
     setError('');
     try {
-      setSeriesData(await analyticsHubApi.seriesProgression(Number(seriesId) || 1));
+      setSeriesData(await analyticsHubApi.seriesProgression(Number(seriesSelected.content_id)));
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to load series progression.');
     }
@@ -154,7 +176,37 @@ export function ContentIntelligencePage() {
 
             <Card>
               <CardContent>
-                <Typography variant="h6" sx={{ mb: 1.5 }}>Content Performance Leaderboard</Typography>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                  <Stack direction="row" spacing={1.5} alignItems="center">
+                    <Typography variant="h6">Content Performance Leaderboard</Typography>
+                    <Chip size="small" label={`Unique Viewers: ${data?.window_unique_viewers ?? 0}`} variant="outlined" />
+                  </Stack>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={!(data?.leaderboard || []).length}
+                    onClick={() =>
+                      exportRowsToCsv(
+                        `content-leaderboard-${from}-to-${to}.csv`,
+                        ['Type', 'ID', 'Title', 'Impressions', 'Starts', 'Qualified Views', 'Unique Viewers', 'Watch Hours', 'Completion %', 'Errors'],
+                        (data?.leaderboard || []).map((r) => [
+                          r.content_type,
+                          r.content_id,
+                          r.title,
+                          r.impressions,
+                          r.playback_starts,
+                          r.qualified_views,
+                          r.unique_viewers,
+                          r.watch_hours,
+                          r.completion_rate_pct ?? '',
+                          r.playback_errors,
+                        ]),
+                      )
+                    }
+                  >
+                    Export CSV
+                  </Button>
+                </Stack>
                 <TableContainer>
                   <Table size="small">
                     <TableHead>
@@ -163,6 +215,7 @@ export function ContentIntelligencePage() {
                         <TableCell>Impressions</TableCell>
                         <TableCell>Starts</TableCell>
                         <TableCell>Qualified Views</TableCell>
+                        <TableCell>Unique Viewers</TableCell>
                         <TableCell>Watch Hours</TableCell>
                         <TableCell>Completion</TableCell>
                         <TableCell>Errors</TableCell>
@@ -171,17 +224,28 @@ export function ContentIntelligencePage() {
                     <TableBody>
                       {(data?.leaderboard || []).map((row) => (
                         <TableRow key={`${row.content_type}-${row.content_id}`}>
-                          <TableCell>{row.content_type} #{row.content_id}</TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={1.25} alignItems="center">
+                              <Avatar variant="rounded" src={row.poster_url || undefined} sx={{ width: 28, height: 36 }}>
+                                {String(row.title || '?').slice(0, 1)}
+                              </Avatar>
+                              <Box>
+                                <Typography variant="subtitle2">{row.title || `${row.content_type} #${row.content_id}`}</Typography>
+                                <Typography variant="caption" color="text.secondary">{row.content_type} · #{row.content_id}</Typography>
+                              </Box>
+                            </Stack>
+                          </TableCell>
                           <TableCell>{row.impressions}</TableCell>
                           <TableCell>{row.playback_starts}</TableCell>
                           <TableCell>{row.qualified_views}</TableCell>
+                          <TableCell>{row.unique_viewers ?? 0}</TableCell>
                           <TableCell>{row.watch_hours}</TableCell>
                           <TableCell>{row.completion_rate_pct !== null ? `${row.completion_rate_pct}%` : '—'}</TableCell>
                           <TableCell>{row.playback_errors}</TableCell>
                         </TableRow>
                       ))}
                       {(data?.leaderboard || []).length === 0 && (
-                        <TableRow><TableCell colSpan={7} align="center">No rolled-up content metrics in this window.</TableCell></TableRow>
+                        <TableRow><TableCell colSpan={8} align="center">No rolled-up content metrics in this window.</TableCell></TableRow>
                       )}
                     </TableBody>
                   </Table>
@@ -193,30 +257,113 @@ export function ContentIntelligencePage() {
 
         {tab === 'retention' && (
           <Stack spacing={2.5}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <TextField select size="small" label="Type" value={retType} onChange={(e) => setRetType(e.target.value)} sx={{ minWidth: 130 }}>
-                <MenuItem value="movie">Movie</MenuItem>
-                <MenuItem value="episode">Episode</MenuItem>
-                <MenuItem value="video">Video</MenuItem>
+            <AnalyticsDateFilterBar from={from} to={to} onFromChange={setFrom} onToChange={setTo} onRefresh={() => loadRetention()}>
+              <ContentAutocompleteSelector
+                value={retSelected}
+                onChange={(opt) => setRetSelected(opt)}
+                label="Select Content Title *"
+              />
+              <TextField select size="small" label="Media Version" value={retVersion} onChange={(e) => setRetVersion(e.target.value)} sx={{ minWidth: 130 }}>
+                {(retData?.available_versions || ['v1']).map((v) => (
+                  <MenuItem key={v} value={v}>{v}</MenuItem>
+                ))}
               </TextField>
-              <TextField size="small" label="Content ID" type="number" value={retId} onChange={(e) => setRetId(e.target.value)} />
-              <Button variant="contained" onClick={loadRetention}>Load Retention Curve</Button>
-            </Stack>
-            <AnalyticsSeriesChart
-              title="Timestamp Audience Retention Curve"
-              subheader="Percentage of starting viewers per 10-second segment"
-              type="line"
-              categories={(retData?.buckets || []).map((b) => `${b.bucket_start_sec}s`)}
-              series={[{ name: 'Retention %', data: (retData?.buckets || []).map((b) => Number(b.retention_pct ?? 0)) }]}
-              emptyText="Select a content title with recorded playback heartbeats to inspect retention."
-            />
+              <Button variant="outlined" size="small" onClick={() => setRetAsTable((v) => !v)}>
+                {retAsTable ? 'Chart View' : 'Table View'}
+              </Button>
+            </AnalyticsDateFilterBar>
+
+            {retData && (
+              <Stack direction="row" spacing={1.5} flexWrap="wrap">
+                <Chip size="small" label={`Title: ${retData.title}`} />
+                <Chip size="small" label={`Sample Size: ${retData.sample_size ?? 0} distinct viewers`} color="primary" variant="outlined" />
+                <Chip
+                  size="small"
+                  label={`Telemetry Coverage: ${retData.telemetry_coverage_pct !== null ? `${retData.telemetry_coverage_pct}%` : 'Unavailable'}`}
+                  variant="outlined"
+                />
+              </Stack>
+            )}
+
+            {previewInfo && (
+              <Alert severity={previewInfo.preview_available ? 'info' : 'warning'} onClose={() => setPreviewInfo(null)}>
+                {previewInfo.preview_available
+                  ? `Authorized preview ready for ${previewInfo.title} at ${previewInfo.position_seconds}s (Media Asset #${previewInfo.media_asset_id}).`
+                  : `No linked media asset available for preview at ${previewInfo.position_seconds}s.`}
+              </Alert>
+            )}
+
+            {retAsTable ? (
+              <Card>
+                <CardContent>
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Segment</TableCell>
+                          <TableCell>Distinct Viewers</TableCell>
+                          <TableCell>Retention %</TableCell>
+                          <TableCell>Watch Sec</TableCell>
+                          <TableCell>Replays</TableCell>
+                          <TableCell>Fwd / Back Seeks</TableCell>
+                          <TableCell>Abandonments</TableCell>
+                          <TableCell>Preview</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {(retData?.buckets || []).map((b) => (
+                          <TableRow key={b.bucket_index}>
+                            <TableCell>{b.bucket_start_sec}s – {b.bucket_end_sec}s</TableCell>
+                            <TableCell>{b.viewers_reached}</TableCell>
+                            <TableCell>{b.retention_pct !== null ? `${b.retention_pct}%` : '—'}</TableCell>
+                            <TableCell>{b.watch_seconds}</TableCell>
+                            <TableCell>{b.replay_count}</TableCell>
+                            <TableCell>{b.seek_forward_count} / {b.seek_backward_count}</TableCell>
+                            <TableCell>{b.abandonment_count}</TableCell>
+                            <TableCell>
+                              <Button
+                                size="small"
+                                onClick={async () => {
+                                  const res = await analyticsHubApi.previewPosition({
+                                    content_type: retData.content_type,
+                                    content_id: retData.content_id,
+                                    position_seconds: b.bucket_start_sec,
+                                  });
+                                  setPreviewInfo(res);
+                                }}
+                              >
+                                Preview
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            ) : (
+              <AnalyticsSeriesChart
+                title="Timestamp Audience Retention Curve"
+                subheader="Distinct viewers reaching each 30-second segment (reconstructed from non-overlapping playback intervals)"
+                type="line"
+                categories={(retData?.buckets || []).map((b) => `${b.bucket_start_sec}s`)}
+                series={[{ name: 'Retention %', data: (retData?.buckets || []).map((b) => Number(b.retention_pct ?? 0)) }]}
+                emptyText="Select a content title and click Apply Window to inspect retention."
+              />
+            )}
           </Stack>
         )}
 
         {tab === 'series' && (
           <Stack spacing={2.5}>
             <Stack direction="row" spacing={1.5} alignItems="center">
-              <TextField size="small" label="Series (Entertainment) ID" type="number" value={seriesId} onChange={(e) => setSeriesId(e.target.value)} />
+              <ContentAutocompleteSelector
+                contentType="tvshow"
+                value={seriesSelected}
+                onChange={(opt) => setSeriesSelected(opt)}
+                label="Select TV Series *"
+              />
               <Button variant="contained" onClick={loadSeries}>Load Episode Cohort Progression</Button>
             </Stack>
             <AnalyticsSeriesChart
@@ -254,7 +401,17 @@ export function ContentIntelligencePage() {
                     <TableBody>
                       {(profData?.items || []).map((item, idx) => (
                         <TableRow key={`${item.content_type}-${item.content_id}-${idx}`}>
-                          <TableCell>{item.content_type} #{item.content_id}</TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={1} alignItems="center">
+                              <Avatar variant="rounded" src={item.poster_url || undefined} sx={{ width: 24, height: 32 }}>
+                                {String(item.title || '?').slice(0, 1)}
+                              </Avatar>
+                              <Box>
+                                <Typography variant="body2">{item.title || `${item.content_type} #${item.content_id}`}</Typography>
+                                <Typography variant="caption" color="text.secondary">{item.content_type} · #{item.content_id}</Typography>
+                              </Box>
+                            </Stack>
+                          </TableCell>
                           <TableCell>{formatBdtMinor(item.revenue_minor)}</TableCell>
                           <TableCell>{formatBdtMinor(item.royalty_cost_minor)}</TableCell>
                           <TableCell>{formatBdtMinor(item.allocated_cost_minor)}</TableCell>

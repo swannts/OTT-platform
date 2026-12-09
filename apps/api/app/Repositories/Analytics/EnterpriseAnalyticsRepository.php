@@ -25,7 +25,7 @@ final class EnterpriseAnalyticsRepository implements EnterpriseAnalyticsReposito
 
         return DB::table('playback_sessions')
             ->whereIn('session_id', $sessionIds)
-            ->get(['session_id', 'content_id', 'content_type'])
+            ->get(['session_id', 'user_id', 'profile_id', 'content_id', 'content_type', 'ended_at', 'expires_at', 'created_at'])
             ->keyBy('session_id');
     }
 

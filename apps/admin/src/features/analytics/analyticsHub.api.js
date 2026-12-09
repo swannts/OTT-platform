@@ -5,6 +5,8 @@ const HUB = '/api/admin/analytics/hub';
 export const analyticsHubApi = {
   metricDefinitions: () => axios.get(`${HUB}/metric-definitions`).then((r) => r.data.data),
   content: (params) => axios.get(`${HUB}/content`, { params }).then((r) => r.data.data),
+  contentSearch: (params) => axios.get(`${HUB}/content/search`, { params }).then((r) => r.data.data),
+  previewPosition: (params) => axios.get(`${HUB}/content/preview-position`, { params }).then((r) => r.data.data),
   retention: (params) => axios.get(`${HUB}/content/retention`, { params }).then((r) => r.data.data),
   seriesProgression: (entertainmentId) =>
     axios.get(`${HUB}/content/series/${entertainmentId}/progression`).then((r) => r.data.data),

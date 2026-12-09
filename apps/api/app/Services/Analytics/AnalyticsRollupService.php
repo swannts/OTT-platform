@@ -1,314 +1,600 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services\Analytics;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Throwable;
 
 final class AnalyticsRollupService
 {
+    private const BUCKET_SECONDS = 30;
+    private const QUALIFIED_VIEW_SECONDS = 30;
+    private const MAX_CONTINUOUS_STEP_SECONDS = 90;
+
     public function runIncremental(int $batchSize = 1000): array
     {
-        $runId = (string) Str::uuid7();
-        $startedAt = now('UTC');
+        $lock = Cache::lock('analytics:rollup:incremental', 120);
+        if (! $lock->get()) {
+            return ['status' => 'skipped_locked', 'events_processed' => 0];
+        }
 
-        DB::table('analytics_aggregation_runs')->insert([
-            'id' => $runId,
-            'job_name' => 'analytics:rollup',
-            'window_start' => $startedAt->copy()->subHours(24),
-            'window_end' => $startedAt,
+        $startedAt = now('UTC');
+        $claimToken = (string) Str::uuid7();
+
+        try {
+            // Recover stale unclaimed/abandoned claims older than 10 minutes
+            DB::table('analytics_events')
+                ->whereNull('processed_at')
+                ->whereNotNull('claim_token')
+                ->where('claimed_at', '<', $startedAt->copy()->subMinutes(10))
+                ->update(['claim_token' => null, 'claimed_at' => null]);
+
+            $ids = DB::table('analytics_events')
+                ->whereNull('processed_at')
+                ->whereNull('claim_token')
+                ->orderBy('occurred_at')
+                ->orderBy('id')
+                ->limit($batchSize)
+                ->pluck('id')
+                ->all();
+
+            if ($ids === []) {
+                $runId = DB::table('analytics_aggregation_runs')->insertGetId([
+                    'job_name' => 'analytics_rollup_incremental',
+                    'window_start' => $startedAt,
+                    'window_end' => $startedAt,
+                    'status' => 'completed',
+                    'events_processed' => 0,
+                    'lock_owner' => $claimToken,
+                    'started_at' => $startedAt,
+                    'finished_at' => now('UTC'),
+                    'created_at' => $startedAt,
+                    'updated_at' => $startedAt,
+                ]);
+
+                return ['run_id' => $runId, 'status' => 'completed', 'events_processed' => 0];
+            }
+
+            DB::table('analytics_events')
+                ->whereIn('id', $ids)
+                ->whereNull('processed_at')
+                ->whereNull('claim_token')
+                ->update([
+                    'claim_token' => $claimToken,
+                    'claimed_at' => $startedAt,
+                ]);
+
+            $events = DB::table('analytics_events')
+                ->where('claim_token', $claimToken)
+                ->whereNull('processed_at')
+                ->orderBy('occurred_at')
+                ->orderBy('id')
+                ->get();
+
+            if ($events->isEmpty()) {
+                return ['status' => 'completed', 'events_processed' => 0];
+            }
+
+            $runId = DB::table('analytics_aggregation_runs')->insertGetId([
+                'job_name' => 'analytics_rollup_incremental',
+                'window_start' => $events->first()->occurred_at,
+                'window_end' => $events->last()->occurred_at,
+                'status' => 'running',
+                'events_processed' => 0,
+                'lock_owner' => $claimToken,
+                'started_at' => $startedAt,
+                'created_at' => $startedAt,
+                'updated_at' => $startedAt,
+            ]);
+
+            $processedCount = $this->processEventCollection($events, $claimToken);
+
+            DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
+                'status' => 'completed',
+                'events_processed' => $processedCount,
+                'finished_at' => now('UTC'),
+                'updated_at' => now('UTC'),
+            ]);
+
+            return [
+                'run_id' => $runId,
+                'status' => 'completed',
+                'events_processed' => $processedCount,
+            ];
+        } catch (\Throwable $e) {
+            DB::table('analytics_events')
+                ->where('claim_token', $claimToken)
+                ->whereNull('processed_at')
+                ->update(['claim_token' => null, 'claimed_at' => null]);
+
+            throw $e;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Reprocess a historical Asia/Dhaka date range safely via idempotent unique tables.
+     */
+    public function runBackfill(string $fromDate, string $toDate, int $chunkSize = 1000): array
+    {
+        $fromUtc = Carbon::parse($fromDate, 'Asia/Dhaka')->startOfDay()->utc();
+        $toUtc = Carbon::parse($toDate, 'Asia/Dhaka')->endOfDay()->utc();
+        $startedAt = now('UTC');
+        $runId = DB::table('analytics_aggregation_runs')->insertGetId([
+            'job_name' => 'analytics_rollup_backfill',
+            'window_start' => $fromUtc,
+            'window_end' => $toUtc,
             'status' => 'running',
             'events_processed' => 0,
+            'checkpoint_cursor' => 0,
             'started_at' => $startedAt,
             'created_at' => $startedAt,
             'updated_at' => $startedAt,
         ]);
 
-        try {
-            $events = DB::table('analytics_events')
-                ->whereNull('processed_at')
+        $total = 0;
+        $cursorTime = $fromUtc->copy();
+        while (true) {
+            $batch = DB::table('analytics_events')
+                ->whereBetween('occurred_at', [$cursorTime, $toUtc])
                 ->orderBy('occurred_at')
-                ->limit($batchSize)
+                ->orderBy('id')
+                ->limit($chunkSize)
                 ->get();
 
-            if ($events->isEmpty()) {
-                $finishedAt = now('UTC');
-                DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
-                    'status' => 'completed',
-                    'events_processed' => 0,
-                    'finished_at' => $finishedAt,
-                    'updated_at' => $finishedAt,
-                ]);
-
-                return ['run_id' => $runId, 'events_processed' => 0];
+            if ($batch->isEmpty()) {
+                break;
             }
 
-            $dailyAggregates = [];
-            $retentionAggregates = [];
-            $eventIds = [];
-            $seenHeartbeatPositions = [];
+            $total += $this->processEventCollection($batch, null);
+            $lastOccurred = Carbon::parse((string) $batch->last()->occurred_at, 'UTC');
+            if ($batch->count() < $chunkSize) {
+                break;
+            }
+            $cursorTime = $lastOccurred->addSecond();
+            DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
+                'events_processed' => $total,
+                'checkpoint_cursor' => $total,
+                'updated_at' => now('UTC'),
+            ]);
+        }
 
-            foreach ($events as $event) {
-                $eventIds[] = $event->id;
-                if (empty($event->content_type) || empty($event->content_id)) {
-                    continue;
-                }
+        DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
+            'status' => 'completed',
+            'events_processed' => $total,
+            'finished_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
 
-                $dhakaDate = Carbon::parse((string) $event->occurred_at, 'UTC')->setTimezone('Asia/Dhaka')->toDateString();
-                $dailyKey = "{$dhakaDate}|{$event->content_type}|{$event->content_id}";
-                if (! isset($dailyAggregates[$dailyKey])) {
-                    $dailyAggregates[$dailyKey] = [
+        return ['run_id' => $runId, 'status' => 'completed', 'events_processed' => $total];
+    }
+
+    private function processEventCollection(\Illuminate\Support\Collection $events, ?string $claimToken): int
+    {
+        $dailyCounters = [];
+        $dailyViewerRows = [];
+        $affectedDailyKeys = [];
+        $retentionReachRows = [];
+        $retentionIncrements = [];
+        $affectedRetentionKeys = [];
+
+        $sessionIds = $events->pluck('playback_session_id')->filter()->unique()->values()->all();
+        $existingSessions = $sessionIds !== []
+            ? DB::table('analytics_session_rollups')->whereIn('playback_session_id', $sessionIds)->get()->keyBy('playback_session_id')
+            : collect();
+
+        $sessionUpdates = [];
+        $now = now('UTC');
+
+        foreach ($events as $event) {
+            if (! $event->content_type || ! $event->content_id) {
+                continue;
+            }
+
+            $dhakaDate = Carbon::parse((string) $event->occurred_at, 'UTC')->setTimezone('Asia/Dhaka')->toDateString();
+            $dailyKey = $dhakaDate.'|'.$event->content_type.'|'.$event->content_id;
+
+            if (! isset($dailyCounters[$dailyKey])) {
+                $dailyCounters[$dailyKey] = [
+                    'metric_date' => $dhakaDate,
+                    'content_type' => $event->content_type,
+                    'content_id' => (int) $event->content_id,
+                    'impressions' => 0,
+                    'detail_visits' => 0,
+                    'playback_requests' => 0,
+                    'playback_starts' => 0,
+                    'qualified_views' => 0,
+                    'total_watch_seconds' => 0,
+                    'completions' => 0,
+                    'early_abandonments' => 0,
+                    'watchlist_adds' => 0,
+                    'favorites' => 0,
+                    'playback_errors' => 0,
+                ];
+            }
+
+            $viewerKey = (string) ($event->viewer_key ?: ($event->user_id ? 'user:'.$event->user_id : 'anon:unknown'));
+
+            switch ($event->event_type) {
+                case 'content_impression':
+                    $dailyCounters[$dailyKey]['impressions']++;
+                    break;
+                case 'content_detail_viewed':
+                    $dailyCounters[$dailyKey]['detail_visits']++;
+                    break;
+                case 'content_watchlisted':
+                    $dailyCounters[$dailyKey]['watchlist_adds']++;
+                    break;
+                case 'content_favorited':
+                    $dailyCounters[$dailyKey]['favorites']++;
+                    break;
+                case 'playback_requested':
+                    $dailyCounters[$dailyKey]['playback_requests']++;
+                    break;
+                case 'playback_error':
+                    $dailyCounters[$dailyKey]['playback_errors']++;
+                    break;
+                case 'playback_started':
+                    $dailyCounters[$dailyKey]['playback_starts']++;
+                    $dailyViewerRows[$dailyKey.'|'.$viewerKey] = [
+                        'metric_date' => $dhakaDate,
+                        'content_type' => $event->content_type,
+                        'content_id' => (int) $event->content_id,
+                        'viewer_key' => $viewerKey,
+                        'is_authenticated' => $event->user_id !== null,
+                        'created_at' => $now,
+                    ];
+                    $affectedDailyKeys[$dailyKey] = [$dhakaDate, (string) $event->content_type, (int) $event->content_id];
+                    break;
+            }
+
+            if ($event->event_category !== 'playback' || empty($event->playback_session_id)) {
+                continue;
+            }
+
+            $sid = (string) $event->playback_session_id;
+            if (! isset($sessionUpdates[$sid])) {
+                $existing = $existingSessions->get($sid);
+                $sessionUpdates[$sid] = [
+                    'playback_session_id' => $sid,
+                    'user_id' => $event->user_id ? (int) $event->user_id : ($existing->user_id ?? null),
+                    'viewer_key' => $viewerKey,
+                    'content_type' => (string) $event->content_type,
+                    'content_id' => (int) $event->content_id,
+                    'media_version' => (string) ($event->media_version ?: ($existing->media_version ?? 'v1')),
+                    'accumulated_watched_seconds' => (int) ($existing->accumulated_watched_seconds ?? 0),
+                    'qualified_counted' => (bool) ($existing->qualified_counted ?? false),
+                    'last_position_seconds' => (int) ($existing->last_position_seconds ?? 0),
+                    'max_position_seconds' => (int) ($existing->max_position_seconds ?? 0),
+                    'watched_intervals' => $existing && $existing->watched_intervals ? (json_decode((string) $existing->watched_intervals, true) ?: []) : [],
+                    'is_paused' => (bool) ($existing->is_paused ?? false),
+                    'is_buffering' => (bool) ($existing->is_buffering ?? false),
+                    'completed' => (bool) ($existing->completed ?? false),
+                    'abandoned' => (bool) ($existing->abandoned ?? false),
+                    'last_heartbeat_at' => $existing->last_heartbeat_at ?? null,
+                ];
+            }
+
+            $session = &$sessionUpdates[$sid];
+            $mediaVersion = $session['media_version'];
+            $pos = $event->position_seconds !== null ? max(0, (int) $event->position_seconds) : $session['last_position_seconds'];
+            $bucket = (int) floor($pos / self::BUCKET_SECONDS);
+            $bucketStart = $bucket * self::BUCKET_SECONDS;
+            $bucketEnd = $bucketStart + self::BUCKET_SECONDS;
+            $retKey = $event->content_type.'|'.$event->content_id.'|'.$mediaVersion.'|'.$bucket;
+
+            if (! isset($retentionIncrements[$retKey])) {
+                $retentionIncrements[$retKey] = [
+                    'content_type' => (string) $event->content_type,
+                    'content_id' => (int) $event->content_id,
+                    'media_version' => $mediaVersion,
+                    'bucket_index' => $bucket,
+                    'bucket_start_sec' => $bucketStart,
+                    'bucket_end_sec' => $bucketEnd,
+                    'watch_seconds' => 0,
+                    'replay_count' => 0,
+                    'seek_forward_count' => 0,
+                    'seek_backward_count' => 0,
+                    'abandonment_count' => 0,
+                ];
+            }
+
+            switch ($event->event_type) {
+                case 'playback_paused':
+                    $session['is_paused'] = true;
+                    $session['last_position_seconds'] = $pos;
+                    break;
+                case 'playback_resumed':
+                    $session['is_paused'] = false;
+                    $session['is_buffering'] = false;
+                    $session['last_position_seconds'] = $pos;
+                    break;
+                case 'playback_buffering_started':
+                    $session['is_buffering'] = true;
+                    break;
+                case 'playback_buffering_ended':
+                    $session['is_buffering'] = false;
+                    break;
+                case 'playback_seeked':
+                    if ($pos > $session['last_position_seconds'] + 5) {
+                        $retentionIncrements[$retKey]['seek_forward_count']++;
+                    } elseif ($pos + 5 < $session['last_position_seconds']) {
+                        $retentionIncrements[$retKey]['seek_backward_count']++;
+                        if ($pos < $session['max_position_seconds'] - 10) {
+                            $retentionIncrements[$retKey]['replay_count']++;
+                        }
+                    }
+                    $session['last_position_seconds'] = $pos;
+                    break;
+                case 'playback_heartbeat':
+                    if ($session['is_paused'] || $session['is_buffering']) {
+                        $session['last_position_seconds'] = $pos;
+                        break;
+                    }
+
+                    $prevPos = $session['last_position_seconds'];
+                    $reportedStep = $event->watched_seconds !== null ? min(60, max(0, (int) $event->watched_seconds)) : 0;
+
+                    if ($pos > $prevPos && ($pos - $prevPos) <= self::MAX_CONTINUOUS_STEP_SECONDS) {
+                        $intervalStart = $prevPos;
+                        $intervalEnd = $pos;
+                    } elseif ($pos === $prevPos) {
+                        $intervalStart = $pos;
+                        $intervalEnd = $pos;
+                    } elseif ($reportedStep > 0 && $pos >= $reportedStep) {
+                        $intervalStart = $pos - $reportedStep;
+                        $intervalEnd = $pos;
+                    } else {
+                        $intervalStart = $pos;
+                        $intervalEnd = $pos;
+                    }
+
+                    if ($intervalEnd > $intervalStart) {
+                        $prevTotal = $this->sumIntervals($session['watched_intervals']);
+                        $session['watched_intervals'] = $this->mergeInterval($session['watched_intervals'], [$intervalStart, $intervalEnd]);
+                        $newTotal = $this->sumIntervals($session['watched_intervals']);
+                        $delta = max(0, $newTotal - $prevTotal);
+
+                        if ($delta > 0) {
+                            $session['accumulated_watched_seconds'] = $newTotal;
+                            $dailyCounters[$dailyKey]['total_watch_seconds'] += $delta;
+                            $retentionIncrements[$retKey]['watch_seconds'] += $delta;
+                        } elseif ($pos < $session['max_position_seconds'] - 15) {
+                            // Rewatching an already watched segment
+                            $retentionIncrements[$retKey]['replay_count']++;
+                        }
+                    }
+
+                    $session['last_position_seconds'] = $pos;
+                    $session['max_position_seconds'] = max($session['max_position_seconds'], $pos);
+                    $session['last_heartbeat_at'] = $event->occurred_at;
+
+                    // Record unique viewer reach for every bucket covered by this interval
+                    $reachKey = $retKey.'|'.$viewerKey;
+                    $retentionReachRows[$reachKey] = [
                         'metric_date' => $dhakaDate,
                         'content_type' => (string) $event->content_type,
                         'content_id' => (int) $event->content_id,
-                        'impressions' => 0,
-                        'detail_visits' => 0,
-                        'playback_requests' => 0,
-                        'playback_starts' => 0,
-                        'qualified_views' => 0,
-                        'viewers' => [],
-                        'total_watch_seconds' => 0,
-                        'completions' => 0,
-                        'early_abandonments' => 0,
-                        'watchlist_adds' => 0,
-                        'favorites' => 0,
-                        'playback_errors' => 0,
-                        'ppv_conversions' => 0,
-                        'subscription_conversions' => 0,
+                        'media_version' => $mediaVersion,
+                        'bucket_index' => $bucket,
+                        'viewer_key' => $viewerKey,
+                        'created_at' => $now,
                     ];
-                }
+                    $affectedRetentionKeys[$retKey] = [(string) $event->content_type, (int) $event->content_id, $mediaVersion, $bucket];
 
-                $agg = &$dailyAggregates[$dailyKey];
-                $agg['viewers'][(string) $event->viewer_key] = true;
+                    $dailyViewerRows[$dailyKey.'|'.$viewerKey] = [
+                        'metric_date' => $dhakaDate,
+                        'content_type' => $event->content_type,
+                        'content_id' => (int) $event->content_id,
+                        'viewer_key' => $viewerKey,
+                        'is_authenticated' => $event->user_id !== null,
+                        'created_at' => $now,
+                    ];
+                    $affectedDailyKeys[$dailyKey] = [$dhakaDate, (string) $event->content_type, (int) $event->content_id];
 
-                match ($event->event_type) {
-                    'content_impression' => $agg['impressions']++,
-                    'content_detail_viewed' => $agg['detail_visits']++,
-                    'playback_requested' => $agg['playback_requests']++,
-                    'playback_started' => $agg['playback_starts']++,
-                    'playback_completed' => $agg['completions']++,
-                    'content_watchlisted' => $agg['watchlist_adds']++,
-                    'content_favorited' => $agg['favorites']++,
-                    'playback_error' => $agg['playback_errors']++,
-                    default => null,
-                };
-
-                if ($event->event_type === 'playback_heartbeat' && $event->watched_seconds !== null) {
-                    $sessionKey = ($event->playback_session_id ?: $event->viewer_key).':'.(int) ($event->position_seconds ?? 0);
-                    if (! isset($seenHeartbeatPositions[$sessionKey])) {
-                        $seenHeartbeatPositions[$sessionKey] = true;
-                        $watched = min(300, max(0, (int) $event->watched_seconds));
-                        $agg['total_watch_seconds'] += $watched;
-                        if ($watched >= 30) {
-                            $agg['qualified_views']++;
-                        }
+                    if (! $session['qualified_counted'] && $session['accumulated_watched_seconds'] >= self::QUALIFIED_VIEW_SECONDS) {
+                        $session['qualified_counted'] = true;
+                        $dailyCounters[$dailyKey]['qualified_views']++;
                     }
-                }
+                    break;
+                case 'playback_completed':
+                    if (! $session['completed']) {
+                        $session['completed'] = true;
+                        $dailyCounters[$dailyKey]['completions']++;
+                    }
+                    break;
+                case 'playback_ended':
+                    if (! $session['completed'] && ! $session['abandoned'] && $session['accumulated_watched_seconds'] < 120) {
+                        $session['abandoned'] = true;
+                        $dailyCounters[$dailyKey]['early_abandonments']++;
+                        $retentionIncrements[$retKey]['abandonment_count']++;
+                    }
+                    break;
+            }
+            unset($session);
+        }
 
-                if ($event->position_seconds !== null && in_array($event->event_type, ['playback_heartbeat', 'playback_seeked', 'playback_ended'], true)) {
-                    $bucketSec = 10;
-                    $pos = max(0, (int) $event->position_seconds);
-                    $bucketIndex = (int) floor($pos / $bucketSec);
-                    $mediaVersion = (string) ($event->media_version ?: 'v1');
-                    $retKey = "{$event->content_type}|{$event->content_id}|{$mediaVersion}|{$bucketIndex}";
-                    if (! isset($retentionAggregates[$retKey])) {
-                        $retentionAggregates[$retKey] = [
-                            'content_type' => (string) $event->content_type,
-                            'content_id' => (int) $event->content_id,
-                            'media_version' => $mediaVersion,
-                            'bucket_index' => $bucketIndex,
-                            'bucket_start_sec' => $bucketIndex * $bucketSec,
-                            'bucket_end_sec' => ($bucketIndex + 1) * $bucketSec,
-                            'viewers_reached' => 0,
-                            'watch_seconds' => 0,
-                            'replay_count' => 0,
-                            'seek_forward_count' => 0,
-                            'seek_backward_count' => 0,
-                            'abandonment_count' => 0,
-                        ];
-                    }
-                    if ($event->event_type === 'playback_heartbeat') {
-                        $retentionAggregates[$retKey]['viewers_reached']++;
-                        $retentionAggregates[$retKey]['watch_seconds'] += min(300, max(0, (int) ($event->watched_seconds ?? 0)));
-                    } elseif ($event->event_type === 'playback_ended') {
-                        $retentionAggregates[$retKey]['abandonment_count']++;
-                    } elseif ($event->event_type === 'playback_seeked') {
-                        $meta = $event->metadata ? json_decode((string) $event->metadata, true) : [];
-                        $fromPos = (int) ($meta['from_seconds'] ?? 0);
-                        if ($pos < $fromPos) {
-                            $retentionAggregates[$retKey]['seek_backward_count']++;
-                            $retentionAggregates[$retKey]['replay_count']++;
-                        } else {
-                            $retentionAggregates[$retKey]['seek_forward_count']++;
-                        }
-                    }
+        DB::transaction(function () use (
+            $events,
+            $claimToken,
+            $sessionUpdates,
+            $dailyViewerRows,
+            $affectedDailyKeys,
+            $dailyCounters,
+            $retentionReachRows,
+            $retentionIncrements,
+            $affectedRetentionKeys,
+            $now
+        ): void {
+            foreach ($sessionUpdates as $sid => $sRow) {
+                DB::table('analytics_session_rollups')->updateOrInsert(
+                    ['playback_session_id' => $sid],
+                    [
+                        'user_id' => $sRow['user_id'],
+                        'viewer_key' => $sRow['viewer_key'],
+                        'content_type' => $sRow['content_type'],
+                        'content_id' => $sRow['content_id'],
+                        'media_version' => $sRow['media_version'],
+                        'accumulated_watched_seconds' => $sRow['accumulated_watched_seconds'],
+                        'qualified_counted' => $sRow['qualified_counted'],
+                        'last_position_seconds' => $sRow['last_position_seconds'],
+                        'max_position_seconds' => $sRow['max_position_seconds'],
+                        'watched_intervals' => json_encode($sRow['watched_intervals']),
+                        'is_paused' => $sRow['is_paused'],
+                        'is_buffering' => $sRow['is_buffering'],
+                        'completed' => $sRow['completed'],
+                        'abandoned' => $sRow['abandoned'],
+                        'last_heartbeat_at' => $sRow['last_heartbeat_at'],
+                        'updated_at' => $now,
+                        'created_at' => $now,
+                    ]
+                );
+            }
+
+            if ($dailyViewerRows !== []) {
+                foreach (array_chunk(array_values($dailyViewerRows), 500) as $chunk) {
+                    DB::table('analytics_daily_viewer_uniques')->insertOrIgnore($chunk);
                 }
             }
 
-            DB::transaction(function () use ($dailyAggregates, $retentionAggregates, $eventIds, $runId): void {
-                $now = now('UTC');
-                foreach ($dailyAggregates as $row) {
-                    $existing = DB::table('analytics_content_daily')
-                        ->where('metric_date', $row['metric_date'])
-                        ->where('content_type', $row['content_type'])
-                        ->where('content_id', $row['content_id'])
-                        ->lockForUpdate()
-                        ->first();
+            foreach ($dailyCounters as $key => $counter) {
+                DB::table('analytics_content_daily')->insertOrIgnore([
+                    'metric_date' => $counter['metric_date'],
+                    'content_type' => $counter['content_type'],
+                    'content_id' => $counter['content_id'],
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
 
-                    if ($existing) {
-                        DB::table('analytics_content_daily')->where('id', $existing->id)->update([
-                            'impressions' => (int) $existing->impressions + $row['impressions'],
-                            'detail_visits' => (int) $existing->detail_visits + $row['detail_visits'],
-                            'playback_requests' => (int) $existing->playback_requests + $row['playback_requests'],
-                            'playback_starts' => (int) $existing->playback_starts + $row['playback_starts'],
-                            'qualified_views' => (int) $existing->qualified_views + $row['qualified_views'],
-                            'unique_viewers' => (int) $existing->unique_viewers + count($row['viewers']),
-                            'total_watch_seconds' => (int) $existing->total_watch_seconds + $row['total_watch_seconds'],
-                            'completions' => (int) $existing->completions + $row['completions'],
-                            'early_abandonments' => (int) $existing->early_abandonments + $row['early_abandonments'],
-                            'watchlist_adds' => (int) $existing->watchlist_adds + $row['watchlist_adds'],
-                            'favorites' => (int) $existing->favorites + $row['favorites'],
-                            'playback_errors' => (int) $existing->playback_errors + $row['playback_errors'],
-                            'updated_at' => $now,
-                        ]);
-                    } else {
-                        DB::table('analytics_content_daily')->insert([
-                            'id' => (string) Str::uuid7(),
-                            'metric_date' => $row['metric_date'],
-                            'content_type' => $row['content_type'],
-                            'content_id' => $row['content_id'],
-                            'impressions' => $row['impressions'],
-                            'detail_visits' => $row['detail_visits'],
-                            'playback_requests' => $row['playback_requests'],
-                            'playback_starts' => $row['playback_starts'],
-                            'qualified_views' => $row['qualified_views'],
-                            'unique_viewers' => count($row['viewers']),
-                            'total_watch_seconds' => $row['total_watch_seconds'],
-                            'completions' => $row['completions'],
-                            'early_abandonments' => $row['early_abandonments'],
-                            'watchlist_adds' => $row['watchlist_adds'],
-                            'favorites' => $row['favorites'],
-                            'playback_errors' => $row['playback_errors'],
-                            'created_at' => $now,
-                            'updated_at' => $now,
-                        ]);
-                    }
+                $uniqueCount = isset($affectedDailyKeys[$key])
+                    ? DB::table('analytics_daily_viewer_uniques')
+                        ->where('metric_date', $counter['metric_date'])
+                        ->where('content_type', $counter['content_type'])
+                        ->where('content_id', $counter['content_id'])
+                        ->count()
+                    : null;
+
+                $updates = [
+                    'impressions' => DB::raw('impressions + '.(int) $counter['impressions']),
+                    'detail_visits' => DB::raw('detail_visits + '.(int) $counter['detail_visits']),
+                    'playback_requests' => DB::raw('playback_requests + '.(int) $counter['playback_requests']),
+                    'playback_starts' => DB::raw('playback_starts + '.(int) $counter['playback_starts']),
+                    'qualified_views' => DB::raw('qualified_views + '.(int) $counter['qualified_views']),
+                    'total_watch_seconds' => DB::raw('total_watch_seconds + '.(int) $counter['total_watch_seconds']),
+                    'completions' => DB::raw('completions + '.(int) $counter['completions']),
+                    'early_abandonments' => DB::raw('early_abandonments + '.(int) $counter['early_abandonments']),
+                    'watchlist_adds' => DB::raw('watchlist_adds + '.(int) $counter['watchlist_adds']),
+                    'favorites' => DB::raw('favorites + '.(int) $counter['favorites']),
+                    'playback_errors' => DB::raw('playback_errors + '.(int) $counter['playback_errors']),
+                    'updated_at' => $now,
+                ];
+
+                if ($uniqueCount !== null) {
+                    $updates['unique_viewers'] = $uniqueCount;
                 }
 
-                foreach ($retentionAggregates as $ret) {
-                    $existing = DB::table('analytics_content_retention')
+                DB::table('analytics_content_daily')
+                    ->where('metric_date', $counter['metric_date'])
+                    ->where('content_type', $counter['content_type'])
+                    ->where('content_id', $counter['content_id'])
+                    ->update($updates);
+            }
+
+            if ($retentionReachRows !== []) {
+                foreach (array_chunk(array_values($retentionReachRows), 500) as $chunk) {
+                    DB::table('analytics_retention_viewer_reach')->insertOrIgnore($chunk);
+                }
+            }
+
+            foreach ($retentionIncrements as $key => $ret) {
+                DB::table('analytics_content_retention')->insertOrIgnore([
+                    'content_type' => $ret['content_type'],
+                    'content_id' => $ret['content_id'],
+                    'media_version' => $ret['media_version'],
+                    'bucket_index' => $ret['bucket_index'],
+                    'bucket_start_sec' => $ret['bucket_start_sec'],
+                    'bucket_end_sec' => $ret['bucket_end_sec'],
+                    'updated_at' => $now,
+                ]);
+
+                $distinctReach = isset($affectedRetentionKeys[$key])
+                    ? DB::table('analytics_retention_viewer_reach')
                         ->where('content_type', $ret['content_type'])
                         ->where('content_id', $ret['content_id'])
                         ->where('media_version', $ret['media_version'])
                         ->where('bucket_index', $ret['bucket_index'])
-                        ->lockForUpdate()
-                        ->first();
+                        ->count()
+                    : null;
 
-                    if ($existing) {
-                        DB::table('analytics_content_retention')->where('id', $existing->id)->update([
-                            'viewers_reached' => (int) $existing->viewers_reached + $ret['viewers_reached'],
-                            'watch_seconds' => (int) $existing->watch_seconds + $ret['watch_seconds'],
-                            'replay_count' => (int) $existing->replay_count + $ret['replay_count'],
-                            'seek_forward_count' => (int) $existing->seek_forward_count + $ret['seek_forward_count'],
-                            'seek_backward_count' => (int) $existing->seek_backward_count + $ret['seek_backward_count'],
-                            'abandonment_count' => (int) $existing->abandonment_count + $ret['abandonment_count'],
-                            'updated_at' => $now,
-                        ]);
-                    } else {
-                        DB::table('analytics_content_retention')->insert([
-                            'id' => (string) Str::uuid7(),
-                            ...$ret,
-                            'updated_at' => $now,
-                        ]);
-                    }
+                $retUpdates = [
+                    'watch_seconds' => DB::raw('watch_seconds + '.(int) $ret['watch_seconds']),
+                    'replay_count' => DB::raw('replay_count + '.(int) $ret['replay_count']),
+                    'seek_forward_count' => DB::raw('seek_forward_count + '.(int) $ret['seek_forward_count']),
+                    'seek_backward_count' => DB::raw('seek_backward_count + '.(int) $ret['seek_backward_count']),
+                    'abandonment_count' => DB::raw('abandonment_count + '.(int) $ret['abandonment_count']),
+                    'updated_at' => $now,
+                ];
+
+                if ($distinctReach !== null) {
+                    $retUpdates['viewers_reached'] = $distinctReach;
                 }
 
-                DB::table('analytics_events')->whereIn('id', $eventIds)->update(['processed_at' => $now]);
-                DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
-                    'status' => 'completed',
-                    'events_processed' => count($eventIds),
-                    'finished_at' => $now,
-                    'updated_at' => $now,
-                ]);
-            }, 3);
+                DB::table('analytics_content_retention')
+                    ->where('content_type', $ret['content_type'])
+                    ->where('content_id', $ret['content_id'])
+                    ->where('media_version', $ret['media_version'])
+                    ->where('bucket_index', $ret['bucket_index'])
+                    ->update($retUpdates);
+            }
 
-            return ['run_id' => $runId, 'events_processed' => count($eventIds), 'alerts_triggered' => $this->evaluateAlertRules()];
-        } catch (Throwable $e) {
-            DB::table('analytics_aggregation_runs')->where('id', $runId)->update([
-                'status' => 'failed',
-                'error_message' => mb_substr($e->getMessage(), 0, 1000),
-                'finished_at' => now('UTC'),
-                'updated_at' => now('UTC'),
-            ]);
-            throw $e;
-        }
+            if ($claimToken !== null) {
+                DB::table('analytics_events')
+                    ->whereIn('id', $events->pluck('id')->all())
+                    ->where('claim_token', $claimToken)
+                    ->update(['processed_at' => $now, 'claim_token' => null]);
+            }
+        });
+
+        return $events->count();
     }
 
-    public function evaluateAlertRules(): int
+    /**
+     * @param list<array{0: int, 1: int}> $intervals
+     * @param array{0: int, 1: int} $newInterval
+     * @return list<array{0: int, 1: int}>
+     */
+    private function mergeInterval(array $intervals, array $newInterval): array
     {
-        $rules = DB::table('analytics_alert_rules')->where('is_active', true)->get();
-        if ($rules->isEmpty()) {
-            return 0;
+        $intervals[] = $newInterval;
+        usort($intervals, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+
+        $merged = [];
+        foreach ($intervals as $interval) {
+            if ($merged === [] || $merged[count($merged) - 1][1] < $interval[0]) {
+                $merged[] = $interval;
+            } else {
+                $merged[count($merged) - 1][1] = max($merged[count($merged) - 1][1], $interval[1]);
+            }
         }
 
-        $now = now('UTC');
-        $triggered = 0;
+        return $merged;
+    }
 
-        foreach ($rules as $rule) {
-            $cooldownSince = $now->copy()->subMinutes((int) $rule->cooldown_minutes);
-            $recentExists = DB::table('analytics_alert_events')
-                ->where('rule_id', $rule->id)
-                ->where('triggered_at', '>=', $cooldownSince)
-                ->exists();
-            if ($recentExists) {
-                continue;
-            }
-
-            $observed = match ($rule->metric_key) {
-                'failed_jobs' => DB::table('failed_jobs')->count(),
-                'failed_media_jobs' => DB::table('media_processing_jobs')->where('status', 'failed')->count(),
-                'open_incidents' => DB::table('operations_incidents')->whereIn('status', ['open', 'acknowledged'])->count(),
-                default => null,
-            };
-
-            if ($observed === null) {
-                continue;
-            }
-
-            $breachCritical = match ($rule->operator) {
-                'lt' => $observed < (int) $rule->critical_threshold,
-                'lte' => $observed <= (int) $rule->critical_threshold,
-                'gt' => $observed > (int) $rule->critical_threshold,
-                default => $observed >= (int) $rule->critical_threshold,
-            };
-            $breachWarning = match ($rule->operator) {
-                'lt' => $observed < (int) $rule->warning_threshold,
-                'lte' => $observed <= (int) $rule->warning_threshold,
-                'gt' => $observed > (int) $rule->warning_threshold,
-                default => $observed >= (int) $rule->warning_threshold,
-            };
-
-            if (! $breachCritical && ! $breachWarning) {
-                continue;
-            }
-
-            DB::table('analytics_alert_events')->insert([
-                'id' => (string) Str::uuid7(),
-                'rule_id' => $rule->id,
-                'severity' => $breachCritical ? 'critical' : 'warning',
-                'metric_key' => $rule->metric_key,
-                'observed_value' => $observed,
-                'threshold_value' => $breachCritical ? (int) $rule->critical_threshold : (int) $rule->warning_threshold,
-                'status' => 'open',
-                'triggered_at' => $now,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-            $triggered++;
+    /**
+     * @param list<array{0: int, 1: int}> $intervals
+     */
+    private function sumIntervals(array $intervals): int
+    {
+        $sum = 0;
+        foreach ($intervals as $interval) {
+            $sum += max(0, (int) $interval[1] - (int) $interval[0]);
         }
 
-        return $triggered;
+        return $sum;
     }
 }

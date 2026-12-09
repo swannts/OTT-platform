@@ -19,7 +19,9 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
   AnalyticsDateFilterBar,
+  AnalyticsKpiCard,
   AnalyticsSeriesChart,
+  formatBdtMinor,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
 
@@ -64,6 +66,24 @@ export function SubscriberIntelligencePage() {
         <AnalyticsDateFilterBar from={from} to={to} onFromChange={setFrom} onToChange={setTo} onRefresh={load}>
           <PresetWindowSelect onSelect={(f, t) => { setFrom(f); setTo(t); }} />
         </AnalyticsDateFilterBar>
+
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+          <AnalyticsKpiCard title="Active Paid Users" value={data?.summary?.active_paid_unique_users ?? 0} loading={loading} />
+          <AnalyticsKpiCard title="Complimentary Users" value={data?.summary?.active_complimentary_users ?? 0} loading={loading} />
+          <AnalyticsKpiCard title="Trial Users" value={data?.summary?.active_trial_users ?? 0} loading={loading} />
+          <AnalyticsKpiCard
+            title="Renewal Rate"
+            value={data?.summary?.renewal_rate_pct !== null && data?.summary?.renewal_rate_pct !== undefined ? `${data.summary.renewal_rate_pct}%` : 'Unavailable'}
+            subtitle={`Expiries: ${data?.summary?.eligible_expiries ?? 0}`}
+            loading={loading}
+          />
+          <AnalyticsKpiCard
+            title="ARPU (Window)"
+            value={data?.summary?.arpu_minor !== null && data?.summary?.arpu_minor !== undefined ? formatBdtMinor(data.summary.arpu_minor) : 'Unavailable'}
+            subtitle={`Paying users: ${data?.summary?.paying_users_in_window ?? 0}`}
+            loading={loading}
+          />
+        </Stack>
 
         <AnalyticsSeriesChart
           title="Active Subscription Plan Distribution"

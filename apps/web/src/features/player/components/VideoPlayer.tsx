@@ -7,6 +7,7 @@ import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
 import { isYouTubeVideo } from '@/lib/youtube';
 import { getSavedProgress } from '../utils/playbackProgress';
 import { api } from '@/lib/api';
+import { flushAnalyticsQueue, trackAnalyticsEvent } from '@/lib/analytics-telemetry';
 import { useLocaleText } from '@/providers';
 import { trackVisitorEvent } from '@/lib/visitor-analytics';
 
@@ -95,6 +96,15 @@ export default function VideoPlayer({
 
     lastReportedErrorRef.current = deduplicationKey;
     void api.recordPlaybackError(playbackSessionId, errorCode).catch(() => undefined);
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: 'playback_error',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: Number(contentId) || null,
+      position_seconds: Math.floor(currentTimeRef.current || 0),
+      metadata: { error_code: errorCode },
+    });
     if (!hasStartedPlaybackRef.current && !hasReportedStartupFailureRef.current) {
       hasReportedStartupFailureRef.current = true;
       const durationMs = Math.min(120_000, Math.max(0, Math.round(performance.now() - (playbackStartTimeRef.current ?? performance.now()))));
@@ -107,6 +117,15 @@ export default function VideoPlayer({
     hasStartedPlaybackRef.current = true;
     const durationMs = Math.min(120_000, Math.max(0, Math.round(performance.now() - (playbackStartTimeRef.current ?? performance.now()))));
     void api.recordPlaybackEvent(playbackSessionId, 'started', durationMs).catch(() => undefined);
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: 'playback_started',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: Number(contentId) || null,
+      position_seconds: Math.floor(currentTimeRef.current || 0),
+      buffer_ms: durationMs,
+    });
     trackVisitorEvent('playback_started', { path: `/watch/${contentType}/${contentId}`, contentType, contentId, playbackSessionId });
   }, [contentId, contentType, playbackSessionId]);
 
@@ -128,6 +147,14 @@ export default function VideoPlayer({
     });
     if (progress >= 90 && !reportedProgressRef.current.has(90)) {
       reportedProgressRef.current.add(90);
+      trackAnalyticsEvent({
+        event_category: 'playback',
+        event_type: 'playback_completed',
+        playback_session_id: playbackSessionId,
+        content_type: contentType,
+        content_id: Number(contentId) || null,
+        position_seconds: Math.floor(time),
+      });
       trackVisitorEvent('playback_completed', {
         path: `/watch/${contentType}/${contentId}`,
         contentType,
@@ -144,7 +171,15 @@ export default function VideoPlayer({
     if (now - lastRebufferReportedAtRef.current < 10_000) return;
     lastRebufferReportedAtRef.current = now;
     void api.recordPlaybackEvent(playbackSessionId, 'rebuffered').catch(() => undefined);
-  }, [playbackSessionId]);
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: 'playback_buffering_started',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: Number(contentId) || null,
+      position_seconds: Math.floor(currentTimeRef.current || 0),
+    });
+  }, [contentId, contentType, playbackSessionId]);
 
   useEffect(() => {
     if (!playbackSessionId) return;
@@ -158,8 +193,30 @@ export default function VideoPlayer({
         }
       }).catch(() => setSessionState({ playbackSessionId, valid: false }));
     }, 45_000);
+    const heartbeatTimer = window.setInterval(() => {
+      if (!hasStartedPlaybackRef.current) return;
+      trackAnalyticsEvent({
+        event_category: 'playback',
+        event_type: 'playback_heartbeat',
+        playback_session_id: playbackSessionId,
+        content_type: contentType,
+        content_id: Number(contentId) || null,
+        position_seconds: Math.floor(currentTimeRef.current || 0),
+        watched_seconds: 15,
+      });
+    }, 15_000);
     return () => {
       window.clearInterval(timer);
+      window.clearInterval(heartbeatTimer);
+      trackAnalyticsEvent({
+        event_category: 'playback',
+        event_type: 'playback_ended',
+        playback_session_id: playbackSessionId,
+        content_type: contentType,
+        content_id: Number(contentId) || null,
+        position_seconds: Math.floor(currentTimeRef.current || 0),
+      });
+      void flushAnalyticsQueue();
       void api.endPlaybackSession(playbackSessionId).catch(() => undefined);
     };
   }, [playbackSessionId, urlType, videoUrl]);
