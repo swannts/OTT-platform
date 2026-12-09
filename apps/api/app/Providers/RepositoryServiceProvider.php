@@ -5,8 +5,10 @@ namespace App\Providers;
 use App\Contracts\Repositories\AdminAuditRepositoryInterface;
 use App\Contracts\Repositories\EnterpriseAnalyticsRepositoryInterface;
 use App\Contracts\Services\AnalyticsIngestionServiceInterface;
+use App\Contracts\Services\EnterpriseAnalyticsHubServiceInterface;
 use App\Repositories\Analytics\EnterpriseAnalyticsRepository;
 use App\Services\Analytics\AnalyticsIngestionService;
+use App\Services\Analytics\EnterpriseAnalyticsHubService;
 use App\Contracts\Repositories\AdminAuthRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
@@ -246,6 +248,7 @@ class RepositoryServiceProvider extends ServiceProvider
         ExecutiveAnalyticsServiceInterface::class => ExecutiveAnalyticsService::class,
         EnterpriseAnalyticsRepositoryInterface::class => EnterpriseAnalyticsRepository::class,
         AnalyticsIngestionServiceInterface::class => AnalyticsIngestionService::class,
+        EnterpriseAnalyticsHubServiceInterface::class => EnterpriseAnalyticsHubService::class,
         DrmRepositoryInterface::class => DrmRepository::class,
         DrmConfigurationServiceInterface::class => DrmConfigurationService::class,
         CatalogRepositoryInterface::class => CatalogRepository::class,
