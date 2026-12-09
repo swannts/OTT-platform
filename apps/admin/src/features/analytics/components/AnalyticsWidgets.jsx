@@ -72,49 +72,63 @@ export function AnalyticsKpiCard({
       onClick={onClick}
       sx={{
         flex: 1,
+        width: '100%',
+        height: '100%',
         minWidth: 185,
+        display: 'flex',
+        flexDirection: 'column',
         cursor: onClick ? 'pointer' : 'default',
         transition: 'box-shadow 0.2s ease',
         '&:hover': onClick ? { boxShadow: (theme) => theme.customShadows?.z8 || 4 } : undefined,
       }}
     >
-      <CardContent sx={{ pb: hasSpark ? 1.5 : 2 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-          <Typography variant="caption" color="text.secondary" noWrap>
-            {title}
-          </Typography>
-          <Stack direction="row" spacing={0.5} alignItems="center">
-            {deltaNum !== null && !Number.isNaN(deltaNum) && (
-              <Chip
-                size="small"
-                color={deltaNum > 0 ? 'success' : deltaNum < 0 ? 'error' : 'default'}
-                variant="soft"
-                label={`${deltaNum > 0 ? '+' : ''}${deltaNum}%`}
-                sx={{ height: 20, fontSize: '0.6875rem' }}
-              />
-            )}
-            {badge && <Chip size="small" label={badge} variant="outlined" sx={{ height: 20 }} />}
+      <CardContent
+        sx={{
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          pb: 2,
+        }}
+      >
+        <Box>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+            <Typography variant="caption" color="text.secondary" noWrap>
+              {title}
+            </Typography>
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              {deltaNum !== null && !Number.isNaN(deltaNum) && (
+                <Chip
+                  size="small"
+                  color={deltaNum > 0 ? 'success' : deltaNum < 0 ? 'error' : 'default'}
+                  variant="soft"
+                  label={`${deltaNum > 0 ? '+' : ''}${deltaNum}%`}
+                  sx={{ height: 20, fontSize: '0.6875rem' }}
+                />
+              )}
+              {badge && <Chip size="small" label={badge} variant="outlined" sx={{ height: 20 }} />}
+            </Stack>
           </Stack>
-        </Stack>
 
-        {loading ? (
-          <Skeleton variant="text" width="60%" height={36} />
-        ) : (
-          <Typography variant="h5" sx={{ mt: 0.5, color: value === 'Unavailable' ? 'text.secondary' : `${color}.main` }}>
-            {value ?? 'Unavailable'}
-          </Typography>
-        )}
+          {loading ? (
+            <Skeleton variant="text" width="60%" height={36} />
+          ) : (
+            <Typography variant="h5" sx={{ mt: 0.5, color: value === 'Unavailable' ? 'text.secondary' : `${color}.main` }}>
+              {value ?? 'Unavailable'}
+            </Typography>
+          )}
+        </Box>
 
-        {hasSpark && !loading && (
-          <Box sx={{ mt: 1, height: 38 }}>
+        <Box sx={{ mt: 1, minHeight: 38 }}>
+          {hasSpark && !loading && (
             <Chart
               type="area"
               series={[{ name: title, data: sparkline.map((v) => Number(v || 0)) }]}
               options={sparkOptions}
               height={38}
             />
-          </Box>
-        )}
+          )}
+        </Box>
 
         {subtitle && (
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
