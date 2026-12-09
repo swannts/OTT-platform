@@ -10,6 +10,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class AdminFinanceAccountingService implements AdminFinanceAccountingServiceInterface
 {
@@ -220,6 +221,35 @@ final class AdminFinanceAccountingService implements AdminFinanceAccountingServi
                 'settled_at' => $isFull ? now('UTC') : null,
                 'updated_at' => now('UTC'),
             ]);
+
+            if ($amountMinor > 0) {
+                $docType = strtolower((string) $row->doc_type);
+                $lines = match ($docType) {
+                    'payable', 'ap' => [
+                        ['account_code' => '2000', 'debit_minor' => $amountMinor, 'credit_minor' => 0],
+                        ['account_code' => '1000', 'debit_minor' => 0, 'credit_minor' => $amountMinor],
+                    ],
+                    'credit_note' => [
+                        ['account_code' => '4000', 'debit_minor' => $amountMinor, 'credit_minor' => 0],
+                        ['account_code' => '1100', 'debit_minor' => 0, 'credit_minor' => $amountMinor],
+                    ],
+                    default => [
+                        ['account_code' => '1000', 'debit_minor' => $amountMinor, 'credit_minor' => 0],
+                        ['account_code' => '1100', 'debit_minor' => 0, 'credit_minor' => $amountMinor],
+                    ],
+                };
+                $this->accounting->postBalancedEntriesInTransaction(
+                    $actor,
+                    (string) $row->period,
+                    now('UTC')->toDateString(),
+                    (string) ($row->currency ?? 'BDT'),
+                    'ap_ar_settlement',
+                    $docId,
+                    sprintf('AP/AR %s settlement (%s)', $docType, $row->document_number ?? $docId),
+                    $lines
+                );
+            }
+
             $this->audit->record($actor, 'finance.document.settled', 'finance_ap_ar_document', $docId, ['settled_minor' => $row->settled_minor], ['settled_minor' => $nextSettled]);
 
             return $this->repository->findDocumentById($docId);
@@ -244,9 +274,178 @@ final class AdminFinanceAccountingService implements AdminFinanceAccountingServi
                 'paid_by' => $actor->getKey(),
                 'updated_at' => $now,
             ]);
+
+            if ((int) $row->amount_minor > 0) {
+                $this->accounting->postBalancedEntriesInTransaction(
+                    $actor,
+                    $period,
+                    $now->toDateString(),
+                    (string) ($row->currency ?? 'BDT'),
+                    'paid_expense',
+                    $claimId,
+                    sprintf('Paid expense claim %s (%s)', $claimId, trim($paymentReference)),
+                    [
+                        ['account_code' => '5200', 'debit_minor' => (int) $row->amount_minor, 'credit_minor' => 0],
+                        ['account_code' => '1000', 'debit_minor' => 0, 'credit_minor' => (int) $row->amount_minor],
+                    ]
+                );
+            }
+
             $this->audit->record($actor, 'finance.expense.marked_paid', 'finance_expense_claim', $claimId, null, ['payment_reference' => trim($paymentReference)]);
 
             return $this->repository->findExpenseClaimById($claimId);
         }, 3);
+    }
+
+    public function listAdjustments(?string $status): LengthAwarePaginator
+    {
+        return $this->repository->paginateAdjustments($status);
+    }
+
+    public function storeAdjustment(User $actor, array $data): object
+    {
+        $lines = $data['lines'];
+        $totalDebit = 0;
+        $totalCredit = 0;
+        foreach ($lines as $line) {
+            $debit = (int) ($line['debit_minor'] ?? 0);
+            $credit = (int) ($line['credit_minor'] ?? 0);
+            abort_if(($debit > 0) === ($credit > 0), 422, 'Each adjustment line must have either a positive debit or a positive credit.');
+            $totalDebit += $debit;
+            $totalCredit += $credit;
+        }
+        abort_if($totalDebit <= 0 || $totalDebit !== $totalCredit, 422, 'Adjustment lines must be balanced with debits equal to credits.');
+
+        $type = (string) ($data['adjustment_type'] ?? 'manual_adjustment');
+        $batchId = $data['reference_batch_id'] ?? null;
+        if ($type === 'settlement_correction') {
+            abort_unless(! empty($batchId) && $this->repository->settlementBatchExists((string) $batchId), 422, 'Settlement corrections require a valid reference_batch_id.');
+        }
+
+        $id = (string) Str::uuid7();
+        $now = now('UTC');
+        $this->repository->insertAdjustment([
+            'id' => $id,
+            'period' => $data['period'],
+            'entry_date' => $data['entry_date'],
+            'adjustment_type' => $type,
+            'reference_batch_id' => $batchId,
+            'currency' => strtoupper((string) ($data['currency'] ?? 'BDT')),
+            'reason' => trim((string) $data['reason']),
+            'lines' => json_encode($lines),
+            'total_minor' => $totalDebit,
+            'status' => 'pending_approval',
+            'submitted_by' => $actor->getKey(),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record($actor, 'finance.adjustment.submitted', 'finance_accounting_adjustment', $id, null, [
+            'period' => $data['period'],
+            'adjustment_type' => $type,
+            'total_minor' => $totalDebit,
+        ]);
+
+        return $this->repository->findAdjustmentById($id);
+    }
+
+    public function reviewAdjustment(User $actor, string $adjustmentId, array $data): object
+    {
+        return DB::transaction(function () use ($actor, $adjustmentId, $data): object {
+            $row = $this->repository->findAdjustmentById($adjustmentId, true);
+            abort_unless((bool) $row, 404, 'Accounting adjustment not found.');
+            abort_unless($row->status === 'pending_approval', 409, 'Only pending adjustments can be reviewed.');
+            abort_if((int) $row->submitted_by === (int) $actor->getKey(), 403, 'Independent approver required.');
+
+            $now = now('UTC');
+            $nextStatus = $data['decision'] === 'approve' ? 'approved' : 'rejected';
+            $journalId = null;
+
+            if ($nextStatus === 'approved') {
+                $lines = json_decode((string) $row->lines, true) ?: [];
+                $journalId = $this->accounting->postBalancedEntriesInTransaction(
+                    $actor,
+                    (string) $row->period,
+                    (string) $row->entry_date,
+                    (string) $row->currency,
+                    (string) $row->adjustment_type,
+                    $adjustmentId,
+                    (string) $row->reason,
+                    $lines
+                );
+            }
+
+            $this->repository->updateAdjustment($adjustmentId, [
+                'status' => $nextStatus,
+                'reviewed_by' => $actor->getKey(),
+                'reviewed_at' => $now,
+                'review_note' => trim((string) $data['note']),
+                'gl_journal_id' => $journalId,
+                'updated_at' => $now,
+            ]);
+
+            $this->audit->record($actor, 'finance.adjustment.'.$nextStatus, 'finance_accounting_adjustment', $adjustmentId, [
+                'status' => $row->status,
+            ], [
+                'status' => $nextStatus,
+                'gl_journal_id' => $journalId,
+                'note' => trim((string) $data['note']),
+            ]);
+
+            return $this->repository->findAdjustmentById($adjustmentId);
+        }, 3);
+    }
+
+    public function policies(): Collection
+    {
+        return $this->repository->listPolicies();
+    }
+
+    public function savePolicy(User $actor, array $data): object
+    {
+        $policy = $this->repository->upsertPolicy(
+            trim((string) $data['policy_key']),
+            $data['policy_value'],
+            $data['description'] ?? null,
+            (int) $actor->getKey()
+        );
+        $this->audit->record($actor, 'finance.accounting_policy.saved', 'finance_accounting_policy', (string) $policy->id, null, $data);
+
+        return $policy;
+    }
+
+    public function reconciliationReport(?string $period): array
+    {
+        $resolvedPeriod = $period ?: now('UTC')->format('Y-m');
+
+        return $this->repository->reconciliationReportData($resolvedPeriod);
+    }
+
+    public function exportGlCsv(?string $period, ?string $accountCode): StreamedResponse
+    {
+        $rows = $this->repository->glEntriesForExport($period, $accountCode);
+        $filename = 'gl-export-'.($period ?: 'all').'.csv';
+
+        return response()->streamDownload(function () use ($rows): void {
+            $handle = fopen('php://output', 'wb');
+            fputcsv($handle, ['id', 'period', 'entry_date', 'account_code', 'account_name', 'debit_minor', 'credit_minor', 'currency', 'source_type', 'source_id', 'description', 'created_at']);
+            foreach ($rows as $row) {
+                fputcsv($handle, [
+                    $row->id,
+                    $row->period,
+                    $row->entry_date,
+                    $row->account_code,
+                    $row->account_name,
+                    $row->debit_minor,
+                    $row->credit_minor,
+                    $row->currency,
+                    $row->source_type,
+                    $row->source_id,
+                    $row->description,
+                    $row->created_at,
+                ]);
+            }
+            fclose($handle);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

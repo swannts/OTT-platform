@@ -42,4 +42,24 @@ interface FinanceAccountingRepositoryInterface
     public function findExpenseClaimById(string $id, bool $lock = false): ?object;
 
     public function updateExpenseClaim(string $id, array $attributes): void;
+
+    public function settlementBatchExists(string $batchId): bool;
+
+    public function paginateAdjustments(?string $status, int $perPage = 25): LengthAwarePaginator;
+
+    public function insertAdjustment(array $attributes): void;
+
+    public function findAdjustmentById(string $id, bool $lock = false): ?object;
+
+    public function updateAdjustment(string $id, array $attributes): void;
+
+    public function listPolicies(): Collection;
+
+    public function findPolicyByKey(string $key): ?object;
+
+    public function upsertPolicy(string $key, array $value, ?string $description, int $actorId): object;
+
+    public function reconciliationReportData(string $period): array;
+
+    public function glEntriesForExport(?string $period, ?string $accountCode): Collection;
 }

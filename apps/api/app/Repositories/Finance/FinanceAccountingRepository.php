@@ -178,4 +178,129 @@ final class FinanceAccountingRepository implements FinanceAccountingRepositoryIn
     {
         DB::table('finance_expense_claims')->where('id', $id)->update($attributes);
     }
+
+    public function settlementBatchExists(string $batchId): bool
+    {
+        return DB::table('finance_settlement_batches')->where('id', $batchId)->exists();
+    }
+
+    public function paginateAdjustments(?string $status, int $perPage = 25): LengthAwarePaginator
+    {
+        return DB::table('finance_accounting_adjustments')
+            ->when($status, fn ($q) => $q->where('status', $status))
+            ->orderByDesc('created_at')
+            ->paginate($perPage);
+    }
+
+    public function insertAdjustment(array $attributes): void
+    {
+        DB::table('finance_accounting_adjustments')->insert($attributes);
+    }
+
+    public function findAdjustmentById(string $id, bool $lock = false): ?object
+    {
+        $query = DB::table('finance_accounting_adjustments')->where('id', $id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function updateAdjustment(string $id, array $attributes): void
+    {
+        DB::table('finance_accounting_adjustments')->where('id', $id)->update($attributes);
+    }
+
+    public function listPolicies(): Collection
+    {
+        return DB::table('finance_accounting_policies')->orderBy('policy_key')->get();
+    }
+
+    public function findPolicyByKey(string $key): ?object
+    {
+        return DB::table('finance_accounting_policies')->where('policy_key', $key)->first();
+    }
+
+    public function upsertPolicy(string $key, array $value, ?string $description, int $actorId): object
+    {
+        $now = now('UTC');
+        $existing = $this->findPolicyByKey($key);
+        if ($existing) {
+            DB::table('finance_accounting_policies')->where('id', $existing->id)->update([
+                'policy_value' => json_encode($value),
+                'description' => $description ?? $existing->description,
+                'updated_by' => $actorId,
+                'updated_at' => $now,
+            ]);
+        } else {
+            DB::table('finance_accounting_policies')->insert([
+                'id' => (string) \Illuminate\Support\Str::uuid7(),
+                'policy_key' => $key,
+                'policy_value' => json_encode($value),
+                'description' => $description,
+                'updated_by' => $actorId,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        return $this->findPolicyByKey($key);
+    }
+
+    public function reconciliationReportData(string $period): array
+    {
+        $start = \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $period.'-01', 'UTC')->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        $collectedPayments = DB::table('verified_payments')
+            ->whereNotNull('fulfilled_at')
+            ->whereBetween('fulfilled_at', [$start->toDateTimeString(), $end->toDateTimeString()])
+            ->selectRaw('currency, COUNT(*) as payment_count, COALESCE(SUM(amount_minor), 0) as gross_minor')
+            ->groupBy('currency')
+            ->get();
+
+        $settlements = DB::table('finance_settlement_batches')
+            ->where('period', $period)
+            ->selectRaw('currency, status, COUNT(*) as batch_count, COALESCE(SUM(total_gross_minor), 0) as gross_minor, COALESCE(SUM(total_fee_minor), 0) as fee_minor, COALESCE(SUM(total_net_minor), 0) as net_minor')
+            ->groupBy('currency', 'status')
+            ->get();
+
+        $trialBalance = DB::table('finance_gl_entries as gl')
+            ->leftJoin('finance_gl_accounts as acc', 'acc.code', '=', 'gl.account_code')
+            ->where('gl.period', $period)
+            ->selectRaw('gl.account_code, acc.name as account_name, acc.account_type, gl.currency, COALESCE(SUM(gl.debit_minor), 0) as debit_minor, COALESCE(SUM(gl.credit_minor), 0) as credit_minor')
+            ->groupBy('gl.account_code', 'acc.name', 'acc.account_type', 'gl.currency')
+            ->orderBy('gl.account_code')
+            ->get();
+
+        $openDocuments = DB::table('finance_ap_ar_documents')
+            ->where('period', $period)
+            ->whereIn('status', ['pending_approval', 'approved'])
+            ->selectRaw('doc_type, currency, COUNT(*) as doc_count, COALESCE(SUM(total_minor - settled_minor), 0) as open_minor')
+            ->groupBy('doc_type', 'currency')
+            ->get();
+
+        return [
+            'period' => $period,
+            'collected_payments' => $collectedPayments,
+            'settlements' => $settlements,
+            'trial_balance' => $trialBalance,
+            'open_ap_ar' => $openDocuments,
+        ];
+    }
+
+    public function glEntriesForExport(?string $period, ?string $accountCode): Collection
+    {
+        return DB::table('finance_gl_entries as gl')
+            ->leftJoin('finance_gl_accounts as acc', 'acc.code', '=', 'gl.account_code')
+            ->when($period, fn ($q) => $q->where('gl.period', $period))
+            ->when($accountCode, fn ($q) => $q->where('gl.account_code', $accountCode))
+            ->select('gl.id', 'gl.period', 'gl.entry_date', 'gl.account_code', 'acc.name as account_name', 'gl.debit_minor', 'gl.credit_minor', 'gl.currency', 'gl.source_type', 'gl.source_id', 'gl.description', 'gl.created_at')
+            ->orderBy('gl.period')
+            ->orderBy('gl.entry_date')
+            ->orderBy('gl.created_at')
+            ->limit(10000)
+            ->get();
+    }
 }

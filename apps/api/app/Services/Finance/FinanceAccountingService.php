@@ -302,8 +302,16 @@ class FinanceAccountingService
     /**
      * @param  array<int, array<string, mixed>>  $lines
      */
-    public function postManualJournal(User $actor, string $period, string $entryDate, string $currency, string $description, array $lines): void
-    {
+    public function postBalancedEntriesInTransaction(
+        User $actor,
+        string $period,
+        string $entryDate,
+        string $currency,
+        string $sourceType,
+        string $sourceId,
+        string $description,
+        array $lines
+    ): string {
         $this->ensureDefaultChart();
 
         $totalDebit = 0;
@@ -321,35 +329,54 @@ class FinanceAccountingService
             throw new RuntimeException('Journal entry must be balanced with positive total debits equal to credits.');
         }
 
-        DB::transaction(function () use ($actor, $period, $entryDate, $currency, $description, $lines): void {
-            $this->assertPeriodWritable($period);
-            $journalId = (string) Str::uuid7();
-            $now = now('UTC');
-            $rows = [];
-            foreach ($lines as $line) {
-                $rows[] = [
-                    'id' => (string) Str::uuid7(),
-                    'period' => $period,
-                    'entry_date' => $entryDate,
-                    'account_code' => (string) $line['account_code'],
-                    'debit_minor' => (int) ($line['debit_minor'] ?? 0),
-                    'credit_minor' => (int) ($line['credit_minor'] ?? 0),
-                    'currency' => strtoupper($currency),
-                    'source_type' => 'manual_journal',
-                    'source_id' => $journalId,
-                    'description' => $description,
-                    'created_by' => $actor->getKey(),
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
-            }
-
-            DB::table('finance_gl_entries')->insert($rows);
-            $this->audit->record($actor, 'finance.gl.journal_posted', 'finance_gl_journal', $journalId, null, [
+        $this->assertPeriodWritable($period);
+        $now = now('UTC');
+        $rows = [];
+        foreach ($lines as $line) {
+            $rows[] = [
+                'id' => (string) Str::uuid7(),
                 'period' => $period,
+                'entry_date' => $entryDate,
+                'account_code' => (string) $line['account_code'],
+                'debit_minor' => (int) ($line['debit_minor'] ?? 0),
+                'credit_minor' => (int) ($line['credit_minor'] ?? 0),
                 'currency' => strtoupper($currency),
-                'lines' => count($rows),
-            ]);
+                'source_type' => $sourceType,
+                'source_id' => $sourceId,
+                'description' => $description,
+                'created_by' => $actor->getKey(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        DB::table('finance_gl_entries')->insert($rows);
+        $this->audit->record($actor, 'finance.gl.journal_posted', 'finance_gl_journal', $sourceId, null, [
+            'period' => $period,
+            'source_type' => $sourceType,
+            'currency' => strtoupper($currency),
+            'lines' => count($rows),
+        ]);
+
+        return $sourceId;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $lines
+     */
+    public function postManualJournal(User $actor, string $period, string $entryDate, string $currency, string $description, array $lines): void
+    {
+        DB::transaction(function () use ($actor, $period, $entryDate, $currency, $description, $lines): void {
+            $this->postBalancedEntriesInTransaction(
+                $actor,
+                $period,
+                $entryDate,
+                $currency,
+                'manual_journal',
+                (string) Str::uuid7(),
+                $description,
+                $lines
+            );
         }, 3);
     }
 }

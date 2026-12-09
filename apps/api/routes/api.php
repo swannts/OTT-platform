@@ -450,6 +450,13 @@ Route::prefix('admin')->group(function () {
         Route::post('finance/accounting/documents', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'storeDocument'])->middleware('explicit.permission:finance.accounting.manage');
         Route::post('finance/accounting/documents/{doc}/review', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reviewDocument'])->middleware('explicit.permission:finance.accounting.approve');
         Route::post('finance/accounting/documents/{doc}/settle', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'settleDocument'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/accounting/adjustments', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'adjustments'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/adjustments', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'storeAdjustment'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::post('finance/accounting/adjustments/{adjustment}/review', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reviewAdjustment'])->middleware('explicit.permission:finance.accounting.approve');
+        Route::get('finance/accounting/policies', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'policies'])->middleware('explicit.permission:finance.accounting.view');
+        Route::post('finance/accounting/policies', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'savePolicy'])->middleware('explicit.permission:finance.accounting.manage');
+        Route::get('finance/accounting/reconciliation-report', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'reconciliationReport'])->middleware('explicit.permission:finance.accounting.view');
+        Route::get('finance/accounting/export', [\App\Http\Controllers\API\AdminFinanceAccountingController::class, 'exportGl'])->middleware('explicit.permission:finance.accounting.view');
         Route::get('finance/royalties/rules', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'rules'])->middleware('explicit.permission:finance.royalties.view');
         Route::post('finance/royalties/rules', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'storeRule'])->middleware('explicit.permission:finance.royalties.manage');
         Route::post('finance/royalties/rules/{rule}/approve', [\App\Http\Controllers\API\AdminRoyaltyController::class, 'approveRule'])->middleware('explicit.permission:finance.royalties.approve');

@@ -5,6 +5,7 @@ namespace App\Contracts\Services;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 interface AdminFinanceAccountingServiceInterface
 {
@@ -35,4 +36,18 @@ interface AdminFinanceAccountingServiceInterface
     public function settleDocument(User $actor, string $docId, int $amountMinor): object;
 
     public function markExpensePaid(User $actor, string $claimId, string $paymentReference): object;
+
+    public function listAdjustments(?string $status): LengthAwarePaginator;
+
+    public function storeAdjustment(User $actor, array $data): object;
+
+    public function reviewAdjustment(User $actor, string $adjustmentId, array $data): object;
+
+    public function policies(): Collection;
+
+    public function savePolicy(User $actor, array $data): object;
+
+    public function reconciliationReport(?string $period): array;
+
+    public function exportGlCsv(?string $period, ?string $accountCode): StreamedResponse;
 }
