@@ -6,8 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Payments\CalculatePayPerViewPriceRequest;
 use App\Http\Requests\API\Payments\CalculateSubscriptionPriceRequest;
 use App\Http\Requests\API\Payments\CreateMobilePaymentIntentRequest;
+use App\Http\Requests\API\Payments\DecryptPaymentUrlRequest;
+use App\Http\Requests\API\Payments\GetPlansRequest;
+use App\Http\Requests\API\Payments\GetTrialEligibilityRequest;
+use App\Http\Requests\API\Payments\PaymentWebhookRequest;
 use App\Http\Requests\API\Payments\ProcessPayPerViewPaymentRequest;
 use App\Http\Requests\API\Payments\ProcessSubscriptionPaymentRequest;
+use App\Http\Requests\API\Payments\UserSubscriptionRequest;
 use App\Http\Requests\API\Payments\ValidateCouponRequest;
 use App\Http\Requests\API\Payments\VerifyMobilePaymentIntentRequest;
 use App\Http\Requests\API\Payments\VerifyPayPerViewPaymentRequest;
@@ -25,7 +30,7 @@ use App\Services\Payments\TrialEnrollmentService;
 use App\Support\Playback\TrustedCountryResolver;
 use Carbon\Carbon;
 use Exception;
-use Illuminate\Http\Request;
+use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -66,7 +71,7 @@ class WebPaymentApiController extends Controller
     /**
      * Get all active subscription plans with full limitations and pricing
      */
-    public function getPlans(Request $request)
+    public function getPlans(GetPlansRequest $request)
     {
         $plans = Plan::with(['planLimitation', 'regionalPrices'])
             ->where('status', 1)
@@ -84,13 +89,8 @@ class WebPaymentApiController extends Controller
         return ApiResponse::success(PlanResource::collection($plans), 'Plans retrieved successfully', 200);
     }
 
-    public function getTrialEligibility(Request $request)
+    public function getTrialEligibility(GetTrialEligibilityRequest $request)
     {
-        $request->validate([
-            'plan_id' => ['required'],
-            'country_code' => ['nullable', 'string', 'max:8'],
-        ]);
-
         $plan = Plan::findByRouteIdentifier($request->input('plan_id'));
         if ($plan && (int) $plan->status !== 1) {
             $plan = null;
@@ -110,7 +110,7 @@ class WebPaymentApiController extends Controller
         );
     }
 
-    public function createTrialEnrollment(Request $request, TrialEnrollmentService $enrollments)
+    public function createTrialEnrollment(UserSubscriptionRequest $request, TrialEnrollmentService $enrollments)
     {
         return ApiResponse::error(
             'International SetupIntent trial enrollment is disabled for Bangladesh checkout. Eligible users can start a free trial without storing a card.',
@@ -169,7 +169,7 @@ class WebPaymentApiController extends Controller
     }
 
     /** Receive provider-confirmed Stripe payments even if the client disconnects. */
-    public function stripeWebhook(Request $request)
+    public function stripeWebhook(PaymentWebhookRequest $request)
     {
         $secret = (string) config('services.stripe.webhook_secret', env('STRIPE_WEBHOOK_SECRET', ''));
         if ($secret === '') {
@@ -246,7 +246,7 @@ class WebPaymentApiController extends Controller
     }
 
     /** Receive captured Razorpay payments using their signed raw request body. */
-    public function razorpayWebhook(Request $request)
+    public function razorpayWebhook(PaymentWebhookRequest $request)
     {
         $secret = (string) config('services.razorpay.webhook_secret', '');
         $signature = (string) $request->header('X-Razorpay-Signature');
@@ -340,7 +340,7 @@ class WebPaymentApiController extends Controller
     }
 
     /** Verify provider signature, confirm through Paystack, then fulfill once. */
-    public function paystackWebhook(Request $request)
+    public function paystackWebhook(PaymentWebhookRequest $request)
     {
         $payload = $request->getContent();
         $secret = (string) GetpaymentMethod('paystack_secretkey');
@@ -397,7 +397,7 @@ class WebPaymentApiController extends Controller
     }
 
     /** Verify and reconcile RevenueCat lifecycle events using the raw body HMAC. */
-    public function revenueCatWebhook(Request $request)
+    public function revenueCatWebhook(PaymentWebhookRequest $request)
     {
         $secret = (string) config('services.revenuecat.webhook_secret', '');
         $header = (string) $request->header('X-RevenueCat-Webhook-Signature');
@@ -626,7 +626,7 @@ class WebPaymentApiController extends Controller
     /**
      * Get the authenticated user's current active subscription details
      */
-    public function getUserSubscription(Request $request)
+    public function getUserSubscription(UserSubscriptionRequest $request)
     {
         $user = Auth::user();
         $subscription = Subscription::with(['plan.planLimitation.limitation_data', 'subscription_transaction'])
@@ -657,7 +657,7 @@ class WebPaymentApiController extends Controller
     /**
      * Cancel the user's active subscription
      */
-    public function cancelSubscription(Request $request)
+    public function cancelSubscription(UserSubscriptionRequest $request)
     {
         $user = Auth::user();
         $subscription = Subscription::where('user_id', $user->id)
@@ -696,7 +696,7 @@ class WebPaymentApiController extends Controller
     /**
      * Get user billing and transaction history
      */
-    public function getBillingHistory(Request $request)
+    public function getBillingHistory(UserSubscriptionRequest $request)
     {
         $user = Auth::user();
         $payments = VerifiedPayment::query()->where('user_id', $user->id)
@@ -860,14 +860,10 @@ class WebPaymentApiController extends Controller
     /**
      * Decrypt protected video stream URL for authorized player sessions
      */
-    public function decryptUrl(Request $request)
+    public function decryptUrl(DecryptPaymentUrlRequest $request)
     {
-        $request->validate([
-            'encrypted_url' => 'required|string',
-        ]);
-
         try {
-            $decrypted = Crypt::decryptString($request->encrypted_url);
+            $decrypted = Crypt::decryptString($request->validated('encrypted_url'));
             return ApiResponse::success(['url' => $decrypted], 'URL decrypted successfully.', 200);
         } catch (Exception $e) {
             return ApiResponse::error('Invalid or corrupted encrypted URL.', 400);
@@ -883,7 +879,7 @@ class WebPaymentApiController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function resolveTrialEligibility(User $user, Plan $plan, Request $request, ?string $countryCode = null): array
+    private function resolveTrialEligibility(User $user, Plan $plan, FormRequest $request, ?string $countryCode = null): array
     {
         $resolvedCountry = $countryCode ?: app(TrustedCountryResolver::class)->resolve($request);
         $withMethod = $this->trialEligibility->evaluate($user, $plan, $resolvedCountry, true);

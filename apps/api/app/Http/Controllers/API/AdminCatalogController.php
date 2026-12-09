@@ -5,13 +5,13 @@ namespace App\Http\Controllers\API;
 use App\Contracts\Services\CatalogServiceInterface;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Catalog\BulkImportCatalogRequest;
+use App\Http\Requests\API\Catalog\DestroyCatalogContentRequest;
 use App\Http\Requests\API\Catalog\ListEntertainmentsRequest;
+use App\Http\Requests\API\Catalog\ShowCatalogEntertainmentRequest;
 use App\Http\Requests\API\Catalog\StoreEntertainmentRequest;
 use App\Http\Requests\API\Catalog\UpdateEntertainmentRequest;
 use App\Http\Resources\API\Catalog\EntertainmentResource;
-use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Modules\Entertainment\Models\Entertainment;
 
 class AdminCatalogController extends Controller
@@ -44,10 +44,8 @@ class AdminCatalogController extends Controller
         return (new EntertainmentResource($entertainment))->response()->setStatusCode(201);
     }
 
-    public function showEntertainment(Request $request, Entertainment $entertainment): EntertainmentResource
+    public function showEntertainment(ShowCatalogEntertainmentRequest $request, Entertainment $entertainment): EntertainmentResource
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.view'), 403);
-
         return new EntertainmentResource(
             $entertainment->load('plan:id,name,level'),
             null,
@@ -63,10 +61,8 @@ class AdminCatalogController extends Controller
         return new EntertainmentResource($updated);
     }
 
-    public function destroyEntertainment(Request $request, Entertainment $entertainment): JsonResponse
+    public function destroyEntertainment(DestroyCatalogContentRequest $request, Entertainment $entertainment): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.delete'), 403);
-
         $this->catalog->deleteEntertainment($entertainment, $request->user());
 
         return response()->json(['data' => ['deleted' => true]]);

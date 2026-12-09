@@ -7,10 +7,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\API\Approvals\AssignApprovalSubjectRequest;
 use App\Http\Requests\API\Approvals\ListApprovalInboxRequest;
 use App\Http\Requests\API\Approvals\ListApprovalReviewersRequest;
+use App\Http\Requests\API\Approvals\ViewApprovalAssignmentHistoryRequest;
 use App\Http\Resources\API\Approvals\AdminApprovalInboxResource;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 final class AdminApprovalInboxController extends Controller
 {
@@ -57,7 +57,7 @@ final class AdminApprovalInboxController extends Controller
         ));
     }
 
-    public function assignmentHistory(Request $request, string $domain, string $subject): JsonResponse
+    public function assignmentHistory(ViewApprovalAssignmentHistoryRequest $request, string $domain, string $subject): JsonResponse
     {
         return response()->json(['data' => $this->inbox->assignmentHistory($request->user(), $domain, $subject)]);
     }

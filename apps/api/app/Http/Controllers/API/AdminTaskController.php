@@ -12,10 +12,10 @@ use App\Http\Requests\API\Tasks\SetRecurringTaskActiveRequest;
 use App\Http\Requests\API\Tasks\StoreRecurringTaskRequest;
 use App\Http\Requests\API\Tasks\StoreTaskRequest;
 use App\Http\Requests\API\Tasks\UpdateTaskRequest;
+use App\Http\Requests\API\Tasks\ViewAdminTaskRequest;
 use App\Http\Resources\API\Tasks\AdminTaskResource;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 final class AdminTaskController extends Controller
 {
@@ -35,12 +35,12 @@ final class AdminTaskController extends Controller
         return response()->json(['data' => $this->tasks->assignees($request->user(), $filters['search'] ?? null)]);
     }
 
-    public function departments(Request $request): JsonResponse
+    public function departments(ViewAdminTaskRequest $request): JsonResponse
     {
         return response()->json(['data' => $this->tasks->departments($request->user())]);
     }
 
-    public function recurringIndex(Request $request): JsonResponse
+    public function recurringIndex(ViewAdminTaskRequest $request): JsonResponse
     {
         return response()->json(['data' => $this->tasks->recurringIndex($request->user())]);
     }
@@ -61,7 +61,7 @@ final class AdminTaskController extends Controller
         );
     }
 
-    public function show(Request $request, string $task): AdminTaskResource
+    public function show(ViewAdminTaskRequest $request, string $task): AdminTaskResource
     {
         return new AdminTaskResource($this->tasks->show($request->user(), $task));
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Contracts\Services\CatalogServiceInterface;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\Catalog\DestroyCatalogContentRequest;
 use App\Http\Requests\API\Catalog\ListEpisodesRequest;
 use App\Http\Requests\API\Catalog\ListSeasonsRequest;
 use App\Http\Requests\API\Catalog\StoreEpisodeRequest;
@@ -12,9 +13,7 @@ use App\Http\Requests\API\Catalog\UpdateEpisodeRequest;
 use App\Http\Requests\API\Catalog\UpdateSeasonRequest;
 use App\Http\Resources\API\Catalog\EpisodeResource;
 use App\Http\Resources\API\Catalog\SeasonResource;
-use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Modules\Episode\Models\Episode;
 use Modules\Season\Models\Season;
 
@@ -46,10 +45,8 @@ class AdminCatalogSeasonEpisodeController extends Controller
         return new SeasonResource($this->catalog->updateSeason($season, $request->validated(), $request->user()));
     }
 
-    public function destroySeason(Request $request, Season $season): JsonResponse
+    public function destroySeason(DestroyCatalogContentRequest $request, Season $season): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.delete'), 403);
-
         $this->catalog->deleteSeason($season, $request->user());
 
         return response()->json(['data' => ['deleted' => true]]);
@@ -84,10 +81,8 @@ class AdminCatalogSeasonEpisodeController extends Controller
         return new EpisodeResource($this->catalog->updateEpisode($episode, $request->validated(), $request->user()));
     }
 
-    public function destroyEpisode(Request $request, Episode $episode): JsonResponse
+    public function destroyEpisode(DestroyCatalogContentRequest $request, Episode $episode): JsonResponse
     {
-        abort_unless(ExplicitPermission::allows($request->user(), 'content.delete'), 403);
-
         return response()->json(['data' => $this->catalog->deleteEpisode($episode, $request->user())]);
     }
 }
