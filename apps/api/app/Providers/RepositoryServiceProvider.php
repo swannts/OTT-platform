@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
 use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
+use App\Contracts\Repositories\AdvertisingOpsRepositoryInterface;
 use App\Contracts\Repositories\CatalogImportRunRepositoryInterface;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
 use App\Contracts\Repositories\ContentAcquisitionRepositoryInterface;
@@ -32,6 +33,7 @@ use App\Contracts\Repositories\SupportResponseTemplateRepositoryInterface;
 use App\Contracts\Repositories\TechnicalOperationsRepositoryInterface;
 use App\Contracts\Repositories\VideoCatalogRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
+use App\Contracts\Services\AdminAdvertisingOpsServiceInterface;
 use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Contracts\Services\AdminCmsBlogServiceInterface;
 use App\Contracts\Services\AdminCmsFaqServiceInterface;
@@ -65,6 +67,7 @@ use App\Contracts\Services\CatalogServiceInterface;
 use App\Contracts\Services\ContentReleaseCalendarServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
+use App\Repositories\Advertising\AdvertisingOpsRepository;
 use App\Repositories\Cms\AdminCmsFaqRepository;
 use App\Repositories\Cms\AdminCmsPageRepository;
 use App\Repositories\Content\CatalogImportRunRepository;
@@ -95,6 +98,7 @@ use App\Repositories\Subscriptions\SubscriptionRepository;
 use App\Repositories\Support\SupportRepository;
 use App\Repositories\Support\SupportResponseTemplateRepository;
 use App\Services\Admin\AdminApprovalInboxService;
+use App\Services\Advertising\AdminAdvertisingOpsService;
 use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminCmsBlogService;
 use App\Services\Admin\AdminCmsFaqService;
@@ -189,6 +193,8 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminSubscriptionOpsServiceInterface::class => AdminSubscriptionOpsService::class,
         SubscriptionRepositoryInterface::class => SubscriptionRepository::class,
         AdminSubscriptionServiceInterface::class => AdminSubscriptionService::class,
+        AdvertisingOpsRepositoryInterface::class => AdvertisingOpsRepository::class,
+        AdminAdvertisingOpsServiceInterface::class => AdminAdvertisingOpsService::class,
         AdminTaskServiceInterface::class => AdminTaskService::class,
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,

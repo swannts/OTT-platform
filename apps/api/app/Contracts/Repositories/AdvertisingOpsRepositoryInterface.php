@@ -1,0 +1,30 @@
+<?php
+
+namespace App\Contracts\Repositories;
+
+interface AdvertisingOpsRepositoryInterface
+{
+    public function getOverviewData(): array;
+
+    public function insertAgency(array $attributes): void;
+
+    public function findAgencyById(string $id): ?object;
+
+    public function insertAdvertiser(array $attributes): void;
+
+    public function findAdvertiserById(string $id): ?object;
+
+    public function insertDisplayCampaign(array $attributes): void;
+
+    public function findDisplayCampaignById(string $id): ?object;
+
+    public function updateDisplayCampaign(string $id, array $attributes): void;
+
+    public function insertInvoice(array $attributes): void;
+
+    public function findInvoiceById(string $id): ?object;
+
+    public function insertHomepageExperiment(array $attributes): void;
+
+    public function findHomepageExperimentById(string $id): ?object;
+}
