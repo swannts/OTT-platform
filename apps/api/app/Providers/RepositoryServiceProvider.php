@@ -2,22 +2,30 @@
 
 namespace App\Providers;
 
+use App\Contracts\Repositories\AdminCmsFaqRepositoryInterface;
+use App\Contracts\Repositories\AdminCmsPageRepositoryInterface;
 use App\Contracts\Repositories\CatalogRepositoryInterface;
 use App\Contracts\Repositories\DrmRepositoryInterface;
 use App\Contracts\Repositories\ExecutiveAnalyticsRepositoryInterface;
 use App\Contracts\Services\AdminApprovalInboxServiceInterface;
 use App\Contracts\Services\AdminAutomationServiceInterface;
 use App\Contracts\Services\AdminCmsBlogServiceInterface;
+use App\Contracts\Services\AdminCmsFaqServiceInterface;
+use App\Contracts\Services\AdminCmsPageServiceInterface;
 use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Contracts\Services\CatalogServiceInterface;
 use App\Contracts\Services\DrmConfigurationServiceInterface;
 use App\Contracts\Services\ExecutiveAnalyticsServiceInterface;
+use App\Repositories\Cms\AdminCmsFaqRepository;
+use App\Repositories\Cms\AdminCmsPageRepository;
 use App\Repositories\Content\CatalogRepository;
 use App\Repositories\Executive\ExecutiveAnalyticsRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Services\Admin\AdminApprovalInboxService;
 use App\Services\Admin\AdminAutomationService;
 use App\Services\Admin\AdminCmsBlogService;
+use App\Services\Admin\AdminCmsFaqService;
+use App\Services\Admin\AdminCmsPageService;
 use App\Services\Admin\AdminTaskService;
 use App\Services\Content\CatalogService;
 use App\Services\Executive\ExecutiveAnalyticsService;
@@ -38,5 +46,9 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminAutomationServiceInterface::class => AdminAutomationService::class,
         AdminApprovalInboxServiceInterface::class => AdminApprovalInboxService::class,
         AdminCmsBlogServiceInterface::class => AdminCmsBlogService::class,
+        AdminCmsFaqRepositoryInterface::class => AdminCmsFaqRepository::class,
+        AdminCmsFaqServiceInterface::class => AdminCmsFaqService::class,
+        AdminCmsPageRepositoryInterface::class => AdminCmsPageRepository::class,
+        AdminCmsPageServiceInterface::class => AdminCmsPageService::class,
     ];
 }
