@@ -607,7 +607,7 @@ export function MarketingOperationsPage() {
           <AccordionSummary expandIcon={<Box component="span" aria-hidden="true" sx={{ fontSize: 22, lineHeight: 1 }}>⌄</Box>}><Box><Typography variant="subtitle2">Optional poster artwork</Typography><Typography variant="caption" color="text.secondary">The homepage hero uses the wide image above. Add this portrait image only when another banner surface needs a poster; it is optional.</Typography></Box></AccordionSummary>
           <AccordionDetails><BannerArtworkField kind="poster" value={posterPreview} onChange={setPosterPreview} onUpload={uploadBannerImage} onError={(cause) => setError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} /></AccordionDetails>
         </Accordion>
-        <Field.Text name="click_url" label="Click destination (https://...)" helperText="Leave blank to use the linked content destination." />
+        <Field.Text name="click_url" label="Click destination (https://... or /path)" helperText="Leave blank to use the linked content destination." />
         <Grid container spacing={1.5}>
           <Grid item xs={12} md={6}><Field.Text name="description" label="Description (English)" multiline minRows={3} inputProps={{ maxLength: 5000 }} /></Grid>
           <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description (Bangla)" multiline minRows={3} inputProps={{ maxLength: 5000 }} /></Grid>

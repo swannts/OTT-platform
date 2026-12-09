@@ -27,7 +27,7 @@ class SaveMarketingBannerRequest extends FormRequest
             'poster_url' => ['nullable', 'string', 'max:2048'],
             'description' => ['nullable', 'string', 'max:5000'],
             'description_bn' => ['nullable', 'string', 'max:5000'],
-            'click_url' => ['nullable', 'url', 'regex:/^https?:\/\//i', 'max:2048'],
+            'click_url' => ['nullable', 'string', 'max:2048', 'regex:/^(https?:\/\/[^\s]+|\/(?!\/)[^\s]*)$/i'],
             'status' => ['required', 'boolean'],
             'starts_at' => ['nullable', 'date'],
             'ends_at' => ['nullable', 'date', 'after:starts_at'],
