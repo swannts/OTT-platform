@@ -29,121 +29,11 @@ class PaymentGatewayCheckoutService
      */
     public function createMobilePaymentIntent(User $user, Request $request): array
     {
-        $purchaseType = $request->string('purchase_type')->toString();
-        if ($purchaseType === 'subscription') {
-            $plan = Plan::with('planLimitation')->where('id', $request->integer('plan_id'))->where('status', 1)->first();
-            if (! $plan) {
-                return ['ok' => false, 'message' => 'Selected plan is invalid or inactive.', 'status' => 404];
-            }
-
-            $useTrial = $request->has('use_trial') ? $request->boolean('use_trial') : true;
-            $enrollTrialOnly = $request->boolean('enroll_trial_only');
-            if ($useTrial) {
-                $countryCode = app(TrustedCountryResolver::class)->resolve($request);
-                $enrollmentId = app(TrialEnrollmentService::class)->verify($request->input('setup_intent_id'), $user, $plan);
-                $hasVerifiedPaymentMethod = $enrollmentId !== null;
-                $eligibility = $this->trialEligibility->evaluate($user, $plan, $countryCode, $hasVerifiedPaymentMethod);
-
-                if ($eligibility['eligible']) {
-                    $trial = $this->fulfillment->startEligibleTrial($user, $plan, $countryCode, $hasVerifiedPaymentMethod, $enrollmentId);
-                    if ($trial) {
-                        return [
-                            'ok' => true,
-                            'data' => [
-                                'purchase_type' => 'subscription',
-                                'is_trial' => true,
-                                'trial_days' => (int) ($trial->duration ?: $eligibility['trial_days']),
-                                'subscription' => new SubscriptionResource($trial),
-                            ],
-                            'message' => 'Free trial activated successfully.',
-                        ];
-                    }
-                } elseif ($enrollTrialOnly || (float) ($plan->price ?? 0) <= 0) {
-                    return [
-                        'ok' => false,
-                        'message' => $eligibility['reason'] ?? 'This account is not eligible for a free trial.',
-                        'status' => 422,
-                    ];
-                }
-            }
-            $pricing = $this->checkoutPricing->calculateSubscription($plan, $request, (int) $user->id);
-            if (! $pricing['ok']) {
-                return ['ok' => false, 'message' => $pricing['message'], 'status' => 422];
-            }
-            $pricingData = $pricing['data'];
-        } else {
-            $content = $this->checkoutPricing->resolveContentModel((string) $request->input('type'), $request->integer('movie_id'));
-            if (! $content) {
-                return ['ok' => false, 'message' => 'Content not found.', 'status' => 422];
-            }
-            $pricingData = $this->checkoutPricing->calculatePayPerView($content, (string) $request->input('type'));
-        }
-
-        $amount = (float) $pricingData['total_amount'];
-        $currency = strtoupper((string) ($pricingData['currency'] ?? GetcurrentCurrency() ?: 'USD'));
-        $amountMinor = $this->checkoutPricing->toMinorUnits($amount, $currency);
-        if ($amountMinor <= 0) {
-            return ['ok' => false, 'message' => 'A payment intent is not required for a zero-cost purchase.', 'status' => 422];
-        }
-
-        $purchaseId = $purchaseType === 'subscription' ? $request->integer('plan_id') : $request->integer('movie_id');
-        $promotionId = $purchaseType === 'subscription' ? (int) ($pricingData['coupon']['id'] ?? 0) : 0;
-        $reservationToken = null;
-        if ($promotionId > 0) {
-            try {
-                $reservationToken = $this->couponReservations->reserve($promotionId, (int) $user->id);
-            } catch (RuntimeException $exception) {
-                return ['ok' => false, 'message' => $exception->getMessage(), 'status' => 409];
-            }
-        }
-
-        $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
-        try {
-            $intent = $stripe->paymentIntents->create([
-                'amount' => $amountMinor,
-                'currency' => strtolower($currency),
-                'automatic_payment_methods' => ['enabled' => true],
-                'receipt_email' => $user->email,
-                'metadata' => [
-                    'user_id' => (string) $user->id,
-                    'purchase_type' => $purchaseType,
-                    'purchase_id' => (string) $purchaseId,
-                    'content_type' => (string) $request->input('type', ''),
-                    'promotion_id' => (string) ($promotionId ?: ''),
-                    'coupon_reservation' => (string) ($reservationToken ?? ''),
-                ],
-            ]);
-
-            $this->couponReservations->bind($reservationToken, 'stripe', $intent->id);
-
-            VerifiedPayment::query()->firstOrCreate(
-                ['gateway' => 'stripe', 'provider_reference' => $intent->id],
-                [
-                    'user_id' => $user->id,
-                    'purchase_type' => $purchaseType,
-                    'purchase_id' => $purchaseId,
-                    'amount_minor' => $amountMinor,
-                    'currency' => $currency,
-                ]
-            );
-
-            return [
-                'ok' => true,
-                'data' => [
-                    'payment_intent_id' => $intent->id,
-                    'client_secret' => $intent->client_secret,
-                    'publishable_key' => GetpaymentMethod('stripe_publickey'),
-                    'amount' => $amountMinor,
-                    'currency' => $currency,
-                ],
-                'message' => 'Payment intent created.',
-            ];
-        } catch (Exception $e) {
-            $this->couponReservations->release($reservationToken);
-            Log::error('Mobile Stripe payment intent creation failed.', ['exception' => $e::class]);
-
-            return ['ok' => false, 'message' => 'Unable to start payment. Please try again.', 'status' => 502];
-        }
+        return [
+            'ok' => false,
+            'message' => 'Mobile payment checkout is unavailable. Complete purchases through the Bangladesh SSLCOMMERZ checkout.',
+            'status' => 410,
+        ];
     }
 
     /**
@@ -151,48 +41,11 @@ class PaymentGatewayCheckoutService
      */
     public function verifyMobilePaymentIntent(User $user, string $paymentIntentId): array
     {
-        try {
-            $stripe = new StripeClient(GetpaymentMethod('stripe_secretkey'));
-            $intent = $stripe->paymentIntents->retrieve($paymentIntentId);
-            $metadata = $intent->metadata;
-            $receipt = VerifiedPayment::query()
-                ->where('gateway', 'stripe')
-                ->where('provider_reference', $intent->id)
-                ->where('user_id', $user->id)
-                ->first();
-
-            if (! $receipt || (string) ($metadata->user_id ?? '') !== (string) $user->id
-                || (string) ($metadata->purchase_type ?? '') !== $receipt->purchase_type
-                || (int) ($metadata->purchase_id ?? 0) !== (int) $receipt->purchase_id
-                || (int) $intent->amount !== (int) $receipt->amount_minor
-                || strtoupper((string) $intent->currency) !== strtoupper($receipt->currency)
-                || $intent->status !== 'succeeded') {
-                return ['ok' => false, 'message' => 'Payment is incomplete or does not match this account and purchase.', 'status' => 422];
-            }
-
-            $purchase = $this->fulfillment->fulfillVerifiedPayment(
-                'stripe',
-                $intent->id,
-                $user->id,
-                $receipt->purchase_type,
-                (int) $receipt->purchase_id,
-                (int) $receipt->amount_minor,
-                $receipt->currency,
-                ! empty($metadata->promotion_id) ? (int) $metadata->promotion_id : null,
-                (string) ($metadata->content_type ?? ''),
-                ! empty($metadata->coupon_reservation) ? (string) $metadata->coupon_reservation : null
-            );
-
-            $data = $receipt->purchase_type === 'subscription'
-                ? ['purchase_type' => 'subscription', 'subscription' => new SubscriptionResource($purchase)]
-                : ['purchase_type' => 'pay_per_view', 'ppv' => $purchase];
-
-            return ['ok' => true, 'data' => $data, 'message' => 'Payment verified and purchase fulfilled.'];
-        } catch (Exception $e) {
-            Log::error('Mobile Stripe payment verification failed.', ['exception' => $e::class]);
-
-            return ['ok' => false, 'message' => 'Payment verification failed. Please contact support if you were charged.', 'status' => 400];
-        }
+        return [
+            'ok' => false,
+            'message' => 'Stripe mobile payments are disabled. Use the Bangladesh SSLCOMMERZ checkout for new purchases.',
+            'status' => 410,
+        ];
     }
 
     /**
@@ -306,6 +159,9 @@ class PaymentGatewayCheckoutService
     public function verifySubscriptionPayment(User $user, array $input): array
     {
         $gateway = strtolower((string) $input['gateway']);
+        if ($gateway !== 'sslcommerz') {
+            return ['ok' => false, 'message' => 'Only Bangladesh SSLCOMMERZ payments can activate new subscriptions.', 'status' => 410];
+        }
 
         try {
             if ($gateway === 'sslcommerz') {
@@ -547,6 +403,9 @@ class PaymentGatewayCheckoutService
     public function verifyPayPerViewPayment(User $user, array $input): array
     {
         $gateway = strtolower((string) $input['gateway']);
+        if ($gateway !== 'sslcommerz') {
+            return ['ok' => false, 'message' => 'Only Bangladesh SSLCOMMERZ payments can unlock new rentals.', 'status' => 410];
+        }
 
         try {
             if ($gateway === 'sslcommerz') {

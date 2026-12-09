@@ -58,10 +58,9 @@ Route::get('v3/seo-settings', [\Modules\SEO\Http\Controllers\SEOController::clas
 Route::post('v3/analytics/events', [\App\Http\Controllers\API\VisitorAnalyticsController::class, 'store'])->middleware('throttle:120,1');
 
 // Provider-signed callbacks are verified by their dedicated controller handlers.
-Route::post('webhooks/stripe', [WebPaymentApiController::class, 'stripeWebhook'])->middleware('throttle:300,1');
-Route::post('webhooks/razorpay', [WebPaymentApiController::class, 'razorpayWebhook'])->middleware('throttle:300,1');
-Route::post('webhooks/paystack', [WebPaymentApiController::class, 'paystackWebhook'])->middleware('throttle:300,1');
-Route::post('webhooks/revenuecat', [WebPaymentApiController::class, 'revenueCatWebhook'])->middleware('throttle:300,1');
+// SSLCOMMERZ is the only active payment provider. Historical provider ledger
+// entries remain readable through finance APIs, but no legacy webhook may
+// create or mutate new purchase entitlements.
 Route::post('webhooks/bunny-stream', \App\Http\Controllers\API\BunnyStreamWebhookController::class)->middleware('throttle:120,1');
 
 
@@ -694,7 +693,6 @@ Route::prefix('v3')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
     // Authenticated User Subscription Management & Checkout
     Route::get('user/subscription', [WebPaymentApiController::class, 'getUserSubscription']);
     Route::get('user/billing-history', [WebPaymentApiController::class, 'getBillingHistory']);
-    Route::post('user/subscription/sync-in-app-purchase', [WebPaymentApiController::class, 'syncInAppPurchaseSubscription']);
     Route::post('subscription/cancel', [WebPaymentApiController::class, 'cancelSubscription']);
     Route::post('subscription/process-payment', [WebPaymentApiController::class, 'processSubscriptionPayment']);
     Route::get('subscription/trial-eligibility', [WebPaymentApiController::class, 'getTrialEligibility']);

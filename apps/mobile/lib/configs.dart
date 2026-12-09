@@ -19,8 +19,10 @@ const API_VERSION = 3;
 
 /// Consumption-only mode disables in-app checkout and RevenueCat initialization
 /// for app-store-distributed builds while preserving account sign-in and playback.
-const bool CONSUMPTION_ONLY_MODE =
-    bool.fromEnvironment('CONSUMPTION_ONLY_MODE', defaultValue: true);
+// All paid purchases are handled by the Bangladesh SSLCOMMERZ web checkout.
+// Keep in-app payment SDKs disabled even if an older build pipeline still
+// passes CONSUMPTION_ONLY_MODE=false.
+const bool CONSUMPTION_ONLY_MODE = true;
 
 ///DO NOT ADD SLASH HERE
 String DOMAIN_URL = const String.fromEnvironment('DOMAIN_URL', defaultValue: "YOUR_DOMAIN_URL");
