@@ -24,15 +24,17 @@ export default function BlogHero({ post }: BlogHeroProps) {
   return (
     <div className="relative rounded-3xl overflow-hidden border border-white/10 group mb-12 shadow-[0_20px_50px_rgba(0,0,0,0.8)]">
       {/* Background Image Container */}
-      <div className="relative aspect-[16/9] md:aspect-[21/9] w-full overflow-hidden">
-        <Image
-          src={imgSrc}
-          alt={post.title}
-          onError={() => setImgSrc(DEFAULT_FALLBACK_IMAGE)}
-          fill
-          sizes="(max-width: 768px) 100vw, 75vw"
-          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-        />
+      <div className="relative aspect-[16/9] md:aspect-[21/9] w-full overflow-hidden bg-gradient-to-br from-[#0b1017] via-[#141b24] to-[#070b10]">
+        {imgSrc && (
+          <Image
+            src={imgSrc}
+            alt={post.title}
+            onError={() => setImgSrc('')}
+            fill
+            sizes="(max-width: 768px) 100vw, 75vw"
+            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#05080c] via-[#05080c]/60 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-[#05080c] via-[#05080c]/40 to-transparent hidden md:block" />
       </div>

@@ -24,15 +24,17 @@ export default function BlogCard({ post }: BlogCardProps) {
   return (
     <article className="group flex flex-col bg-white/[0.02] hover:bg-white/[0.05] border border-white/10 hover:border-[#E5B869]/50 rounded-2xl overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_12px_30px_rgba(0,0,0,0.6)]">
       {/* Thumbnail */}
-      <Link href={`/blog/${post.slug}`} className="relative aspect-[16/10] overflow-hidden block">
-        <Image
-          src={imgSrc}
-          alt={post.title}
-          onError={() => setImgSrc(DEFAULT_FALLBACK_IMAGE)}
-          fill
-          sizes="(max-width: 768px) 100vw, 33vw"
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-        />
+      <Link href={`/blog/${post.slug}`} className="relative aspect-[16/10] overflow-hidden block bg-gradient-to-br from-[#0b1017] via-[#141b24] to-[#070b10]">
+        {imgSrc && (
+          <Image
+            src={imgSrc}
+            alt={post.title}
+            onError={() => setImgSrc('')}
+            fill
+            sizes="(max-width: 768px) 100vw, 33vw"
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#05080c] via-transparent to-transparent opacity-60 group-hover:opacity-40 transition-opacity" />
 
         {/* Category Badge */}

@@ -54,31 +54,6 @@ function matchesLanguagePreference(pref: string | undefined, lang?: string, labe
   if (!target) return false;
   const normLang = (lang || '').trim().toLowerCase();
   const normLabel = (label || '').trim().toLowerCase();
-  const handleProviderSetup = useCallback(
-    (provider: MediaProviderAdapter) => {
-      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
-        provider.config = {
-          ...provider.config,
-          emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
-          licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-          },
-        };
-      }
-    },
-    [drm]
-  );
 
   return (
     normLang === target ||
@@ -172,33 +147,8 @@ function VidstackCinematicOverlay({
     const timer = setTimeout(() => {
       setHudAction(null);
     }, 700);
-    const handleProviderSetup = useCallback(
-    (provider: MediaProviderAdapter) => {
-      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
-        provider.config = {
-          ...provider.config,
-          emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
-          licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-          },
-        };
-      }
-    },
-    [drm]
-  );
 
-  return () => clearTimeout(timer);
+    return () => clearTimeout(timer);
   }, []);
 
 
@@ -223,33 +173,8 @@ function VidstackCinematicOverlay({
   useEffect(() => {
     if (!showResumeBanner) return;
     resumeBannerTimerRef.current = setTimeout(() => setDismissedResumeKey(resumeKey), 8000);
-    const handleProviderSetup = useCallback(
-    (provider: MediaProviderAdapter) => {
-      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
-        provider.config = {
-          ...provider.config,
-          emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
-          licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-          },
-        };
-      }
-    },
-    [drm]
-  );
 
-  return () => {
+    return () => {
       if (resumeBannerTimerRef.current) clearTimeout(resumeBannerTimerRef.current);
     };
   }, [resumeKey, showResumeBanner]);
@@ -348,33 +273,8 @@ function VidstackCinematicOverlay({
     };
 
     window.addEventListener('beforeunload', handleBeforeUnload);
-    const handleProviderSetup = useCallback(
-    (provider: MediaProviderAdapter) => {
-      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
-        provider.config = {
-          ...provider.config,
-          emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
-          licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-          },
-        };
-      }
-    },
-    [drm]
-  );
 
-  return () => {
+    return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       if (!isLive && contentId && currentTime > 5) {
         savePlaybackProgress(contentId, contentType, currentTime, duration);
@@ -538,33 +438,8 @@ function VidstackCinematicOverlay({
     } else if (isPlaying) {
       scheduleHideTimer();
     }
-    const handleProviderSetup = useCallback(
-    (provider: MediaProviderAdapter) => {
-      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
-        provider.config = {
-          ...provider.config,
-          emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
-          licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-          },
-        };
-      }
-    },
-    [drm]
-  );
 
-  return () => {
+    return () => {
       if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
     };
   }, [isScrubbing, isPlaying, scheduleHideTimer]);
@@ -669,32 +544,6 @@ function VidstackCinematicOverlay({
 
   // Clean luxury source badge (Never displays raw "YouTube")
   const sourceBadge = isLive ? 'LIVE BROADCAST' : '1080p CINEMA FHD';
-
-  const handleProviderSetup = useCallback(
-    (provider: MediaProviderAdapter) => {
-      if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
-        provider.config = {
-          ...provider.config,
-          emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
-          licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-          },
-        };
-      }
-    },
-    [drm]
-  );
 
   return (
     <div

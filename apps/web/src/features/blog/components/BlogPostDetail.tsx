@@ -193,16 +193,18 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
       </header>
 
       {/* Hero Image */}
-      <div className="relative my-8 aspect-video rounded-3xl overflow-hidden border border-white/10 shadow-2xl">
-        <Image
-          src={imgSrc}
-          alt={post.title}
-          onError={() => setImgSrc(DEFAULT_FALLBACK_IMAGE)}
-          fill
-          sizes="(max-width: 768px) 100vw, 896px"
-          className="object-cover"
-        />
-      </div>
+      {imgSrc && (
+        <div className="relative my-8 aspect-video rounded-3xl overflow-hidden border border-white/10 shadow-2xl bg-gradient-to-br from-[#0b1017] via-[#141b24] to-[#070b10]">
+          <Image
+            src={imgSrc}
+            alt={post.title}
+            onError={() => setImgSrc('')}
+            fill
+            sizes="(max-width: 768px) 100vw, 896px"
+            className="object-cover"
+          />
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="prose prose-invert max-w-none mb-12">
