@@ -28,10 +28,13 @@ use App\Contracts\Repositories\FinanceRepositoryInterface;
 use App\Contracts\Repositories\GeneralSettingsRepositoryInterface;
 use App\Contracts\Repositories\LiveTvOperationsRepositoryInterface;
 use App\Contracts\Repositories\MediaArtworkRepositoryInterface;
+use App\Contracts\Repositories\MediaAssetRepositoryInterface;
 use App\Contracts\Repositories\MediaProcessingRepositoryInterface;
 use App\Contracts\Repositories\MediaQualityRepositoryInterface;
 use App\Contracts\Repositories\MediaSavedSearchRepositoryInterface;
+use App\Contracts\Repositories\MediaStorageRepositoryInterface;
 use App\Contracts\Repositories\MediaUploadBatchRepositoryInterface;
+use App\Contracts\Repositories\MediaUploadRepositoryInterface;
 use App\Contracts\Repositories\NotificationTemplateRepositoryInterface;
 use App\Contracts\Repositories\OperationsSummaryRepositoryInterface;
 use App\Contracts\Repositories\PayPerViewOperationsRepositoryInterface;
@@ -77,10 +80,13 @@ use App\Contracts\Services\AdminAuthServiceInterface;
 use App\Contracts\Services\AdminGeneralSettingsServiceInterface;
 use App\Contracts\Services\AdminMarketingServiceInterface;
 use App\Contracts\Services\AdminMediaArtworkServiceInterface;
+use App\Contracts\Services\AdminMediaAssetServiceInterface;
 use App\Contracts\Services\AdminMediaProcessingServiceInterface;
 use App\Contracts\Services\AdminMediaQualityServiceInterface;
 use App\Contracts\Services\AdminMediaSavedSearchServiceInterface;
+use App\Contracts\Services\AdminMediaStorageServiceInterface;
 use App\Contracts\Services\AdminMediaUploadBatchServiceInterface;
+use App\Contracts\Services\AdminMediaUploadServiceInterface;
 use App\Contracts\Services\AdminNotificationsServiceInterface;
 use App\Contracts\Services\AdminNotificationTemplateServiceInterface;
 use App\Contracts\Services\AdminTechnicalOperationsServiceInterface;
@@ -120,10 +126,13 @@ use App\Repositories\Finance\FinanceRepository;
 use App\Repositories\Finance\RoyaltyRepository;
 use App\Repositories\Media\DrmRepository;
 use App\Repositories\Media\MediaArtworkRepository;
+use App\Repositories\Media\MediaAssetRepository;
 use App\Repositories\Media\MediaProcessingRepository;
 use App\Repositories\Media\MediaQualityRepository;
 use App\Repositories\Media\MediaSavedSearchRepository;
+use App\Repositories\Media\MediaStorageRepository;
 use App\Repositories\Media\MediaUploadBatchRepository;
+use App\Repositories\Media\MediaUploadRepository;
 use App\Repositories\Operations\EnterpriseOpsRepository;
 use App\Repositories\Operations\LiveTvOperationsRepository;
 use App\Repositories\Operations\OperationsSummaryRepository;
@@ -139,10 +148,13 @@ use App\Services\Advertising\AdminVastCampaignService;
 use App\Services\Analytics\AdminAnalyticsOpsService;
 use App\Services\Marketing\AdminMarketingService;
 use App\Services\Media\AdminMediaArtworkService;
+use App\Services\Media\AdminMediaAssetService;
 use App\Services\Media\AdminMediaProcessingService;
 use App\Services\Media\AdminMediaQualityService;
 use App\Services\Media\AdminMediaSavedSearchService;
+use App\Services\Media\AdminMediaStorageService;
 use App\Services\Media\AdminMediaUploadBatchService;
+use App\Services\Media\AdminMediaUploadService;
 use App\Services\Notifications\AdminNotificationsService;
 use App\Services\Notifications\AdminNotificationTemplateService;
 use App\Services\Settings\AdminGeneralSettingsService;
@@ -275,5 +287,11 @@ class RepositoryServiceProvider extends ServiceProvider
         AdminMediaProcessingServiceInterface::class => AdminMediaProcessingService::class,
         MediaArtworkRepositoryInterface::class => MediaArtworkRepository::class,
         AdminMediaArtworkServiceInterface::class => AdminMediaArtworkService::class,
+        MediaUploadRepositoryInterface::class => MediaUploadRepository::class,
+        AdminMediaUploadServiceInterface::class => AdminMediaUploadService::class,
+        MediaStorageRepositoryInterface::class => MediaStorageRepository::class,
+        AdminMediaStorageServiceInterface::class => AdminMediaStorageService::class,
+        MediaAssetRepositoryInterface::class => MediaAssetRepository::class,
+        AdminMediaAssetServiceInterface::class => AdminMediaAssetService::class,
     ];
 }
