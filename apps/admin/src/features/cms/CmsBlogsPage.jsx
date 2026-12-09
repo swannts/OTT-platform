@@ -26,7 +26,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { cmsBlogsApi } from './cmsBlogs.api';
 
@@ -73,9 +73,9 @@ const toForm = (record) => ({
 
 export function CmsBlogsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'cms.blogs.view') || hasPermission(user, 'cms.blogs.manage') || hasPermission(user, 'cms.blogs.approve');
-  const canManage = hasPermission(user, 'cms.blogs.manage');
-  const canApprove = hasPermission(user, 'cms.blogs.approve');
+  const canView = hasPermission(user, PERMISSIONS.CMS_BLOGS_VIEW) || hasPermission(user, PERMISSIONS.CMS_BLOGS_MANAGE) || hasPermission(user, PERMISSIONS.CMS_BLOGS_APPROVE);
+  const canManage = hasPermission(user, PERMISSIONS.CMS_BLOGS_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.CMS_BLOGS_APPROVE);
   const [blogs, setBlogs] = useState([]);
   const [revisions, setRevisions] = useState([]);
   const [blogTotal, setBlogTotal] = useState(0);

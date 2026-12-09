@@ -8,6 +8,7 @@ use App\Models\ContentSuitabilityCriterion;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,7 +23,7 @@ final class AdminContentSuitabilityService implements AdminContentSuitabilitySer
 
     public function listCriteria(User $actor, bool $includeDisabled): Collection
     {
-        $canManage = ExplicitPermission::allows($actor, 'content.suitability.manage');
+        $canManage = ExplicitPermission::allows($actor, Permissions::CONTENT_SUITABILITY_MANAGE);
 
         return $this->repository->listCriteria($canManage && $includeDisabled);
     }

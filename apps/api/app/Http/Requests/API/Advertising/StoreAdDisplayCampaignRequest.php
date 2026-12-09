@@ -3,13 +3,14 @@
 namespace App\Http\Requests\API\Advertising;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 final class StoreAdDisplayCampaignRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'advertising.campaigns.manage');
+        return ExplicitPermission::allows($this->user(), Permissions::ADVERTISING_CAMPAIGNS_MANAGE);
     }
 
     public function rules(): array

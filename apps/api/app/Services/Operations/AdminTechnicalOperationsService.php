@@ -13,6 +13,7 @@ use App\Services\PlaybackOperationsService;
 use App\Support\Operations\OperationsEventLogger;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -125,7 +126,7 @@ final class AdminTechnicalOperationsService implements AdminTechnicalOperationsS
             $update = array_intersect_key($data, array_flip(['status', 'assigned_to', 'summary']));
             if (array_key_exists('assigned_to', $data) && $data['assigned_to'] !== null) {
                 $staff = $this->repository->findActiveIncidentAssignee((int) $data['assigned_to']);
-                abort_unless($staff && ExplicitPermission::allows($staff, 'operations.incidents.manage'), 422, 'Incidents can only be assigned to active staff who can manage incidents.');
+                abort_unless($staff && ExplicitPermission::allows($staff, Permissions::OPERATIONS_INCIDENTS_MANAGE), 422, 'Incidents can only be assigned to active staff who can manage incidents.');
             }
             if (($data['status'] ?? null) === 'acknowledged' && $row->status === 'resolved') {
                 abort(409, 'Reopen a resolved incident before acknowledging it again.');

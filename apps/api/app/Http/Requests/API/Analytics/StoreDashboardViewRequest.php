@@ -4,15 +4,16 @@ namespace App\Http\Requests\API\Analytics;
 
 use App\Http\Requests\API\ApiFormRequest;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 
 final class StoreDashboardViewRequest extends ApiFormRequest
 {
     public function authorize(): bool
     {
         return $this->user() !== null && (
-            ExplicitPermission::allows($this->user(), 'analytics.audience.view')
-            || ExplicitPermission::allows($this->user(), 'analytics.revenue.view')
-            || ExplicitPermission::allows($this->user(), 'analytics.content.view')
+            ExplicitPermission::allows($this->user(), Permissions::ANALYTICS_AUDIENCE_VIEW)
+            || ExplicitPermission::allows($this->user(), Permissions::ANALYTICS_REVENUE_VIEW)
+            || ExplicitPermission::allows($this->user(), Permissions::ANALYTICS_CONTENT_VIEW)
         );
     }
 

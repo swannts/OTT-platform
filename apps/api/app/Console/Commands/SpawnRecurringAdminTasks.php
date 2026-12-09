@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\Admin\AdminTaskService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +57,7 @@ final class SpawnRecurringAdminTasks extends Command
                     ->whereHas('roles', fn ($r) => $r->where('roles.is_admin_role', true)->where('roles.is_active', true))
                     ->first();
 
-                if (! $creator || ! ExplicitPermission::allows($creator, 'admin.tasks.create')) {
+                if (! $creator || ! ExplicitPermission::allows($creator, Permissions::ADMIN_TASKS_CREATE)) {
                     DB::table('admin_recurring_tasks')->where('id', $row->id)->update([
                         'is_active' => false,
                         'updated_at' => $now,
@@ -71,7 +72,7 @@ final class SpawnRecurringAdminTasks extends Command
                 $assigneeId = $row->assigned_to ? (int) $row->assigned_to : (int) $creator->getKey();
                 $invalidAssignment = false;
                 if ($assigneeId !== (int) $creator->getKey()) {
-                    $assigneeValid = ExplicitPermission::allows($creator, 'admin.tasks.assign')
+                    $assigneeValid = ExplicitPermission::allows($creator, Permissions::ADMIN_TASKS_ASSIGN)
                         && User::query()
                             ->whereKey($assigneeId)
                             ->where('status', 1)

@@ -28,7 +28,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -47,8 +47,8 @@ const labelOf = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\
 
 export function ContentArchivePage() {
   const { user } = useAuthContext();
-  const canArchive = hasPermission(user, 'content.archive');
-  const canRestore = hasPermission(user, 'content.archive.restore');
+  const canArchive = hasPermission(user, PERMISSIONS.CONTENT_ARCHIVE);
+  const canRestore = hasPermission(user, PERMISSIONS.CONTENT_ARCHIVE_RESTORE);
   const [contentType, setContentType] = useState('entertainment');
   const [searchText, setSearchText] = useState('');
   const [searchResults, setSearchResults] = useState([]);

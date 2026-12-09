@@ -34,7 +34,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { Iconify } from 'src/components/iconify';
 import { subscriptionsApi } from './subscriptions.api';
@@ -182,14 +182,14 @@ export function SubscriptionManagementPage() {
 
   const watchedRegionalPrices = useWatch({ control: planMethods.control, name: 'regional_prices' }) || [];
   const watchedSimulationPlanId = useWatch({ control: simulationMethods.control, name: 'plan_id' });
-  const canView = hasPermission(user, 'subscriptions.view');
-  const canCreate = hasPermission(user, 'subscriptions.plans.create');
-  const canUpdate = hasPermission(user, 'subscriptions.plans.update');
-  const canArchive = hasPermission(user, 'subscriptions.plans.archive');
+  const canView = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_VIEW);
+  const canCreate = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_PLANS_CREATE);
+  const canUpdate = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_PLANS_UPDATE);
+  const canArchive = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_PLANS_ARCHIVE);
   const canActOnPlans = canUpdate || canArchive;
-  const canManageCoupons = hasPermission(user, 'subscriptions.coupons.manage');
-  const canManageTrials = hasPermission(user, 'subscriptions.trials.manage');
-  const canViewSubscribers = hasPermission(user, 'subscriptions.subscribers.view');
+  const canManageCoupons = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_COUPONS_MANAGE);
+  const canManageTrials = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_TRIALS_MANAGE);
+  const canViewSubscribers = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_SUBSCRIBERS_VIEW);
 
   const visibleSections = useMemo(
     () => [

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\API\Content;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 final class ListContentWorkflowQueueRequest extends FormRequest
@@ -12,8 +13,8 @@ final class ListContentWorkflowQueueRequest extends FormRequest
         $status = $this->input('status', 'in_review');
 
         return $status === 'approved'
-            ? ExplicitPermission::allows($this->user(), 'content.publish') || ExplicitPermission::allows($this->user(), 'content.reject')
-            : ExplicitPermission::allows($this->user(), 'content.review');
+            ? ExplicitPermission::allows($this->user(), Permissions::CONTENT_PUBLISH) || ExplicitPermission::allows($this->user(), Permissions::CONTENT_REJECT)
+            : ExplicitPermission::allows($this->user(), Permissions::CONTENT_REVIEW);
     }
 
     public function rules(): array

@@ -28,7 +28,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from '../permissions';
+import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from '../components/RbacPageHeader';
 
@@ -81,12 +81,12 @@ const CancelProgramSchema = zod.object({
 
 export function LiveTvOperationsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'operations.livetv.view');
-  const canSchedule = hasPermission(user, 'operations.livetv.schedule.manage');
-  const canTakedown = hasPermission(user, 'operations.livetv.takedown');
-  const canCreateChannel = canSchedule || hasPermission(user, 'content.create');
-  const canUpdateChannel = canSchedule || hasPermission(user, 'content.update');
-  const canDeleteChannel = canSchedule || hasPermission(user, 'content.delete');
+  const canView = hasPermission(user, PERMISSIONS.OPERATIONS_LIVETV_VIEW);
+  const canSchedule = hasPermission(user, PERMISSIONS.OPERATIONS_LIVETV_SCHEDULE_MANAGE);
+  const canTakedown = hasPermission(user, PERMISSIONS.OPERATIONS_LIVETV_TAKEDOWN);
+  const canCreateChannel = canSchedule || hasPermission(user, PERMISSIONS.CONTENT_CREATE);
+  const canUpdateChannel = canSchedule || hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
+  const canDeleteChannel = canSchedule || hasPermission(user, PERMISSIONS.CONTENT_DELETE);
 
   const [channels, setChannels] = useState([]);
   const [categories, setCategories] = useState([]);

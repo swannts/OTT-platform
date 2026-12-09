@@ -3,6 +3,7 @@
 namespace App\Http\Requests\API\Customers;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,7 +11,7 @@ class UpdateCustomerRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() && ExplicitPermission::allows($this->user(), 'admin.users.update');
+        return $this->user() && ExplicitPermission::allows($this->user(), Permissions::ADMIN_USERS_UPDATE);
     }
 
     public function rules(): array

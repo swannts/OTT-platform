@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\AdminAnalyticsService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +45,7 @@ class AdminAnalyticsOpsService implements AdminAnalyticsOpsServiceInterface
     {
         $group = $data['group'];
         abort_unless(ExplicitPermission::allows($actor, AdminAnalyticsService::GROUP_PERMISSIONS[$group]), 403);
-        abort_unless(ExplicitPermission::allows($actor, 'analytics.export'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ANALYTICS_EXPORT), 403);
 
         [$from, $to] = $this->resolveDateRange($data['from'] ?? null, $data['to'] ?? null);
         $rows = $this->analytics->group($group, $from, $to, $data);

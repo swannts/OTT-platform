@@ -26,7 +26,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { expenseClaimsApi } from './expenseClaims.api';
 
@@ -77,10 +77,10 @@ function Metric({ title, value }) {
 
 export function ExpenseClaimsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'finance.expenses.view');
-  const canManage = hasPermission(user, 'finance.expenses.manage');
-  const canApprove = hasPermission(user, 'finance.expenses.approve');
-  const canAccess = hasPermission(user, 'finance.expenses.view');
+  const canView = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_VIEW);
+  const canManage = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_APPROVE);
+  const canAccess = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_VIEW);
   const [summary, setSummary] = useState(null);
   const [claims, setClaims] = useState([]);
   const [meta, setMeta] = useState({ total: 0, current_page: 1, last_page: 1 });

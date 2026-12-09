@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\EventPublisher;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -40,7 +41,7 @@ class AdminMediaStorageService implements AdminMediaStorageServiceInterface
         $replacesAssetId = $data['replaces_asset_id'] ?? null;
 
         if ($replacesAssetId !== null) {
-            abort_unless(ExplicitPermission::allows($actor, 'media.update'), 403);
+            abort_unless(ExplicitPermission::allows($actor, Permissions::MEDIA_UPDATE), 403);
         }
 
         [$asset, $session] = DB::transaction(function () use ($actor, $providerKey, $name, $extension, $data, $partCount, $category, $displayName, $replacesAssetId): array {
@@ -175,7 +176,7 @@ class AdminMediaStorageService implements AdminMediaStorageServiceInterface
 
             $isOwner = (int) $session->user_id === (int) $actor->getKey()
                 || (int) $lockedAsset->uploaded_by === (int) $actor->getKey()
-                || ExplicitPermission::allows($actor, 'media.processing.manage');
+                || ExplicitPermission::allows($actor, Permissions::MEDIA_PROCESSING_MANAGE);
             abort_unless($isOwner, 403, 'You do not own this upload session.');
 
             if ($session->provider_video_id && ! hash_equals((string) $session->provider_video_id, (string) $data['upload_id'])) {
@@ -400,7 +401,7 @@ class AdminMediaStorageService implements AdminMediaStorageServiceInterface
 
             $isOwner = (int) $session->user_id === (int) $actor->getKey()
                 || (int) $lockedAsset->uploaded_by === (int) $actor->getKey()
-                || ExplicitPermission::allows($actor, 'media.processing.manage');
+                || ExplicitPermission::allows($actor, Permissions::MEDIA_PROCESSING_MANAGE);
             abort_unless($isOwner, 403, 'You do not own this upload session.');
 
             if ($session->provider_video_id && ! hash_equals((string) $session->provider_video_id, (string) $data['upload_id'])) {

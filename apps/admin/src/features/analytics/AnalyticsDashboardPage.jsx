@@ -35,7 +35,7 @@ import { Iconify } from 'src/components/iconify';
 import { Chart, useChart } from 'src/components/chart';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { analyticsApi } from './analytics.api';
 
@@ -182,7 +182,7 @@ function SectionHeading({ title }) {
 export function AnalyticsDashboardPage() {
   const { user } = useAuthContext();
   const permissions = GROUPS.filter((group) => hasPermission(user, group.permission));
-  const canExport = hasPermission(user, 'analytics.export');
+  const canExport = hasPermission(user, PERMISSIONS.ANALYTICS_EXPORT);
   const [selectedGroup, setSelectedGroup] = useState('audience');
   const [appliedRange, setAppliedRange] = useState({ from: priorMonth, to: today });
   const [appliedFilters, setAppliedFilters] = useState({});
@@ -213,7 +213,7 @@ export function AnalyticsDashboardPage() {
   const to = filterMethods.watch('to');
   const contentTypeFilter = filterMethods.watch('content_type');
   const canAccess = hasAnyPermission(user, GROUPS.map((group) => group.permission));
-  const canViewRealtime = hasPermission(user, 'analytics.audience.view') || hasPermission(user, 'analytics.playback.view');
+  const canViewRealtime = hasPermission(user, PERMISSIONS.ANALYTICS_AUDIENCE_VIEW) || hasPermission(user, PERMISSIONS.ANALYTICS_PLAYBACK_VIEW);
   const activeGroup = permissions.some((group) => group.key === selectedGroup)
     ? selectedGroup
     : permissions[0]?.key || (canExport ? 'reports' : '');

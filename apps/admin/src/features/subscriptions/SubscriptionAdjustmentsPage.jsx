@@ -29,7 +29,7 @@ import {
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { subscriptionOpsApi } from './subscriptionOps.api';
 
 const defaultAdjustmentValues = {
@@ -52,9 +52,9 @@ const AdjustmentSchema = zod.object({
 
 export function SubscriptionAdjustmentsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'subscriptions.adjustments.view');
-  const canManage = hasPermission(user, 'subscriptions.adjustments.manage');
-  const canApprove = hasPermission(user, 'subscriptions.adjustments.approve');
+  const canView = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_ADJUSTMENTS_VIEW);
+  const canManage = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_ADJUSTMENTS_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_ADJUSTMENTS_APPROVE);
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

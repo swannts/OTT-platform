@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Notifications\AdminTaskActivityNotification;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -17,7 +18,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
     {
         abort_unless($this->canViewTasks($actor), 403);
         $scope = $filters['scope'] ?? 'assigned';
-        $canAssign = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        $canAssign = ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
         abort_if($scope === 'all' && ! $canAssign, 403);
 
         $query = DB::table('admin_tasks as tasks')
@@ -76,7 +77,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
     {
         abort_unless($this->canViewTasks($actor), 403);
         $query = DB::table('admin_departments')->where('is_active', true);
-        if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
+        if (! ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN)) {
             $query->whereIn('id', DB::table('admin_department_staff')->select('department_id')->where('user_id', $actor->getKey()));
         }
 
@@ -96,7 +97,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
                 'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name',
                 'assignees.email as assignee_email',
             ]);
-        if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
+        if (! ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN)) {
             $query->where(fn ($q) => $q->where('schedules.created_by', $actor->getKey())
                 ->orWhere('schedules.assigned_to', $actor->getKey()));
         }
@@ -120,9 +121,9 @@ final class AdminTaskService implements AdminTaskServiceInterface
     public function createRecurring(User $actor, array $data, AdminAuditLogger $audit): array
     {
         abort_unless($this->canViewTasks($actor), 403);
-        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.create'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_CREATE), 403);
         $assigneeId = isset($data['assigned_to']) ? (int) $data['assigned_to'] : (int) $actor->getKey();
-        if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
+        if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN), 403);
         $this->assertActiveStaff($assigneeId);
 
         $id = (string) Str::uuid7();
@@ -153,15 +154,15 @@ final class AdminTaskService implements AdminTaskServiceInterface
     public function setRecurringActive(User $actor, string $scheduleId, bool $active, AdminAuditLogger $audit): array
     {
         abort_unless($this->canViewTasks($actor), 403);
-        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign')
-            || ExplicitPermission::allows($actor, 'admin.tasks.create'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_CREATE), 403);
 
         DB::transaction(function () use ($actor, $scheduleId, $active, $audit): void {
             $schedule = DB::table('admin_recurring_tasks')->where('id', $scheduleId)->lockForUpdate()->first();
             abort_unless($schedule !== null, 404);
-            $canManageAll = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+            $canManageAll = ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
             abort_unless($canManageAll || ((int) $schedule->created_by === (int) $actor->getKey()
-                && ExplicitPermission::allows($actor, 'admin.tasks.create')), 403);
+                && ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_CREATE)), 403);
             if ((bool) $schedule->is_active === $active) return;
 
             DB::table('admin_recurring_tasks')->where('id', $scheduleId)->update([
@@ -177,7 +178,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
 
     public function assignees(User $actor, ?string $search): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN), 403);
         $query = User::query()->where('status', 1)->where('is_banned', 0)
             ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true));
         if ($search !== null && trim($search) !== '') {
@@ -241,9 +242,9 @@ final class AdminTaskService implements AdminTaskServiceInterface
     public function create(User $actor, array $data, AdminAuditLogger $audit): array
     {
         abort_unless($this->canViewTasks($actor), 403);
-        abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.create'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_CREATE), 403);
         $assigneeId = isset($data['assigned_to']) ? (int) $data['assigned_to'] : (int) $actor->getKey();
-        if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, 'admin.tasks.assign'), 403);
+        if ($assigneeId !== (int) $actor->getKey()) abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN), 403);
         $this->assertActiveStaff($assigneeId);
         $departmentId = isset($data['department_id']) ? (string) $data['department_id'] : null;
         if ($departmentId !== null) $this->assertTaskDepartmentAccess($actor, $departmentId);
@@ -311,7 +312,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
         DB::transaction(function () use ($actor, $taskId, $data, $audit): void {
             $task = DB::table('admin_tasks')->where('id', $taskId)->lockForUpdate()->first();
             abort_unless($task !== null && $this->canAccess($actor, $task), 404);
-            $isAssigner = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+            $isAssigner = ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
             $isCreator = (int) $task->created_by === (int) $actor->getKey();
             $isAssignee = (int) $task->assigned_to === (int) $actor->getKey();
             $isDepartmentMember = $task->department_id !== null && $this->isDepartmentMember($actor, (string) $task->department_id);
@@ -376,7 +377,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
     {
         abort_unless($this->canViewTasks($actor), 403);
         $isAssignment = array_key_exists('assigned_to', $data);
-        $canAssign = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        $canAssign = ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
         abort_if($isAssignment && ! $canAssign, 403);
 
         $taskIds = array_values(array_unique($data['task_ids']));
@@ -478,7 +479,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
                 'tasks.reminder_at', 'tasks.reminder_sent_at', 'tasks.created_at', 'tasks.updated_at',
                 'assignees.first_name as assignee_first_name', 'assignees.last_name as assignee_last_name',
             ]);
-        if (! ExplicitPermission::allows($actor, 'admin.tasks.assign')) {
+        if (! ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN)) {
             $query->where(fn ($q) => $q->where('tasks.created_by', $actor->getKey())
                 ->orWhere('tasks.assigned_to', $actor->getKey())
                 ->orWhereIn('tasks.department_id', DB::table('admin_department_staff as membership')
@@ -492,7 +493,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
     private function canAccess(User $actor, object $task): bool
     {
         return $this->canViewTasks($actor)
-            && (ExplicitPermission::allows($actor, 'admin.tasks.assign')
+            && (ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN)
                 || (int) $task->created_by === (int) $actor->getKey()
                 || (int) $task->assigned_to === (int) $actor->getKey()
                 || ($task->department_id !== null && $this->isDepartmentMember($actor, (string) $task->department_id)));
@@ -515,7 +516,7 @@ final class AdminTaskService implements AdminTaskServiceInterface
         $departmentQuery = DB::table('admin_departments')->where('id', $departmentId)->where('is_active', true);
         $department = $lock ? $departmentQuery->lockForUpdate()->first(['id']) : $departmentQuery->first(['id']);
         abort_unless($department !== null, 422, 'Choose an active department.');
-        if (ExplicitPermission::allows($actor, 'admin.tasks.assign')) return;
+        if (ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN)) return;
 
         abort_unless($this->isDepartmentMember($actor, $departmentId, $lock), 403, 'You can only create or move tasks into your own department.');
     }
@@ -530,9 +531,9 @@ final class AdminTaskService implements AdminTaskServiceInterface
 
     private function canViewTasks(User $actor): bool
     {
-        return ExplicitPermission::allows($actor, 'admin.tasks.view')
-            || ExplicitPermission::allows($actor, 'admin.tasks.create')
-            || ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        return ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_VIEW)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_CREATE)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
     }
 
     private function validateReminderAt(mixed $value): void

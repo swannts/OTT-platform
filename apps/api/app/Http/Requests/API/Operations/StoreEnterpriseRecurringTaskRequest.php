@@ -3,13 +3,14 @@
 namespace App\Http\Requests\API\Operations;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 final class StoreEnterpriseRecurringTaskRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'admin.tasks.create');
+        return ExplicitPermission::allows($this->user(), Permissions::ADMIN_TASKS_CREATE);
     }
 
     public function rules(): array

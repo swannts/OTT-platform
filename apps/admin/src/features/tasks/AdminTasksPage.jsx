@@ -29,7 +29,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { tasksApi } from './tasks.api';
 
@@ -62,9 +62,9 @@ const humanize = (value) => String(value || '').replaceAll('_', ' ');
 
 export function AdminTasksPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'admin.tasks.view') || hasPermission(user, 'admin.tasks.create') || hasPermission(user, 'admin.tasks.assign');
-  const canCreate = hasPermission(user, 'admin.tasks.create');
-  const canAssign = hasPermission(user, 'admin.tasks.assign');
+  const canView = hasPermission(user, PERMISSIONS.ADMIN_TASKS_VIEW) || hasPermission(user, PERMISSIONS.ADMIN_TASKS_CREATE) || hasPermission(user, PERMISSIONS.ADMIN_TASKS_ASSIGN);
+  const canCreate = hasPermission(user, PERMISSIONS.ADMIN_TASKS_CREATE);
+  const canAssign = hasPermission(user, PERMISSIONS.ADMIN_TASKS_ASSIGN);
   const [scope, setScope] = useState('assigned');
   const [status, setStatus] = useState('');
   const [priority, setPriority] = useState('');

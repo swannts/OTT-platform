@@ -4,12 +4,13 @@ namespace App\Http\Requests\API\Finance;
 
 use App\Http\Requests\API\ApiFormRequest;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 
 final class SaveAccountingPolicyRequest extends ApiFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null && ExplicitPermission::allows($this->user(), 'finance.accounting.manage');
+        return $this->user() !== null && ExplicitPermission::allows($this->user(), Permissions::FINANCE_ACCOUNTING_MANAGE);
     }
 
     /** @return array<string, mixed> */

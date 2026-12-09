@@ -26,7 +26,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { supportApi } from 'src/features/support/support.api';
 import { customersApi } from './customers.api';
@@ -52,11 +52,11 @@ const ActionSchema = zod.object({
 
 export function CustomerManagementPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'admin.users.view');
-  const canEdit = hasPermission(user, 'admin.users.update');
-  const canSuspend = hasPermission(user, 'admin.users.suspend');
-  const canBan = hasPermission(user, 'admin.users.ban');
-  const canViewPlayback = hasPermission(user, 'support.playback.view');
+  const canView = hasPermission(user, PERMISSIONS.ADMIN_USERS_VIEW);
+  const canEdit = hasPermission(user, PERMISSIONS.ADMIN_USERS_UPDATE);
+  const canSuspend = hasPermission(user, PERMISSIONS.ADMIN_USERS_SUSPEND);
+  const canBan = hasPermission(user, PERMISSIONS.ADMIN_USERS_BAN);
+  const canViewPlayback = hasPermission(user, PERMISSIONS.SUPPORT_PLAYBACK_VIEW);
   const [rows, setRows] = useState([]);
   const [pagination, setPagination] = useState({ page: 0, perPage: 25, total: 0 });
   const [filters, setFilters] = useState(defaultFilterValues);

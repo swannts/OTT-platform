@@ -31,7 +31,7 @@ import { Iconify } from 'src/components/iconify';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { rbacApi } from '../api/rbac.api';
-import { hasPermission } from '../permissions';
+import { PERMISSIONS, hasPermission } from '../permissions';
 import { RbacPageHeader } from './RbacPageHeader';
 
 const InviteSchema = zod.object({
@@ -73,15 +73,15 @@ export function StaffManagementPage() {
   const inviteRoleNames = useWatch({ control: inviteMethods.control, name: 'role_names' }) || [];
   const editorRoleNames = useWatch({ control: roleEditorMethods.control, name: 'role_names' }) || [];
 
-  const canInvite = hasPermission(user, 'admin.staff.invite');
-  const canUpdateRoles = hasPermission(user, 'admin.staff.roles.update');
-  const canUpdateStatus = hasPermission(user, 'admin.staff.status.update');
-  const canRevokeSessions = hasPermission(user, 'admin.staff.sessions.revoke');
+  const canInvite = hasPermission(user, PERMISSIONS.ADMIN_STAFF_INVITE);
+  const canUpdateRoles = hasPermission(user, PERMISSIONS.ADMIN_STAFF_ROLES_UPDATE);
+  const canUpdateStatus = hasPermission(user, PERMISSIONS.ADMIN_STAFF_STATUS_UPDATE);
+  const canRevokeSessions = hasPermission(user, PERMISSIONS.ADMIN_STAFF_SESSIONS_REVOKE);
 
   const load = useCallback(async () => {
     return Promise.all([
       rbacApi.listStaff({ search, page: page + 1, per_page: 25 }),
-      hasPermission(user, 'admin.roles.view')
+      hasPermission(user, PERMISSIONS.ADMIN_ROLES_VIEW)
         ? rbacApi.listRoles({ per_page: 100, active: true })
         : Promise.resolve({ data: [] }),
     ]);

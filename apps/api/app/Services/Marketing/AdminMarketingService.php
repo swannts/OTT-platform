@@ -8,6 +8,7 @@ use App\Models\MarketingCampaign;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
@@ -164,7 +165,7 @@ class AdminMarketingService implements AdminMarketingServiceInterface
         $row = $this->repository->findHomepageConfigRow(['draft_config', 'preview_token', 'config']);
         abort_if(! $row, 404);
 
-        $isAuthorizedAdmin = $actor !== null && ExplicitPermission::allows($actor, 'marketing.banners.manage');
+        $isAuthorizedAdmin = $actor !== null && ExplicitPermission::allows($actor, Permissions::MARKETING_BANNERS_MANAGE);
         $tokenValid = $previewToken !== '' && is_string($row->preview_token) && hash_equals($row->preview_token, $previewToken);
         abort_unless($isAuthorizedAdmin || $tokenValid, 403, 'Invalid homepage preview token.');
 
@@ -721,7 +722,7 @@ class AdminMarketingService implements AdminMarketingServiceInterface
     private function assertCampaignPayloadRules(User $actor, array $data): void
     {
         if (($data['kind'] ?? null) === 'notification') {
-            abort_unless(ExplicitPermission::allows($actor, 'marketing.notifications.manage'), 403);
+            abort_unless(ExplicitPermission::allows($actor, Permissions::MARKETING_NOTIFICATIONS_MANAGE), 403);
             abort_unless(in_array($data['channel'] ?? null, ['email', 'push'], true), 422, 'Notification campaigns require an email or push channel.');
             if (($data['channel'] ?? null) === 'push') {
                 abort_unless(in_array($data['audience_segment'], ['all_consented', 'subscribers', 'registered', 'push_consented'], true), 422);
@@ -731,7 +732,7 @@ class AdminMarketingService implements AdminMarketingServiceInterface
             }
         }
         if (($data['kind'] ?? null) === 'promotion') {
-            abort_unless(ExplicitPermission::allows($actor, 'marketing.promotions.manage'), 403);
+            abort_unless(ExplicitPermission::allows($actor, Permissions::MARKETING_PROMOTIONS_MANAGE), 403);
             abort_unless(! empty($data['coupon_id']), 422, 'Promotional campaigns must be linked to a coupon.');
         }
         if (($data['kind'] ?? null) === 'featured_collection') {

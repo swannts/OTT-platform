@@ -20,7 +20,7 @@ import { Iconify } from 'src/components/iconify';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from '../permissions';
+import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -93,7 +93,7 @@ export function AuditLogPage() {
         title="Administrative audit log"
         description="Review recorded role, permission, invitation, account and session changes. Audit records are read-only."
         action={
-          hasPermission(user, 'audit.export') ? (
+          hasPermission(user, PERMISSIONS.AUDIT_EXPORT) ? (
             <Button
               component="a"
               href={exportUrl}

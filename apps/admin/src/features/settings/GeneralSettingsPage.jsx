@@ -15,7 +15,7 @@ import Stack from '@mui/material/Stack';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { generalSettingsApi } from './generalSettings.api';
 
@@ -27,7 +27,7 @@ const GeneralSettingsSchema = zod.object({
 
 export function GeneralSettingsPage() {
   const { user } = useAuthContext();
-  const canManage = hasPermission(user, 'settings.general.manage');
+  const canManage = hasPermission(user, PERMISSIONS.SETTINGS_GENERAL_MANAGE);
   const [fields, setFields] = useState({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);

@@ -4,12 +4,13 @@ namespace App\Http\Requests\API\Support;
 
 use App\Http\Requests\API\ApiFormRequest;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 
 final class UploadSupportAttachmentRequest extends ApiFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null && ExplicitPermission::allows($this->user(), 'support.tickets.manage');
+        return $this->user() !== null && ExplicitPermission::allows($this->user(), Permissions::SUPPORT_TICKETS_MANAGE);
     }
 
     /** @return array<string, mixed> */

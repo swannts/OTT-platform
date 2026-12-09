@@ -3,13 +3,14 @@
 namespace App\Http\Requests\API\Executive;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 class SaveExecutiveTargetRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'finance.budgets.manage');
+        return ExplicitPermission::allows($this->user(), Permissions::FINANCE_BUDGETS_MANAGE);
     }
 
     /** @return array<string, mixed> */

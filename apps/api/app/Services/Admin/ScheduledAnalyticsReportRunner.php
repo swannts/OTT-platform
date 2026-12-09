@@ -7,6 +7,7 @@ use App\Notifications\AdminAnalyticsReportNotification;
 use App\Services\AdminAnalyticsService;
 use App\Support\Operations\OperationsEventLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -78,7 +79,7 @@ final class ScheduledAnalyticsReportRunner
 
         $user = User::query()->find($report->requested_by);
         $permission = AdminAnalyticsService::GROUP_PERMISSIONS[$report->metric_group] ?? null;
-        if (! $user || ! $permission || ! ExplicitPermission::allows($user, 'analytics.export') || ! ExplicitPermission::allows($user, $permission)) {
+        if (! $user || ! $permission || ! ExplicitPermission::allows($user, Permissions::ANALYTICS_EXPORT) || ! ExplicitPermission::allows($user, $permission)) {
             $this->finish($id, $claimToken, ['status' => 'failed', 'error_code' => 'permission_revoked']);
             return;
         }
@@ -117,7 +118,7 @@ final class ScheduledAnalyticsReportRunner
     {
         $user = User::query()->find($userId);
         $permission = AdminAnalyticsService::GROUP_PERMISSIONS[$metricGroup] ?? null;
-        if (! $user || ! $permission || ! ExplicitPermission::allows($user, 'analytics.export') || ! ExplicitPermission::allows($user, $permission)) return;
+        if (! $user || ! $permission || ! ExplicitPermission::allows($user, Permissions::ANALYTICS_EXPORT) || ! ExplicitPermission::allows($user, $permission)) return;
 
         $user->notify(new AdminAnalyticsReportNotification($reportId, $metricGroup, $status));
     }

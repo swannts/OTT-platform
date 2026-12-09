@@ -27,7 +27,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -47,8 +47,8 @@ const DepartmentSchema = zod.object({
 
 export function DepartmentManagementPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'admin.departments.view') || hasPermission(user, 'admin.departments.manage');
-  const canManage = hasPermission(user, 'admin.departments.manage');
+  const canView = hasPermission(user, PERMISSIONS.ADMIN_DEPARTMENTS_VIEW) || hasPermission(user, PERMISSIONS.ADMIN_DEPARTMENTS_MANAGE);
+  const canManage = hasPermission(user, PERMISSIONS.ADMIN_DEPARTMENTS_MANAGE);
   const [rows, setRows] = useState([]);
   const [parentOptions, setParentOptions] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });

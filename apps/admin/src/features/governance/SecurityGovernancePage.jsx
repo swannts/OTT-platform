@@ -35,7 +35,7 @@ import {
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { securityGovernanceApi } from './securityGovernance.api';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
@@ -47,9 +47,9 @@ const CaseSchema = zod.object({
 
 export function SecurityGovernancePage() {
   const { user } = useAuthContext();
-  const canManageSecurity = hasPermission(user, 'security.governance.manage');
-  const canApproveSecurity = hasPermission(user, 'security.governance.approve');
-  const canReviewAccess = hasPermission(user, 'security.governance.approve');
+  const canManageSecurity = hasPermission(user, PERMISSIONS.SECURITY_GOVERNANCE_MANAGE);
+  const canApproveSecurity = hasPermission(user, PERMISSIONS.SECURITY_GOVERNANCE_APPROVE);
+  const canReviewAccess = hasPermission(user, PERMISSIONS.SECURITY_GOVERNANCE_APPROVE);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/governance/security', SECURITY_GOVERNANCE_TABS, 'cases');
   const [data, setData] = useState(null);
   const [reviewSubjects, setReviewSubjects] = useState([]);

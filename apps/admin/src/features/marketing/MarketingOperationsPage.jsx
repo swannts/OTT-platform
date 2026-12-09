@@ -36,7 +36,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { marketingApi } from './marketing.api';
 import { toast } from 'src/components/snackbar';
@@ -250,7 +250,7 @@ function Metric({ label, value }) {
 
 export function MarketingOperationsPage() {
   const { user } = useAuthContext();
-  const canManageBannersForTabs = hasPermission(user, 'marketing.banners.manage');
+  const canManageBannersForTabs = hasPermission(user, PERMISSIONS.MARKETING_BANNERS_MANAGE);
   const visibleMarketingTabs = useMemo(
     () => ['calendar', 'builder', 'segments', ...(canManageBannersForTabs ? ['banners', 'layout'] : [])],
     [canManageBannersForTabs],
@@ -317,9 +317,9 @@ export function MarketingOperationsPage() {
   const watchedScheduleAt = scheduleCampaignMethods.watch('scheduled_at');
   const watchedRejectNote = rejectMethods.watch('note');
 
-  const canManage = hasPermission(user, 'marketing.campaigns.manage');
-  const canApprove = hasPermission(user, 'marketing.campaigns.approve');
-  const canManageBanners = hasPermission(user, 'marketing.banners.manage');
+  const canManage = hasPermission(user, PERMISSIONS.MARKETING_CAMPAIGNS_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.MARKETING_CAMPAIGNS_APPROVE);
+  const canManageBanners = hasPermission(user, PERMISSIONS.MARKETING_BANNERS_MANAGE);
   const filteredBanners = banners.filter((banner) => {
     const query = bannerSearch.trim().toLowerCase();
     return (!query || `${banner.title || ''} ${banner.type_name || ''} ${banner.type_name_bn || ''}`.toLowerCase().includes(query))

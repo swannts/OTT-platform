@@ -7,6 +7,7 @@ use App\Contracts\Services\AdminSupportResponseTemplateServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,7 +21,7 @@ final class AdminSupportResponseTemplateService implements AdminSupportResponseT
 
     public function listTemplates(User $actor): Collection
     {
-        $onlyActive = ! ExplicitPermission::allows($actor, 'support.templates.manage');
+        $onlyActive = ! ExplicitPermission::allows($actor, Permissions::SUPPORT_TEMPLATES_MANAGE);
 
         return $this->templates->listTemplates($onlyActive);
     }

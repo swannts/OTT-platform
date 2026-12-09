@@ -24,7 +24,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 
@@ -64,12 +64,12 @@ const IncidentSchema = zod.object({
 
 export function TechnicalOperationsPage() {
   const { user } = useAuthContext();
-  const canHealth = hasPermission(user, 'operations.health.view');
-  const canLogs = hasPermission(user, 'operations.logs.view');
-  const canJobs = hasPermission(user, 'operations.jobs.view');
-  const canRetry = hasPermission(user, 'operations.jobs.retry');
-  const canIncidents = hasPermission(user, 'operations.incidents.manage');
-  const canPlayback = hasPermission(user, 'analytics.playback.view');
+  const canHealth = hasPermission(user, PERMISSIONS.OPERATIONS_HEALTH_VIEW);
+  const canLogs = hasPermission(user, PERMISSIONS.OPERATIONS_LOGS_VIEW);
+  const canJobs = hasPermission(user, PERMISSIONS.OPERATIONS_JOBS_VIEW);
+  const canRetry = hasPermission(user, PERMISSIONS.OPERATIONS_JOBS_RETRY);
+  const canIncidents = hasPermission(user, PERMISSIONS.OPERATIONS_INCIDENTS_MANAGE);
+  const canPlayback = hasPermission(user, PERMISSIONS.ANALYTICS_PLAYBACK_VIEW);
   const [health, setHealth] = useState(null);
   const [logs, setLogs] = useState([]);
   const [jobs, setJobs] = useState([]);

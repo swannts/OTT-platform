@@ -4,6 +4,7 @@ namespace App\Http\Requests\API\Marketing;
 
 use App\Models\MarketingCampaign;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -11,7 +12,7 @@ class SaveMarketingCampaignRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'marketing.campaigns.manage');
+        return ExplicitPermission::allows($this->user(), Permissions::MARKETING_CAMPAIGNS_MANAGE);
     }
 
     public function rules(): array

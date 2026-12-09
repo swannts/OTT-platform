@@ -3,6 +3,7 @@
 namespace App\Http\Requests\API\Subscriptions;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,7 +11,7 @@ final class ListSubscribersRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'subscriptions.subscribers.view');
+        return ExplicitPermission::allows($this->user(), Permissions::SUBSCRIPTIONS_SUBSCRIBERS_VIEW);
     }
 
     public function rules(): array

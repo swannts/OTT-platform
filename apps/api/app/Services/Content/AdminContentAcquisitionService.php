@@ -8,6 +8,7 @@ use App\Contracts\Services\AdminTaskServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -186,7 +187,7 @@ final class AdminContentAcquisitionService implements AdminContentAcquisitionSer
     {
         $this->assertNegotiationAllowed($opportunityId);
         $actorId = $actor->getKey();
-        $canViewAllTasks = ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        $canViewAllTasks = ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
 
         $entries = $this->repository->getNegotiationHistory($opportunityId)
             ->map(function (object $entry) use ($actorId, $canViewAllTasks): array {

@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use App\Support\Rbac\RbacRegistry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -120,7 +121,7 @@ class AdminRoleManagementService implements AdminRoleManagementServiceInterface
 
     private function validatePermissionChanges(User $actor, array $names): void
     {
-        abort_unless(ExplicitPermission::allows($actor, 'admin.permissions.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_PERMISSIONS_MANAGE), 403);
         $unknown = array_diff($names, array_keys(RbacRegistry::permissions()));
         abort_if($unknown !== [], 422, 'The permission list contains unrecognized permissions.');
     }

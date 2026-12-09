@@ -31,7 +31,7 @@ import { Iconify } from 'src/components/iconify';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from '../permissions';
+import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -63,9 +63,9 @@ export function RolesManagementPage() {
   const scope = useWatch({ control: filterMethods.control, name: 'scope' }) || 'all';
   const selectedPermissions = useWatch({ control: roleMethods.control, name: 'permissions' }) || [];
 
-  const canCreateRoles = hasPermission(user, 'admin.roles.create');
-  const canUpdateRoles = hasPermission(user, 'admin.roles.update');
-  const canManagePermissions = hasPermission(user, 'admin.permissions.manage');
+  const canCreateRoles = hasPermission(user, PERMISSIONS.ADMIN_ROLES_CREATE);
+  const canUpdateRoles = hasPermission(user, PERMISSIONS.ADMIN_ROLES_UPDATE);
+  const canManagePermissions = hasPermission(user, PERMISSIONS.ADMIN_PERMISSIONS_MANAGE);
 
   const load = useCallback(async () => {
     return Promise.all([
@@ -75,7 +75,7 @@ export function RolesManagementPage() {
         page: page + 1,
         per_page: 25,
       }),
-      hasPermission(user, 'admin.permissions.view')
+      hasPermission(user, PERMISSIONS.ADMIN_PERMISSIONS_VIEW)
         ? rbacApi.listPermissions()
         : Promise.resolve({ groups: {} }),
     ]);
@@ -311,7 +311,7 @@ export function RolesManagementPage() {
                           <Iconify icon="solar:pen-outline" />
                         </IconButton>
                       )}
-                      {hasPermission(user, 'admin.roles.delete') && !role.is_system && (
+                      {hasPermission(user, PERMISSIONS.ADMIN_ROLES_DELETE) && !role.is_system && (
                         <IconButton
                           aria-label={`Delete ${role.title}`}
                           color="error"

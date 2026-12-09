@@ -26,7 +26,7 @@ import { Iconify } from 'src/components/iconify';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 
-import { hasPermission } from '../permissions';
+import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -116,7 +116,7 @@ export function ContentLicensingPage() {
   const replaceReference = replaceMethods.watch('contract_reference');
   const replaceTerritories = replaceMethods.watch('territory_codes');
 
-  const canSchedule = hasPermission(user, 'content.schedule');
+  const canSchedule = hasPermission(user, PERMISSIONS.CONTENT_SCHEDULE);
   const currentContentKey = `${contentType}:${contentId.trim()}`;
   const isLoaded = Boolean(contentId.trim()) && loadedContentKey === currentContentKey;
   const hasSchedule = Boolean(startsAt || endsAt);

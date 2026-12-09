@@ -4,14 +4,15 @@ namespace App\Http\Requests\API\Finance;
 
 use App\Http\Requests\API\ApiFormRequest;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 
 final class FulfillAcquisitionObligationRequest extends ApiFormRequest
 {
     public function authorize(): bool
     {
         return $this->user() !== null && (
-            ExplicitPermission::allows($this->user(), 'licensing.acquisition.manage')
-            || ExplicitPermission::allows($this->user(), 'finance.royalties.manage')
+            ExplicitPermission::allows($this->user(), Permissions::LICENSING_ACQUISITION_MANAGE)
+            || ExplicitPermission::allows($this->user(), Permissions::FINANCE_ROYALTIES_MANAGE)
         );
     }
 

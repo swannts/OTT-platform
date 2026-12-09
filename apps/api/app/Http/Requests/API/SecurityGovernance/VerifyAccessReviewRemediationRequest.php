@@ -4,12 +4,13 @@ namespace App\Http\Requests\API\SecurityGovernance;
 
 use App\Http\Requests\API\ApiFormRequest;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 
 class VerifyAccessReviewRemediationRequest extends ApiFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null && ExplicitPermission::allows($this->user(), 'security.governance.approve');
+        return $this->user() !== null && ExplicitPermission::allows($this->user(), Permissions::SECURITY_GOVERNANCE_APPROVE);
     }
 
     /** @return array<string, mixed> */

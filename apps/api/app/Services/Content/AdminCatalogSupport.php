@@ -4,6 +4,7 @@ namespace App\Services\Content;
 
 use App\Models\AdminContentReviewSubmission;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -39,7 +40,7 @@ final class AdminCatalogSupport
     {
         if (array_key_exists('media_asset_id', $data)) {
             abort_unless(
-                ExplicitPermission::allows($request->user(), 'media.update'),
+                ExplicitPermission::allows($request->user(), Permissions::MEDIA_UPDATE),
                 403,
                 'Media update permission is required to attach a source asset to catalog content.',
             );

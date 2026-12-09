@@ -30,7 +30,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -72,9 +72,9 @@ const ReviewPartnerSchema = zod.object({
 
 export function PartnerDirectoryPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'partners.directory.view') || hasPermission(user, 'partners.directory.manage') || hasPermission(user, 'partners.directory.approve');
-  const canManage = hasPermission(user, 'partners.directory.manage');
-  const canApprove = hasPermission(user, 'partners.directory.approve');
+  const canView = hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_VIEW) || hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_MANAGE) || hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_APPROVE);
+  const canManage = hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_APPROVE);
   const [rows, setRows] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
   const [search, setSearch] = useState('');

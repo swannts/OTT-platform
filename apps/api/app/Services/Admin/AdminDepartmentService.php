@@ -5,6 +5,7 @@ namespace App\Services\Admin;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -29,7 +30,7 @@ final class AdminDepartmentService
 
     public function show(User $actor, string $id): array
     {
-        abort_unless(ExplicitPermission::allowsForDepartment($actor, 'admin.departments.view', $id), 403);
+        abort_unless(ExplicitPermission::allowsForDepartment($actor, Permissions::ADMIN_DEPARTMENTS_VIEW, $id), 403);
         $department = $this->departmentQuery()->where('departments.id', $id)->first();
         abort_unless($department !== null, 404);
         return $this->payload($department, true);
@@ -37,7 +38,7 @@ final class AdminDepartmentService
 
     public function staffOptions(User $actor, ?string $search): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'admin.departments.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_MANAGE), 403);
         $query = User::query()->where('users.status', 1)->where('users.is_banned', 0)
             ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true));
         if ($search !== null && trim($search) !== '') {
@@ -52,7 +53,7 @@ final class AdminDepartmentService
 
     public function create(User $actor, array $data, AdminAuditLogger $audit): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'admin.departments.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_MANAGE), 403);
         $id = (string) Str::uuid7();
         DB::transaction(function () use ($actor, $data, $audit, $id): void {
             $values = $this->validatedValues($data, $id);
@@ -66,7 +67,7 @@ final class AdminDepartmentService
 
     public function update(User $actor, string $id, array $data, AdminAuditLogger $audit): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'admin.departments.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_MANAGE), 403);
         DB::transaction(function () use ($actor, $id, $data, $audit): void {
             $department = DB::table('admin_departments')->where('id', $id)->lockForUpdate()->first();
             abort_unless($department !== null, 404);
@@ -181,8 +182,8 @@ final class AdminDepartmentService
     private function authorizeView(User $actor): void
     {
         abort_unless(
-            ExplicitPermission::allows($actor, 'admin.departments.view')
-                || ExplicitPermission::allows($actor, 'admin.departments.manage'),
+            ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_VIEW)
+                || ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_MANAGE),
             403,
         );
     }

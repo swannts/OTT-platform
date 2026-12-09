@@ -36,7 +36,7 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { Iconify } from 'src/components/iconify';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { catalogApi } from './catalog.api';
@@ -260,12 +260,12 @@ const IMPORT_ENTITIES = [
 
 export function CatalogManagementPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'content.view');
-  const canCreate = hasPermission(user, 'content.create');
-  const canUpdate = hasPermission(user, 'content.update');
-  const canDelete = hasPermission(user, 'content.delete');
-  const canSubmit = hasPermission(user, 'content.submit');
-  const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
+  const canView = hasPermission(user, PERMISSIONS.CONTENT_VIEW);
+  const canCreate = hasPermission(user, PERMISSIONS.CONTENT_CREATE);
+  const canUpdate = hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
+  const canDelete = hasPermission(user, PERMISSIONS.CONTENT_DELETE);
+  const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
+  const canAttachMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) && hasPermission(user, PERMISSIONS.MEDIA_UPDATE);
 
   const CATALOG_TABS = ['movies-shows', 'seasons-episodes', 'genres', 'cast-crew', 'bulk-import'];
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/catalog', CATALOG_TABS, 'movies-shows');

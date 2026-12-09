@@ -29,7 +29,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { notificationTemplatesApi } from './notificationTemplates.api';
 
@@ -65,7 +65,7 @@ const errorText = (error) => error?.response?.data?.message || 'Notification tem
 
 export function NotificationTemplatesPage() {
   const { user } = useAuthContext();
-  const canManage = hasPermission(user, 'marketing.notifications.manage');
+  const canManage = hasPermission(user, PERMISSIONS.MARKETING_NOTIFICATIONS_MANAGE);
   const [rows, setRows] = useState([]);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [page, setPage] = useState(0);

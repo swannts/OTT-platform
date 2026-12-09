@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Repositories\Operations\EnterpriseOpsRepository;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Str;
 
 final class AdminEnterpriseOpsService implements AdminEnterpriseOpsServiceInterface
@@ -36,9 +37,9 @@ final class AdminEnterpriseOpsService implements AdminEnterpriseOpsServiceInterf
                 'severity' => $metricValues[$t->metric_key] >= (int) $t->critical_threshold ? 'critical' : 'warning',
             ])->values();
 
-        $canViewTasks = ExplicitPermission::allows($actor, 'admin.tasks.view')
-            || ExplicitPermission::allows($actor, 'admin.tasks.create')
-            || ExplicitPermission::allows($actor, 'admin.tasks.assign');
+        $canViewTasks = ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_VIEW)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_CREATE)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_TASKS_ASSIGN);
 
         return [
             'transcode_profiles' => $data['transcode_profiles'],

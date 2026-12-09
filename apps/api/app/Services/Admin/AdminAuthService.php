@@ -6,6 +6,7 @@ use App\Contracts\Repositories\AdminAuthRepositoryInterface;
 use App\Contracts\Services\AdminAuthServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
@@ -21,7 +22,7 @@ class AdminAuthService implements AdminAuthServiceInterface
         $authenticated = DB::transaction(function () use ($credentials): ?array {
             $user = $this->repository->findByEmailForUpdate($credentials['email']);
 
-            if (! $user || ! Hash::check($credentials['password'], $user->password) || ! ExplicitPermission::allows($user, 'admin.access') || (int) $user->status !== 1 || (int) $user->is_banned === 1) {
+            if (! $user || ! Hash::check($credentials['password'], $user->password) || ! ExplicitPermission::allows($user, Permissions::ADMIN_ACCESS) || (int) $user->status !== 1 || (int) $user->is_banned === 1) {
                 return null;
             }
 

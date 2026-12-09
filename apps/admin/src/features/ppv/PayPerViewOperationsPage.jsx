@@ -20,7 +20,7 @@ import Link from 'next/link';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { ppvApi } from './ppv.api';
 
 const typeOptions = [['', 'All content types'], ['movie', 'Movies / series'], ['episode', 'Episodes'], ['video', 'Videos']];
@@ -51,7 +51,7 @@ export function PayPerViewOperationsPage() {
   }, [contentType, page, search, status]);
   useEffect(() => { void load(); }, [load]);
 
-  if (!hasPermission(user, 'ppv.operations.view')) return <DashboardContent><Alert severity="error">You do not have permission to view PPV operations.</Alert></DashboardContent>;
+  if (!hasPermission(user, PERMISSIONS.PPV_OPERATIONS_VIEW)) return <DashboardContent><Alert severity="error">You do not have permission to view PPV operations.</Alert></DashboardContent>;
 
   return (
     <DashboardContent>

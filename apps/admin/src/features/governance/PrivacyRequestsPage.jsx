@@ -25,7 +25,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { privacyApi } from './privacy.api';
 
 const statuses = ['received', 'in_review', 'approved', 'rejected', 'resolved'];
@@ -156,13 +156,13 @@ export function PrivacyRequestsPage() {
           <TablePagination component="div" count={meta.total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={25} rowsPerPageOptions={[25]} labelRowsPerPage="Requests per page:" />
         </Card>
         {selected && <Card sx={{ p: 3 }}><Stack spacing={2}><Typography variant="h6">Request details</Typography><Typography variant="body2">{selected.customer_note || 'No note provided.'}</Typography><Typography variant="caption" color="text.secondary">Request ID: {selected.id}</Typography><Stack spacing={1}><Typography variant="subtitle2">History</Typography>{history.map((event) => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.created_at).toLocaleString()} · {event.action.replaceAll('_', ' ')}{event.note ? ` — ${event.note}` : ''}</Typography>)}</Stack><Stack direction="row" flexWrap="wrap" gap={1}>
-          {selected.status === 'received' && hasPermission(user, 'privacy.requests.manage') && <Button disabled={busy} variant="contained" onClick={() => run(privacyApi.startReview)}>Start review</Button>}
-          {selected.status === 'in_review' && hasPermission(user, 'privacy.requests.approve') && <><Button disabled={busy} onClick={() => openAction('approve')}>Approve</Button><Button disabled={busy} color="error" onClick={() => openAction('reject')}>Reject</Button></>}
-          {selected.status === 'approved' && hasPermission(user, 'privacy.requests.manage') && <Button disabled={busy} variant="contained" onClick={() => openAction('resolve')}>Record & execute resolution</Button>}
-          {(selected.status === 'approved' || selected.status === 'resolved') && hasPermission(user, 'privacy.requests.manage') && (
+          {selected.status === 'received' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && <Button disabled={busy} variant="contained" onClick={() => run(privacyApi.startReview)}>Start review</Button>}
+          {selected.status === 'in_review' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_APPROVE) && <><Button disabled={busy} onClick={() => openAction('approve')}>Approve</Button><Button disabled={busy} color="error" onClick={() => openAction('reject')}>Reject</Button></>}
+          {selected.status === 'approved' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && <Button disabled={busy} variant="contained" onClick={() => openAction('resolve')}>Record & execute resolution</Button>}
+          {(selected.status === 'approved' || selected.status === 'resolved') && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && (
             <Button disabled={busy} variant="outlined" onClick={() => run(privacyApi.retryExecution)}>Retry execution</Button>
           )}
-          {selected.request_type === 'export' && selected.status === 'resolved' && selected.export_path && hasPermission(user, 'privacy.requests.view') && (
+          {selected.request_type === 'export' && selected.status === 'resolved' && selected.export_path && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_VIEW) && (
             <Button
               disabled={busy}
               variant="outlined"

@@ -27,7 +27,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasAnyPermission, hasPermission } from '../permissions';
+import { PERMISSIONS, hasAnyPermission, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -125,10 +125,10 @@ export function ContentAcquisitionPage() {
   const watchedLicensorStatus = licensorMethods.watch('status');
   const watchedDecision = decisionMethods.watch('decision');
   const watchedCreateTask = negotiationMethods.watch('create_follow_up_task');
-  const canView = hasPermission(user, 'licensing.acquisition.view');
-  const canManage = hasPermission(user, 'licensing.acquisition.manage');
-  const canApprove = hasPermission(user, 'licensing.acquisition.approve');
-  const canCreateTask = hasPermission(user, 'admin.tasks.create');
+  const canView = hasPermission(user, PERMISSIONS.LICENSING_ACQUISITION_VIEW);
+  const canManage = hasPermission(user, PERMISSIONS.LICENSING_ACQUISITION_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.LICENSING_ACQUISITION_APPROVE);
+  const canCreateTask = hasPermission(user, PERMISSIONS.ADMIN_TASKS_CREATE);
 
   const load = useCallback(async () => {
     if (!canView) return null;
@@ -267,7 +267,7 @@ export function ContentAcquisitionPage() {
     }
   });
 
-  if (!hasAnyPermission(user, ['licensing.acquisition.view', 'licensing.acquisition.manage', 'licensing.acquisition.approve'])) {
+  if (!hasAnyPermission(user, [PERMISSIONS.LICENSING_ACQUISITION_VIEW, PERMISSIONS.LICENSING_ACQUISITION_MANAGE, PERMISSIONS.LICENSING_ACQUISITION_APPROVE])) {
     return <DashboardContent><Alert severity="warning">You do not have permission to access content acquisition.</Alert></DashboardContent>;
   }
 

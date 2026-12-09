@@ -8,6 +8,7 @@ use App\Models\Device;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -97,7 +98,7 @@ final class AdminSupportService implements AdminSupportServiceInterface
                 'last_notification_seen' => $user->last_notification_seen,
             ],
         ];
-        if (ExplicitPermission::allows($actor, 'subscriptions.view')) {
+        if (ExplicitPermission::allows($actor, Permissions::SUBSCRIPTIONS_VIEW)) {
             $data['subscriptions'] = $this->repository->listCustomerSubscriptions($user->id);
         }
         $this->audit->record($actor, 'support.customer.viewed', 'customer', $customerId, null, [
@@ -124,7 +125,7 @@ final class AdminSupportService implements AdminSupportServiceInterface
                 'created_at' => $payment->created_at,
             ]);
 
-        if (ExplicitPermission::allows($actor, 'subscriptions.view')) {
+        if (ExplicitPermission::allows($actor, Permissions::SUBSCRIPTIONS_VIEW)) {
             $legacyPayments = $this->repository->listLegacySubscriptionTransactions($customerId)
                 ->map(fn ($payment): array => [
                     'id' => (int) $payment->id,
@@ -652,7 +653,7 @@ final class AdminSupportService implements AdminSupportServiceInterface
     private function assertSupportAssignee(int $userId): void
     {
         $user = $this->repository->findUserOrFail($userId);
-        abort_unless(ExplicitPermission::allows($user, 'support.tickets.manage'), 422, 'Assignee must have support ticket access.');
+        abort_unless(ExplicitPermission::allows($user, Permissions::SUPPORT_TICKETS_MANAGE), 422, 'Assignee must have support ticket access.');
     }
 
     private function customerSummary(User $user): array

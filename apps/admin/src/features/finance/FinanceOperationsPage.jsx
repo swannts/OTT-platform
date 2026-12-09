@@ -26,7 +26,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { financeApi } from './finance.api';
 
@@ -82,14 +82,14 @@ export function FinanceOperationsPage() {
     defaultValues: { amount: '', reason: '' },
   });
 
-  const canViewPayments = hasPermission(user, 'finance.payments.view');
-  const canManageIntegrations = hasPermission(user, 'settings.integrations.manage');
-  const canViewInvoices = hasPermission(user, 'finance.invoices.view');
-  const canRequestRefund = hasPermission(user, 'finance.refunds.request');
-  const canApproveRefund = hasPermission(user, 'finance.refunds.approve');
-  const canReconcile = hasPermission(user, 'finance.reconciliation.view');
-  const canExport = hasPermission(user, 'finance.reports.export');
-  const canAccess = hasAnyPermission(user, ['finance.payments.view', 'finance.invoices.view', 'finance.refunds.request', 'finance.refunds.approve', 'finance.reconciliation.view']);
+  const canViewPayments = hasPermission(user, PERMISSIONS.FINANCE_PAYMENTS_VIEW);
+  const canManageIntegrations = hasPermission(user, PERMISSIONS.SETTINGS_INTEGRATIONS_MANAGE);
+  const canViewInvoices = hasPermission(user, PERMISSIONS.FINANCE_INVOICES_VIEW);
+  const canRequestRefund = hasPermission(user, PERMISSIONS.FINANCE_REFUNDS_REQUEST);
+  const canApproveRefund = hasPermission(user, PERMISSIONS.FINANCE_REFUNDS_APPROVE);
+  const canReconcile = hasPermission(user, PERMISSIONS.FINANCE_RECONCILIATION_VIEW);
+  const canExport = hasPermission(user, PERMISSIONS.FINANCE_REPORTS_EXPORT);
+  const canAccess = hasAnyPermission(user, [PERMISSIONS.FINANCE_PAYMENTS_VIEW, PERMISSIONS.FINANCE_INVOICES_VIEW, PERMISSIONS.FINANCE_REFUNDS_REQUEST, PERMISSIONS.FINANCE_REFUNDS_APPROVE, PERMISSIONS.FINANCE_RECONCILIATION_VIEW]);
 
   const loadFinance = useCallback(async () => {
     const result = { paymentsEnabled: canViewPayments, reconciliationEnabled: canReconcile };

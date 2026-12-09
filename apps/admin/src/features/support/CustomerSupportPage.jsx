@@ -32,7 +32,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { supportApi } from './support.api';
 import { Iconify } from 'src/components/iconify';
@@ -97,16 +97,16 @@ function Metric({ label, value }) {
 
 export function CustomerSupportPage() {
   const { user } = useAuthContext();
-  const canTickets = hasPermission(user, 'support.tickets.manage');
-  const canManageSla = hasPermission(user, 'support.sla.manage');
-  const canViewTemplates = hasPermission(user, 'support.templates.view');
-  const canManageTemplates = hasPermission(user, 'support.templates.manage');
-  const canAccounts = hasPermission(user, 'support.accounts.view');
-  const canPayments = hasPermission(user, 'support.payments.view');
-  const canDevices = hasPermission(user, 'support.devices.view');
-  const canPlayback = hasPermission(user, 'support.playback.view');
-  const canRevoke = hasPermission(user, 'support.sessions.revoke');
-  const canAccess = hasAnyPermission(user, ['support.tickets.manage', 'support.accounts.view']);
+  const canTickets = hasPermission(user, PERMISSIONS.SUPPORT_TICKETS_MANAGE);
+  const canManageSla = hasPermission(user, PERMISSIONS.SUPPORT_SLA_MANAGE);
+  const canViewTemplates = hasPermission(user, PERMISSIONS.SUPPORT_TEMPLATES_VIEW);
+  const canManageTemplates = hasPermission(user, PERMISSIONS.SUPPORT_TEMPLATES_MANAGE);
+  const canAccounts = hasPermission(user, PERMISSIONS.SUPPORT_ACCOUNTS_VIEW);
+  const canPayments = hasPermission(user, PERMISSIONS.SUPPORT_PAYMENTS_VIEW);
+  const canDevices = hasPermission(user, PERMISSIONS.SUPPORT_DEVICES_VIEW);
+  const canPlayback = hasPermission(user, PERMISSIONS.SUPPORT_PLAYBACK_VIEW);
+  const canRevoke = hasPermission(user, PERMISSIONS.SUPPORT_SESSIONS_REVOKE);
+  const canAccess = hasAnyPermission(user, [PERMISSIONS.SUPPORT_TICKETS_MANAGE, PERMISSIONS.SUPPORT_ACCOUNTS_VIEW]);
   const visibleSupportTabs = useMemo(
     () => [...(canTickets ? ['tickets'] : []), ...(canAccounts ? ['customer-360'] : [])],
     [canAccounts, canTickets],

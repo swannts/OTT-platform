@@ -7,6 +7,7 @@ use App\Contracts\Services\AdminVideoCatalogServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -117,7 +118,7 @@ final class AdminVideoCatalogService implements AdminVideoCatalogServiceInterfac
     {
         if (array_key_exists('media_asset_id', $data)) {
             abort_unless(
-                ExplicitPermission::allows($actor, 'media.update'),
+                ExplicitPermission::allows($actor, Permissions::MEDIA_UPDATE),
                 403,
                 'Media update permission is required to attach a source asset to a standalone video.'
             );

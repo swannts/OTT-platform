@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Payments\SubscriptionCancellationService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -315,7 +316,7 @@ final class AdminSubscriptionService implements AdminSubscriptionServiceInterfac
 
     public function performance(User $actor): Collection
     {
-        $includeFinancials = ExplicitPermission::allows($actor, 'finance.payments.view');
+        $includeFinancials = ExplicitPermission::allows($actor, Permissions::FINANCE_PAYMENTS_VIEW);
         $plans = $this->repository->listPlansWithActiveCount();
         $revenueByPlan = $includeFinancials ? $this->repository->getPaidRevenueByPlan() : [];
 

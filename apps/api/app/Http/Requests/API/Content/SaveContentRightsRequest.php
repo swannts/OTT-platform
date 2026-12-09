@@ -4,6 +4,7 @@ namespace App\Http\Requests\API\Content;
 
 use App\Repositories\Content\ContentRightsRepository;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -12,7 +13,7 @@ abstract class SaveContentRightsRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'content.schedule');
+        return ExplicitPermission::allows($this->user(), Permissions::CONTENT_SCHEDULE);
     }
 
     public function rules(): array

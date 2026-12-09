@@ -4,12 +4,13 @@ namespace App\Http\Requests\API\Analytics;
 
 use App\Http\Requests\API\ApiFormRequest;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 
 final class StoreAlertRuleRequest extends ApiFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null && ExplicitPermission::allows($this->user(), 'operations.health.view');
+        return $this->user() !== null && ExplicitPermission::allows($this->user(), Permissions::OPERATIONS_HEALTH_VIEW);
     }
 
     /** @return array<string, mixed> */

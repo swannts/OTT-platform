@@ -38,7 +38,7 @@ import { Iconify } from 'src/components/iconify';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/image-crop-viewport';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { videoCatalogApi } from './videoCatalog.api';
 
@@ -245,12 +245,12 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
 
 export function VideoCatalogPage() {
   const { user } = useAuthContext();
-  const canCreate = hasPermission(user, 'content.create');
-  const canUpdate = hasPermission(user, 'content.update');
-  const canDelete = hasPermission(user, 'content.delete');
-  const canSubmit = hasPermission(user, 'content.submit');
-  const canAccessMedia = hasPermission(user, 'media.view') || hasPermission(user, 'media.upload');
-  const canAttachMedia = hasPermission(user, 'media.view') && hasPermission(user, 'media.update');
+  const canCreate = hasPermission(user, PERMISSIONS.CONTENT_CREATE);
+  const canUpdate = hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
+  const canDelete = hasPermission(user, PERMISSIONS.CONTENT_DELETE);
+  const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
+  const canAccessMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) || hasPermission(user, PERMISSIONS.MEDIA_UPLOAD);
+  const canAttachMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) && hasPermission(user, PERMISSIONS.MEDIA_UPDATE);
   const [videos, setVideos] = useState([]);
   const [mediaAssets, setMediaAssets] = useState([]);
   const [plans, setPlans] = useState([]);

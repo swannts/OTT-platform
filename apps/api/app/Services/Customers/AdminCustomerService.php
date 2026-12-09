@@ -7,6 +7,7 @@ use App\Contracts\Services\AdminCustomerServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
@@ -40,12 +41,12 @@ class AdminCustomerService implements AdminCustomerServiceInterface
             $profileColumns[] = 'is_child_profile';
         }
 
-        $canSubscriptions = ExplicitPermission::allows($actor, 'subscriptions.view') || ExplicitPermission::allows($actor, 'subscriptions.subscribers.view');
-        $canPayments = ExplicitPermission::allows($actor, 'finance.payments.view') || ExplicitPermission::allows($actor, 'support.payments.view');
-        $canRentals = $canPayments || ExplicitPermission::allows($actor, 'ppv.operations.view');
-        $canSupport = ExplicitPermission::allows($actor, 'support.tickets.manage');
-        $canSecurity = ExplicitPermission::allows($actor, 'audit.view');
-        $canMarketing = ExplicitPermission::allows($actor, 'marketing.campaigns.manage') || ExplicitPermission::allows($actor, 'admin.users.update');
+        $canSubscriptions = ExplicitPermission::allows($actor, Permissions::SUBSCRIPTIONS_VIEW) || ExplicitPermission::allows($actor, Permissions::SUBSCRIPTIONS_SUBSCRIBERS_VIEW);
+        $canPayments = ExplicitPermission::allows($actor, Permissions::FINANCE_PAYMENTS_VIEW) || ExplicitPermission::allows($actor, Permissions::SUPPORT_PAYMENTS_VIEW);
+        $canRentals = $canPayments || ExplicitPermission::allows($actor, Permissions::PPV_OPERATIONS_VIEW);
+        $canSupport = ExplicitPermission::allows($actor, Permissions::SUPPORT_TICKETS_MANAGE);
+        $canSecurity = ExplicitPermission::allows($actor, Permissions::AUDIT_VIEW);
+        $canMarketing = ExplicitPermission::allows($actor, Permissions::MARKETING_CAMPAIGNS_MANAGE) || ExplicitPermission::allows($actor, Permissions::ADMIN_USERS_UPDATE);
 
         $data = [
             'customer' => $user->only([
@@ -117,13 +118,13 @@ class AdminCustomerService implements AdminCustomerServiceInterface
     public function setStatus(User $actor, int $customer, string $status, string $reason): array
     {
         if ($status === 'banned') {
-            abort_unless(ExplicitPermission::allows($actor, 'admin.users.ban'), 403);
+            abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_USERS_BAN), 403);
         }
 
         return DB::transaction(function () use ($customer, $status, $reason, $actor): array {
             $user = $this->repository->findCustomerOrFail($customer, true);
             if ((bool) $user->is_banned && $status !== 'banned') {
-                abort_unless(ExplicitPermission::allows($actor, 'admin.users.ban'), 403);
+                abort_unless(ExplicitPermission::allows($actor, Permissions::ADMIN_USERS_BAN), 403);
             }
             $before = ['status' => (int) $user->status, 'is_banned' => (bool) $user->is_banned];
             $user->forceFill([

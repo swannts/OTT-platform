@@ -3,13 +3,14 @@
 namespace App\Http\Requests\API\Subscriptions;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 final class ReviewSubscriptionAdjustmentRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'subscriptions.adjustments.approve');
+        return ExplicitPermission::allows($this->user(), Permissions::SUBSCRIPTIONS_ADJUSTMENTS_APPROVE);
     }
 
     public function rules(): array

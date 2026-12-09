@@ -27,7 +27,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { advertisingApi } from './advertising.api';
 
@@ -75,9 +75,9 @@ const timeLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace
 
 export function AdvertisingCampaignsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'advertising.campaigns.view');
-  const canManage = hasPermission(user, 'advertising.campaigns.manage');
-  const canApprove = hasPermission(user, 'advertising.campaigns.approve');
+  const canView = hasPermission(user, PERMISSIONS.ADVERTISING_CAMPAIGNS_VIEW);
+  const canManage = hasPermission(user, PERMISSIONS.ADVERTISING_CAMPAIGNS_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.ADVERTISING_CAMPAIGNS_APPROVE);
   const [campaigns, setCampaigns] = useState([]);
   const [revisions, setRevisions] = useState([]);
   const [targetOptions, setTargetOptions] = useState([]);

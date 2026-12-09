@@ -7,6 +7,7 @@ use App\Contracts\Services\AdminMediaSavedSearchServiceInterface;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +43,7 @@ class AdminMediaSavedSearchService implements AdminMediaSavedSearchServiceInterf
         $name = trim($data['name']);
         abort_if(mb_strlen($name) < 2, 422, 'Saved search names must contain at least two non-space characters.');
         $isShared = (bool) ($data['is_shared'] ?? false);
-        abort_if($isShared && ! ExplicitPermission::allows($actor, 'media.saved_searches.share'), 403);
+        abort_if($isShared && ! ExplicitPermission::allows($actor, Permissions::MEDIA_SAVED_SEARCHES_SHARE), 403);
 
         $filters = array_filter($data['filters'], static fn (mixed $value): bool => $value !== null && $value !== '');
         if (isset($filters['uploaded_from'], $filters['uploaded_to']) && $filters['uploaded_to'] < $filters['uploaded_from']) {

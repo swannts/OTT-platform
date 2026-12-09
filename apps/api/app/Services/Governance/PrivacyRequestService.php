@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Subscriptions\SubscriptionEntitlementCache;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -172,7 +173,7 @@ final class PrivacyRequestService
         if ($customerScoped) {
             abort_unless((int) $row->user_id === (int) $actor->getKey(), 403, 'You are not authorized to download this privacy export.');
         } else {
-            abort_unless(ExplicitPermission::allows($actor, 'privacy.requests.view'), 403);
+            abort_unless(ExplicitPermission::allows($actor, Permissions::PRIVACY_REQUESTS_VIEW), 403);
         }
         abort_unless($row->request_type === 'export' && $row->status === 'resolved' && ($row->execution_status ?? 'completed') === 'completed', 409, 'Export is not completed.');
         abort_unless(! empty($row->export_path), 404, 'Export archive is not available.');

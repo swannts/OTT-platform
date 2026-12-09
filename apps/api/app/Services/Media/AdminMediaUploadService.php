@@ -11,6 +11,7 @@ use App\Services\EventPublisher;
 use App\Services\Upload\FileUploadValidationService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +42,7 @@ class AdminMediaUploadService implements AdminMediaUploadServiceInterface
         $replacesAssetId = isset($data['replaces_asset_id']) ? (int) $data['replaces_asset_id'] : null;
         $previous = null;
         if ($replacesAssetId !== null) {
-            abort_unless(ExplicitPermission::allows($actor, 'media.update'), 403);
+            abort_unless(ExplicitPermission::allows($actor, Permissions::MEDIA_UPDATE), 403);
             $previous = $this->repository->findAssetOrFail($replacesAssetId);
             abort_unless(in_array($previous->status, ['ready', 'failed'], true), 409, 'Only idle media assets can be replaced.');
         }

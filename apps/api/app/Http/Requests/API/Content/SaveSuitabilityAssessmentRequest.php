@@ -4,6 +4,7 @@ namespace App\Http\Requests\API\Content;
 
 use App\Services\Content\ContentSuitabilityService;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -11,7 +12,7 @@ final class SaveSuitabilityAssessmentRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'content.suitability.review');
+        return ExplicitPermission::allows($this->user(), Permissions::CONTENT_SUITABILITY_REVIEW);
     }
 
     public function rules(): array

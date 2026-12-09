@@ -3,14 +3,15 @@
 namespace App\Http\Requests\API\Media;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ShowMediaAssetRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'media.view')
-            || ExplicitPermission::allows($this->user(), 'media.preview');
+        return ExplicitPermission::allows($this->user(), Permissions::MEDIA_VIEW)
+            || ExplicitPermission::allows($this->user(), Permissions::MEDIA_PREVIEW);
     }
 
     public function rules(): array

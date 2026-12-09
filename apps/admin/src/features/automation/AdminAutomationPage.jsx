@@ -27,7 +27,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { automationApi } from './automation.api';
 
@@ -67,8 +67,8 @@ const RetrySchema = zod.object({
 
 export function AdminAutomationPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'operations.automation.view') || hasPermission(user, 'operations.automation.manage');
-  const canManage = hasPermission(user, 'operations.automation.manage');
+  const canView = hasPermission(user, PERMISSIONS.OPERATIONS_AUTOMATION_VIEW) || hasPermission(user, PERMISSIONS.OPERATIONS_AUTOMATION_MANAGE);
+  const canManage = hasPermission(user, PERMISSIONS.OPERATIONS_AUTOMATION_MANAGE);
   const [rules, setRules] = useState([]);
   const [runs, setRuns] = useState([]);
   const [loading, setLoading] = useState(false);

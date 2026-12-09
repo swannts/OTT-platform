@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Notifications\OperationsIncidentInAppNotification;
 use App\Notifications\SupportSlaAutomationNotification;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use App\Support\Rbac\AdminAuditLogger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -82,7 +83,7 @@ final class AdminAutomationService implements AdminAutomationServiceInterface
                     409, 'The source incident must still be open and assigned.');
                 $assignee = User::query()->whereKey($incident->assigned_to)->where('status', 1)->where('is_banned', 0)
                     ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true))->first();
-                abort_unless($assignee && ExplicitPermission::allows($assignee, 'operations.incidents.manage'), 409, 'The current incident assignee is no longer eligible.');
+                abort_unless($assignee && ExplicitPermission::allows($assignee, Permissions::OPERATIONS_INCIDENTS_MANAGE), 409, 'The current incident assignee is no longer eligible.');
             }
 
             $eligibleRule = $rule && $rule->status === 'active';
@@ -279,7 +280,7 @@ final class AdminAutomationService implements AdminAutomationServiceInterface
 
                 $assignee = User::query()->whereKey($incident->assigned_to)->where('status', 1)->where('is_banned', 0)
                     ->whereHas('roles', fn ($roles) => $roles->where('roles.is_admin_role', true)->where('roles.is_active', true))->first();
-                if (! $assignee || ! ExplicitPermission::allows($assignee, 'operations.incidents.manage')) {
+                if (! $assignee || ! ExplicitPermission::allows($assignee, Permissions::OPERATIONS_INCIDENTS_MANAGE)) {
                     DB::table('admin_automation_executions')->where('id', $executionId)->update([
                         'status' => 'skipped', 'failure_reason' => 'The incident assignee is no longer eligible.', 'completed_at' => now('UTC'), 'updated_at' => now('UTC'),
                     ]);

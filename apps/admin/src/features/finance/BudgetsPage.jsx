@@ -25,7 +25,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { budgetsApi } from './budgets.api';
 
@@ -47,9 +47,9 @@ const ReviewSchema = zod.object({
 
 export function BudgetsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'finance.budgets.view');
-  const canManage = hasPermission(user, 'finance.budgets.manage');
-  const canApprove = hasPermission(user, 'finance.budgets.approve');
+  const canView = hasPermission(user, PERMISSIONS.FINANCE_BUDGETS_VIEW);
+  const canManage = hasPermission(user, PERMISSIONS.FINANCE_BUDGETS_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.FINANCE_BUDGETS_APPROVE);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [period, setPeriod] = useState(month());

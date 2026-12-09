@@ -3,6 +3,7 @@
 namespace App\Http\Requests\API\Subscriptions;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -13,7 +14,7 @@ abstract class SaveSubscriptionPlanRequest extends FormRequest
         if (! ExplicitPermission::allows($this->user(), $primaryPermission)) {
             return false;
         }
-        if ($this->exists('trial_days') && ! ExplicitPermission::allows($this->user(), 'subscriptions.trials.manage')) {
+        if ($this->exists('trial_days') && ! ExplicitPermission::allows($this->user(), Permissions::SUBSCRIPTIONS_TRIALS_MANAGE)) {
             return false;
         }
 

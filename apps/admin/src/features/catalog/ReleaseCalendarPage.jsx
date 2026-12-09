@@ -19,7 +19,7 @@ import Button from '@mui/material/Button';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 
@@ -28,7 +28,7 @@ const errorText = (error) => error?.response?.data?.message || 'The release cale
 
 export function ReleaseCalendarPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'content.view');
+  const canView = hasPermission(user, PERMISSIONS.CONTENT_VIEW);
   const [filters, setFilters] = useState({ from: '', to: '', content_type: '', publication: '' });
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);

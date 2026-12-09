@@ -3,14 +3,15 @@
 namespace App\Http\Requests\API\Subscriptions;
 
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
 final class ExtendPpvRentalRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return ExplicitPermission::allows($this->user(), 'ppv.operations.view')
-            && ExplicitPermission::allows($this->user(), 'subscriptions.plans.update');
+        return ExplicitPermission::allows($this->user(), Permissions::PPV_OPERATIONS_VIEW)
+            && ExplicitPermission::allows($this->user(), Permissions::SUBSCRIPTIONS_PLANS_UPDATE);
     }
 
     public function rules(): array

@@ -30,7 +30,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from '../permissions';
+import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -100,13 +100,13 @@ export function ContentReviewPage() {
   const watchedSubmitContentId = submitMethods.watch('content_id');
   const watchedRejectNote = rejectMethods.watch('note');
   const watchedAssessmentAnswers = assessmentMethods.watch('answers') || {};
-  const canSubmit = hasPermission(user, 'content.submit');
-  const canUpdate = hasPermission(user, 'content.update');
-  const canReview = hasPermission(user, 'content.review');
-  const canAssess = hasPermission(user, 'content.suitability.review');
-  const canApprove = hasPermission(user, 'content.approve') && canAssess;
-  const canReject = hasPermission(user, 'content.reject');
-  const canPublish = hasPermission(user, 'content.publish');
+  const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
+  const canUpdate = hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
+  const canReview = hasPermission(user, PERMISSIONS.CONTENT_REVIEW);
+  const canAssess = hasPermission(user, PERMISSIONS.CONTENT_SUITABILITY_REVIEW);
+  const canApprove = hasPermission(user, PERMISSIONS.CONTENT_APPROVE) && canAssess;
+  const canReject = hasPermission(user, PERMISSIONS.CONTENT_REJECT);
+  const canPublish = hasPermission(user, PERMISSIONS.CONTENT_PUBLISH);
   const canViewApproved = canPublish || canReject;
   const visibleStatuses = useMemo(
     () => [...(canReview ? ['in_review'] : []), ...(canViewApproved ? ['approved'] : [])],

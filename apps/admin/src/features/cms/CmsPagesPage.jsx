@@ -30,7 +30,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { cmsPagesApi } from './cmsPages.api';
 
@@ -52,9 +52,9 @@ const CMS_PAGE_TABS = ['published', 'revisions'];
 
 export function CmsPagesPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'cms.pages.view');
-  const canManage = hasPermission(user, 'cms.pages.manage');
-  const canApprove = hasPermission(user, 'cms.pages.approve');
+  const canView = hasPermission(user, PERMISSIONS.CMS_PAGES_VIEW);
+  const canManage = hasPermission(user, PERMISSIONS.CMS_PAGES_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.CMS_PAGES_APPROVE);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/cms/pages', CMS_PAGE_TABS, 'published');
   const [pages, setPages] = useState([]);
   const [revisions, setRevisions] = useState([]);

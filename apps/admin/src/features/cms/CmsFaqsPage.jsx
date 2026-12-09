@@ -26,7 +26,7 @@ import { Form, Field } from 'src/components/hook-form';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { cmsFaqsApi } from './cmsFaqs.api';
 
@@ -50,9 +50,9 @@ const timestamp = (value) => value ? new Date(`${value.replace(' ', 'T').replace
 
 export function CmsFaqsPage() {
   const { user } = useAuthContext();
-  const canView = hasPermission(user, 'cms.faqs.view') || hasPermission(user, 'cms.faqs.manage') || hasPermission(user, 'cms.faqs.approve');
-  const canManage = hasPermission(user, 'cms.faqs.manage');
-  const canApprove = hasPermission(user, 'cms.faqs.approve');
+  const canView = hasPermission(user, PERMISSIONS.CMS_FAQS_VIEW) || hasPermission(user, PERMISSIONS.CMS_FAQS_MANAGE) || hasPermission(user, PERMISSIONS.CMS_FAQS_APPROVE);
+  const canManage = hasPermission(user, PERMISSIONS.CMS_FAQS_MANAGE);
+  const canApprove = hasPermission(user, PERMISSIONS.CMS_FAQS_APPROVE);
   const [faqs, setFaqs] = useState([]);
   const [revisions, setRevisions] = useState([]);
   const [faqPage, setFaqPage] = useState(0);

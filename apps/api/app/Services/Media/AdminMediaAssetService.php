@@ -9,6 +9,7 @@ use App\Models\MediaAsset;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +32,7 @@ class AdminMediaAssetService implements AdminMediaAssetServiceInterface
             $this->support->availableContentRelations(),
             (int) ($filters['per_page'] ?? 25)
         );
-        $canPreview = ExplicitPermission::allows($actor, 'media.preview');
+        $canPreview = ExplicitPermission::allows($actor, Permissions::MEDIA_PREVIEW);
 
         return [
             'data' => $assets->getCollection()->map(fn (MediaAsset $asset): array => $this->support->assetPayload($asset, $canPreview)),
@@ -49,8 +50,8 @@ class AdminMediaAssetService implements AdminMediaAssetServiceInterface
 
     public function show(User $actor, MediaAsset $asset): array
     {
-        $canView = ExplicitPermission::allows($actor, 'media.view');
-        $canPreview = ExplicitPermission::allows($actor, 'media.preview');
+        $canView = ExplicitPermission::allows($actor, Permissions::MEDIA_VIEW);
+        $canPreview = ExplicitPermission::allows($actor, Permissions::MEDIA_PREVIEW);
         $relations = array_merge(
             ['processingJobs', 'assetTracks', 'uploader:id,username,first_name,last_name'],
             $this->support->availableVersionRelations(),

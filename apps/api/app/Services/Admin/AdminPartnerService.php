@@ -5,6 +5,7 @@ namespace App\Services\Admin;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -42,7 +43,7 @@ final class AdminPartnerService
 
     public function create(User $actor, array $data, AdminAuditLogger $audit): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'partners.directory.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_MANAGE), 403);
         $this->validateContacts($data['contacts']);
         $id = (string) Str::uuid7();
         DB::transaction(function () use ($actor, $data, $audit, $id): void {
@@ -59,7 +60,7 @@ final class AdminPartnerService
 
     public function update(User $actor, string $id, array $data, AdminAuditLogger $audit): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'partners.directory.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_MANAGE), 403);
         $this->validateContacts($data['contacts']);
         DB::transaction(function () use ($actor, $id, $data, $audit): void {
             $before = DB::table('commercial_partners')->where('id', $id)->lockForUpdate()->first();
@@ -85,7 +86,7 @@ final class AdminPartnerService
 
     public function submit(User $actor, string $id, string $reason, AdminAuditLogger $audit): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'partners.directory.manage'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_MANAGE), 403);
         $after = DB::transaction(function () use ($actor, $id, $reason, $audit): object {
             $before = DB::table('commercial_partners')->where('id', $id)->lockForUpdate()->first();
             abort_unless($before !== null, 404);
@@ -105,7 +106,7 @@ final class AdminPartnerService
 
     public function decide(User $actor, string $id, string $decision, string $reason, AdminAuditLogger $audit): array
     {
-        abort_unless(ExplicitPermission::allows($actor, 'partners.directory.approve'), 403);
+        abort_unless(ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_APPROVE), 403);
         DB::transaction(function () use ($actor, $id, $decision, $reason, $audit): void {
             $before = DB::table('commercial_partners')->where('id', $id)->lockForUpdate()->first();
             abort_unless($before !== null, 404);
@@ -185,9 +186,9 @@ final class AdminPartnerService
     private function authorizeRead(User $actor): void
     {
         abort_unless(
-            ExplicitPermission::allows($actor, 'partners.directory.view')
-                || ExplicitPermission::allows($actor, 'partners.directory.manage')
-                || ExplicitPermission::allows($actor, 'partners.directory.approve'),
+            ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_VIEW)
+                || ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_MANAGE)
+                || ExplicitPermission::allows($actor, Permissions::PARTNERS_DIRECTORY_APPROVE),
             403,
         );
     }

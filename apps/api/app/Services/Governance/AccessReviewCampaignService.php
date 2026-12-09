@@ -5,6 +5,7 @@ namespace App\Services\Governance;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -39,7 +40,7 @@ final class AccessReviewCampaignService
                 $reviewer = $staff->get($id);
                 if (! $reviewer || (int) $reviewer->status !== 1 || $reviewer->is_banned
                     || ! $reviewer->roles->contains(fn ($role): bool => (bool) $role->is_admin_role && (bool) $role->is_active)
-                    || ! ExplicitPermission::allows($reviewer, 'security.governance.approve')) {
+                    || ! ExplicitPermission::allows($reviewer, Permissions::SECURITY_GOVERNANCE_APPROVE)) {
                     throw ValidationException::withMessages(['reviewer_staff_ids' => "Reviewer {$id} is not active staff authorized to certify access."]);
                 }
                 $eligibleReviewers[] = $id;
@@ -162,7 +163,7 @@ final class AccessReviewCampaignService
             $reviewer = User::query()->whereKey($reviewerId)->with('roles')->lockForUpdate()->first();
             abort_unless($reviewer && (int) $reviewer->status === 1 && ! $reviewer->is_banned
                 && $reviewer->roles->contains(fn ($role): bool => (bool) $role->is_admin_role && (bool) $role->is_active)
-                && ExplicitPermission::allows($reviewer, 'security.governance.approve'), 422,
+                && ExplicitPermission::allows($reviewer, Permissions::SECURITY_GOVERNANCE_APPROVE), 422,
                 'The selected reviewer is not active staff authorized to certify access.');
 
             $previousReviewerId = (int) $item->reviewer_staff_id;

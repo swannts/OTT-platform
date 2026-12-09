@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\Content\PublishedContentRevisionData;
 use App\Services\Cache\ApiCacheInvalidationService;
 use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Modules\Entertainment\Models\Entertainment;
@@ -19,7 +20,7 @@ final class AdminContentPublicationService
     /** @return array{0:AdminContentReviewSubmission,1:Model} */
     public function publish(User $publisher, int $submissionId, ?string $requestId = null): array
     {
-        abort_unless(ExplicitPermission::allows($publisher, 'content.publish'), 403);
+        abort_unless(ExplicitPermission::allows($publisher, Permissions::CONTENT_PUBLISH), 403);
 
         return $this->executePublish($submissionId, $publisher, $requestId);
     }
