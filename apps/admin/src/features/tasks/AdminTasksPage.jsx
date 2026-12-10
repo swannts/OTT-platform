@@ -33,7 +33,7 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { tasksApi } from './tasks.api';
 
-const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: null };
+const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: '' };
 const TaskSchema = zod.object({
   title: zod.string().trim().min(1, 'Task title is required.').max(160),
   description: zod.string().max(10000).optional().default(''),
@@ -41,7 +41,7 @@ const TaskSchema = zod.object({
   due_at: zod.string().optional().default(''),
   reminder_at: zod.string().optional().default(''),
   assigned_to: zod.any().nullable().optional().default(null),
-  department_id: zod.any().nullable().optional().default(null),
+  department_id: zod.any().nullable().optional().default(''),
 });
 const BulkAssignSchema = zod.object({
   assigned_to: zod.any().refine((value) => Boolean(value?.id), 'Select an active staff member.'),
@@ -513,7 +513,7 @@ export function AdminTasksPage() {
               <MenuItem value="low">Low</MenuItem><MenuItem value="normal">Normal</MenuItem><MenuItem value="medium">Medium</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="urgent">Urgent</MenuItem>
             </Field.Select>
           </Stack>
-          <Field.Text name="next_run_at" type="datetime-local" label="First run *" InputLabelProps={{ shrink: true }} helperText="Uses your device time zone; later runs follow the selected cadence." />
+          <Field.DateTimePicker name="next_run_at" label="First run *" valueFormat="YYYY-MM-DDTHH:mm" slotProps={{ textField: { helperText: 'Uses your device time zone; later runs follow the selected cadence.' } }} />
           {canAssign && <Field.Autocomplete
             name="assigned_to"
             label="Assign generated tasks to"

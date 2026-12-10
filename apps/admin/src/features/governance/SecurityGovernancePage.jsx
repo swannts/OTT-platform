@@ -1,5 +1,6 @@
 'use client';
 
+import dayjs from 'dayjs';
 import { z as zod } from 'zod';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -32,6 +33,9 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
+
+import { formatStr } from 'src/utils/format-time';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -683,7 +687,18 @@ export function SecurityGovernancePage() {
             <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
               <Alert severity="info">The campaign records review assignments and completion. Reviewers cannot certify their own account; access correction is still applied through the staff access controls.</Alert>
               <TextField required label="Cycle name" value={campaignName} onChange={(event) => setCampaignName(event.target.value)} inputProps={{ maxLength: 160 }} />
-              <TextField required type="datetime-local" label="Due at" value={campaignDueAt} onChange={(event) => setCampaignDueAt(event.target.value)} InputLabelProps={{ shrink: true }} />
+              <DateTimePicker
+                label="Due at"
+                value={campaignDueAt && dayjs(campaignDueAt).isValid() ? dayjs(campaignDueAt) : null}
+                onChange={(newValue) =>
+                  setCampaignDueAt(newValue && dayjs(newValue).isValid() ? dayjs(newValue).format('YYYY-MM-DDTHH:mm') : '')
+                }
+                format={formatStr.split.dateTime}
+                slotProps={{
+                  actionBar: { actions: ['clear', 'today', 'accept'] },
+                  textField: { required: true, fullWidth: true },
+                }}
+              />
               <TextField select required SelectProps={{ multiple: true, renderValue: (selected) => selected.map((id) => reviewSubjects.find((subject) => String(subject.staff_id) === String(id))?.name || String(id)).join(', ') }} label="Staff to review" value={campaignSubjectIds} onChange={(event) => setCampaignSubjectIds(event.target.value)} helperText="Choose from active staff. Use the search field above to narrow the options; selected staff remain selected as you search.">
                 {visibleReviewSubjects.map((subject) => <MenuItem key={subject.staff_id} value={String(subject.staff_id)}><Checkbox checked={campaignSubjectIds.includes(String(subject.staff_id))} /><ListItemText primary={subject.name} secondary={subject.email} /></MenuItem>)}
               </TextField>
