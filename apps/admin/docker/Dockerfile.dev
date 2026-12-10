@@ -1,10 +1,11 @@
-FROM node:24-alpine
+FROM node:24-slim
 
 WORKDIR /app
 
 ENV NODE_ENV=development \
     NEXT_TELEMETRY_DISABLED=1 \
-    WATCHPACK_POLLING=true
+    WATCHPACK_POLLING=false \
+    NODE_OPTIONS=--max-old-space-size=4096
 
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
@@ -13,4 +14,4 @@ COPY . .
 
 EXPOSE 3032
 
-CMD ["npm", "run", "dev", "--", "--webpack", "--hostname", "0.0.0.0"]
+CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
