@@ -1,8 +1,13 @@
+import { useMemo } from 'react';
+
 import Stack from '@mui/material/Stack';
 import { useTheme } from '@mui/material/styles';
 
+import { usePathname } from 'src/routes/hooks';
+
 import { NavList } from './nav-list';
 import { NavUl, NavLi } from '../styles';
+import { resolveActiveNavPath } from '../utils';
 import { navSectionClasses } from '../classes';
 import { navSectionCssVars } from '../css-vars';
 
@@ -17,6 +22,8 @@ export function NavSectionMini({
   cssVars: overridesVars,
 }) {
   const theme = useTheme();
+  const pathname = usePathname();
+  const activeNavPath = useMemo(() => resolveActiveNavPath(data, pathname), [data, pathname]);
 
   const cssVars = {
     ...navSectionCssVars.mini(theme),
@@ -33,6 +40,7 @@ export function NavSectionMini({
             cssVars={cssVars}
             items={group.items}
             slotProps={slotProps}
+            activeNavPath={activeNavPath}
             enabledRootRedirect={enabledRootRedirect}
           />
         ))}
@@ -43,7 +51,7 @@ export function NavSectionMini({
 
 // ----------------------------------------------------------------------
 
-function Group({ items, render, slotProps, enabledRootRedirect, cssVars }) {
+function Group({ items, render, slotProps, activeNavPath, enabledRootRedirect, cssVars }) {
   return (
     <NavLi>
       <NavUl sx={{ gap: 'var(--nav-item-gap)' }}>
@@ -55,6 +63,7 @@ function Group({ items, render, slotProps, enabledRootRedirect, cssVars }) {
             render={render}
             cssVars={cssVars}
             slotProps={slotProps}
+            activeNavPath={activeNavPath}
             enabledRootRedirect={enabledRootRedirect}
           />
         ))}

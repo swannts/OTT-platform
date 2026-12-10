@@ -67,7 +67,7 @@ export const sharedStyles = {
 
 // ----------------------------------------------------------------------
 
-export function Subheader({ sx, open, children, ...other }) {
+export function Subheader({ sx, open, active, children, ...other }) {
   return (
     <ListSubheader
       disableSticky
@@ -81,16 +81,16 @@ export function Subheader({ sx, open, children, ...other }) {
         typography: 'overline',
         display: 'inline-flex',
         alignSelf: 'flex-start',
-        color: 'var(--nav-subheader-color)',
-        padding: (theme) => theme.spacing(2, 1, 1, 1.5),
+        color: active ? 'var(--nav-item-root-active-color)' : 'var(--nav-subheader-color)',
+        padding: (theme) => theme.spacing(2, 1, 1, 2.5),
         fontSize: (theme) => theme.typography.pxToRem(11),
         transition: (theme) =>
           theme.transitions.create(['color', 'padding-left'], {
             duration: theme.transitions.duration.standard,
           }),
         '&:hover': {
-          pl: 2,
-          color: 'var(--nav-subheader-hover-color)',
+          pl: 3,
+          color: active ? 'var(--nav-item-root-active-color)' : 'var(--nav-subheader-hover-color)',
           [`& .${iconifyClasses.root}`]: { opacity: 1 },
         },
         ...sx,
@@ -101,8 +101,8 @@ export function Subheader({ sx, open, children, ...other }) {
         width={16}
         icon={open ? 'eva:arrow-ios-downward-fill' : 'eva:arrow-ios-forward-fill'}
         sx={{
-          left: -4,
-          opacity: 0,
+          left: 4,
+          opacity: open || active ? 1 : 0.64,
           position: 'absolute',
           transition: (theme) =>
             theme.transitions.create(['opacity'], {

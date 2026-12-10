@@ -5,15 +5,18 @@ import { isExternalLink } from 'src/routes/utils';
 import { useActiveLink } from 'src/routes/hooks/use-active-link';
 
 import { NavItem } from './nav-item';
+import { isNavItemActive } from '../utils';
 import { navSectionClasses } from '../classes';
 import { NavUl, NavLi, NavCollapse } from '../styles';
 
 // ----------------------------------------------------------------------
 
-export function NavList({ data, render, depth, slotProps, enabledRootRedirect }) {
+export function NavList({ data, render, depth, slotProps, activeNavPath, enabledRootRedirect }) {
   const pathname = usePathname();
 
-  const active = useActiveLink(data.path, !!data.children);
+  const fallbackActive = useActiveLink(data.path, !!data.children);
+
+  const active = activeNavPath !== undefined ? isNavItemActive(data, activeNavPath) : fallbackActive;
 
   const [openMenu, setOpenMenu] = useState(active);
 
@@ -85,6 +88,7 @@ export function NavList({ data, render, depth, slotProps, enabledRootRedirect })
             render={render}
             depth={depth}
             slotProps={slotProps}
+            activeNavPath={activeNavPath}
             enabledRootRedirect={enabledRootRedirect}
           />
         </NavCollapse>
@@ -98,7 +102,7 @@ export function NavList({ data, render, depth, slotProps, enabledRootRedirect })
 
 // ----------------------------------------------------------------------
 
-function NavSubList({ data, render, depth, slotProps, enabledRootRedirect }) {
+function NavSubList({ data, render, depth, slotProps, activeNavPath, enabledRootRedirect }) {
   return (
     <NavUl sx={{ gap: 'var(--nav-item-gap)' }}>
       {data.map((list) => (
@@ -108,6 +112,7 @@ function NavSubList({ data, render, depth, slotProps, enabledRootRedirect }) {
           render={render}
           depth={depth + 1}
           slotProps={slotProps}
+          activeNavPath={activeNavPath}
           enabledRootRedirect={enabledRootRedirect}
         />
       ))}

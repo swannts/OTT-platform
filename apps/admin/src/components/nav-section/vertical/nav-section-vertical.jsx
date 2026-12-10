@@ -1,13 +1,16 @@
-import { useState, useCallback } from 'react';
+import { useMemo, useState, useCallback } from 'react';
 
 import Stack from '@mui/material/Stack';
 import Collapse from '@mui/material/Collapse';
 import { useTheme } from '@mui/material/styles';
 
+import { usePathname } from 'src/routes/hooks';
+
 import { NavList } from './nav-list';
 import { navSectionClasses } from '../classes';
 import { navSectionCssVars } from '../css-vars';
 import { NavUl, NavLi, Subheader } from '../styles';
+import { isNavGroupActive, resolveActiveNavPath } from '../utils';
 
 // ----------------------------------------------------------------------
 
@@ -20,6 +23,8 @@ export function NavSectionVertical({
   cssVars: overridesVars,
 }) {
   const theme = useTheme();
+  const pathname = usePathname();
+  const activeNavPath = useMemo(() => resolveActiveNavPath(data, pathname), [data, pathname]);
 
   const cssVars = {
     ...navSectionCssVars.vertical(theme),
@@ -36,6 +41,7 @@ export function NavSectionVertical({
             items={group.items}
             render={render}
             slotProps={slotProps}
+            activeNavPath={activeNavPath}
             enabledRootRedirect={enabledRootRedirect}
           />
         ))}
@@ -46,8 +52,10 @@ export function NavSectionVertical({
 
 // ----------------------------------------------------------------------
 
-function Group({ items, render, subheader, slotProps, enabledRootRedirect }) {
-  const [open, setOpen] = useState(true);
+function Group({ items, render, subheader, slotProps, activeNavPath, enabledRootRedirect }) {
+  const [open, setOpen] = useState(false);
+
+  const hasActiveItem = isNavGroupActive(items, activeNavPath);
 
   const handleToggle = useCallback(() => {
     setOpen((prev) => !prev);
@@ -62,6 +70,7 @@ function Group({ items, render, subheader, slotProps, enabledRootRedirect }) {
           render={render}
           depth={1}
           slotProps={slotProps}
+          activeNavPath={activeNavPath}
           enabledRootRedirect={enabledRootRedirect}
         />
       ))}
@@ -75,6 +84,7 @@ function Group({ items, render, subheader, slotProps, enabledRootRedirect }) {
           <Subheader
             data-title={subheader}
             open={open}
+            active={hasActiveItem}
             onClick={handleToggle}
             sx={slotProps?.subheader}
           >

@@ -9,41 +9,32 @@ export function useActiveLink(itemPath, deep = true) {
   const pathHasParams = hasParams(itemPath);
 
   /* Start check */
-  const notValid = itemPath.startsWith('#') || isExternalLink(itemPath);
+  const notValid = !itemPath || itemPath.startsWith('#') || isExternalLink(itemPath);
 
   if (notValid) {
     return false;
   }
   /* End check */
 
+  const normalizedItemPath = removeLastSlash(
+    typeof window !== 'undefined'
+      ? removeParams(itemPath)
+      : itemPath.split('#')[0].split('?')[0] || '/'
+  );
+
   /**
    * [1] Apply for Item has children or has params.
    */
   const isDeep = deep || pathHasParams;
 
-  // console.info(isDeep ? '[deep]   :' : '[normal] :', itemPath, '-?-', pathname);
-
   if (isDeep) {
-    /**
-     * [1] Deep: default
-     * @itemPath 			 = '/dashboard/user'
-     * @match pathname = '/dashboard/user'
-     * @match pathname = '/dashboard/user/list'
-     * @match pathname = '/dashboard/user/e99f09a7-dd88-49d5-b1c8-1daf80c2d7b15/edit'
-     */
-    const defaultActive = pathname.includes(itemPath);
+    const isExactMatch = pathname === normalizedItemPath;
+    const isNestedMatch =
+      normalizedItemPath !== '/' &&
+      normalizedItemPath !== '/dashboard' &&
+      pathname.startsWith(`${normalizedItemPath}/`);
 
-    /**
-     * [1] Deep: has params
-     * @itemPath 			 = '/dashboard/test?id=e99f09a7-dd88-49d5-b1c8-1daf80c2d7b1'
-     * @match pathname = '/dashboard/test'
-     */
-
-    const originItemPath = removeParams(itemPath);
-
-    const hasParamsActive = pathHasParams && originItemPath === pathname;
-
-    return defaultActive || hasParamsActive;
+    return isExactMatch || isNestedMatch;
   }
 
   /**
@@ -51,5 +42,5 @@ export function useActiveLink(itemPath, deep = true) {
    * @itemPath 			 = '/dashboard/calendar'
    * @match pathname = '/dashboard/calendar'
    */
-  return pathname === itemPath;
+  return pathname === normalizedItemPath;
 }

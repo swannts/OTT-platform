@@ -12,18 +12,29 @@ import { paper } from 'src/theme/styles';
 
 import { NavItem } from './nav-item';
 import { NavUl, NavLi } from '../styles';
+import { isNavItemActive } from '../utils';
 import { navSectionClasses } from '../classes';
 
 // ----------------------------------------------------------------------
 
-export function NavList({ data, depth, render, cssVars, slotProps, enabledRootRedirect }) {
+export function NavList({
+  data,
+  depth,
+  render,
+  cssVars,
+  slotProps,
+  activeNavPath,
+  enabledRootRedirect,
+}) {
   const theme = useTheme();
 
   const pathname = usePathname();
 
   const navItemRef = useRef(null);
 
-  const active = useActiveLink(data.path, !!data.children);
+  const fallbackActive = useActiveLink(data.path, !!data.children);
+
+  const active = activeNavPath !== undefined ? isNavItemActive(data, activeNavPath) : fallbackActive;
 
   const [openMenu, setOpenMenu] = useState(false);
 
@@ -129,6 +140,7 @@ export function NavList({ data, depth, render, cssVars, slotProps, enabledRootRe
               render={render}
               cssVars={cssVars}
               slotProps={slotProps}
+              activeNavPath={activeNavPath}
               enabledRootRedirect={enabledRootRedirect}
             />
           </Paper>
@@ -143,7 +155,15 @@ export function NavList({ data, depth, render, cssVars, slotProps, enabledRootRe
 
 // ----------------------------------------------------------------------
 
-function NavSubList({ data, depth, render, cssVars, slotProps, enabledRootRedirect }) {
+function NavSubList({
+  data,
+  depth,
+  render,
+  cssVars,
+  slotProps,
+  activeNavPath,
+  enabledRootRedirect,
+}) {
   return (
     <NavUl sx={{ gap: 0.5 }}>
       {data.map((list) => (
@@ -154,6 +174,7 @@ function NavSubList({ data, depth, render, cssVars, slotProps, enabledRootRedire
           depth={depth + 1}
           cssVars={cssVars}
           slotProps={slotProps}
+          activeNavPath={activeNavPath}
           enabledRootRedirect={enabledRootRedirect}
         />
       ))}
