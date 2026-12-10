@@ -1,5 +1,6 @@
 'use client';
 
+import dayjs from 'dayjs';
 import { useState } from 'react';
 import {
   Alert,
@@ -27,6 +28,9 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
+import { DatePicker } from '@mui/x-date-pickers/DatePicker';
+
+import { formatStr } from 'src/utils/format-time';
 import { Iconify } from 'src/components/iconify';
 import { Chart, useChart } from 'src/components/chart';
 
@@ -385,30 +389,66 @@ export function AnalyticsSeriesChart({
   );
 }
 
-export function AnalyticsDateFilterBar({ from, to, onFromChange, onToChange, onRefresh, children }) {
+export function AnalyticsDateFilterBar({ from, to, onFromChange, onToChange, onRefresh, actions, children }) {
+  const fromValue = from && dayjs(from).isValid() ? dayjs(from) : null;
+  const toValue = to && dayjs(to).isValid() ? dayjs(to) : null;
+
   return (
-    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} flexWrap="wrap">
-      <TextField
-        size="small"
-        type="date"
-        label="From (Asia/Dhaka)"
-        value={from}
-        onChange={(e) => onFromChange(e.target.value)}
-        InputLabelProps={{ shrink: true }}
-      />
-      <TextField
-        size="small"
-        type="date"
-        label="To (Asia/Dhaka)"
-        value={to}
-        onChange={(e) => onToChange(e.target.value)}
-        InputLabelProps={{ shrink: true }}
-      />
-      {children}
-      <Button variant="contained" size="small" onClick={onRefresh}>
-        Apply Window
-      </Button>
-    </Stack>
+    <Card sx={{ p: 2 }}>
+      <Stack
+        direction={{ xs: 'column', md: 'row' }}
+        spacing={1.5}
+        alignItems={{ xs: 'stretch', md: 'center' }}
+        justifyContent="space-between"
+        flexWrap="wrap"
+        useFlexGap
+      >
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center', flex: '1 1 auto' }}>
+          <DatePicker
+            label="From (Asia/Dhaka)"
+            value={fromValue}
+            onChange={(newValue) =>
+              onFromChange(newValue && dayjs(newValue).isValid() ? dayjs(newValue).format('YYYY-MM-DD') : '')
+            }
+            format={formatStr.split.date}
+            slotProps={{
+              actionBar: { actions: ['clear', 'today', 'accept'] },
+              textField: { size: 'small', sx: { width: { xs: '100%', sm: 175 } } },
+            }}
+          />
+          <DatePicker
+            label="To (Asia/Dhaka)"
+            value={toValue}
+            onChange={(newValue) =>
+              onToChange(newValue && dayjs(newValue).isValid() ? dayjs(newValue).format('YYYY-MM-DD') : '')
+            }
+            format={formatStr.split.date}
+            slotProps={{
+              actionBar: { actions: ['clear', 'today', 'accept'] },
+              textField: { size: 'small', sx: { width: { xs: '100%', sm: 175 } } },
+            }}
+          />
+          {children}
+        </Box>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          justifyContent={{ xs: 'flex-end', md: 'flex-end' }}
+          flexShrink={0}
+        >
+          {actions}
+          <Button
+            variant="contained"
+            size="medium"
+            onClick={onRefresh}
+            sx={{ height: 40, px: 2.25, whiteSpace: 'nowrap' }}
+          >
+            Apply Window
+          </Button>
+        </Stack>
+      </Stack>
+    </Card>
   );
 }
 
@@ -441,7 +481,7 @@ export function PresetWindowSelect({ onSelect }) {
         const fromDate = new Date(dhakaNow.getTime() - days * 86400000);
         onSelect(fmt(fromDate), to);
       }}
-      sx={{ minWidth: 165 }}
+      sx={{ minWidth: { xs: '100%', sm: 165 } }}
     >
       <MenuItem value="today">Today</MenuItem>
       <MenuItem value="yesterday">Yesterday</MenuItem>

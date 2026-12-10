@@ -21,6 +21,8 @@ import {
   TableRow,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material';
 import { DashboardContent } from 'src/layouts/dashboard';
@@ -354,7 +356,31 @@ export function ContentIntelligencePage() {
 
         {tab === 'retention' && (
           <Stack spacing={2.5}>
-            <AnalyticsDateFilterBar from={from} to={to} onFromChange={setFrom} onToChange={setTo} onRefresh={() => loadRetention()}>
+            <AnalyticsDateFilterBar
+              from={from}
+              to={to}
+              onFromChange={setFrom}
+              onToChange={setTo}
+              onRefresh={() => loadRetention()}
+              actions={
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={retAsTable ? 'table' : 'chart'}
+                  onChange={(_, next) => {
+                    if (next) setRetAsTable(next === 'table');
+                  }}
+                  sx={{ height: 40 }}
+                >
+                  <ToggleButton value="chart" sx={{ px: 1.75 }}>
+                    Chart
+                  </ToggleButton>
+                  <ToggleButton value="table" sx={{ px: 1.75 }}>
+                    Table
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              }
+            >
               <ContentAutocompleteSelector
                 value={retSelected}
                 onChange={(opt) => setRetSelected(opt)}
@@ -365,18 +391,22 @@ export function ContentIntelligencePage() {
                 onChange={(opt) => setCompareSelected(opt)}
                 label="Compare With (Optional)"
               />
-              <TextField select size="small" label="Media Version" value={retVersion} onChange={(e) => setRetVersion(e.target.value)} sx={{ minWidth: 130 }}>
+              <TextField
+                select
+                size="small"
+                label="Media Version"
+                value={retVersion}
+                onChange={(e) => setRetVersion(e.target.value)}
+                sx={{ width: { xs: '100%', sm: 135 } }}
+              >
                 {(retData?.available_versions || ['v1']).map((v) => (
                   <MenuItem key={v} value={v}>{v}</MenuItem>
                 ))}
               </TextField>
-              <Button variant="outlined" size="small" onClick={() => setRetAsTable((v) => !v)}>
-                {retAsTable ? 'Chart View' : 'Table View'}
-              </Button>
             </AnalyticsDateFilterBar>
 
             {retData && (
-              <Stack direction="row" spacing={1.5} flexWrap="wrap">
+              <Stack direction="row" gap={1} flexWrap="wrap" useFlexGap>
                 <Chip size="small" label={`Title: ${retData.title}`} />
                 <Chip size="small" label={`Sample Size: ${retData.sample_size ?? 0} distinct viewers`} color="primary" variant="outlined" />
                 <Chip

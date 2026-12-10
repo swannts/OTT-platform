@@ -1,8 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Autocomplete, Avatar, Box, Stack, TextField, Typography } from '@mui/material';
 import { analyticsHubApi } from '../analyticsHub.api';
+
+const optionKey = (item) =>
+  item ? `${item.content_type || ''}:${String(item.content_id ?? '')}` : '';
 
 export function ContentAutocompleteSelector({
   value,
@@ -11,7 +14,7 @@ export function ContentAutocompleteSelector({
   onChange,
   sx,
 }) {
-  const [inputValue, setInputValue] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -21,7 +24,7 @@ export function ContentAutocompleteSelector({
       setLoading(true);
       try {
         const res = await analyticsHubApi.contentSearch({
-          q: inputValue || undefined,
+          q: searchQuery || undefined,
           content_type: contentType || undefined,
           limit: 20,
         });
@@ -36,24 +39,34 @@ export function ContentAutocompleteSelector({
       active = false;
       clearTimeout(timer);
     };
-  }, [inputValue, contentType]);
+  }, [searchQuery, contentType]);
+
+  const mergedOptions = useMemo(() => {
+    if (!value) return options;
+    const selectedKey = optionKey(value);
+    const exists = options.some((opt) => optionKey(opt) === selectedKey);
+    return exists ? options : [value, ...options];
+  }, [options, value]);
 
   return (
     <Autocomplete
       size="small"
-      sx={{ minWidth: 280, ...sx }}
-      options={options}
+      sx={{ flex: '1 1 220px', minWidth: { xs: '100%', sm: 220 }, maxWidth: { md: 320 }, ...sx }}
+      options={mergedOptions}
       loading={loading}
       value={value || null}
       onChange={(_, next) => onChange(next)}
-      inputValue={inputValue}
-      onInputChange={(_, nextInput) => setInputValue(nextInput)}
-      getOptionLabel={(opt) => (opt ? `${opt.title} (${opt.content_type} #${opt.content_id})` : '')}
+      onInputChange={(_, nextInput, reason) => {
+        if (reason === 'input' || reason === 'clear') {
+          setSearchQuery(nextInput);
+        }
+      }}
+      getOptionLabel={(opt) => (opt?.title ? opt.title : '')}
       isOptionEqualToValue={(opt, val) =>
-        opt?.content_type === val?.content_type && Number(opt?.content_id) === Number(val?.content_id)
+        opt?.content_type === val?.content_type && String(opt?.content_id) === String(val?.content_id)
       }
       renderOption={(props, option) => (
-        <Box component="li" {...props} key={`${option.content_type}:${option.content_id}`}>
+        <Box component="li" {...props} key={optionKey(option)}>
           <Stack direction="row" spacing={1.25} alignItems="center">
             <Avatar
               variant="rounded"
