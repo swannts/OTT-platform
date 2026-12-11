@@ -19,4 +19,11 @@ final class AnalyticsIngestionController extends Controller
             'data' => $this->ingestion->ingestBatch($request->user('sanctum'), $request->validated('events')),
         ], 202);
     }
+
+    public function issueAnonymousIdentity(): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->ingestion->issueAnonymousIdentity(),
+        ], 201);
+    }
 }

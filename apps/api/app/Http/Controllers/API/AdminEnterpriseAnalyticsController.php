@@ -136,7 +136,13 @@ final class AdminEnterpriseAnalyticsController extends Controller
 
     public function streaming(EnterpriseAnalyticsQueryRequest $request): JsonResponse
     {
-        return response()->json(['data' => $this->hub->streamingAndInfraIntelligence($request->integer('hours', 24))]);
+        return response()->json([
+            'data' => $this->hub->streamingAndInfraIntelligence(
+                $request->integer('hours', 24),
+                $request->filled('from') ? $request->string('from')->toString() : null,
+                $request->filled('to') ? $request->string('to')->toString() : null
+            ),
+        ]);
     }
 
     public function commercial(EnterpriseAnalyticsQueryRequest $request): JsonResponse
@@ -145,6 +151,30 @@ final class AdminEnterpriseAnalyticsController extends Controller
         $to = $request->string('to')->toString() ?: now('Asia/Dhaka')->toDateString();
 
         return response()->json(['data' => $this->hub->commercialAndAdvertisingIntelligence($from, $to)]);
+    }
+
+    public function domainSummary(EnterpriseAnalyticsQueryRequest $request): JsonResponse
+    {
+        $from = $request->string('from')->toString() ?: now('Asia/Dhaka')->subDays(29)->toDateString();
+        $to = $request->string('to')->toString() ?: now('Asia/Dhaka')->toDateString();
+        $domain = $request->string('domain')->toString() ?: 'catalog';
+
+        return response()->json([
+            'data' => $this->hub->domainSummary($request->user(), $domain, $from, $to),
+        ]);
+    }
+
+    public function entityAnalytics(EnterpriseAnalyticsQueryRequest $request): JsonResponse
+    {
+        $from = $request->string('from')->toString() ?: now('Asia/Dhaka')->subDays(29)->toDateString();
+        $to = $request->string('to')->toString() ?: now('Asia/Dhaka')->toDateString();
+        $entityType = $request->string('entity_type')->toString();
+        $entityId = $request->string('entity_id')->toString();
+        abort_if($entityType === '' || $entityId === '', 422, 'entity_type and entity_id are required.');
+
+        return response()->json([
+            'data' => $this->hub->entityAnalytics($request->user(), $entityType, $entityId, $from, $to),
+        ]);
     }
 
     public function dashboards(EnterpriseAnalyticsQueryRequest $request): JsonResponse
@@ -168,6 +198,13 @@ final class AdminEnterpriseAnalyticsController extends Controller
         return response()->json([
             'data' => $this->hub->storeDashboard($request->user(), $request->validated()),
         ], 201);
+    }
+
+    public function updateDashboard(StoreDashboardViewRequest $request, string $dashboard): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->hub->updateDashboard($request->user(), $dashboard, $request->validated()),
+        ]);
     }
 
     public function deleteDashboard(EnterpriseAnalyticsQueryRequest $request, string $dashboard): JsonResponse

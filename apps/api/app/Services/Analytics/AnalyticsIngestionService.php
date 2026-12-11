@@ -69,6 +69,49 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
         private readonly EnterpriseAnalyticsRepositoryInterface $repository,
     ) {}
 
+    public function issueAnonymousIdentity(): array
+    {
+        $id = (string) Str::uuid7();
+        $sig = substr(hash_hmac('sha256', 'anon_v1|'.$id, $this->anonymousSalt()), 0, 24);
+        $now = now('UTC');
+
+        return [
+            'viewer_key' => "anon_v1.{$id}.{$sig}",
+            'issued_at' => $now->toIso8601String(),
+            'expires_at' => $now->copy()->addDays(90)->toIso8601String(),
+        ];
+    }
+
+    private function anonymousSalt(): string
+    {
+        return (string) (config('app.analytics_hmac_secret') ?: config('app.key'));
+    }
+
+    private function resolveAnonymousViewerKey(string $raw): ?string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return null;
+        }
+
+        if (preg_match('/^anon_v1\.([0-9a-f-]{36})\.([0-9a-f]{24})$/i', $raw, $m) === 1) {
+            $expected = substr(hash_hmac('sha256', 'anon_v1|'.$m[1], $this->anonymousSalt()), 0, 24);
+            if (hash_equals($expected, strtolower($m[2]))) {
+                return 'anon:'.hash_hmac('sha256', $m[1], $this->anonymousSalt());
+            }
+
+            return null;
+        }
+
+        // Fallback compatibility for pre-existing web/mobile clients before token adoption:
+        // Reject trivially short or whitespace strings so unissued client IDs cannot pass junk keys.
+        if (strlen($raw) < 12) {
+            return null;
+        }
+
+        return 'anon:'.hash_hmac('sha256', substr($raw, 0, 128), $this->anonymousSalt());
+    }
+
     public function ingestBatch(?User $actor, array $events): array
     {
         if ($actor !== null && $this->hasRevokedAnalyticsConsent((int) $actor->getKey())) {
@@ -192,9 +235,16 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 $encodedMeta = null;
             }
 
-            $viewerKey = $actor !== null
-                ? 'user:'.$actor->getKey()
-                : 'anon:'.hash_hmac('sha256', substr((string) $event['viewer_key'], 0, 128), (string) config('app.key'));
+            if ($actor !== null) {
+                $viewerKey = 'user:'.$actor->getKey();
+            } else {
+                $resolvedAnon = $this->resolveAnonymousViewerKey((string) ($event['viewer_key'] ?? ''));
+                if ($resolvedAnon === null) {
+                    $rejected++;
+                    continue;
+                }
+                $viewerKey = $resolvedAnon;
+            }
 
             $rows[] = [
                 'id' => (string) Str::uuid7(),

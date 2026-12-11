@@ -15,7 +15,7 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
         return (int) DB::table('verified_payments')
             ->where('currency', 'BDT')
             ->whereNotNull('fulfilled_at')
-            ->whereRaw("DATE_FORMAT(fulfilled_at, '%Y-%m') = ?", [$period])
+            ->whereRaw("DATE_FORMAT(CONVERT_TZ(fulfilled_at, '+00:00', '+06:00'), '%Y-%m') = ?", [$period])
             ->sum('amount_minor');
     }
 
@@ -24,13 +24,14 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
         return (int) DB::table('refund_requests')
             ->where('currency', 'BDT')
             ->where('status', 'succeeded')
-            ->whereRaw("DATE_FORMAT(executed_at, '%Y-%m') = ?", [$period])
+            ->whereRaw("DATE_FORMAT(CONVERT_TZ(executed_at, '+00:00', '+06:00'), '%Y-%m') = ?", [$period])
             ->sum('amount_minor');
     }
 
     public function settledNetMinor(string $period): int
     {
         return (int) DB::table('finance_settlement_batches')
+            ->where('status', 'posted')
             ->where('currency', 'BDT')
             ->where('period', $period)
             ->sum('total_net_minor');
@@ -49,19 +50,37 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
 
     public function newPaidSubscribersCount(Carbon $periodStart, Carbon $periodEnd): int
     {
-        return (int) DB::table('subscriptions_transactions as current_tx')
-            ->where('current_tx.payment_status', 'paid')
-            ->where('current_tx.created_at', '>=', $periodStart)
-            ->where('current_tx.created_at', '<', $periodEnd)
-            ->whereNotExists(function ($query) use ($periodStart): void {
-                $query->selectRaw('1')
-                    ->from('subscriptions_transactions as prior_tx')
-                    ->whereColumn('prior_tx.user_id', 'current_tx.user_id')
-                    ->where('prior_tx.payment_status', 'paid')
-                    ->where('prior_tx.created_at', '<', $periodStart);
-            })
-            ->distinct()
-            ->count('current_tx.user_id');
+        $vpRows = DB::table('verified_payments')
+            ->where('purchase_type', 'subscription')
+            ->where('currency', 'BDT')
+            ->whereNotNull('fulfilled_at')
+            ->selectRaw('user_id, MIN(fulfilled_at) as first_paid_at')
+            ->groupBy('user_id')
+            ->get();
+
+        $txRows = DB::table('subscriptions_transactions')
+            ->where('payment_status', 'paid')
+            ->selectRaw('user_id, MIN(created_at) as first_paid_at')
+            ->groupBy('user_id')
+            ->get();
+
+        $firstPaidByUser = [];
+        foreach ($vpRows->concat($txRows) as $row) {
+            $uid = (int) $row->user_id;
+            $at = Carbon::parse((string) $row->first_paid_at, 'UTC');
+            if (! isset($firstPaidByUser[$uid]) || $at->lt($firstPaidByUser[$uid])) {
+                $firstPaidByUser[$uid] = $at;
+            }
+        }
+
+        $count = 0;
+        foreach ($firstPaidByUser as $at) {
+            if ($at->greaterThanOrEqualTo($periodStart) && $at->lt($periodEnd)) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     public function customerCounts(Carbon $periodStart, Carbon $periodEnd): array
@@ -93,6 +112,8 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
 
         $activePaid = (clone $effectiveSubscriptions)
             ->where(fn ($query) => $query->where('s.is_trial', false)->orWhereNull('s.is_trial'))
+            ->where(fn ($query) => $query->where('s.is_manual', 0)->orWhereNull('s.is_manual'))
+            ->where(fn ($query) => $query->whereNull('s.payment_id')->orWhere('s.payment_id', 'not like', 'governed:%'))
             ->distinct()
             ->count('s.user_id');
 
@@ -106,6 +127,8 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
             ->where('u.status', 1)
             ->where('u.is_banned', false)
             ->where(fn ($query) => $query->where('expired.is_trial', false)->orWhereNull('expired.is_trial'))
+            ->where(fn ($query) => $query->where('expired.is_manual', 0)->orWhereNull('expired.is_manual'))
+            ->where(fn ($query) => $query->whereNull('expired.payment_id')->orWhere('expired.payment_id', 'not like', 'governed:%'))
             ->where(function ($query) use ($asOf): void {
                 $query->where('expired.status', 'expired')
                     ->orWhere(fn ($ended) => $ended->whereNotNull('expired.end_date')->where('expired.end_date', '<=', $asOf));
@@ -118,7 +141,9 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
                     ->whereNull('current.deleted_at')
                     ->where(fn ($eligible) => $eligible->whereNull('current.start_date')->orWhere('current.start_date', '<=', $asOf))
                     ->where(fn ($eligible) => $eligible->whereNull('current.end_date')->orWhere('current.end_date', '>', $asOf))
-                    ->where(fn ($paid) => $paid->where('current.is_trial', false)->orWhereNull('current.is_trial'));
+                    ->where(fn ($paid) => $paid->where('current.is_trial', false)->orWhereNull('current.is_trial'))
+                    ->where(fn ($paid) => $paid->where('current.is_manual', 0)->orWhereNull('current.is_manual'))
+                    ->where(fn ($paid) => $paid->whereNull('current.payment_id')->orWhere('current.payment_id', 'not like', 'governed:%'));
             })
             ->distinct()
             ->count('expired.user_id');
@@ -132,12 +157,119 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
 
     public function subscriberCohorts(int $limit = 12): Collection
     {
-        return DB::table('subscriptions')
-            ->selectRaw("DATE_FORMAT(created_at, '%Y-%m') as cohort_month, COUNT(DISTINCT user_id) as subscribers, SUM(CASE WHEN status = 'active' AND end_date > NOW() THEN 1 ELSE 0 END) as retained_active")
-            ->groupBy('cohort_month')
-            ->orderByDesc('cohort_month')
-            ->limit($limit)
-            ->get();
+        $paidSubs = DB::table('subscriptions')
+            ->whereNull('deleted_at')
+            ->where(fn ($q) => $q->where('is_trial', 0)->orWhereNull('is_trial'))
+            ->where(fn ($q) => $q->where('is_manual', 0)->orWhereNull('is_manual'))
+            ->where(fn ($q) => $q->whereNull('payment_id')->orWhere('payment_id', 'not like', 'governed:%'))
+            ->orderBy('start_date')
+            ->get(['user_id', 'status', 'start_date', 'end_date', 'created_at']);
+
+        if ($paidSubs->isEmpty()) {
+            return collect();
+        }
+
+        $nowDhaka = now('Asia/Dhaka');
+        $currentMonthKey = $nowDhaka->format('Y-m');
+        $byUser = [];
+        foreach ($paidSubs as $s) {
+            $uid = (int) $s->user_id;
+            $start = Carbon::parse((string) ($s->start_date ?: $s->created_at), 'UTC')->setTimezone('Asia/Dhaka');
+            $end = $s->end_date ? Carbon::parse((string) $s->end_date, 'UTC')->setTimezone('Asia/Dhaka') : $nowDhaka->copy()->addYears(5);
+            $byUser[$uid][] = ['start' => $start, 'end' => $end, 'status' => (string) $s->status];
+        }
+
+        $cohorts = [];
+        foreach ($byUser as $uid => $intervals) {
+            usort($intervals, fn (array $a, array $b): int => $a['start']->getTimestamp() <=> $b['start']->getTimestamp());
+            $firstStart = $intervals[0]['start'];
+            $cohortMonth = $firstStart->format('Y-m');
+            $cohorts[$cohortMonth]['users'][$uid] = $intervals;
+        }
+
+        krsort($cohorts);
+        $cohorts = array_slice($cohorts, 0, $limit, true);
+        $maxOffsets = 6;
+        $results = [];
+
+        foreach ($cohorts as $cohortMonth => $bucket) {
+            $cohortAnchor = Carbon::createFromFormat('!Y-m', $cohortMonth, 'Asia/Dhaka')->startOfMonth();
+            $users = $bucket['users'];
+            $totalUsers = count($users);
+            $retainedActive = 0;
+            $months = [];
+
+            for ($offset = 0; $offset <= $maxOffsets; $offset++) {
+                $targetMonthStart = $cohortAnchor->copy()->addMonthsNoOverflow($offset);
+                $targetMonthEnd = $targetMonthStart->copy()->endOfMonth();
+                $targetMonthKey = $targetMonthStart->format('Y-m');
+                $mature = $targetMonthKey <= $currentMonthKey;
+
+                $months[$offset] = [
+                    'offset' => $offset,
+                    'month' => $targetMonthKey,
+                    'mature' => $mature,
+                    'active_users' => 0,
+                    'continuous_users' => 0,
+                    'reactivated_users' => 0,
+                    'retention_pct' => null,
+                ];
+            }
+
+            foreach ($users as $intervals) {
+                $wasActiveNow = false;
+                $continuousUntilOffset = -1;
+
+                foreach ($intervals as $iv) {
+                    if ($iv['status'] === 'active' && $iv['start']->lte($nowDhaka) && $iv['end']->gt($nowDhaka)) {
+                        $wasActiveNow = true;
+                    }
+                }
+                if ($wasActiveNow) {
+                    $retainedActive++;
+                }
+
+                for ($offset = 0; $offset <= $maxOffsets; $offset++) {
+                    if (! $months[$offset]['mature']) {
+                        continue;
+                    }
+                    $mStart = $cohortAnchor->copy()->addMonthsNoOverflow($offset);
+                    $mEnd = $mStart->copy()->endOfMonth();
+                    $activeInMonth = false;
+                    foreach ($intervals as $iv) {
+                        if ($iv['status'] !== 'refunded' && $iv['start']->lte($mEnd) && $iv['end']->gte($mStart)) {
+                            $activeInMonth = true;
+                            break;
+                        }
+                    }
+
+                    if ($activeInMonth) {
+                        $months[$offset]['active_users']++;
+                        if ($offset === 0 || $continuousUntilOffset === $offset - 1) {
+                            $months[$offset]['continuous_users']++;
+                            $continuousUntilOffset = $offset;
+                        } else {
+                            $months[$offset]['reactivated_users']++;
+                        }
+                    }
+                }
+            }
+
+            foreach ($months as $offset => $m) {
+                if ($m['mature'] && $totalUsers > 0) {
+                    $months[$offset]['retention_pct'] = round(($m['active_users'] / $totalUsers) * 100, 1);
+                }
+            }
+
+            $results[] = (object) [
+                'cohort_month' => $cohortMonth,
+                'subscribers' => $totalUsers,
+                'retained_active' => $retainedActive,
+                'months' => array_values($months),
+            ];
+        }
+
+        return collect($results);
     }
 
     public function targetsForPeriod(string $period): Collection
@@ -192,16 +324,21 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
 
     public function advertisingRevenueSummary(string $period): array
     {
-        $start = Carbon::createFromFormat('!Y-m', $period, 'UTC')->startOfMonth();
-        $end = $start->copy()->endOfMonth();
+        $startDhaka = Carbon::createFromFormat('!Y-m', $period, 'Asia/Dhaka')->startOfMonth();
+        $endDhaka = $startDhaka->copy()->endOfMonth();
+        $start = $startDhaka->copy()->utc();
+        $end = $endDhaka->copy()->utc();
 
         $issuedMinor = (int) DB::table('ad_invoices')
-            ->whereBetween('created_at', [$start->toDateTimeString(), $end->toDateTimeString()])
+            ->where('currency', 'BDT')
+            ->whereIn('status', ['issued', 'paid'])
+            ->whereBetween('billing_period_end', [$startDhaka->toDateString(), $endDhaka->toDateString()])
             ->sum('amount_minor');
 
         $paidMinor = (int) DB::table('ad_invoices')
+            ->where('currency', 'BDT')
             ->where('status', 'paid')
-            ->whereBetween('updated_at', [$start->toDateTimeString(), $end->toDateTimeString()])
+            ->whereBetween('billing_period_end', [$startDhaka->toDateString(), $endDhaka->toDateString()])
             ->sum('amount_minor');
 
         $events = DB::table('ad_delivery_events')
@@ -224,6 +361,7 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
     public function clvEstimate(): array
     {
         $paidSubscribers = (int) DB::table('verified_payments')
+            ->where('currency', 'BDT')
             ->where('purchase_type', 'subscription')
             ->whereNotNull('fulfilled_at')
             ->distinct()
@@ -239,12 +377,14 @@ final class ExecutiveAnalyticsRepository implements ExecutiveAnalyticsRepository
         }
 
         $gross = (int) DB::table('verified_payments')
+            ->where('currency', 'BDT')
             ->where('purchase_type', 'subscription')
             ->whereNotNull('fulfilled_at')
             ->sum('amount_minor');
 
         $refunded = (int) DB::table('refund_requests as rr')
             ->join('verified_payments as vp', 'vp.id', '=', 'rr.verified_payment_id')
+            ->where('vp.currency', 'BDT')
             ->where('vp.purchase_type', 'subscription')
             ->where('rr.status', 'succeeded')
             ->sum('rr.amount_minor');

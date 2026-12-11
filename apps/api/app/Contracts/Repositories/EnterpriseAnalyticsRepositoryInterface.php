@@ -18,6 +18,8 @@ interface EnterpriseAnalyticsRepositoryInterface
 
     public function insertDashboardView(array $attributes): void;
 
+    public function updateDashboardView(string $id, int $ownerId, array $attributes): int;
+
     public function findDashboardView(string $id): ?object;
 
     public function deleteDashboardView(string $id, int $ownerId): int;

@@ -55,6 +55,7 @@ Route::get('v3/homepage-config', [\App\Http\Controllers\API\AdminMarketingContro
 
 // Public Global SEO Settings
 Route::get('v3/seo-settings', [\Modules\SEO\Http\Controllers\SEOController::class, 'getSeoSettingsApi']);
+Route::post('v3/analytics/anonymous-identity', [\App\Http\Controllers\API\AnalyticsIngestionController::class, 'issueAnonymousIdentity'])->middleware('throttle:60,1');
 Route::post('v3/analytics/events', [\App\Http\Controllers\API\VisitorAnalyticsController::class, 'store'])->middleware('throttle:120,1');
 Route::post('v3/analytics/events/batch', [\App\Http\Controllers\API\AnalyticsIngestionController::class, 'storeBatch'])->middleware('throttle:120,1');
 
@@ -555,9 +556,12 @@ Route::prefix('admin')->group(function () {
             Route::get('audience', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'audience'])->middleware('explicit.permission:analytics.audience.view');
             Route::get('streaming', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'streaming'])->middleware('explicit.permission:analytics.playback.view');
             Route::get('commercial', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'commercial'])->middleware('explicit.permission:finance.royalties.view');
+            Route::get('domain-summary', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'domainSummary']);
+            Route::get('entity', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'entityAnalytics']);
             Route::get('custom-dashboards', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'dashboards']);
             Route::get('custom-dashboards/metric-widget', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'metricWidget']);
             Route::post('custom-dashboards', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeDashboard']);
+            Route::put('custom-dashboards/{dashboard}', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'updateDashboard'])->whereUuid('dashboard');
             Route::delete('custom-dashboards/{dashboard}', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'deleteDashboard'])->whereUuid('dashboard');
             Route::get('alerts', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'alerts'])->middleware('explicit.permission:operations.health.view');
             Route::post('alerts/rules', [\App\Http\Controllers\API\AdminEnterpriseAnalyticsController::class, 'storeAlertRule'])->middleware('explicit.permission:operations.incidents.manage');

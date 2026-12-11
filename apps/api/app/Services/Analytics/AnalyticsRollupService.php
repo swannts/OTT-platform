@@ -238,6 +238,7 @@ final class AnalyticsRollupService
 
                 // Work in bounded session-ID batches so a wide reporting window
                 // cannot load every affected viewer session into PHP memory.
+                $prunedHistoryDetected = false;
                 DB::table('analytics_events')
                     ->whereBetween('occurred_at', [$fromUtc, $toUtc])
                     ->where('received_at', '<=', $startedAt)
@@ -245,7 +246,7 @@ final class AnalyticsRollupService
                     ->select('playback_session_id')
                     ->distinct()
                     ->orderBy('playback_session_id')
-                    ->chunk(250, function ($sessionRows) use ($startedAt, $processEvents): void {
+                    ->chunk(250, function ($sessionRows) use ($startedAt, $processEvents, &$prunedHistoryDetected): void {
                         $sessionIds = $sessionRows->pluck('playback_session_id')->all();
                         $sessionSnapshots = DB::table('analytics_session_rollups')
                             ->whereIn('playback_session_id', $sessionIds)
@@ -266,7 +267,9 @@ final class AnalyticsRollupService
                                 'claim_token' => null,
                                 'claimed_at' => null,
                             ]);
-                        $this->restoreSessionSnapshots($sessionSnapshots, $startedAt);
+                        if ($this->restoreSessionSnapshots($sessionSnapshots, $startedAt)) {
+                            $prunedHistoryDetected = true;
+                        }
                     });
 
                 $nonSessionEvents = DB::table('analytics_events')
@@ -293,14 +296,20 @@ final class AnalyticsRollupService
                     ->update([
                         'status' => 'completed',
                         'events_processed' => $total,
+                        'error_message' => $prunedHistoryDetected ? 'Completed with pruned source event history preserved from snapshots.' : null,
                         'finished_at' => now('UTC'),
                         'updated_at' => now('UTC'),
                     ]);
 
-                return $total;
+                return ['total' => $total, 'pruned_history_detected' => $prunedHistoryDetected];
             }, attempts: 1);
 
-            return ['run_id' => $runId, 'status' => 'completed', 'events_processed' => $total];
+            return [
+                'run_id' => $runId,
+                'status' => 'completed',
+                'events_processed' => $total['total'],
+                'pruned_history_detected' => $total['pruned_history_detected'],
+            ];
         } catch (\Throwable $e) {
             DB::table('analytics_aggregation_runs')
                 ->where('id', $runId)
@@ -465,8 +474,9 @@ final class AnalyticsRollupService
         });
     }
 
-    private function restoreSessionSnapshots(\Illuminate\Support\Collection $snapshots, Carbon $receivedBefore): void
+    private function restoreSessionSnapshots(\Illuminate\Support\Collection $snapshots, Carbon $receivedBefore): bool
     {
+        $anyPruned = false;
         foreach ($snapshots as $snapshot) {
             $historyBounds = DB::table('analytics_events')
                 ->where('playback_session_id', $snapshot->playback_session_id)
@@ -485,6 +495,7 @@ final class AnalyticsRollupService
             if (! $historyWasPruned) {
                 continue;
             }
+            $anyPruned = true;
 
             $rebuilt = DB::table('analytics_session_rollups')
                 ->where('playback_session_id', $snapshot->playback_session_id)
@@ -509,13 +520,16 @@ final class AnalyticsRollupService
                 $intervals = $this->mergeInterval($intervals, $interval);
             }
             $uniqueCoverage = $this->sumIntervals($intervals);
-            $rewatchSeconds = (int) $snapshot->rewatch_seconds;
+            $rewatchSeconds = max((int) $snapshot->rewatch_seconds, (int) $rebuilt->rewatch_seconds);
             $snapshotIsNewer = $snapshotHeartbeat !== null && (! $rebuiltAt || $snapshotHeartbeat->greaterThanOrEqualTo($rebuiltAt));
             $latest = $snapshotIsNewer ? $snapshot : $rebuilt;
             $row = [
                 'unique_coverage_seconds' => $uniqueCoverage,
                 'rewatch_seconds' => $rewatchSeconds,
-                'accumulated_watched_seconds' => $uniqueCoverage + $rewatchSeconds,
+                'accumulated_watched_seconds' => max((int) $snapshot->accumulated_watched_seconds, $uniqueCoverage + $rewatchSeconds),
+                'paused_seconds' => max((int) ($snapshot->paused_seconds ?? 0), (int) ($rebuilt->paused_seconds ?? 0)),
+                'buffering_seconds' => max((int) ($snapshot->buffering_seconds ?? 0), (int) ($rebuilt->buffering_seconds ?? 0)),
+                'last_playback_speed' => (float) ($latest->last_playback_speed ?? 1.0),
                 'watched_intervals' => json_encode($intervals),
                 'max_position_seconds' => max((int) $snapshot->max_position_seconds, (int) $rebuilt->max_position_seconds),
                 'last_position_seconds' => (int) $latest->last_position_seconds,
@@ -525,7 +539,9 @@ final class AnalyticsRollupService
                 'end_reached' => (bool) $snapshot->end_reached || (bool) $rebuilt->end_reached,
                 'abandoned' => (bool) $snapshot->abandoned || (bool) $rebuilt->abandoned,
                 'is_paused' => (bool) $latest->is_paused,
+                'paused_started_at' => $latest->paused_started_at ?? null,
                 'is_buffering' => (bool) $latest->is_buffering,
+                'buffering_started_at' => $latest->buffering_started_at ?? null,
                 'last_heartbeat_at' => $latest->last_heartbeat_at,
                 'last_lifecycle_at' => $latest->last_lifecycle_at,
                 'first_started_at' => $snapshot->first_started_at,
@@ -535,6 +551,8 @@ final class AnalyticsRollupService
                 ->where('playback_session_id', $snapshot->playback_session_id)
                 ->update($row);
         }
+
+        return $anyPruned;
     }
 
     private function processEventCollection(\Illuminate\Support\Collection $events, ?string $claimToken, bool $updateCumulativeRetention = true, ?array $lease = null, ?array $aggregateWindow = null): int
@@ -767,6 +785,7 @@ final class AnalyticsRollupService
                             $session['paused_started_at'] = $event->occurred_at;
                         }
                         $session['last_position_seconds'] = $pos;
+                        $session['last_heartbeat_at'] = $event->occurred_at;
                         break;
                     case 'playback_resumed':
                         if ($session['is_paused'] && $session['paused_started_at'] !== null) {
@@ -780,12 +799,14 @@ final class AnalyticsRollupService
                         $session['is_buffering'] = false;
                         $session['buffering_started_at'] = null;
                         $session['last_position_seconds'] = $pos;
+                        $session['last_heartbeat_at'] = $event->occurred_at;
                         break;
                     case 'playback_buffering_started':
                         if (! $session['is_buffering']) {
                             $session['is_buffering'] = true;
                             $session['buffering_started_at'] = $event->occurred_at;
                         }
+                        $session['last_heartbeat_at'] = $event->occurred_at;
                         break;
                     case 'playback_buffering_ended':
                         if ($session['is_buffering'] && $session['buffering_started_at'] !== null) {
@@ -795,6 +816,7 @@ final class AnalyticsRollupService
                         }
                         $session['is_buffering'] = false;
                         $session['buffering_started_at'] = null;
+                        $session['last_heartbeat_at'] = $event->occurred_at;
                         break;
                     case 'playback_seeked':
                         if ($inAggregateWindow && $pos > $session['last_position_seconds'] + 5) {
@@ -803,12 +825,9 @@ final class AnalyticsRollupService
                         } elseif ($inAggregateWindow && $pos + 5 < $session['last_position_seconds']) {
                             $retentionIncrements[$primaryRetKey]['seek_backward_count']++;
                             $retentionDailyIncrements[$primaryDailyRetKey]['seek_backward_count']++;
-                            if ($pos < $session['max_position_seconds'] - 10) {
-                                $retentionIncrements[$primaryRetKey]['replay_count']++;
-                                $retentionDailyIncrements[$primaryDailyRetKey]['replay_count']++;
-                            }
                         }
                         $session['last_position_seconds'] = $pos;
+                        $session['last_heartbeat_at'] = $event->occurred_at;
                         break;
                     case 'playback_heartbeat':
                         $seq = $sequence;
@@ -823,8 +842,10 @@ final class AnalyticsRollupService
                             }
                         }
                         $signedElapsed = $session['last_heartbeat_at'] !== null
-                            ? (int) Carbon::parse((string) $session['last_heartbeat_at'], 'UTC')->diffInSeconds(Carbon::parse((string) $event->occurred_at, 'UTC'), false)
-                            : 30;
+                            ? (int) Carbon::parse((string) $session['last_heartbeat_at'], 'UTC')->diffInSeconds($eventAt, false)
+                            : ($session['first_started_at'] !== null
+                                ? max(0, (int) Carbon::parse((string) $session['first_started_at'], 'UTC')->diffInSeconds($eventAt, false))
+                                : 15);
 
                         $isOutOfOrder = ($session['last_heartbeat_at'] !== null && $signedElapsed < 0)
                             || ($lastLifecycleAt !== null && $eventAt->lt($lastLifecycleAt))
@@ -914,18 +935,27 @@ final class AnalyticsRollupService
                         }
 
                         if ($intervalEnd > $intervalStart) {
-                            $rawDuration = min($maxAllowedDelta, $intervalEnd - $intervalStart);
-                            $prevUnique = $this->sumIntervals($session['watched_intervals']);
-                            $session['watched_intervals'] = $this->mergeInterval($session['watched_intervals'], [$intervalStart, $intervalEnd]);
+                            $speed = max(0.25, min(4.0, (float) ($session['last_playback_speed'] ?? 1.0)));
+                            $rawCoverage = min($maxAllowedDelta, $intervalEnd - $intervalStart);
+                            $elapsedActiveDelta = (int) min(
+                                self::MAX_CONTINUOUS_STEP_SECONDS,
+                                max(1, (int) round($rawCoverage / $speed))
+                            );
+                            $prevIntervals = $session['watched_intervals'];
+                            $prevUnique = $this->sumIntervals($prevIntervals);
+                            $session['watched_intervals'] = $this->mergeInterval($prevIntervals, [$intervalStart, $intervalEnd]);
                             $newUnique = $this->sumIntervals($session['watched_intervals']);
                             $uniqueDelta = max(0, $newUnique - $prevUnique);
-                            $rewatchDelta = max(0, $rawDuration - $uniqueDelta);
+                            $rewatchCoverageDelta = max(0, $rawCoverage - $uniqueDelta);
+                            $rewatchElapsedDelta = $rewatchCoverageDelta > 0
+                                ? max(0, $elapsedActiveDelta - (int) round($uniqueDelta / $speed))
+                                : 0;
 
                             $session['unique_coverage_seconds'] = $newUnique;
-                            $session['rewatch_seconds'] += $rewatchDelta;
-                            $session['accumulated_watched_seconds'] = $session['unique_coverage_seconds'] + $session['rewatch_seconds'];
+                            $session['rewatch_seconds'] += $rewatchElapsedDelta;
+                            $session['accumulated_watched_seconds'] += $elapsedActiveDelta;
                             if ($inAggregateWindow) {
-                                $dailyCounters[$dailyKey]['total_watch_seconds'] += ($uniqueDelta + $rewatchDelta);
+                                $dailyCounters[$dailyKey]['total_watch_seconds'] += $elapsedActiveDelta;
                             }
 
                             $firstB = (int) floor($intervalStart / self::BUCKET_SECONDS);
@@ -935,12 +965,16 @@ final class AnalyticsRollupService
                                 $bStart = $b * self::BUCKET_SECONDS;
                                 $bEnd = $bStart + self::BUCKET_SECONDS;
                                 $overlap = max(0, min($intervalEnd, $bEnd) - max($intervalStart, $bStart));
-                                $retentionIncrements[$bKey]['watch_seconds'] += $overlap;
-                                $retentionDailyIncrements[$dKey]['watch_seconds'] += $overlap;
+                                $overlapElapsed = (int) max(0, round($overlap / $speed));
+                                $retentionIncrements[$bKey]['watch_seconds'] += $overlapElapsed;
+                                $retentionDailyIncrements[$dKey]['watch_seconds'] += $overlapElapsed;
 
-                                if ($rewatchDelta > 0 && $overlap > 0) {
-                                    $retentionIncrements[$bKey]['replay_count']++;
-                                    $retentionDailyIncrements[$dKey]['replay_count']++;
+                                if ($rewatchCoverageDelta > 0 && $overlap > 0 && count($this->uncoveredIntervals($prevIntervals, max($intervalStart, $bStart), min($intervalEnd, $bEnd))) < ($overlap > 0 ? 999 : 0)) {
+                                    $uncoveredInBucket = $this->sumIntervals($this->uncoveredIntervals($prevIntervals, max($intervalStart, $bStart), min($intervalEnd, $bEnd)));
+                                    if ($uncoveredInBucket < $overlap) {
+                                        $retentionIncrements[$bKey]['replay_count']++;
+                                        $retentionDailyIncrements[$dKey]['replay_count']++;
+                                    }
                                 }
 
                                 $reachKey = $dhakaDate.'|'.$bKey.'|'.$viewerKey;
@@ -961,7 +995,6 @@ final class AnalyticsRollupService
                         $session['max_position_seconds'] = max($session['max_position_seconds'], $pos);
                         $session['last_heartbeat_at'] = $event->occurred_at;
                         $session['last_sequence'] = max($session['last_sequence'], $seq);
-                        $session['last_lifecycle_at'] = $event->occurred_at;
 
                         if ($inAggregateWindow) {
                             $dailyViewerRows[$dailyKey.'|'.$viewerKey] = [
@@ -983,9 +1016,29 @@ final class AnalyticsRollupService
                         }
                         break;
                     case 'playback_completed':
+                        if ($session['is_paused'] && $session['paused_started_at'] !== null) {
+                            $session['paused_seconds'] += max(0, (int) Carbon::parse((string) $session['paused_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        }
+                        if ($session['is_buffering'] && $session['buffering_started_at'] !== null) {
+                            $session['buffering_seconds'] += max(0, (int) Carbon::parse((string) $session['buffering_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        }
+                        $session['is_paused'] = false;
+                        $session['paused_started_at'] = null;
+                        $session['is_buffering'] = false;
+                        $session['buffering_started_at'] = null;
                         $session['end_reached'] = true;
                         break;
                     case 'playback_ended':
+                        if ($session['is_paused'] && $session['paused_started_at'] !== null) {
+                            $session['paused_seconds'] += max(0, (int) Carbon::parse((string) $session['paused_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        }
+                        if ($session['is_buffering'] && $session['buffering_started_at'] !== null) {
+                            $session['buffering_seconds'] += max(0, (int) Carbon::parse((string) $session['buffering_started_at'], 'UTC')->diffInSeconds($eventAt, false));
+                        }
+                        $session['is_paused'] = false;
+                        $session['paused_started_at'] = null;
+                        $session['is_buffering'] = false;
+                        $session['buffering_started_at'] = null;
                         if (! $session['completed'] && ! $session['abandoned'] && $session['accumulated_watched_seconds'] < 120) {
                             $session['abandoned'] = true;
                             if ($inAggregateWindow) {
@@ -1194,7 +1247,7 @@ final class AnalyticsRollupService
                 DB::table('analytics_events')
                     ->whereIn('id', $events->pluck('id')->all())
                     ->where('claim_token', $claimToken)
-                    ->update(['processed_at' => $now, 'claim_token' => null]);
+                    ->update(['processed_at' => $now, 'claim_token' => null, 'claimed_at' => null]);
             }
 
             return $events->count();

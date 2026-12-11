@@ -312,11 +312,13 @@ final class AnalyticsAlertService
             ->first();
 
         $watchMs = ((int) ($row->watch_sec ?? 0)) * 1000;
-        if ($watchMs <= 0) {
+        $bufMs = (int) ($row->buf_ms ?? 0);
+        $totalMs = $watchMs + $bufMs;
+        if ($totalMs <= 0) {
             return null;
         }
 
-        return ['value' => round(((int) $row->buf_ms / $watchMs) * 100, 2), 'sample_size' => (int) $row->cnt];
+        return ['value' => round(($bufMs / $totalMs) * 100, 2), 'sample_size' => (int) $row->cnt];
     }
 
     private function measureLivetvOutages(): ?array

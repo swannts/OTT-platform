@@ -63,6 +63,14 @@ final class EnterpriseAnalyticsRepository implements EnterpriseAnalyticsReposito
         DB::table('analytics_dashboard_views')->insert($attributes);
     }
 
+    public function updateDashboardView(string $id, int $ownerId, array $attributes): int
+    {
+        return DB::table('analytics_dashboard_views')
+            ->where('id', $id)
+            ->where('owner_id', $ownerId)
+            ->update($attributes);
+    }
+
     public function findDashboardView(string $id): ?object
     {
         return DB::table('analytics_dashboard_views')->where('id', $id)->first();

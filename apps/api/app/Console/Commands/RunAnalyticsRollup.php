@@ -16,7 +16,9 @@ final class RunAnalyticsRollup extends Command
     {
         $registry->syncCanonicalDefinitions();
         $result = $rollup->runIncremental(max(100, min(5000, (int) $this->option('batch'))));
-        $this->info(sprintf('Analytics rollup [%s] processed %d events.', $result['run_id'], $result['events_processed']));
+        $runId = (string) ($result['run_id'] ?? $result['status'] ?? 'n/a');
+        $processed = (int) ($result['events_processed'] ?? 0);
+        $this->info(sprintf('Analytics rollup [%s] status=%s processed=%d events.', $runId, (string) ($result['status'] ?? 'ok'), $processed));
 
         return self::SUCCESS;
     }

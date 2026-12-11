@@ -15,8 +15,8 @@ final class ExecutiveAnalyticsService implements ExecutiveAnalyticsServiceInterf
     /** @return array<string, mixed> */
     public function overview(string $period): array
     {
-        $periodStart = Carbon::createFromFormat('!Y-m', $period, 'UTC');
-        $periodEnd = $periodStart->copy()->addMonth();
+        $periodStart = Carbon::createFromFormat('!Y-m', $period, 'Asia/Dhaka')->startOfMonth()->utc();
+        $periodEnd = Carbon::createFromFormat('!Y-m', $period, 'Asia/Dhaka')->addMonth()->startOfMonth()->utc();
         $asOf = now('UTC');
 
         $collectedMinor = $this->repository->collectedGrossMinor($period);
