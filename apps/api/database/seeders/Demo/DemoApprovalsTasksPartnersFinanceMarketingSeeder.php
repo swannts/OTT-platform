@@ -63,6 +63,7 @@ final class DemoApprovalsTasksPartnersFinanceMarketingSeeder
                         'created_at' => $now->copy()->subHours(5)->toDateTimeString(),
                     ]
                 );
+                $ctx->track('admin_task_comments', $cId, 'tasks');
             }
         }
 
@@ -101,10 +102,14 @@ final class DemoApprovalsTasksPartnersFinanceMarketingSeeder
             );
         }
 
-        $inReviewContentIds = DB::table('admin_content_review_submissions')
-            ->where('status', 'in_review')
-            ->limit(3)
-            ->pluck('id');
+        $ownedReviewIds = $ctx->ownedIds('admin_content_review_submissions');
+        $inReviewContentIds = $ownedReviewIds !== []
+            ? DB::table('admin_content_review_submissions')
+                ->whereIn('id', $ownedReviewIds)
+                ->where('status', 'in_review')
+                ->limit(3)
+                ->pluck('id')
+            : collect();
         foreach ($inReviewContentIds as $subId) {
             DB::table('admin_approval_assignments')->updateOrInsert(
                 ['domain' => 'content', 'subject_id' => (string) $subId],
@@ -246,10 +251,10 @@ final class DemoApprovalsTasksPartnersFinanceMarketingSeeder
         ];
         foreach ($expenses as $idx => [$sup, $invNo, $cat, $amtMinor, $st]) {
             $expId = $ctx->deterministicUuid("expense:{$invNo}");
-            DB::table('finance_expense_claims')->updateOrInsert(
-                ['idempotency_key' => $expId],
-                [
+            if (! DB::table('finance_expense_claims')->where('idempotency_key', $expId)->exists()) {
+                DB::table('finance_expense_claims')->insert([
                     'id' => $expId,
+                    'idempotency_key' => $expId,
                     'supplier_name' => $sup,
                     'supplier_invoice_number' => $invNo,
                     'supplier_invoice_key' => hash('sha256', $invNo),
@@ -269,9 +274,9 @@ final class DemoApprovalsTasksPartnersFinanceMarketingSeeder
                     'payment_reference' => $st === 'paid' ? "PAY-{$invNo}" : null,
                     'created_at' => $now->copy()->subDays(4)->toDateTimeString(),
                     'updated_at' => $now->toDateTimeString(),
-                ]
-            );
-            $ctx->track('finance_expense_claims', $expId, 'expenses');
+                ]);
+                $ctx->track('finance_expense_claims', $expId, 'expenses');
+            }
         }
 
         // 7. Finance Budgets (/dashboard/finance/budgets/)
@@ -296,27 +301,25 @@ final class DemoApprovalsTasksPartnersFinanceMarketingSeeder
             $ctx->track('finance_budget_scopes', $scopeId, 'budgets');
 
             $verId = $ctx->deterministicUuid("budget-ver:{$period}:{$cat}:1");
-            DB::table('finance_budget_versions')->updateOrInsert(
-                ['idempotency_key' => $verId],
-                [
-                    'id' => $verId,
-                    'scope_id' => $scopeId,
-                    'revision' => 1,
-                    'amount_minor' => $amtMinor,
-                    'status' => $st,
-                    'submission_reason' => "Monthly {$cat} budget allocation.",
-                    'request_hash' => hash('sha256', "{$scopeId}:1:{$amtMinor}"),
-                    'submitted_by' => $financeMaker->getKey(),
-                    'reviewed_by' => $st === 'approved' ? $financeChecker->getKey() : null,
-                    'reviewed_at' => $st === 'approved' ? $now->copy()->subDays(10)->toDateTimeString() : null,
-                    'created_at' => $now->copy()->subDays(12)->toDateTimeString(),
-                    'updated_at' => $now->toDateTimeString(),
-                ]
-            );
+            DB::table('finance_budget_versions')->insertOrIgnore([
+                'id' => $verId,
+                'idempotency_key' => $verId,
+                'scope_id' => $scopeId,
+                'revision' => 1,
+                'amount_minor' => $amtMinor,
+                'status' => $st,
+                'submission_reason' => "Monthly {$cat} budget allocation.",
+                'request_hash' => hash('sha256', "{$scopeId}:1:{$amtMinor}"),
+                'submitted_by' => $financeMaker->getKey(),
+                'reviewed_by' => $st === 'approved' ? $financeChecker->getKey() : null,
+                'reviewed_at' => $st === 'approved' ? $now->copy()->subDays(10)->toDateTimeString() : null,
+                'created_at' => $now->copy()->subDays(12)->toDateTimeString(),
+                'updated_at' => $now->toDateTimeString(),
+            ]);
         }
 
         // 8. Marketing Campaigns, Deliveries & Homepage Experiments (/dashboard/marketing/)
-        $couponId = DB::table('coupons')->where('code', 'DEMO20')->value('id');
+        $couponId = $ctx->entities['coupons'][0]['id'] ?? null;
         $campaigns = [
             ['Bangladesh Family Streaming Launch', 'demo-bd-family-launch', 'acquisition', 'email', 'published', 'all_registered'],
             ['Prepaid Renewal Reminder Push', 'demo-renewal-push', 'retention', 'push', 'published', 'expiring_subscribers'],

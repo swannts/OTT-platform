@@ -20,14 +20,19 @@ final class DemoIntegrityValidator
 
         // 1. Series-Season-Episode integrity
         $checks++;
-        $orphanEpisodes = DB::table('episodes as e')
+        $ownedEpisodeIds = $datasetId
+            ? DB::table('demo_seed_ownership')->where('dataset_id', $datasetId)->where('table_name', 'episodes')->pluck('record_id')->all()
+            : [];
+        $orphanEpisodesQuery = DB::table('episodes as e')
             ->leftJoin('seasons as s', 's.id', '=', 'e.season_id')
             ->whereNull('e.deleted_at')
             ->where(function ($q): void {
                 $q->whereNull('s.id')->orWhereColumn('s.entertainment_id', '!=', 'e.entertainment_id');
-            })
-            ->limit(20)
-            ->get(['e.id', 'e.entertainment_id', 'e.season_id']);
+            });
+        if ($ownedEpisodeIds !== []) {
+            $orphanEpisodesQuery->whereIn('e.id', $ownedEpisodeIds);
+        }
+        $orphanEpisodes = $orphanEpisodesQuery->limit(20)->get(['e.id', 'e.entertainment_id', 'e.season_id']);
         foreach ($orphanEpisodes as $ep) {
             $violations[] = [
                 'table' => 'episodes',
@@ -130,22 +135,107 @@ final class DemoIntegrityValidator
             ];
         }
 
-        // 6. Analytics integrity: unique_viewers <= playback_starts + active sessions
+        // 6. Chronology checks: customer registration before subscription start, PPV expiry after purchase, refund after payment
+        $checks++;
+        $badSubDates = DB::table('subscriptions as s')
+            ->join('users as u', 'u.id', '=', 's.user_id')
+            ->whereNull('s.deleted_at')
+            ->where(function ($q): void {
+                $q->whereColumn('s.end_date', '<', 's.start_date')
+                    ->orWhereColumn('s.start_date', '<', 'u.created_at');
+            })
+            ->when($datasetId !== null, function ($q) use ($datasetId): void {
+                $subIds = DB::table('demo_seed_ownership')->where('dataset_id', $datasetId)->where('table_name', 'subscriptions')->pluck('record_id')->all();
+                if ($subIds !== []) {
+                    $q->whereIn('s.id', $subIds);
+                }
+            })
+            ->limit(20)
+            ->get(['s.id', 's.start_date', 's.end_date', 'u.created_at']);
+        foreach ($badSubDates as $sd) {
+            $violations[] = [
+                'table' => 'subscriptions',
+                'entity_id' => $sd->id,
+                'invariant' => 'subscription_chronology_valid',
+                'expected' => 'user.created_at <= sub.start_date <= sub.end_date',
+                'actual' => "reg={$sd->created_at}, start={$sd->start_date}, end={$sd->end_date}",
+            ];
+        }
+
+        $checks++;
+        $badPpvExpiry = DB::table('pay_per_views')
+            ->whereColumn('view_expiry_date', '<=', 'created_at')
+            ->when($datasetId !== null, function ($q) use ($datasetId): void {
+                $ppvIds = DB::table('demo_seed_ownership')->where('dataset_id', $datasetId)->where('table_name', 'pay_per_views')->pluck('record_id')->all();
+                if ($ppvIds !== []) {
+                    $q->whereIn('id', $ppvIds);
+                }
+            })
+            ->limit(20)
+            ->get(['id', 'created_at', 'view_expiry_date']);
+        foreach ($badPpvExpiry as $p) {
+            $violations[] = [
+                'table' => 'pay_per_views',
+                'entity_id' => $p->id,
+                'invariant' => 'ppv_expiry_after_purchase',
+                'expected' => 'view_expiry_date > created_at',
+                'actual' => "created={$p->created_at}, expiry={$p->view_expiry_date}",
+            ];
+        }
+
+        // 7. Financial consistency: executed refunds never exceed verified payment amount or precede payment timestamp
+        $checks++;
+        $badRefunds = DB::table('refund_requests as r')
+            ->join('verified_payments as vp', 'vp.id', '=', 'r.verified_payment_id')
+            ->where(function ($q): void {
+                $q->whereColumn('r.amount_minor', '>', 'vp.amount_minor')
+                    ->orWhere(function ($q2): void {
+                        $q2->whereNotNull('r.executed_at')->whereColumn('r.executed_at', '<', 'vp.fulfilled_at');
+                    });
+            })
+            ->limit(20)
+            ->get(['r.id', 'r.amount_minor', 'vp.amount_minor as vp_amount_minor', 'r.executed_at', 'vp.fulfilled_at']);
+        foreach ($badRefunds as $rf) {
+            $violations[] = [
+                'table' => 'refund_requests',
+                'entity_id' => $rf->id,
+                'invariant' => 'refund_amount_and_chronology_valid',
+                'expected' => 'amount_minor <= verified_payment.amount_minor and executed_at >= fulfilled_at',
+                'actual' => "refund={$rf->amount_minor}, paid={$rf->vp_amount_minor}",
+            ];
+        }
+
+        // 8. Analytics integrity: total_watch_seconds >= 0 & completions <= qualified_views (except <30s clips)
         $checks++;
         $badDaily = DB::table('analytics_content_daily')
             ->where('total_watch_seconds', '<', 0)
             ->orWhereColumn('completions', '>', 'qualified_views')
             ->limit(20)
-            ->get(['id', 'metric_date', 'content_id', 'completions', 'qualified_views']);
+            ->get(['id', 'metric_date', 'content_id', 'completions', 'qualified_views', 'total_watch_seconds']);
         foreach ($badDaily as $d) {
             // Note: short videos under 30s can legitimately complete without crossing 30s qualified_views
-            if ((int) $d->completions > (int) $d->qualified_views && (int) $d->total_watch_seconds === 0) {
+            if ((int) $d->total_watch_seconds < 0 || ((int) $d->completions > (int) $d->qualified_views && (int) $d->total_watch_seconds === 0)) {
                 $violations[] = [
                     'table' => 'analytics_content_daily',
                     'entity_id' => $d->id,
                     'invariant' => 'completions_have_watch_seconds',
                     'expected' => 'total_watch_seconds > 0 when completions > 0',
-                    'actual' => "completions={$d->completions}, watch=0",
+                    'actual' => "completions={$d->completions}, watch={$d->total_watch_seconds}",
+                ];
+            }
+        }
+
+        // 9. Dataset ownership safety check
+        $checks++;
+        if ($datasetId !== null) {
+            $ownedCount = DB::table('demo_seed_ownership')->where('dataset_id', $datasetId)->count();
+            if ($ownedCount === 0) {
+                $violations[] = [
+                    'table' => 'demo_seed_ownership',
+                    'entity_id' => $datasetId,
+                    'invariant' => 'dataset_ownership_recorded',
+                    'expected' => 'Owned record tracking entries exist for dataset',
+                    'actual' => '0 rows',
                 ];
             }
         }

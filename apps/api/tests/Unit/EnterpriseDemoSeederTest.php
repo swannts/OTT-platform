@@ -45,7 +45,7 @@ final class EnterpriseDemoSeederTest extends TestCase
             skipAnalytics: true,
         );
 
-        $this->assertCount(9, $first['completed_modules']);
+        $this->assertCount(14, $first['completed_modules']);
         $usersAfterFirst = DB::table('demo_seed_ownership')->where('dataset_id', 'test-demo-unit')->where('table_name', 'users')->count();
 
         // Repeat run must not duplicate ownership or business records

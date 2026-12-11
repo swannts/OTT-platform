@@ -343,10 +343,11 @@ final class DemoCmsAdsAcquisitionSeeder
 
             if ($idx < 2) {
                 $verId = $ctx->deterministicUuid("acq-contract-ver:{$idx}");
+                $commId = $ctx->deterministicUuid("acq-comm:{$oppId}");
                 DB::table('content_acquisition_contract_versions')->updateOrInsert(
                     ['id' => $verId],
                     [
-                        'commercial_id' => $oppId,
+                        'commercial_id' => $commId,
                         'opportunity_id' => $oppId,
                         'contract_version' => 1,
                         'licensor_document_ref' => "DOC-ACQ-{$idx}.pdf",
@@ -361,6 +362,7 @@ final class DemoCmsAdsAcquisitionSeeder
                         'created_at' => $now->copy()->subDays(3)->toDateTimeString(),
                     ]
                 );
+                $ctx->track('content_acquisition_contract_versions', $verId, 'acquisition');
             }
         }
     }

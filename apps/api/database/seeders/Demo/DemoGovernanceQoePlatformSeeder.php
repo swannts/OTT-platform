@@ -17,8 +17,14 @@ final class DemoGovernanceQoePlatformSeeder
         $securityLead = $ctx->entities['staff']['security_lead'] ?? $admin;
         $opsLead = $ctx->entities['staff']['ops_lead'] ?? $admin;
         $customers = array_values($ctx->entities['customers'] ?? []);
-        $sessions = DB::table('playback_sessions')->limit(20)->get(['session_id', 'user_id', 'content_type', 'content_id']);
-        $mediaAssets = DB::table('media_assets')->limit(6)->pluck('id')->all();
+        $ownedSessionIds = $ctx->ownedIds('playback_sessions');
+        $sessions = $ownedSessionIds !== []
+            ? DB::table('playback_sessions')
+                ->whereIn('session_id', array_slice($ownedSessionIds, 0, 20))
+                ->get(['session_id', 'user_id', 'content_type', 'content_id'])
+            : collect();
+        $mediaAssets = array_slice($ctx->entities['media_assets'] ?? $ctx->ownedIds('media_assets'), 0, 6);
+        $deviceMap = $ctx->entities['devices'] ?? [];
 
         // 1. playback_diagnostic_events (int AI PK)
         if (Schema::hasTable('playback_diagnostic_events') && $sessions->isNotEmpty()) {
@@ -28,20 +34,27 @@ final class DemoGovernanceQoePlatformSeeder
                 $sess = $sessions[$i % $sessions->count()];
                 $occurred = $ctx->asOfUtc->copy()->subHours($i * 3)->toDateTimeString();
                 $code = $codes[$i % count($codes)];
-                $pdeId = DB::table('playback_diagnostic_events')->insertGetId([
-                    'user_id' => $sess->user_id,
-                    'device_id' => "demo-device-{$sess->user_id}",
-                    'session_id' => $sess->session_id,
-                    'event_code' => $code,
-                    'content_type' => $sess->content_type,
-                    'content_id' => $sess->content_id,
-                    'occurred_at' => $occurred,
-                    'duration_ms' => 450 + ($i * 65),
-                    'quality' => $qualities[$i % count($qualities)],
-                    'created_at' => $occurred,
-                    'updated_at' => $occurred,
-                ]);
-                $ctx->track('playback_diagnostic_events', (string) $pdeId);
+                $existingPde = DB::table('playback_diagnostic_events')
+                    ->where('session_id', $sess->session_id)
+                    ->where('event_code', $code)
+                    ->where('occurred_at', $occurred)
+                    ->value('id');
+                if (! $existingPde) {
+                    $pdeId = DB::table('playback_diagnostic_events')->insertGetId([
+                        'user_id' => $sess->user_id,
+                        'device_id' => $deviceMap[$sess->user_id] ?? null,
+                        'session_id' => $sess->session_id,
+                        'event_code' => $code,
+                        'content_type' => $sess->content_type,
+                        'content_id' => $sess->content_id,
+                        'occurred_at' => $occurred,
+                        'duration_ms' => 450 + ($i * 65),
+                        'quality' => $qualities[$i % count($qualities)],
+                        'created_at' => $occurred,
+                        'updated_at' => $occurred,
+                    ]);
+                    $ctx->track('playback_diagnostic_events', (string) $pdeId);
+                }
             }
         }
 
@@ -79,16 +92,22 @@ final class DemoGovernanceQoePlatformSeeder
             ];
             foreach ($opsEvents as $oIdx => [$code, $svc, $sev, $summary]) {
                 $winStart = $ctx->asOfUtc->copy()->subHours(($oIdx + 1) * 4)->toDateTimeString();
-                $oeId = DB::table('operations_events')->insertGetId([
-                    'event_code' => $code,
-                    'service' => $svc,
-                    'severity' => $sev,
-                    'summary' => $summary,
-                    'window_started_at' => $winStart,
-                    'occurrence_count' => $oIdx + 1,
-                    'created_at' => $winStart,
-                ]);
-                $ctx->track('operations_events', (string) $oeId);
+                $existingOe = DB::table('operations_events')
+                    ->where('event_code', $code)
+                    ->where('window_started_at', $winStart)
+                    ->value('id');
+                if (! $existingOe) {
+                    $oeId = DB::table('operations_events')->insertGetId([
+                        'event_code' => $code,
+                        'service' => $svc,
+                        'severity' => $sev,
+                        'summary' => $summary,
+                        'window_started_at' => $winStart,
+                        'occurrence_count' => $oIdx + 1,
+                        'created_at' => $winStart,
+                    ]);
+                    $ctx->track('operations_events', (string) $oeId);
+                }
             }
         }
 
@@ -216,12 +235,17 @@ final class DemoGovernanceQoePlatformSeeder
 
                 if (Schema::hasTable('admin_automation_executions')) {
                     $aeId = $ctx->deterministicUuid("auto-exec:{$rId}:1");
-                    DB::table('admin_automation_executions')->updateOrInsert(['id' => $aeId], [
+                    $ownedTickets = $ctx->entities['tickets'] ?? $ctx->ownedIds('support_tickets');
+                    $sourceTicketId = $ownedTickets !== []
+                        ? (string) $ownedTickets[$rIdx % count($ownedTickets)]
+                        : (string) $rId;
+                    DB::table('admin_automation_executions')->insertOrIgnore([
+                        'id' => $aeId,
                         'rule_id' => $rId,
                         'rule_version' => 1,
                         'idempotency_key' => "demo-auto-exec-{$rIdx}",
                         'source_type' => 'support_ticket',
-                        'source_id' => (string) ($rIdx + 1),
+                        'source_id' => $sourceTicketId,
                         'event_type' => $trig,
                         'status' => 'succeeded',
                         'context' => json_encode(['demo' => true, 'rule' => $name], JSON_THROW_ON_ERROR),
@@ -280,8 +304,9 @@ final class DemoGovernanceQoePlatformSeeder
         // 8. media_quality_reviews & admin_media_saved_searches
         if (Schema::hasTable('media_quality_reviews')) {
             foreach ($mediaAssets as $mIdx => $mId) {
-                $mqrId = DB::table('media_quality_reviews')->where('media_asset_id', $mId)->value('id')
-                    ?: DB::table('media_quality_reviews')->insertGetId([
+                $existingMqr = DB::table('media_quality_reviews')->where('media_asset_id', $mId)->value('id');
+                if (! $existingMqr) {
+                    $mqrId = DB::table('media_quality_reviews')->insertGetId([
                         'media_asset_id' => $mId,
                         'reviewed_by' => $opsLead->getKey(),
                         'decision' => 'approved',
@@ -289,7 +314,8 @@ final class DemoGovernanceQoePlatformSeeder
                         'technical_snapshot' => json_encode(['vmaf' => 94.2, 'loudness_lufs' => -14.1], JSON_THROW_ON_ERROR),
                         'created_at' => $now,
                     ]);
-                $ctx->track('media_quality_reviews', (string) $mqrId);
+                    $ctx->track('media_quality_reviews', (string) $mqrId);
+                }
             }
         }
 

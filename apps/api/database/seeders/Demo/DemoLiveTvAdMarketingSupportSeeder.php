@@ -166,21 +166,22 @@ final class DemoLiveTvAdMarketingSupportSeeder
             $invId = $ctx->deterministicUuid("ad-invoice:{$idx}:{$periodStart}");
             $invNumber = sprintf('INV-AD-%s-%03d', $ctx->asOfDhaka->format('Ym'), $idx + 1);
             $isPaid = $idx === 0;
-            $impressions = 20 + ($idx * 10);
+            $impressions = $customers !== [] ? 10 : 0;
             $amountMinor = (int) round(($impressions / 1000) * 15000) + 150000;
 
-            DB::table('ad_invoices')->updateOrInsert(
-                ['invoice_number' => $invNumber],
-                [
+            $existingInv = DB::table('ad_invoices')->where('invoice_number', $invNumber)->first();
+            if (! $existingInv) {
+                DB::table('ad_invoices')->insert([
                     'id' => $invId,
                     'advertiser_id' => $advId,
                     'campaign_id' => $campId,
                     'billing_period_start' => $periodStart,
                     'billing_period_end' => $periodEnd,
+                    'invoice_number' => $invNumber,
                     'amount_minor' => $amountMinor,
                     'verified_impressions' => $impressions,
-                    'verified_clicks' => (int) max(1, floor($impressions * 0.1)),
-                    'verified_completions' => (int) max(1, floor($impressions * 0.7)),
+                    'verified_clicks' => (int) max($impressions > 0 ? 1 : 0, floor($impressions * 0.1)),
+                    'verified_completions' => (int) max($impressions > 0 ? 1 : 0, floor($impressions * 0.7)),
                     'currency' => 'BDT',
                     'status' => $isPaid ? 'paid' : 'issued',
                     'paid_at' => $isPaid ? $now->copy()->subDays(2)->toDateTimeString() : null,
@@ -189,9 +190,11 @@ final class DemoLiveTvAdMarketingSupportSeeder
                     'created_by' => $marketingLead->getKey(),
                     'created_at' => $now->copy()->subDays(5)->toDateTimeString(),
                     'updated_at' => $now->toDateTimeString(),
-                ]
-            );
-            $ctx->track('ad_invoices', $invId, 'advertising');
+                ]);
+                $ctx->track('ad_invoices', $invId, 'advertising');
+            } else {
+                $invId = (string) $existingInv->id;
+            }
 
             if ($customers !== []) {
                 for ($e = 0; $e < 10; $e++) {
@@ -250,6 +253,8 @@ final class DemoLiveTvAdMarketingSupportSeeder
             $ctx->track('coupons', $couponId, 'marketing');
         }
 
+        $ctx->entities['coupons'] = [['id' => $couponId, 'code' => $couponCode]];
+
         $subs = $ctx->entities['subscriptions'] ?? [];
         foreach (array_slice($subs, 0, min(5, count($subs))) as $idx => $sub) {
             $tok = $ctx->deterministicUuid("coupon-res:{$sub['id']}");
@@ -275,6 +280,7 @@ final class DemoLiveTvAdMarketingSupportSeeder
         $refunds = $ctx->entities['refunds'] ?? [];
         $ticketCount = min($cfg['tickets'], max(6, count($customers)));
 
+        $ticketIds = [];
         for ($t = 0; $t < $ticketCount; $t++) {
             $cust = $customers[$t % count($customers)];
             $uid = $cust['user']->getKey();
@@ -327,7 +333,12 @@ final class DemoLiveTvAdMarketingSupportSeeder
                     'updated_at' => $now->toDateTimeString(),
                 ]
             );
+            $ticketRowId = DB::table('support_tickets')->where('public_id', $pubId)->value('id');
+            if ($ticketRowId) {
+                $ticketIds[] = (int) $ticketRowId;
+            }
             $ctx->track('support_tickets', $pubId, 'support');
         }
+        $ctx->entities['tickets'] = $ticketIds;
     }
 }

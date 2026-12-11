@@ -50,7 +50,7 @@ final class DemoContext
         $this->entities['days'] = $days ?? $this->profileConfig()['days'];
     }
 
-    public function assertSafeEnvironment(): void
+    public function assertSafeEnvironment(bool $requirePassword = true): void
     {
         if (! app()->environment(['local', 'testing'])) {
             throw new LogicException('EnterpriseDemoDataSeeder may only run in local or testing environments.');
@@ -61,9 +61,11 @@ final class DemoContext
             throw new LogicException("Refusing to run demo seeder against protected database '{$dbName}'.");
         }
 
-        $password = (string) config('app.demo_seed_password');
-        if ($password === '') {
-            throw new RuntimeException('Set DEMO_SEED_PASSWORD before running enterprise demo seeders.');
+        if ($requirePassword) {
+            $password = (string) config('app.demo_seed_password');
+            if ($password === '') {
+                throw new RuntimeException('Set DEMO_SEED_PASSWORD before running enterprise demo seeders.');
+            }
         }
     }
 
@@ -147,7 +149,7 @@ final class DemoContext
             'table_name' => $table,
             'record_id' => (string) $recordId,
             'scenario_key' => $scenario,
-            'created_at' => now('UTC')->toDateTimeString(),
+            'created_at' => $this->asOfUtc->toDateTimeString(),
         ];
 
         $this->counters[$table] = ($this->counters[$table] ?? 0) + 1;
@@ -155,6 +157,30 @@ final class DemoContext
         if (count($this->ownershipBuffer) >= 500) {
             $this->flushOwnership();
         }
+    }
+
+    /**
+     * Return all tracked record IDs for a table within this dataset.
+     *
+     * @return list<string>
+     */
+    public function ownedIds(string $table): array
+    {
+        $buffered = [];
+        foreach ($this->ownershipBuffer as $row) {
+            if ($row['table_name'] === $table) {
+                $buffered[] = (string) $row['record_id'];
+            }
+        }
+
+        $persisted = DB::table('demo_seed_ownership')
+            ->where('dataset_id', $this->datasetId)
+            ->where('table_name', $table)
+            ->pluck('record_id')
+            ->map(static fn ($id): string => (string) $id)
+            ->all();
+
+        return array_values(array_unique(array_merge($persisted, $buffered)));
     }
 
     public function flushOwnership(): void

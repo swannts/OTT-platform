@@ -20,7 +20,7 @@ final class DemoCleanupCommand extends Command
     public function handle(): int
     {
         $datasetId = (string) $this->option('dataset');
-        (new DemoContext(datasetId: $datasetId))->assertSafeEnvironment();
+        (new DemoContext(datasetId: $datasetId))->assertSafeEnvironment(requirePassword: false);
 
         $counts = DB::table('demo_seed_ownership')
             ->where('dataset_id', $datasetId)
@@ -108,6 +108,14 @@ final class DemoCleanupCommand extends Command
             'vast_ads_setting',
             'admin_content_archive_events',
             'content_suitability_criteria',
+            'admin_cms_faq_revisions',
+            'admin_vast_campaign_revisions',
+            'payment_provider_events',
+            'planlimitation_mapping',
+            'plan',
+            'reviews',
+            'content_acquisition_contract_versions',
+            'admin_task_comments',
             'admin_recurring_tasks',
             'admin_tasks',
             'analytics_alert_rules',
@@ -159,8 +167,14 @@ final class DemoCleanupCommand extends Command
             };
 
             // Clean child rows tied to demo-owned parents before deleting parents (preserving FK integrity)
+            if (($epIds = $ownedIds('subscription_entitlement_periods')) !== []) {
+                foreach (array_chunk($epIds, 500) as $chunk) {
+                    DB::table('subscription_entitlement_periods')->whereIn('id', $chunk)->delete();
+                }
+            }
             if (($vpIds = $ownedIds('verified_payments')) !== []) {
                 foreach (array_chunk($vpIds, 500) as $chunk) {
+                    DB::table('subscription_entitlement_periods')->whereIn('verified_payment_id', $chunk)->delete();
                     DB::table('refund_requests')->whereIn('verified_payment_id', $chunk)->delete();
                     DB::table('finance_settlement_lines')->whereIn('verified_payment_id', $chunk)->delete();
                 }
@@ -186,6 +200,16 @@ final class DemoCleanupCommand extends Command
                 foreach (array_chunk($pbIds, 500) as $chunk) {
                     DB::table('analytics_events')->whereIn('playback_session_id', $chunk)->delete();
                     DB::table('analytics_session_rollups')->whereIn('playback_session_id', $chunk)->delete();
+                    DB::table('analytics_retention_reach')->whereIn('content_id', function ($q) use ($chunk): void {
+                        $q->select('content_id')->from('playback_sessions')->whereIn('session_id', $chunk);
+                    })->delete();
+                }
+            }
+            if (($entIds = $ownedIds('entertainments')) !== []) {
+                foreach (array_chunk($entIds, 500) as $chunk) {
+                    DB::table('analytics_content_daily')->whereIn('content_id', $chunk)->delete();
+                    DB::table('analytics_retention_buckets')->whereIn('content_id', $chunk)->delete();
+                    DB::table('analytics_retention_reach')->whereIn('content_id', $chunk)->delete();
                 }
             }
             if (($chIds = $ownedIds('live_tv_channel')) !== []) {
@@ -239,6 +263,11 @@ final class DemoCleanupCommand extends Command
             if (($vastIds = $ownedIds('vast_ads_setting')) !== []) {
                 foreach (array_chunk($vastIds, 500) as $chunk) {
                     DB::table('admin_vast_campaign_revisions')->whereIn('campaign_id', $chunk)->delete();
+                }
+            }
+            if (($taskIds = $ownedIds('admin_tasks')) !== []) {
+                foreach (array_chunk($taskIds, 500) as $chunk) {
+                    DB::table('admin_task_comments')->whereIn('task_id', $chunk)->delete();
                 }
             }
             if (($userIds = $ownedIds('users')) !== []) {

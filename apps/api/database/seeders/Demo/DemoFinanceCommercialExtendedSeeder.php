@@ -34,28 +34,31 @@ final class DemoFinanceCommercialExtendedSeeder
             ];
             foreach ($docs as $idx => [$type, $num, $party, $subMinor, $taxMinor, $status]) {
                 $id = $ctx->deterministicUuid("ap-ar:{$num}");
-                DB::table('finance_ap_ar_documents')->updateOrInsert(['id' => $id], [
-                    'doc_type' => $type,
-                    'doc_number' => $num,
-                    'counterparty_name' => $party,
-                    'counterparty_ref' => "REF-{$num}",
-                    'currency' => 'BDT',
-                    'subtotal_minor' => $subMinor,
-                    'tax_minor' => $taxMinor,
-                    'total_minor' => $subMinor + $taxMinor,
-                    'settled_minor' => 0,
-                    'status' => $status,
-                    'due_date' => $ctx->asOfDhaka->copy()->addDays(15 + $idx * 5)->toDateString(),
-                    'period' => $period,
-                    'submitted_by' => $financeMaker->getKey(),
-                    'reviewed_by' => $status === 'approved' ? $financeChecker->getKey() : null,
-                    'reviewed_at' => $status === 'approved' ? $now : null,
-                    'review_note' => $status === 'approved' ? 'Verified demo invoice schedule.' : null,
-                    'idempotency_key' => "demo-apar-{$num}",
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $ctx->track('finance_ap_ar_documents', $id);
+                if (! DB::table('finance_ap_ar_documents')->where('id', $id)->exists()) {
+                    DB::table('finance_ap_ar_documents')->insert([
+                        'id' => $id,
+                        'doc_type' => $type,
+                        'doc_number' => $num,
+                        'counterparty_name' => $party,
+                        'counterparty_ref' => "REF-{$num}",
+                        'currency' => 'BDT',
+                        'subtotal_minor' => $subMinor,
+                        'tax_minor' => $taxMinor,
+                        'total_minor' => $subMinor + $taxMinor,
+                        'settled_minor' => 0,
+                        'status' => $status,
+                        'due_date' => $ctx->asOfDhaka->copy()->addDays(15 + $idx * 5)->toDateString(),
+                        'period' => $period,
+                        'submitted_by' => $financeMaker->getKey(),
+                        'reviewed_by' => $status === 'approved' ? $financeChecker->getKey() : null,
+                        'reviewed_at' => $status === 'approved' ? $now : null,
+                        'review_note' => $status === 'approved' ? 'Verified demo invoice schedule.' : null,
+                        'idempotency_key' => "demo-apar-{$num}",
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                    $ctx->track('finance_ap_ar_documents', $id);
+                }
             }
         }
 
@@ -82,27 +85,30 @@ final class DemoFinanceCommercialExtendedSeeder
 
         // 3. finance_accounting_adjustments (UUID PK)
         if (Schema::hasTable('finance_accounting_adjustments')) {
-            $adjId = $ctx->deterministicUuid('acct-adj:2026-12:1');
-            DB::table('finance_accounting_adjustments')->updateOrInsert(['id' => $adjId], [
-                'period' => $period,
-                'entry_date' => $ctx->asOfDhaka->toDateString(),
-                'adjustment_type' => 'accrual',
-                'currency' => 'BDT',
-                'reason' => 'Month-end SSLCOMMERZ gateway fee accrual (synthetic demo)',
-                'lines' => json_encode([
-                    ['account' => '5100-Gateway-Fees', 'debit_minor' => 15000, 'credit_minor' => 0],
-                    ['account' => '2100-Accrued-Payables', 'debit_minor' => 0, 'credit_minor' => 15000],
-                ], JSON_THROW_ON_ERROR),
-                'total_minor' => 15000,
-                'status' => 'approved',
-                'submitted_by' => $financeMaker->getKey(),
-                'reviewed_by' => $financeChecker->getKey(),
-                'reviewed_at' => $now,
-                'review_note' => 'Balanced accrual verified.',
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-            $ctx->track('finance_accounting_adjustments', $adjId);
+            $adjId = $ctx->deterministicUuid("acct-adj:{$period}:1");
+            if (! DB::table('finance_accounting_adjustments')->where('id', $adjId)->exists()) {
+                DB::table('finance_accounting_adjustments')->insert([
+                    'id' => $adjId,
+                    'period' => $period,
+                    'entry_date' => $ctx->asOfDhaka->toDateString(),
+                    'adjustment_type' => 'accrual',
+                    'currency' => 'BDT',
+                    'reason' => 'Month-end SSLCOMMERZ gateway fee accrual (synthetic demo)',
+                    'lines' => json_encode([
+                        ['account' => '5100-Gateway-Fees', 'debit_minor' => 15000, 'credit_minor' => 0],
+                        ['account' => '2100-Accrued-Payables', 'debit_minor' => 0, 'credit_minor' => 15000],
+                    ], JSON_THROW_ON_ERROR),
+                    'total_minor' => 15000,
+                    'status' => 'approved',
+                    'submitted_by' => $financeMaker->getKey(),
+                    'reviewed_by' => $financeChecker->getKey(),
+                    'reviewed_at' => $now,
+                    'review_note' => 'Balanced accrual verified.',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $ctx->track('finance_accounting_adjustments', $adjId);
+            }
         }
 
         // 4. payment_disputes & payment_reconciliation_runs (int AI PK)
@@ -110,11 +116,12 @@ final class DemoFinanceCommercialExtendedSeeder
         foreach ($paidSlice as $pIdx => $vp) {
             if (Schema::hasTable('payment_disputes') && $pIdx < 2) {
                 $provRef = "demo-dispute-{$pIdx}";
-                $pdId = DB::table('payment_disputes')->where('provider_dispute_id', $provRef)->value('id')
-                    ?: DB::table('payment_disputes')->insertGetId([
+                $existingPdId = DB::table('payment_disputes')->where('provider_dispute_id', $provRef)->value('id');
+                if (! $existingPdId) {
+                    $pdId = DB::table('payment_disputes')->insertGetId([
                         'gateway' => 'sslcommerz',
                         'provider_dispute_id' => $provRef,
-                        'provider_reference' => $vp['gateway_ref'] ?? $provRef,
+                        'provider_reference' => $vp['ref'] ?? $provRef,
                         'verified_payment_id' => $vp['id'],
                         'amount_minor' => $vp['amount_minor'],
                         'currency' => 'BDT',
@@ -125,36 +132,40 @@ final class DemoFinanceCommercialExtendedSeeder
                         'created_at' => $now,
                         'updated_at' => $now,
                     ]);
-                $ctx->track('payment_disputes', (string) $pdId);
+                    $ctx->track('payment_disputes', (string) $pdId);
+                }
             }
 
             if (Schema::hasTable('payment_reconciliation_runs')) {
                 $existingPr = DB::table('payment_reconciliation_runs')->where('verified_payment_id', $vp['id'])->value('id');
-                $prId = $existingPr ?: DB::table('payment_reconciliation_runs')->insertGetId([
-                    'verified_payment_id' => $vp['id'],
-                    'performed_by' => $financeChecker->getKey(),
-                    'provider_status' => 'VALIDATED',
-                    'provider_amount_minor' => $vp['amount_minor'],
-                    'provider_currency' => 'BDT',
-                    'provider_refunded_minor' => 0,
-                    'local_refunded_minor' => 0,
-                    'amount_matches' => 1,
-                    'currency_matches' => 1,
-                    'status_matches' => 1,
-                    'refunds_match' => 1,
-                    'result' => 'matched',
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $ctx->track('payment_reconciliation_runs', (string) $prId);
+                if (! $existingPr) {
+                    $prId = DB::table('payment_reconciliation_runs')->insertGetId([
+                        'verified_payment_id' => $vp['id'],
+                        'performed_by' => $financeChecker->getKey(),
+                        'provider_status' => 'VALIDATED',
+                        'provider_amount_minor' => $vp['amount_minor'],
+                        'provider_currency' => 'BDT',
+                        'provider_refunded_minor' => 0,
+                        'local_refunded_minor' => 0,
+                        'amount_matches' => 1,
+                        'currency_matches' => 1,
+                        'status_matches' => 1,
+                        'refunds_match' => 1,
+                        'result' => 'matched',
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                    $ctx->track('payment_reconciliation_runs', (string) $prId);
+                }
             }
         }
 
         // 5. taxes & plan_regional_prices (int AI PK)
         if (Schema::hasTable('taxes')) {
             foreach ([['BD VAT', 'percentage', 15.0], ['Supplementary Duty', 'percentage', 5.0]] as [$tName, $tType, $tVal]) {
-                $tId = DB::table('taxes')->where('title', $tName)->value('id')
-                    ?: DB::table('taxes')->insertGetId([
+                $existingTax = DB::table('taxes')->where('title', $tName)->value('id');
+                if (! $existingTax) {
+                    $tId = DB::table('taxes')->insertGetId([
                         'title' => $tName,
                         'type' => $tType,
                         'value' => $tVal,
@@ -164,15 +175,17 @@ final class DemoFinanceCommercialExtendedSeeder
                         'created_at' => $now,
                         'updated_at' => $now,
                     ]);
-                $ctx->track('taxes', (string) $tId);
+                    $ctx->track('taxes', (string) $tId);
+                }
             }
         }
 
-        $planRows = DB::table('plan')->get(['id', 'price']);
+        $planRows = collect($ctx->entities['plans'] ?? [])->map(fn (array $p): object => (object) $p)->values();
         if (Schema::hasTable('plan_regional_prices')) {
             foreach ($planRows as $pr) {
-                $rpId = DB::table('plan_regional_prices')->where('plan_id', $pr->id)->where('country_code', 'BD')->value('id')
-                    ?: DB::table('plan_regional_prices')->insertGetId([
+                $existingRp = DB::table('plan_regional_prices')->where('plan_id', $pr->id)->where('country_code', 'BD')->value('id');
+                if (! $existingRp) {
+                    $rpId = DB::table('plan_regional_prices')->insertGetId([
                         'plan_id' => $pr->id,
                         'country_code' => 'BD',
                         'currency_code' => 'BDT',
@@ -180,7 +193,8 @@ final class DemoFinanceCommercialExtendedSeeder
                         'created_at' => $now,
                         'updated_at' => $now,
                     ]);
-                $ctx->track('plan_regional_prices', (string) $rpId);
+                    $ctx->track('plan_regional_prices', (string) $rpId);
+                }
             }
         }
 
@@ -188,91 +202,118 @@ final class DemoFinanceCommercialExtendedSeeder
         if (Schema::hasTable('analytics_revenue_snapshots') && $movies !== []) {
             foreach (array_slice($movies, 0, 6) as $mIdx => $mov) {
                 $snapId = $ctx->deterministicUuid("rev-snap:{$period}:movie:{$mov['id']}");
-                DB::table('analytics_revenue_snapshots')->updateOrInsert(['id' => $snapId], [
-                    'period' => $period,
-                    'policy_key' => 'watch_time_proportional_v1',
-                    'policy_version' => 1,
-                    'content_type' => 'movie',
-                    'content_id' => $mov['id'],
-                    'currency' => 'BDT',
-                    'direct_revenue_minor' => ($mIdx + 1) * 45000,
-                    'attributed_subscription_minor' => ($mIdx + 2) * 32000,
-                    'attributed_advertising_minor' => ($mIdx + 1) * 5000,
-                    'subscription_pool_minor' => 2500000,
-                    'advertising_pool_minor' => 150300,
-                    'calculation_inputs' => json_encode(['source' => 'demo_seeder', 'period' => $period], JSON_THROW_ON_ERROR),
-                    'approved_by' => $financeChecker->getKey(),
-                    'approved_at' => $now,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $ctx->track('analytics_revenue_snapshots', $snapId);
+                if (! DB::table('analytics_revenue_snapshots')->where('id', $snapId)->exists()) {
+                    DB::table('analytics_revenue_snapshots')->insert([
+                        'id' => $snapId,
+                        'period' => $period,
+                        'policy_key' => 'watch_time_proportional_v1',
+                        'policy_version' => 1,
+                        'content_type' => 'movie',
+                        'content_id' => $mov['id'],
+                        'currency' => 'BDT',
+                        'direct_revenue_minor' => ($mIdx + 1) * 45000,
+                        'attributed_subscription_minor' => ($mIdx + 2) * 32000,
+                        'attributed_advertising_minor' => ($mIdx + 1) * 5000,
+                        'subscription_pool_minor' => 2500000,
+                        'advertising_pool_minor' => 150300,
+                        'calculation_inputs' => json_encode(['source' => 'demo_seeder', 'period' => $period], JSON_THROW_ON_ERROR),
+                        'approved_by' => $financeChecker->getKey(),
+                        'approved_at' => $now,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                    $ctx->track('analytics_revenue_snapshots', $snapId);
+                }
             }
         }
 
         // 7. royalty_adjustments & royalty_disputes (UUID PK)
-        $statementRows = DB::table('royalty_statements')->limit(5)->get(['id', 'partner_id', 'currency']);
+        $ownedStatementIds = $ctx->ownedIds('royalty_statements');
+        $statementRows = $ownedStatementIds !== []
+            ? DB::table('royalty_statements')->whereIn('id', array_slice($ownedStatementIds, 0, 5))->get(['id', 'partner_id', 'currency', 'adjustments_minor', 'net_payable_minor'])
+            : collect();
         if ($statementRows->isNotEmpty()) {
             foreach ($statementRows->take(3) as $sIdx => $st) {
                 if (Schema::hasTable('royalty_adjustments')) {
                     $raId = $ctx->deterministicUuid("royalty-adj:{$st->id}:{$sIdx}");
-                    DB::table('royalty_adjustments')->updateOrInsert(['id' => $raId], [
-                        'statement_id' => $st->id,
-                        'amount_minor' => 2500 * ($sIdx + 1),
-                        'currency' => $st->currency ?? 'BDT',
-                        'reason' => 'Promotional minimum-guarantee top-up (demo)',
-                        'created_by' => $financeMaker->getKey(),
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ]);
-                    $ctx->track('royalty_adjustments', $raId);
+                    $adjMinor = 2500 * ($sIdx + 1);
+                    if (! DB::table('royalty_adjustments')->where('id', $raId)->exists()) {
+                        DB::table('royalty_adjustments')->insert([
+                            'id' => $raId,
+                            'statement_id' => $st->id,
+                            'amount_minor' => $adjMinor,
+                            'currency' => $st->currency ?? 'BDT',
+                            'reason' => 'Promotional minimum-guarantee top-up (demo)',
+                            'created_by' => $financeMaker->getKey(),
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                        $ctx->track('royalty_adjustments', $raId);
+                        $newAdjTotal = (int) ($st->adjustments_minor ?? 0) + $adjMinor;
+                        $newNet = max(0, (int) ($st->net_payable_minor ?? 0) + $adjMinor);
+                        DB::table('royalty_statements')->where('id', $st->id)->update([
+                            'adjustments_minor' => $newAdjTotal,
+                            'net_payable_minor' => $newNet,
+                            'updated_at' => $now,
+                        ]);
+                    }
                 }
             }
             foreach ($statementRows->take(2) as $dIdx => $st) {
                 if (Schema::hasTable('royalty_disputes')) {
                     $rdId = $ctx->deterministicUuid("royalty-dispute:{$st->id}:{$dIdx}");
-                    DB::table('royalty_disputes')->updateOrInsert(['id' => $rdId], [
-                        'partner_id' => $st->partner_id,
-                        'statement_id' => $st->id,
-                        'summary' => 'Licensor question on withholding tax line #' . ($dIdx + 1),
-                        'status' => $dIdx === 0 ? 'open' : 'resolved',
-                        'resolution_note' => $dIdx === 1 ? 'Confirmed 10% AIT deduction.' : null,
-                        'opened_by' => $commercialLead->getKey(),
-                        'resolved_by' => $dIdx === 1 ? $financeChecker->getKey() : null,
-                        'resolved_at' => $dIdx === 1 ? $now : null,
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ]);
-                    $ctx->track('royalty_disputes', $rdId);
+                    if (! DB::table('royalty_disputes')->where('id', $rdId)->exists()) {
+                        DB::table('royalty_disputes')->insert([
+                            'id' => $rdId,
+                            'partner_id' => $st->partner_id,
+                            'statement_id' => $st->id,
+                            'summary' => 'Licensor question on withholding tax line #' . ($dIdx + 1),
+                            'status' => $dIdx === 0 ? 'open' : 'resolved',
+                            'resolution_note' => $dIdx === 1 ? 'Confirmed 10% AIT deduction.' : null,
+                            'opened_by' => $commercialLead->getKey(),
+                            'resolved_by' => $dIdx === 1 ? $financeChecker->getKey() : null,
+                            'resolved_at' => $dIdx === 1 ? $now : null,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                        $ctx->track('royalty_disputes', $rdId);
+                    }
                 }
             }
         }
 
         // 8. content_acquisition_commercials & content_acquisition_obligations (UUID PK)
-        $oppRows = DB::table('content_acquisition_opportunities')->limit(4)->get(['id', 'content_title']);
+        $ownedOppIds = $ctx->ownedIds('content_acquisition_opportunities');
+        $oppRows = $ownedOppIds !== []
+            ? DB::table('content_acquisition_opportunities')->whereIn('id', array_slice($ownedOppIds, 0, 4))->get(['id', 'content_title'])
+            : collect();
         foreach ($oppRows as $oIdx => $opp) {
             if (Schema::hasTable('content_acquisition_commercials')) {
                 $commId = $ctx->deterministicUuid("acq-comm:{$opp->id}");
-                DB::table('content_acquisition_commercials')->updateOrInsert(['id' => $commId], [
-                    'opportunity_id' => $opp->id,
-                    'budget_minor' => 5000000 + ($oIdx * 1000000),
-                    'approved_cost_minor' => 4500000 + ($oIdx * 800000),
-                    'currency' => 'BDT',
-                    'licensor_document_ref' => "DOC-ACQ-2026-00" . ($oIdx + 1),
-                    'contract_version' => 'v1',
-                    'obligations' => json_encode(['Bangla & English subtitles', '4K master delivery'], JSON_THROW_ON_ERROR),
-                    'approval_status' => $oIdx % 2 === 0 ? 'approved' : 'pending_approval',
-                    'submitted_by' => $commercialLead->getKey(),
-                    'approved_by' => $oIdx % 2 === 0 ? $financeChecker->getKey() : null,
-                    'approved_at' => $oIdx % 2 === 0 ? $now : null,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $ctx->track('content_acquisition_commercials', $commId);
+                if (! DB::table('content_acquisition_commercials')->where('id', $commId)->exists()) {
+                    DB::table('content_acquisition_commercials')->insert([
+                        'id' => $commId,
+                        'opportunity_id' => $opp->id,
+                        'budget_minor' => 5000000 + ($oIdx * 1000000),
+                        'approved_cost_minor' => 4500000 + ($oIdx * 800000),
+                        'currency' => 'BDT',
+                        'licensor_document_ref' => "DOC-ACQ-2026-00" . ($oIdx + 1),
+                        'contract_version' => 1,
+                        'obligations' => json_encode(['Bangla & English subtitles', '4K master delivery'], JSON_THROW_ON_ERROR),
+                        'approval_status' => $oIdx % 2 === 0 ? 'approved' : 'pending_approval',
+                        'submitted_by' => $commercialLead->getKey(),
+                        'approved_by' => $oIdx % 2 === 0 ? $financeChecker->getKey() : null,
+                        'approved_at' => $oIdx % 2 === 0 ? $now : null,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                    $ctx->track('content_acquisition_commercials', $commId);
+                }
 
                 if (Schema::hasTable('content_acquisition_obligations')) {
                     $obId = $ctx->deterministicUuid("acq-ob:{$commId}");
-                    DB::table('content_acquisition_obligations')->updateOrInsert(['id' => $obId], [
+                    DB::table('content_acquisition_obligations')->insertOrIgnore([
+                        'id' => $obId,
                         'commercial_id' => $commId,
                         'opportunity_id' => $opp->id,
                         'title' => 'Deliver mezzanine ProRes & Bangla SRT — ' . $opp->content_title,
@@ -292,28 +333,51 @@ final class DemoFinanceCommercialExtendedSeeder
 
         // 9. subscription_entitlement_periods (int AI PK)
         if (Schema::hasTable('subscription_entitlement_periods')) {
-            foreach (array_slice($subscriptions, 0, 10) as $sIdx => $sub) {
-                $vpMatch = $paidSlice[$sIdx % max(1, count($paidSlice))] ?? null;
-                if (! $vpMatch) {
-                    continue;
-                }
+            $usedVpIds = [];
+            foreach (array_slice($subscriptions, 0, 10) as $sub) {
                 $subId = is_array($sub) ? ($sub['id'] ?? null) : ($sub->id ?? null);
                 $uid = is_array($sub) ? ($sub['user_id'] ?? null) : ($sub->user_id ?? null);
                 if (! $subId || ! $uid) {
                     continue;
                 }
-                $epId = DB::table('subscription_entitlement_periods')->where('subscription_id', $subId)->value('id')
-                    ?: DB::table('subscription_entitlement_periods')->insertGetId([
+                $vpMatch = null;
+                foreach ($payments as $candidateVp) {
+                    if (in_array($candidateVp['id'], $usedVpIds, true)) {
+                        continue;
+                    }
+                    if ((int) $candidateVp['user_id'] === (int) $uid) {
+                        $vpMatch = $candidateVp;
+                        break;
+                    }
+                }
+                if (! $vpMatch) {
+                    foreach ($payments as $candidateVp) {
+                        if (! in_array($candidateVp['id'], $usedVpIds, true)) {
+                            $vpMatch = $candidateVp;
+                            break;
+                        }
+                    }
+                }
+                if (! $vpMatch) {
+                    continue;
+                }
+                $usedVpIds[] = $vpMatch['id'];
+                $existingEp = DB::table('subscription_entitlement_periods')->where('subscription_id', $subId)->value('id');
+                if (! $existingEp) {
+                    $subStart = is_array($sub) && isset($sub['start_at']) ? $sub['start_at'] : $ctx->asOfUtc->copy()->subDays(10);
+                    $subEnd = is_array($sub) && isset($sub['end_at']) ? $sub['end_at'] : $ctx->asOfUtc->copy()->addDays(20);
+                    $epId = DB::table('subscription_entitlement_periods')->insertGetId([
                         'verified_payment_id' => $vpMatch['id'],
                         'subscription_id' => $subId,
                         'user_id' => $uid,
-                        'duration_seconds' => 30 * 86400,
-                        'period_start_at' => $ctx->asOfUtc->copy()->subDays(10)->toDateTimeString(),
-                        'period_end_at' => $ctx->asOfUtc->copy()->addDays(20)->toDateTimeString(),
-                        'created_at' => $now,
+                        'duration_seconds' => max(86400, (int) $subStart->diffInSeconds($subEnd)),
+                        'period_start_at' => $subStart->toDateTimeString(),
+                        'period_end_at' => $subEnd->toDateTimeString(),
+                        'created_at' => $subStart->toDateTimeString(),
                         'updated_at' => $now,
                     ]);
-                $ctx->track('subscription_entitlement_periods', (string) $epId);
+                    $ctx->track('subscription_entitlement_periods', (string) $epId);
+                }
             }
         }
 
@@ -355,55 +419,62 @@ final class DemoFinanceCommercialExtendedSeeder
                     $ctx->track('trial_enrollments', $teId);
                 }
 
-                $subRow = DB::table('subscriptions')->where('user_id', $uid)->first(['id']);
-                if (Schema::hasTable('trial_redemptions') && $subRow) {
-                    $trId = DB::table('trial_redemptions')->where('user_id', $uid)->where('policy_id', $tpId)->value('id')
-                        ?: DB::table('trial_redemptions')->insertGetId([
+                $subRow = collect($subscriptions)->firstWhere('user_id', $uid);
+                $subRowId = is_array($subRow) ? ($subRow['id'] ?? null) : ($subRow->id ?? null);
+                if (Schema::hasTable('trial_redemptions') && $subRowId) {
+                    $existingTr = DB::table('trial_redemptions')->where('user_id', $uid)->where('policy_id', $tpId)->value('id');
+                    if (! $existingTr) {
+                        $trId = DB::table('trial_redemptions')->insertGetId([
                             'policy_id' => $tpId,
                             'user_id' => $uid,
                             'plan_id' => $firstPlanId,
-                            'subscription_id' => $subRow->id,
+                            'subscription_id' => $subRowId,
                             'enrollment_id' => $teId,
                             'created_at' => $now,
                         ]);
-                    $ctx->track('trial_redemptions', (string) $trId);
+                        $ctx->track('trial_redemptions', (string) $trId);
+                    }
                 }
             }
         }
 
         // 11. coupon_subscription_plan & user_coupon_redeem
-        $couponRow = DB::table('coupons')->first(['id', 'code']);
-        if ($couponRow && $planRows->isNotEmpty()) {
+        $couponInfo = $ctx->entities['coupons'][0] ?? null;
+        if ($couponInfo && $planRows->isNotEmpty()) {
             $firstPlanId = $planRows->first()->id;
             if (Schema::hasTable('coupon_subscription_plan')) {
-                $cspId = DB::table('coupon_subscription_plan')
-                    ->where('coupon_id', $couponRow->id)
+                $existingCsp = DB::table('coupon_subscription_plan')
+                    ->where('coupon_id', $couponInfo['id'])
                     ->where('subscription_plan_id', $firstPlanId)
-                    ->value('id')
-                    ?: DB::table('coupon_subscription_plan')->insertGetId([
-                        'coupon_id' => $couponRow->id,
+                    ->value('id');
+                if (! $existingCsp) {
+                    $cspId = DB::table('coupon_subscription_plan')->insertGetId([
+                        'coupon_id' => $couponInfo['id'],
                         'subscription_plan_id' => $firstPlanId,
                     ]);
-                $ctx->track('coupon_subscription_plan', (string) $cspId);
+                    $ctx->track('coupon_subscription_plan', (string) $cspId);
+                }
             }
             if (Schema::hasTable('user_coupon_redeem') && $customers !== []) {
                 $firstCustId = $customers[0]['user']->getKey();
-                $subId = DB::table('subscriptions')->where('user_id', $firstCustId)->value('id')
-                    ?? DB::table('subscriptions')->value('id');
+                $firstCustSub = collect($subscriptions)->firstWhere('user_id', $firstCustId) ?? ($subscriptions[0] ?? null);
+                $subId = is_array($firstCustSub) ? ($firstCustSub['id'] ?? null) : ($firstCustSub->id ?? null);
                 if ($subId) {
-                    $ucrId = DB::table('user_coupon_redeem')->where('coupon_id', $couponRow->id)->where('user_id', $firstCustId)->value('id')
-                        ?: DB::table('user_coupon_redeem')->insertGetId([
-                            'coupon_code' => $couponRow->code ?? 'RAMADAN20',
+                    $existingUcr = DB::table('user_coupon_redeem')->where('coupon_id', $couponInfo['id'])->where('user_id', $firstCustId)->value('id');
+                    if (! $existingUcr) {
+                        $ucrId = DB::table('user_coupon_redeem')->insertGetId([
+                            'coupon_code' => $couponInfo['code'] ?? 'DEMO20',
                             'discount' => 20,
                             'user_id' => $firstCustId,
-                            'coupon_id' => $couponRow->id,
+                            'coupon_id' => $couponInfo['id'],
                             'booking_id' => $subId,
                             'created_by' => $firstCustId,
                             'updated_by' => $firstCustId,
                             'created_at' => $now,
                             'updated_at' => $now,
                         ]);
-                    $ctx->track('user_coupon_redeem', (string) $ucrId);
+                        $ctx->track('user_coupon_redeem', (string) $ucrId);
+                    }
                 }
             }
         }
@@ -448,7 +519,10 @@ final class DemoFinanceCommercialExtendedSeeder
             }
         }
 
-        $ticketRows = DB::table('support_tickets')->limit(6)->get(['id']);
+        $ownedTicketIds = $ctx->entities['tickets'] ?? [];
+        $ticketRows = $ownedTicketIds !== []
+            ? collect(array_slice($ownedTicketIds, 0, 6))->map(fn ($id): object => (object) ['id' => $id])
+            : collect();
         foreach ($ticketRows as $tkIdx => $tk) {
             if (Schema::hasTable('support_ticket_notes')) {
                 $tnId = DB::table('support_ticket_notes')->where('ticket_id', $tk->id)->value('id')

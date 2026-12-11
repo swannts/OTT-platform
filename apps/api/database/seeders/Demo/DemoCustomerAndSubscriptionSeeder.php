@@ -31,10 +31,10 @@ final class DemoCustomerAndSubscriptionSeeder
         $plans = [];
         foreach ($planDefs as [$slug, $name, $price, $durUnit, $durVal, $level, $devLimit, $profLimit, $maxQual]) {
             $existing = DB::table('plan')->where('identifier', $slug)->first();
-            DB::table('plan')->updateOrInsert(
-                ['identifier' => $slug],
-                [
-                    'public_id' => $existing->public_id ?? (string) Str::uuid7(),
+            if (! $existing) {
+                DB::table('plan')->insert([
+                    'public_id' => $ctx->deterministicUuid("plan:{$slug}"),
+                    'identifier' => $slug,
                     'name' => $name,
                     'price' => $price,
                     'total_price' => $price,
@@ -47,9 +47,12 @@ final class DemoCustomerAndSubscriptionSeeder
                     'updated_by' => $admin->getKey(),
                     'created_at' => $now->copy()->subDays(180)->toDateTimeString(),
                     'updated_at' => $now->toDateTimeString(),
-                ]
-            );
+                ]);
+            }
             $planId = (int) DB::table('plan')->where('identifier', $slug)->value('id');
+            if (! $existing) {
+                $ctx->track('plan', $planId, 'plan');
+            }
             $plans[$slug] = ['id' => $planId, 'name' => $name, 'price' => $price, 'level' => $level, 'duration_days' => $durUnit === 'year' ? 365 : ($durVal * 30)];
 
             $limMap = [
@@ -61,10 +64,23 @@ final class DemoCustomerAndSubscriptionSeeder
             foreach ($limMap as $limSlug => [$val, $limit]) {
                 $limId = DB::table('planlimitation')->where('slug', $limSlug)->value('id');
                 if ($limId) {
-                    DB::table('planlimitation_mapping')->updateOrInsert(
-                        ['plan_id' => $planId, 'planlimitation_id' => $limId, 'limitation_slug' => $limSlug],
-                        ['limitation_value' => $val, 'limit' => $limit, 'created_at' => $now->toDateTimeString(), 'updated_at' => $now->toDateTimeString()]
-                    );
+                    $existingMapId = DB::table('planlimitation_mapping')
+                        ->where('plan_id', $planId)
+                        ->where('planlimitation_id', $limId)
+                        ->where('limitation_slug', $limSlug)
+                        ->value('id');
+                    if (! $existingMapId) {
+                        $existingMapId = DB::table('planlimitation_mapping')->insertGetId([
+                            'plan_id' => $planId,
+                            'planlimitation_id' => $limId,
+                            'limitation_slug' => $limSlug,
+                            'limitation_value' => $val,
+                            'limit' => $limit,
+                            'created_at' => $now->toDateTimeString(),
+                            'updated_at' => $now->toDateTimeString(),
+                        ]);
+                        $ctx->track('planlimitation_mapping', (string) $existingMapId, 'plan');
+                    }
                 }
             }
         }
@@ -112,6 +128,9 @@ final class DemoCustomerAndSubscriptionSeeder
             }
 
             $regDaysAgo = min($ctx->entities['days'], 5 + (($i * 3) % max(10, $ctx->entities['days'])));
+            if (in_array($segment, ['expired', 'refunded'], true)) {
+                $regDaysAgo = max($regDaysAgo, 50);
+            }
             $regAt = $now->copy()->subDays($regDaysAgo);
             $user = User::withTrashed()->where('email', $email)->first();
             if (! $user) {
@@ -208,7 +227,6 @@ final class DemoCustomerAndSubscriptionSeeder
                     'updated_at' => $now->toDateTimeString(),
                 ];
                 if ($existingSubId) {
-                    DB::table('subscriptions')->where('id', $existingSubId)->update($subPayload);
                     $subId = (int) $existingSubId;
                 } else {
                     $subId = (int) DB::table('subscriptions')->insertGetId($subPayload);

@@ -67,9 +67,14 @@ final class DemoPaymentAndPpvSeeder
                 'segment' => $sub['segment'],
             ];
 
-            DB::table('payment_provider_events')->updateOrInsert(
-                ['gateway' => 'sslcommerz', 'event_id' => "EVT-{$ref}"],
-                [
+            $existingEvt = DB::table('payment_provider_events')
+                ->where('gateway', 'sslcommerz')
+                ->where('event_id', "EVT-{$ref}")
+                ->value('id');
+            if (! $existingEvt) {
+                $existingEvt = (int) DB::table('payment_provider_events')->insertGetId([
+                    'gateway' => 'sslcommerz',
+                    'event_id' => "EVT-{$ref}",
                     'event_type' => 'payment.succeeded',
                     'provider_reference' => $ref,
                     'payload_sha256' => hash('sha256', $ref),
@@ -78,21 +83,23 @@ final class DemoPaymentAndPpvSeeder
                     'processed_at' => $fulfilledAt,
                     'created_at' => $fulfilledAt,
                     'updated_at' => $fulfilledAt,
-                ]
-            );
+                ]);
+                $ctx->track('payment_provider_events', $existingEvt, 'sslcommerz_event');
+            }
 
             // Seed executed refund for 'refunded' segment (maker != checker)
             if ($sub['segment'] === 'refunded') {
                 $idem = $ctx->deterministicUuid("refund:{$vpId}");
                 $execAt = $sub['start_at']->copy()->addDays(2)->toDateTimeString();
-                DB::table('refund_requests')->updateOrInsert(
-                    ['idempotency_key' => $idem],
-                    [
+                $existingRefundId = DB::table('refund_requests')->where('idempotency_key', $idem)->value('id');
+                if (! $existingRefundId) {
+                    $existingRefundId = (int) DB::table('refund_requests')->insertGetId([
                         'verified_payment_id' => $vpId,
                         'amount_minor' => $sub['amount_minor'],
                         'currency' => 'BDT',
                         'reason' => 'Customer requested refund within policy window.',
                         'status' => 'executed',
+                        'idempotency_key' => $idem,
                         'requested_by' => $financeMaker->getKey(),
                         'reviewed_by' => $financeChecker->getKey(),
                         'reviewed_at' => $execAt,
@@ -103,8 +110,9 @@ final class DemoPaymentAndPpvSeeder
                         'revoke_entitlement' => 1,
                         'created_at' => $execAt,
                         'updated_at' => $execAt,
-                    ]
-                );
+                    ]);
+                    $ctx->track('refund_requests', $existingRefundId, 'refund_executed');
+                }
                 $refunds[] = ['vp_id' => $vpId, 'amount_minor' => $sub['amount_minor'], 'executed_at' => $sub['start_at']->copy()->addDays(2)];
             }
         }
@@ -136,10 +144,10 @@ final class DemoPaymentAndPpvSeeder
                 $cust = $customers[$p % count($customers)];
                 $movie = $ppvMovies[$p % count($ppvMovies)];
                 $uid = $cust['user']->getKey();
-                $boughtAt = $now->copy()->subDays(1 + ($p % 20));
                 $isExpired = $p % 5 === 0;
-                $firstPlay = ($p % 4 === 0) ? null : $boughtAt->copy()->addHours(2);
-                $expiry = $isExpired ? $boughtAt->copy()->subHours(1) : $boughtAt->copy()->addHours(48);
+                $boughtAt = $now->copy()->subDays($isExpired ? (3 + ($p % 18)) : (1 + ($p % 20)));
+                $firstPlay = ($p % 4 === 0) ? null : $boughtAt->copy()->addHours(1);
+                $expiry = $isExpired ? $boughtAt->copy()->addHours(2) : $boughtAt->copy()->addHours(48);
 
                 $existingPpv = DB::table('pay_per_views')
                     ->where('user_id', $uid)
@@ -195,20 +203,20 @@ final class DemoPaymentAndPpvSeeder
         // 3. SSLCOMMERZ Settlement Batch & Lines (reconciled + mismatch)
         $period = $ctx->asOfDhaka->format('Y-m');
         $batchRef = "SSL-BATCH-{$ctx->datasetId}-{$period}";
-        $batchId = DB::table('finance_settlement_batches')->where('reference_no', $batchRef)->value('id')
-            ?: $ctx->deterministicUuid("settlement:{$period}");
+        $existingBatchId = DB::table('finance_settlement_batches')->where('reference_no', $batchRef)->value('id');
+        $batchId = $existingBatchId ?: $ctx->deterministicUuid("settlement:{$period}");
 
         $settledSlice = array_slice($verifiedPayments, 0, min(15, count($verifiedPayments)));
         $grossSum = array_sum(array_column($settledSlice, 'amount_minor'));
         $feeSum = (int) round($grossSum * 0.025);
         $netSum = max(0, $grossSum - $feeSum);
 
-        DB::table('finance_settlement_batches')->updateOrInsert(
-            ['reference_no' => $batchRef],
-            [
+        if (! $existingBatchId) {
+            DB::table('finance_settlement_batches')->insert([
                 'id' => $batchId,
                 'gateway' => 'sslcommerz',
                 'period' => $period,
+                'reference_no' => $batchRef,
                 'currency' => 'BDT',
                 'total_gross_minor' => $grossSum,
                 'total_fee_minor' => $feeSum,
@@ -222,16 +230,14 @@ final class DemoPaymentAndPpvSeeder
                 'posted_at' => $now->copy()->subDay()->toDateTimeString(),
                 'created_at' => $now->copy()->subDay()->toDateTimeString(),
                 'updated_at' => $now->toDateTimeString(),
-            ]
-        );
-        $ctx->track('finance_settlement_batches', $batchId, 'settlement');
+            ]);
+            $ctx->track('finance_settlement_batches', $batchId, 'settlement');
 
-        foreach ($settledSlice as $vp) {
-            $fee = (int) round($vp['amount_minor'] * 0.025);
-            $lineId = $ctx->deterministicUuid("settle-line:{$vp['id']}");
-            DB::table('finance_settlement_lines')->updateOrInsert(
-                ['id' => $lineId],
-                [
+            foreach ($settledSlice as $vp) {
+                $fee = (int) round($vp['amount_minor'] * 0.025);
+                $lineId = $ctx->deterministicUuid("settle-line:{$vp['id']}");
+                DB::table('finance_settlement_lines')->insertOrIgnore([
+                    'id' => $lineId,
                     'batch_id' => $batchId,
                     'tran_id' => $vp['ref'],
                     'bank_tran_id' => "BANK-{$vp['ref']}",
@@ -245,8 +251,8 @@ final class DemoPaymentAndPpvSeeder
                     'match_status' => 'matched',
                     'created_at' => $now->copy()->subDay()->toDateTimeString(),
                     'updated_at' => $now->toDateTimeString(),
-                ]
-            );
+                ]);
+            }
         }
 
         $ctx->entities['verified_payments'] = $verifiedPayments;

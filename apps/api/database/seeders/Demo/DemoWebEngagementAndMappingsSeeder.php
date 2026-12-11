@@ -23,12 +23,12 @@ final class DemoWebEngagementAndMappingsSeeder
         $customers = array_values(array_filter($ctx->entities['customers'] ?? [], fn (array $c): bool => ($c['segment'] ?? '') !== 'banned'));
         $profiles = $ctx->entities['profiles'] ?? [];
 
-        // Fallback to querying seeded media_assets IDs if not exposed on ctx
-        $mediaAssetIds = DB::table('media_assets')->limit(10)->pluck('id')->all();
+        $mediaAssetIds = array_slice($ctx->entities['media_assets'] ?? $ctx->ownedIds('media_assets'), 0, 10);
 
-        // 0. Ensure storefront banner & content modules are enabled in mobile_settings & settings
+        // 0. Seed default storefront banner & content module toggles only when absent (preserve platform config)
         if (Schema::hasTable('mobile_settings')) {
-            DB::table('mobile_settings')->updateOrInsert(['slug' => 'banner'], [
+            DB::table('mobile_settings')->insertOrIgnore([
+                'slug' => 'banner',
                 'name' => 'Banner',
                 'position' => 1,
                 'value' => '1',
@@ -39,7 +39,8 @@ final class DemoWebEngagementAndMappingsSeeder
         }
         if (Schema::hasTable('settings')) {
             foreach (['movie', 'tvshow', 'video', 'livetv'] as $modKey) {
-                DB::table('settings')->updateOrInsert(['name' => $modKey], [
+                DB::table('settings')->insertOrIgnore([
+                    'name' => $modKey,
                     'val' => '1',
                     'type' => 'misc',
                     'datatype' => 'string',
@@ -58,13 +59,13 @@ final class DemoWebEngagementAndMappingsSeeder
                 $id = $ctx->deterministicUuid("banner:home:{$idx}");
                 $row = DB::table('entertainments')->where('id', $mov['id'])->first();
                 DB::table('banners')->updateOrInsert(['id' => $id], [
-                    'title' => $mov['name'] ?? ($row->name ?? 'Featured Title'),
+                    'title' => $mov['title'] ?? ($row->name ?? 'Featured Title'),
                     'file_url' => $row->poster_url ?? '/img/demo/banner-default.jpg',
                     'poster_url' => $row->poster_url ?? '/img/demo/poster-default.jpg',
                     'poster_tv_url' => $row->poster_tv_url ?? ($row->poster_url ?? '/img/demo/poster-default.jpg'),
                     'type' => 'movie',
                     'type_id' => $mov['id'],
-                    'type_name' => $row->name ?? ($mov['name'] ?? 'Featured Title'),
+                    'type_name' => $row->name ?? ($mov['title'] ?? 'Featured Title'),
                     'type_name_bn' => $row->name_bn ?? null,
                     'description' => $row->description ?? 'Featured demo showcase.',
                     'description_bn' => $row->description_bn ?? null,
@@ -91,10 +92,10 @@ final class DemoWebEngagementAndMappingsSeeder
                     'content_id' => $mov['id'],
                     'content_type' => 'movie',
                     'type' => 'URL',
-                    'url' => 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+                    'url' => '/storage/demo/clip-sample-1.mp4',
                     'poster_url' => $row->poster_url ?? null,
                     'tv_poster_url' => $row->poster_tv_url ?? null,
-                    'title' => ($mov['name'] ?? 'Movie') . ' — Official Clip #' . ($idx + 1),
+                    'title' => ($mov['title'] ?? ($row->name ?? 'Movie')) . ' — Official Clip #' . ($idx + 1),
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
@@ -322,7 +323,7 @@ final class DemoWebEngagementAndMappingsSeeder
                 $ctx->track('entertainment_views', (string) $evId);
             }
 
-            if (Schema::hasTable('devices')) {
+            if (Schema::hasTable('devices') && empty($ctx->entities['devices'][$uid])) {
                 $devKey = "demo-device-{$uid}";
                 $did = DB::table('devices')->where('user_id', $uid)->where('device_id', $devKey)->value('id')
                     ?: DB::table('devices')->insertGetId([
