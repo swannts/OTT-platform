@@ -30,24 +30,24 @@ final class DemoReferenceDataSeeder
             ['5200', 'Marketing & Acquisition Expense (BDT)', 'expense'],
         ];
         foreach ($accounts as [$code, $name, $type]) {
-            DB::table('finance_gl_accounts')->updateOrInsert(
-                ['code' => $code],
-                [
-                    'id' => DB::table('finance_gl_accounts')->where('code', $code)->value('id') ?? $ctx->deterministicUuid("gl:{$code}"),
+            if (! DB::table('finance_gl_accounts')->where('code', $code)->exists()) {
+                DB::table('finance_gl_accounts')->insert([
+                    'id' => $ctx->deterministicUuid("gl:{$code}"),
+                    'code' => $code,
                     'name' => $name,
                     'account_type' => $type,
                     'is_active' => 1,
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]
-            );
+                ]);
+            }
         }
 
-        // 2. Illustrative Demo Tax Rule (explicitly synthetic)
-        DB::table('finance_tax_rules')->updateOrInsert(
-            ['code' => 'DEMO-BD-VAT-15'],
-            [
-                'id' => DB::table('finance_tax_rules')->where('code', 'DEMO-BD-VAT-15')->value('id') ?? $ctx->deterministicUuid('tax:demo-vat'),
+        // 2. Illustrative Demo Tax Rule (explicitly synthetic; preserve existing non-demo or prior seeded timestamps)
+        if (! DB::table('finance_tax_rules')->where('code', 'DEMO-BD-VAT-15')->exists()) {
+            DB::table('finance_tax_rules')->insert([
+                'id' => $ctx->deterministicUuid('tax:demo-vat'),
+                'code' => 'DEMO-BD-VAT-15',
                 'name' => 'Illustrative Demo VAT 15% (Non-Legal Fixture)',
                 'scope' => 'subscription',
                 'rate_bps' => 1500,
@@ -57,25 +57,22 @@ final class DemoReferenceDataSeeder
                 'effective_to' => null,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ]
-        );
+            ]);
+        }
 
         // 3. Media Transcode Profile
-        if (Schema::hasTable('media_transcode_profiles')) {
-            $profId = DB::table('media_transcode_profiles')->where('name', 'NOOR Standard ABR')->value('id') ?? $ctx->deterministicUuid('transcode:standard');
-            DB::table('media_transcode_profiles')->updateOrInsert(
-                ['name' => 'NOOR Standard ABR'],
-                [
-                    'id' => $profId,
-                    'heights' => json_encode([480, 720, 1080]),
-                    'video_codec' => 'h264',
-                    'audio_bitrate_kbps' => 128,
-                    'is_default' => 1,
-                    'is_active' => 1,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]
-            );
+        if (Schema::hasTable('media_transcode_profiles') && ! DB::table('media_transcode_profiles')->where('name', 'NOOR Standard ABR')->exists()) {
+            DB::table('media_transcode_profiles')->insert([
+                'id' => $ctx->deterministicUuid('transcode:standard'),
+                'name' => 'NOOR Standard ABR',
+                'heights' => json_encode([480, 720, 1080]),
+                'video_codec' => 'h264',
+                'audio_bitrate_kbps' => 128,
+                'is_default' => 1,
+                'is_active' => 1,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
         }
 
         // 4. Plan Limitations
@@ -86,10 +83,9 @@ final class DemoReferenceDataSeeder
             ['slug' => 'max-video-quality', 'title' => 'Maximum video quality', 'description' => 'Highest permitted playback quality.'],
         ];
         foreach ($limitations as $limitation) {
-            DB::table('planlimitation')->updateOrInsert(
-                ['slug' => $limitation['slug']],
-                $limitation + ['status' => 1, 'created_at' => $now, 'updated_at' => $now]
-            );
+            if (! DB::table('planlimitation')->where('slug', $limitation['slug'])->exists()) {
+                DB::table('planlimitation')->insert($limitation + ['status' => 1, 'created_at' => $now, 'updated_at' => $now]);
+            }
         }
 
         // 5. Bilingual Islamic-oriented Genres
@@ -105,11 +101,12 @@ final class DemoReferenceDataSeeder
         ];
         $genreIds = [];
         foreach ($genres as [$slug, $en, $bn]) {
-            $id = DB::table('genres')->where('slug', $slug)->value('id') ?? $ctx->deterministicUuid("genre:{$slug}");
-            DB::table('genres')->updateOrInsert(
-                ['slug' => $slug],
-                [
+            $existingId = DB::table('genres')->where('slug', $slug)->value('id');
+            $id = $existingId ?? $ctx->deterministicUuid("genre:{$slug}");
+            if ($existingId === null) {
+                DB::table('genres')->insert([
                     'id' => $id,
+                    'slug' => $slug,
                     'name' => $en,
                     'name_bn' => $bn,
                     'description' => "{$en} curated for NOOR Islamic Cinema.",
@@ -117,8 +114,8 @@ final class DemoReferenceDataSeeder
                     'status' => 1,
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]
-            );
+                ]);
+            }
             $genreIds[$slug] = $id;
             $ctx->track('genres', $id, 'reference');
         }
@@ -136,9 +133,9 @@ final class DemoReferenceDataSeeder
         $castIds = [];
         foreach ($crew as $idx => [$name, $type, $desig]) {
             $id = $ctx->deterministicUuid("cast:{$idx}:{$name}");
-            DB::table('cast_crew')->updateOrInsert(
-                ['id' => $id],
-                [
+            if (! DB::table('cast_crew')->where('id', $id)->exists()) {
+                DB::table('cast_crew')->insert([
+                    'id' => $id,
                     'name' => $name,
                     'type' => $type,
                     'designation' => $desig,
@@ -147,8 +144,8 @@ final class DemoReferenceDataSeeder
                     'status' => 1,
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]
-            );
+                ]);
+            }
             $castIds[] = $id;
             $ctx->track('cast_crew', $id, 'reference');
         }

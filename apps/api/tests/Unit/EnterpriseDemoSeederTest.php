@@ -47,12 +47,13 @@ final class EnterpriseDemoSeederTest extends TestCase
 
         $this->assertCount(14, $first['completed_modules']);
         $usersAfterFirst = DB::table('demo_seed_ownership')->where('dataset_id', 'test-demo-unit')->where('table_name', 'users')->count();
+        $glCreatedBefore = DB::table('finance_gl_accounts')->where('code', '1000')->value('created_at');
 
-        // Repeat run must not duplicate ownership or business records
+        // Repeat run must not duplicate ownership or business records and must preserve reference timestamps
         $seeder->run(
             profile: 'small',
             seed: 2026,
-            asOf: '2026-12-09',
+            asOf: '2026-12-10',
             datasetId: 'test-demo-unit',
             skipMedia: true,
             skipAnalytics: true,
@@ -60,6 +61,7 @@ final class EnterpriseDemoSeederTest extends TestCase
 
         $usersAfterSecond = DB::table('demo_seed_ownership')->where('dataset_id', 'test-demo-unit')->where('table_name', 'users')->count();
         $this->assertSame($usersAfterFirst, $usersAfterSecond);
+        $this->assertSame($glCreatedBefore, DB::table('finance_gl_accounts')->where('code', '1000')->value('created_at'));
 
         $validation = app(DemoIntegrityValidator::class)->validate('test-demo-unit');
         $this->assertTrue($validation['passed'], json_encode($validation['violations']));

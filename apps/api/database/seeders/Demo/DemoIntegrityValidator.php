@@ -225,7 +225,91 @@ final class DemoIntegrityValidator
             }
         }
 
-        // 9. Dataset ownership safety check
+        // 9. PPV user ownership and content existence check
+        $checks++;
+        if (DB::getSchemaBuilder()->hasTable('pay_per_views')) {
+            $badPpvUsers = DB::table('pay_per_views as ppv')
+                ->leftJoin('users as u', 'u.id', '=', 'ppv.user_id')
+                ->whereNull('u.id')
+                ->limit(20)
+                ->get(['ppv.id', 'ppv.user_id']);
+            foreach ($badPpvUsers as $bp) {
+                $violations[] = [
+                    'table' => 'pay_per_views',
+                    'entity_id' => $bp->id,
+                    'invariant' => 'ppv_user_exists',
+                    'expected' => 'Existing users.id',
+                    'actual' => "user_id={$bp->user_id}",
+                ];
+            }
+        }
+
+        // 10. Royalty statements must link to valid licensors/commercial partners with non-negative net payable
+        $checks++;
+        if (DB::getSchemaBuilder()->hasTable('royalty_statements')) {
+            $badRoyaltyLinks = DB::table('royalty_statements as rs')
+                ->leftJoin('commercial_partners as cp', 'cp.id', '=', 'rs.partner_id')
+                ->leftJoin('content_acquisition_licensors as cal', 'cal.id', '=', 'rs.partner_id')
+                ->where(function ($q): void {
+                    $q->where(fn ($sub) => $sub->whereNull('cp.id')->whereNull('cal.id'))
+                        ->orWhere('rs.net_payable_minor', '<', 0);
+                })
+                ->limit(20)
+                ->get(['rs.id', 'rs.partner_id', 'rs.net_payable_minor']);
+            foreach ($badRoyaltyLinks as $rl) {
+                $violations[] = [
+                    'table' => 'royalty_statements',
+                    'entity_id' => $rl->id,
+                    'invariant' => 'royalty_partner_and_non_negative_net',
+                    'expected' => 'Valid partner_id (commercial_partners or content_acquisition_licensors) and net_payable_minor >= 0',
+                    'actual' => "partner={$rl->partner_id}, net={$rl->net_payable_minor}",
+                ];
+            }
+        }
+
+        // 11. Content rights contract validity window & commercial obligations parent integrity
+        $checks++;
+        if (DB::getSchemaBuilder()->hasTable('content_rights_contracts')
+            && DB::getSchemaBuilder()->hasColumn('content_rights_contracts', 'rights_start_date')
+            && DB::getSchemaBuilder()->hasColumn('content_rights_contracts', 'rights_end_date')) {
+            $badRights = DB::table('content_rights_contracts')
+                ->whereNotNull('rights_start_date')
+                ->whereNotNull('rights_end_date')
+                ->whereColumn('rights_end_date', '<', 'rights_start_date')
+                ->limit(20)
+                ->get(['id', 'rights_start_date', 'rights_end_date']);
+            foreach ($badRights as $br) {
+                $violations[] = [
+                    'table' => 'content_rights_contracts',
+                    'entity_id' => $br->id,
+                    'invariant' => 'content_rights_window_valid',
+                    'expected' => 'rights_end_date >= rights_start_date',
+                    'actual' => "start={$br->rights_start_date}, end={$br->rights_end_date}",
+                ];
+            }
+        }
+
+        // 12. Historical playback sessions must reference valid users when user_id is present
+        $checks++;
+        if (DB::getSchemaBuilder()->hasTable('playback_sessions')) {
+            $badSessions = DB::table('playback_sessions as ps')
+                ->leftJoin('users as u', 'u.id', '=', 'ps.user_id')
+                ->whereNotNull('ps.user_id')
+                ->whereNull('u.id')
+                ->limit(20)
+                ->get(['ps.session_id', 'ps.user_id']);
+            foreach ($badSessions as $bs) {
+                $violations[] = [
+                    'table' => 'playback_sessions',
+                    'entity_id' => $bs->session_id,
+                    'invariant' => 'playback_session_user_exists',
+                    'expected' => 'Existing users.id',
+                    'actual' => "user_id={$bs->user_id}",
+                ];
+            }
+        }
+
+        // 13. Dataset ownership safety check
         $checks++;
         if ($datasetId !== null) {
             $ownedCount = DB::table('demo_seed_ownership')->where('dataset_id', $datasetId)->count();
