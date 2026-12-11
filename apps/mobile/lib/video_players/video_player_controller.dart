@@ -301,9 +301,37 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       contentType: contentType,
       contentId: contentId,
       profileId: profileId,
+      mediaVersion: 'v1',
+      playbackSpeed: 1.0,
       positionSeconds: playerManager.currentPosition.value.inSeconds,
     );
     _startPlaybackHeartbeat();
+  }
+
+  void _trackPlaybackLifecycle(
+    String eventType, {
+    int? positionSeconds,
+    int? bufferMs,
+    String? resolution,
+    Map<String, dynamic>? metadata,
+  }) {
+    final sessionId = _playbackSessionId;
+    if (sessionId == null || sessionId.isEmpty || isFromDownloads) return;
+    AnalyticsTelemetryService.instance.track(
+      category: 'playback',
+      type: eventType,
+      appId: Platform.isAndroid || Platform.isIOS ? 'mobile' : 'tv',
+      playbackSessionId: sessionId,
+      contentType: videoModel.details.type.toLowerCase(),
+      contentId: videoModel.playbackContentId,
+      profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
+      mediaVersion: 'v1',
+      playbackSpeed: 1.0,
+      positionSeconds: positionSeconds ?? playerManager.currentPosition.value.inSeconds,
+      bufferMs: bufferMs,
+      resolution: resolution,
+      metadata: metadata,
+    );
   }
 
   void _startPlaybackHeartbeat() {
@@ -319,6 +347,8 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           contentType: videoModel.details.type.toLowerCase(),
           contentId: videoModel.playbackContentId,
           profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
+          mediaVersion: 'v1',
+          playbackSpeed: 1.0,
           positionSeconds: playerManager.currentPosition.value.inSeconds,
           watchedSeconds: 15,
         );
@@ -539,11 +569,18 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
   //endregion
 
   //region PlayBack Controls
-  Future<void> play() => playerManager.play();
+  Future<void> play() {
+    _trackPlaybackLifecycle('playback_resumed');
+    return playerManager.play();
+  }
 
-  Future<void> pause() => playerManager.pause();
+  Future<void> pause() {
+    _trackPlaybackLifecycle('playback_paused');
+    return playerManager.pause();
+  }
 
   Future<void> seekTo(Duration pos) {
+    _trackPlaybackLifecycle('playback_seeked', positionSeconds: pos.inSeconds);
     return playerManager.seekTo(pos);
   }
 
@@ -578,6 +615,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     currentQuality(videoData);
     currentVideoUrl(videoData.url);
     currentVideoType(videoData.urlType.toLowerCase());
+    _trackPlaybackLifecycle('playback_quality_changed', resolution: videoData.quality);
 
     // Re-initialize player with new quality
     isBuffering(true);
@@ -675,6 +713,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       errorMessage('An error occurred while playing the video.');
       stage(VideoPlayerStage.error);
       _reportDiagnostics(errorCode: 'decoder_error');
+      _trackPlaybackLifecycle('playback_error', metadata: <String, dynamic>{'error_code': 'decoder_error'});
     }
   }
 
@@ -682,6 +721,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     if (!isInitialized.value || isFromDownloads) return;
     if (buffering) {
       _rebufferStartTime ??= DateTime.now();
+      _trackPlaybackLifecycle('playback_buffering_started');
     } else if (_rebufferStartTime != null) {
       final durationMs = DateTime.now().difference(_rebufferStartTime!).inMilliseconds;
       _rebufferStartTime = null;
@@ -690,6 +730,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           eventType: 'rebuffered',
           durationMs: durationMs,
         );
+        _trackPlaybackLifecycle('playback_buffering_ended', bufferMs: durationMs);
       }
     }
   }
@@ -722,7 +763,14 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       }
     }
 
-    if (!isFromDownloads) storeViewCompleted();
+    if (!isFromDownloads) {
+      _trackPlaybackLifecycle(
+        'playback_completed',
+        positionSeconds: playerManager.currentPosition.value.inSeconds,
+      );
+      unawaited(AnalyticsTelemetryService.instance.flush());
+      storeViewCompleted();
+    }
     if (isFromDownloads) await _markOfflineCompleted();
   }
 

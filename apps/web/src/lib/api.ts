@@ -710,8 +710,20 @@ class ApiClient {
     });
   }
 
+  async issueAnonymousAnalyticsIdentity(): Promise<{ viewer_key: string }> {
+    const res = await this.request<{ data?: { viewer_key?: string }; viewer_key?: string }>('/v3/analytics/anonymous-identity', {
+      method: 'POST',
+    });
+    const viewerKey = res?.data?.viewer_key || res?.viewer_key;
+    if (!viewerKey) {
+      throw new Error('Anonymous viewer identity was not returned.');
+    }
+    return { viewer_key: viewerKey };
+  }
+
   async recordAnalyticsBatch(events: Array<{
     event_id: string;
+    schema_version?: string;
     event_category: 'content' | 'playback' | 'customer' | 'search' | 'advertising' | 'operational';
     event_type: string;
     occurred_at: string;
@@ -720,16 +732,17 @@ class ApiClient {
     playback_session_id?: string | null;
     content_type?: string | null;
     content_id?: string | number | null;
+    media_version?: string | null;
     position_seconds?: number | null;
     sequence_number?: number | null;
     watched_seconds?: number | null;
-    buffer_ms?: number;
-    bitrate_kbps?: number;
-    resolution?: string;
-    search_query?: string;
-    search_results_count?: number;
-    device_class?: string;
-    metadata?: Record<string, unknown>;
+    buffer_ms?: number | null;
+    bitrate_kbps?: number | null;
+    resolution?: string | null;
+    search_query?: string | null;
+    search_results_count?: number | null;
+    device_class?: string | null;
+    metadata?: Record<string, unknown> | null;
   }>): Promise<void> {
     if (events.length === 0) return;
     await this.request('/v3/analytics/events/batch', {

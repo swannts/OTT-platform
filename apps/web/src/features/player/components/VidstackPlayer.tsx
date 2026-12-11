@@ -81,6 +81,11 @@ export interface VidstackPlayerProps {
   onError?: (event: { code?: number } | { detail?: { code?: number } }) => void;
   onPlaying?: () => void;
   onWaiting?: () => void;
+  onBufferingEnd?: () => void;
+  onPauseStateChange?: (isPaused: boolean, currentTime: number) => void;
+  onSeekCompleted?: (targetTime: number) => void;
+  onPlaybackRateChange?: (rate: number) => void;
+  onPlaybackEnded?: (currentTime: number, duration: number) => void;
   onQualityChange?: (url: string, qualityType: string) => void;
   onTimeUpdate?: (time: number, duration: number) => void;
 }
@@ -100,6 +105,11 @@ function VidstackCinematicOverlay({
   selectedQualityUrl = '',
   onQualityChange,
   onTimeUpdate,
+  onBufferingEnd,
+  onPauseStateChange,
+  onSeekCompleted,
+  onPlaybackRateChange,
+  onPlaybackEnded,
   poster,
 }: {
   contentId: string | number;
@@ -113,6 +123,11 @@ function VidstackCinematicOverlay({
   selectedQualityUrl?: string;
   onQualityChange?: (url: string, qualityType: string) => void;
   onTimeUpdate?: (time: number, duration: number) => void;
+  onBufferingEnd?: () => void;
+  onPauseStateChange?: (isPaused: boolean, currentTime: number) => void;
+  onSeekCompleted?: (targetTime: number) => void;
+  onPlaybackRateChange?: (rate: number) => void;
+  onPlaybackEnded?: (currentTime: number, duration: number) => void;
   poster?: string;
 }) {
   const tr = useLocaleText();
@@ -208,13 +223,51 @@ function VidstackCinematicOverlay({
   const isPendingQualitySwitchRef = useRef<boolean>(false);
 
   // Keep lastKnownTime updated during normal playback and notify parent
+  const prevPausedRef = useRef<boolean | null>(null);
+  const prevWaitingRef = useRef<boolean>(false);
+  const prevRateRef = useRef<number>(1);
+  const prevEndedRef = useRef<boolean>(false);
+  const prevSeekTimeRef = useRef<number>(0);
+
   useEffect(() => {
     if (!isPendingQualitySwitchRef.current && currentTime > 0) {
+      if (Math.abs(currentTime - prevSeekTimeRef.current) > 4 && prevSeekTimeRef.current > 0) {
+        onSeekCompleted?.(currentTime);
+      }
+      prevSeekTimeRef.current = currentTime;
       lastKnownTimeRef.current = currentTime;
       wasPlayingBeforeSwitchRef.current = isPlaying;
       onTimeUpdate?.(currentTime, duration);
     }
-  }, [currentTime, duration, isPlaying, onTimeUpdate]);
+  }, [currentTime, duration, isPlaying, onTimeUpdate, onSeekCompleted]);
+
+  useEffect(() => {
+    if (prevPausedRef.current !== null && prevPausedRef.current !== paused) {
+      onPauseStateChange?.(paused, lastKnownTimeRef.current);
+    }
+    prevPausedRef.current = paused;
+  }, [paused, onPauseStateChange]);
+
+  useEffect(() => {
+    if (prevWaitingRef.current && !waiting) {
+      onBufferingEnd?.();
+    }
+    prevWaitingRef.current = waiting;
+  }, [waiting, onBufferingEnd]);
+
+  useEffect(() => {
+    if (playbackRate && playbackRate !== prevRateRef.current) {
+      prevRateRef.current = playbackRate;
+      onPlaybackRateChange?.(playbackRate);
+    }
+  }, [playbackRate, onPlaybackRateChange]);
+
+  useEffect(() => {
+    if (ended && !prevEndedRef.current) {
+      onPlaybackEnded?.(currentTime, duration);
+    }
+    prevEndedRef.current = ended;
+  }, [ended, currentTime, duration, onPlaybackEnded]);
 
   // Seamlessly resume playback at the exact timestamp when a new quality stream loads
   useEffect(() => {
@@ -693,6 +746,11 @@ export default function VidstackPlayer({
   onError,
   onPlaying,
   onWaiting,
+  onBufferingEnd,
+  onPauseStateChange,
+  onSeekCompleted,
+  onPlaybackRateChange,
+  onPlaybackEnded,
   onQualityChange,
   onTimeUpdate,
 }: VidstackPlayerProps) {
@@ -830,6 +888,11 @@ export default function VidstackPlayer({
           selectedQualityUrl={videoUrl}
           onQualityChange={onQualityChange}
           onTimeUpdate={onTimeUpdate}
+          onBufferingEnd={onBufferingEnd}
+          onPauseStateChange={onPauseStateChange}
+          onSeekCompleted={onSeekCompleted}
+          onPlaybackRateChange={onPlaybackRateChange}
+          onPlaybackEnded={onPlaybackEnded}
           poster={poster}
         />
       </MediaPlayer>

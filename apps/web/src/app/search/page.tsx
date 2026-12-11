@@ -3,6 +3,7 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
+import { trackAnalyticsEvent } from '@/lib/analytics-telemetry';
 import { MediaItem } from '@/types';
 import { MediaGrid } from '@/components/shared';
 import { EmptyState } from '@/components/ui';
@@ -28,13 +29,14 @@ function SearchPageContent() {
       setIsLoading(true);
       try {
         const data = await api.search(q);
-        if (data && Array.isArray(data)) {
-          setResults(data);
-        } else if (data?.data && Array.isArray(data.data)) {
-          setResults(data.data);
-        } else {
-          setResults([]);
-        }
+        const list = Array.isArray(data) ? data : (data?.data && Array.isArray(data.data) ? data.data : []);
+        setResults(list);
+        trackAnalyticsEvent({
+          event_category: 'search',
+          event_type: 'search_performed',
+          search_query: q.trim(),
+          search_results_count: list.length,
+        });
       } catch {
         setResults([]);
       } finally {

@@ -9,6 +9,7 @@ import { MediaRow, ReviewSection } from '@/components/shared';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/providers';
 import { api } from '@/lib/api';
+import { trackAnalyticsEvent } from '@/lib/analytics-telemetry';
 
 interface MovieDetailSectionProps {
   initialMovie: ContentDetails;
@@ -44,6 +45,12 @@ export default function MovieDetailSection({ initialMovie }: MovieDetailSectionP
       } else {
         await api.saveWatchlist(movie.id, 'movie');
         setInWatchlist(true);
+        trackAnalyticsEvent({
+          event_category: 'content',
+          event_type: 'content_watchlisted',
+          content_type: 'movie',
+          content_id: movie.id,
+        });
       }
     } catch (e) {
       console.error('Failed to toggle watchlist:', e);

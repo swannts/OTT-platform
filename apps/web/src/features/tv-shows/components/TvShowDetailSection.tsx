@@ -18,6 +18,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage , useLocaleText} from '@/providers';
 import { api } from '@/lib/api';
+import { trackAnalyticsEvent } from '@/lib/analytics-telemetry';
 import { ReviewSection } from '@/components/shared';
 import { SafeImage } from '@/components/ui';
 import { DEFAULT_FALLBACK_IMAGE } from '@/constants';
@@ -64,6 +65,12 @@ export default function TvShowDetailSection({
       } else {
         await api.saveWatchlist(show.id, 'tvshow');
         setInWatchlist(true);
+        trackAnalyticsEvent({
+          event_category: 'content',
+          event_type: 'content_watchlisted',
+          content_type: 'tvshow',
+          content_id: show.id,
+        });
       }
     } catch (e) {
       console.error('Failed to toggle watchlist:', e);

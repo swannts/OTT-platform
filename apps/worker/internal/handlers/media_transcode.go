@@ -119,6 +119,7 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	if claimed != 1 {
 		return nil
 	}
+	h.emitOperationalEvent("transcode_started", "info", fmt.Sprintf("Started transcode job %d for media asset %d", request.JobID, request.AssetID))
 	preserveActive := assetStatus == "ready" && renditionPath != ""
 	if !preserveActive {
 		if _, err := h.db.Exec(`UPDATE media_assets SET status = 'processing', failure_code = NULL, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, request.AssetID); err != nil {
@@ -170,6 +171,7 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 		if updateErr != nil {
 			return fmt.Errorf("record failed transcode audit: %w", updateErr)
 		}
+		h.emitOperationalEvent("transcode_failed", "error", fmt.Sprintf("Transcode job %d failed for media asset %d: %s", request.JobID, request.AssetID, code))
 		log.Error().Err(cause).Int64("media_asset_id", request.AssetID).Int64("job_id", request.JobID).Msg("Media transcoding failed")
 		return nil
 	}
@@ -398,7 +400,21 @@ func (h *MediaHandler) handleTranscode(payload json.RawMessage) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit media processing state: %w", err)
 	}
+	h.emitOperationalEvent("transcode_completed", "info", fmt.Sprintf("Completed transcode job %d for media asset %d", request.JobID, request.AssetID))
 	return nil
+}
+
+func (h *MediaHandler) emitOperationalEvent(eventCode, severity, summary string) {
+	if h.db == nil {
+		return
+	}
+	now := time.Now().UTC().Format("2006-01-02 15:04:05")
+	if _, err := h.db.Exec(
+		`INSERT INTO operations_events (event_code, service, severity, summary, window_started_at, occurrence_count, created_at) VALUES (?, 'media-worker', ?, ?, ?, 1, ?)`,
+		eventCode, severity, summary, now, now,
+	); err != nil {
+		log.Warn().Err(err).Str("event_code", eventCode).Msg("Non-fatal: unable to record worker operational telemetry")
+	}
 }
 
 func (h *MediaHandler) loadTracks(assetID int64) ([]mediaTrack, error) {

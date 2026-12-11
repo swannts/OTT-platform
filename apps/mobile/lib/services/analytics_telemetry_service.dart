@@ -19,6 +19,7 @@ class AnalyticsTelemetryService {
   final Map<String, int> _sessionSequences = <String, int>{};
   Timer? _flushTimer;
   bool _flushing = false;
+  int _consecutiveFailures = 0;
 
   String _viewerKey() {
     final existing = getStringAsync(_viewerKeyStorage);
@@ -60,6 +61,8 @@ class AnalyticsTelemetryService {
     String? resolution,
     String? searchQuery,
     int? searchResultsCount,
+    double? playbackSpeed,
+    String? deviceClass,
     Map<String, dynamic>? metadata,
   }) {
     ensureStarted();
@@ -80,6 +83,11 @@ class AnalyticsTelemetryService {
       _sessionSequences[playbackSessionId] = seq;
     }
 
+    final mergedMeta = <String, dynamic>{
+      if (metadata != null) ...metadata,
+      if (playbackSpeed != null) 'playback_speed': playbackSpeed,
+    };
+
     _queue.add(<String, dynamic>{
       'event_id': eventId,
       'schema_version': '1.0',
@@ -88,6 +96,7 @@ class AnalyticsTelemetryService {
       'occurred_at': DateTime.now().toUtc().toIso8601String(),
       'app_id': appId,
       'viewer_key': _viewerKey(),
+      if (deviceClass != null) 'device_class': deviceClass,
       if (playbackSessionId != null) 'playback_session_id': playbackSessionId,
       if (seq != null) 'sequence_number': seq,
       if (contentType != null) 'content_type': contentType,
@@ -101,7 +110,7 @@ class AnalyticsTelemetryService {
       if (resolution != null) 'resolution': resolution,
       if (searchQuery != null) 'search_query': searchQuery,
       if (searchResultsCount != null) 'search_results_count': searchResultsCount,
-      if (metadata != null) 'metadata': metadata,
+      if (mergedMeta.isNotEmpty) 'metadata': mergedMeta,
     });
 
     if (_queue.length >= _maxBatchSize) {
@@ -123,8 +132,10 @@ class AnalyticsTelemetryService {
           request: <String, dynamic>{'events': batch},
         ),
       );
+      _consecutiveFailures = 0;
     } catch (_) {
-      if (_queue.length + batch.length <= _maxBufferSize) {
+      _consecutiveFailures++;
+      if (_consecutiveFailures <= 3 && _queue.length + batch.length <= _maxBufferSize) {
         _queue.insertAll(0, batch);
       }
     } finally {

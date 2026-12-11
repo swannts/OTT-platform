@@ -36,8 +36,18 @@ const sessionSeq = new Map<string, number>();
 let flushTimer: number | null = null;
 let flushing = false;
 let initialized = false;
+let identityPromise: Promise<string> | null = null;
 
-function getViewerKey(): string {
+function isConsentDenied(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('noor_analytics_consent') === 'denied';
+  } catch {
+    return false;
+  }
+}
+
+function getFallbackViewerKey(): string {
   if (typeof window === 'undefined') return 'web-ssr';
   try {
     const existing = window.localStorage.getItem(STORAGE_VIEWER_KEY);
@@ -52,6 +62,40 @@ function getViewerKey(): string {
   }
 }
 
+export async function ensureAnonymousViewerIdentity(): Promise<string> {
+  if (typeof window === 'undefined') return 'web-ssr';
+  try {
+    const existing = window.localStorage.getItem(STORAGE_VIEWER_KEY);
+    if (existing && existing.startsWith('anon_v1.')) {
+      return existing;
+    }
+  } catch {
+    // ignore storage failures
+  }
+
+  if (!identityPromise) {
+    identityPromise = api
+      .issueAnonymousAnalyticsIdentity()
+      .then((res) => {
+        try {
+          window.localStorage.setItem(STORAGE_VIEWER_KEY, res.viewer_key);
+        } catch {
+          // ignore storage failures
+        }
+        return res.viewer_key;
+      })
+      .catch(() => getFallbackViewerKey())
+      .finally(() => {
+        identityPromise = null;
+      });
+  }
+  return identityPromise;
+}
+
+function getViewerKey(): string {
+  return getFallbackViewerKey();
+}
+
 function getDeviceClass(): string {
   if (typeof window === 'undefined') return 'web';
   const w = window.innerWidth;
@@ -63,11 +107,15 @@ function getDeviceClass(): string {
 export async function flushAnalyticsQueue(): Promise<void> {
   if (flushing || queue.length === 0) return;
   flushing = true;
-  const batch = queue.splice(0, MAX_BATCH_SIZE);
+  const resolvedViewerKey = await ensureAnonymousViewerIdentity();
+  const batch = queue.splice(0, MAX_BATCH_SIZE).map((evt) => ({
+    ...evt,
+    viewer_key: evt.viewer_key.startsWith('anon_v1.') ? evt.viewer_key : resolvedViewerKey,
+  }));
   try {
     await api.recordAnalyticsBatch(batch);
   } catch {
-    if (queue.length < 200) {
+    if (queue.length + batch.length <= 200) {
       queue.unshift(...batch);
     }
   } finally {
@@ -78,6 +126,7 @@ export async function flushAnalyticsQueue(): Promise<void> {
 function ensureLifecycleHooks(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
+  void ensureAnonymousViewerIdentity();
   flushTimer = window.setInterval(() => {
     void flushAnalyticsQueue();
   }, FLUSH_INTERVAL_MS);
@@ -100,6 +149,7 @@ export function trackAnalyticsEvent(
   },
 ): void {
   if (typeof window === 'undefined') return;
+  if (isConsentDenied() && event.event_category !== 'playback') return;
   ensureLifecycleHooks();
 
   const eventId = event.event_id

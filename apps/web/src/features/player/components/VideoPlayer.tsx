@@ -69,6 +69,9 @@ export default function VideoPlayer({
   const hasStartedPlaybackRef = useRef(false);
   const playbackStartTimeRef = useRef<number | null>(null);
   const lastRebufferReportedAtRef = useRef(0);
+  const bufferingStartedAtRef = useRef<number | null>(null);
+  const isPausedRef = useRef(false);
+  const playbackRateRef = useRef(1);
   const reportedProgressRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -125,8 +128,69 @@ export default function VideoPlayer({
       content_id: String(contentId),
       position_seconds: Math.floor(currentTimeRef.current || 0),
       buffer_ms: durationMs,
+      metadata: { playback_speed: playbackRateRef.current },
     });
     trackVisitorEvent('playback_started', { path: `/watch/${contentType}/${contentId}`, contentType, contentId, playbackSessionId });
+  }, [contentId, contentType, playbackSessionId]);
+
+  const reportPauseStateChange = useCallback((isPaused: boolean, position: number) => {
+    isPausedRef.current = isPaused;
+    if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: isPaused ? 'playback_paused' : 'playback_resumed',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: String(contentId),
+      position_seconds: Math.floor(position || 0),
+      metadata: { playback_speed: playbackRateRef.current },
+    });
+  }, [contentId, contentType, playbackSessionId]);
+
+  const reportSeekCompleted = useCallback((targetTime: number) => {
+    if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: 'playback_seeked',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: String(contentId),
+      position_seconds: Math.floor(targetTime || 0),
+      metadata: { playback_speed: playbackRateRef.current },
+    });
+  }, [contentId, contentType, playbackSessionId]);
+
+  const reportBufferingEnd = useCallback(() => {
+    if (!playbackSessionId || bufferingStartedAtRef.current === null) return;
+    const bufferMs = Math.min(120_000, Math.max(0, Math.round(Date.now() - bufferingStartedAtRef.current)));
+    bufferingStartedAtRef.current = null;
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: 'playback_buffering_ended',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: String(contentId),
+      position_seconds: Math.floor(currentTimeRef.current || 0),
+      buffer_ms: bufferMs,
+    });
+  }, [contentId, contentType, playbackSessionId]);
+
+  const reportPlaybackRateChange = useCallback((rate: number) => {
+    playbackRateRef.current = rate > 0 ? rate : 1;
+  }, []);
+
+  const reportPlaybackEnded = useCallback((position: number) => {
+    if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
+    trackAnalyticsEvent({
+      event_category: 'playback',
+      event_type: 'playback_completed',
+      playback_session_id: playbackSessionId,
+      content_type: contentType,
+      content_id: String(contentId),
+      position_seconds: Math.floor(position || currentTimeRef.current || 0),
+      metadata: { playback_speed: playbackRateRef.current },
+    });
+    void flushAnalyticsQueue();
   }, [contentId, contentType, playbackSessionId]);
 
   const reportProgress = useCallback((time: number, duration: number) => {
@@ -168,6 +232,7 @@ export default function VideoPlayer({
   const reportRebuffer = useCallback(() => {
     if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
     const now = Date.now();
+    bufferingStartedAtRef.current = bufferingStartedAtRef.current ?? now;
     if (now - lastRebufferReportedAtRef.current < 10_000) return;
     lastRebufferReportedAtRef.current = now;
     void api.recordPlaybackEvent(playbackSessionId, 'rebuffered').catch(() => undefined);
@@ -194,7 +259,7 @@ export default function VideoPlayer({
       }).catch(() => setSessionState({ playbackSessionId, valid: false }));
     }, 45_000);
     const heartbeatTimer = window.setInterval(() => {
-      if (!hasStartedPlaybackRef.current) return;
+      if (!hasStartedPlaybackRef.current || isPausedRef.current || bufferingStartedAtRef.current !== null) return;
       trackAnalyticsEvent({
         event_category: 'playback',
         event_type: 'playback_heartbeat',
@@ -203,6 +268,7 @@ export default function VideoPlayer({
         content_id: Number(contentId) || null,
         position_seconds: Math.floor(currentTimeRef.current || 0),
         watched_seconds: 15,
+        metadata: { playback_speed: playbackRateRef.current },
       });
     }, 15_000);
     return () => {
@@ -299,6 +365,11 @@ export default function VideoPlayer({
         onError={reportPlayerError}
         onPlaying={reportPlaybackStarted}
         onWaiting={reportRebuffer}
+        onBufferingEnd={reportBufferingEnd}
+        onPauseStateChange={reportPauseStateChange}
+        onSeekCompleted={reportSeekCompleted}
+        onPlaybackRateChange={reportPlaybackRateChange}
+        onPlaybackEnded={reportPlaybackEnded}
         onQualityChange={handleQualityChange}
         onTimeUpdate={reportProgress}
       />
