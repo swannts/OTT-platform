@@ -45,11 +45,8 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 ->get()
                 ->keyBy(fn (object $r): string => "{$r->content_type}:{$r->content_id}");
 
-            $windowUniqueViewers = (int) DB::table('analytics_daily_viewer_uniques')
-                ->whereBetween('metric_date', [$from, $to])
-                ->tap($typeFilter)
-                ->distinct()
-                ->count('viewer_key');
+            $uniqueAnalysis = app(ViewerIdentityPolicy::class)->analyzeDistinctViewers('analytics_daily_viewer_uniques', $from, $to, $typeFilter);
+            $windowUniqueViewers = $uniqueAnalysis['distinct_viewers'];
 
             $rawLeaderboard = DB::table('analytics_content_daily')
                 ->whereBetween('metric_date', [$from, $to])
@@ -174,6 +171,9 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             return [
                 'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
                 'window_unique_viewers' => $windowUniqueViewers,
+                'window_unique_viewers_status' => $uniqueAnalysis['status'],
+                'identity_continuity' => $uniqueAnalysis['identity_continuity'],
+                'identity_boundary_cutoff_date' => $uniqueAnalysis['boundary_cutoff_date'],
                 'previous_period' => [
                     'from' => $prevFrom,
                     'to' => $prevTo,
@@ -181,7 +181,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                     'unique_viewers' => $prevUnique,
                     'watch_hours' => round(((int) ($prevTotals->sec ?? 0)) / 3600, 2),
                     'views_growth_pct' => $prevViews > 0 ? round((($currViews - $prevViews) / $prevViews) * 100, 2) : null,
-                    'unique_viewers_growth_pct' => $prevUnique > 0 ? round((($windowUniqueViewers - $prevUnique) / $prevUnique) * 100, 2) : null,
+                    'unique_viewers_growth_pct' => ($prevUnique > 0 && $windowUniqueViewers !== null) ? round((($windowUniqueViewers - $prevUnique) / $prevUnique) * 100, 2) : null,
                 ],
                 'catalog_counts' => $catalogCounts,
                 'daily_trend' => $dailyTrend,
@@ -1381,10 +1381,8 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         $windowDays = max(1, (int) Carbon::parse($from, 'Asia/Dhaka')->diffInDays(Carbon::parse($to, 'Asia/Dhaka')) + 1);
         $prevStartUtc = Carbon::parse($from, 'Asia/Dhaka')->subDays($windowDays)->startOfDay()->utc()->toDateTimeString();
         $prevEndUtc = Carbon::parse($from, 'Asia/Dhaka')->subDay()->endOfDay()->utc()->toDateTimeString();
-        $currWindowViewers = (int) DB::table('analytics_events')
-            ->whereBetween('occurred_at', [$startUtc, $endUtc])
-            ->distinct()
-            ->count('viewer_key');
+        $identityCheck = app(ViewerIdentityPolicy::class)->analyzeDistinctViewersByOccurredAt('analytics_events', $startUtc, $endUtc);
+        $currWindowViewers = $identityCheck['distinct_viewers'];
         $prevWindowViewers = (int) DB::table('analytics_events')
             ->whereBetween('occurred_at', [$prevStartUtc, $prevEndUtc])
             ->distinct()
@@ -1394,10 +1392,13 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'previous_period' => [
                 'unique_viewers' => $prevWindowViewers,
-                'growth_pct' => $prevWindowViewers > 0 ? round((($currWindowViewers - $prevWindowViewers) / $prevWindowViewers) * 100, 2) : null,
+                'growth_pct' => ($prevWindowViewers > 0 && $currWindowViewers !== null) ? round((($currWindowViewers - $prevWindowViewers) / $prevWindowViewers) * 100, 2) : null,
             ],
             'summary' => [
                 'unique_viewers' => $currWindowViewers,
+                'unique_viewers_status' => $identityCheck['status'],
+                'identity_continuity' => $identityCheck['identity_continuity'],
+                'identity_boundary_cutoff_date' => $identityCheck['boundary_cutoff_date'],
                 'wau' => $wau,
                 'mau' => $mau,
                 'total_searches' => (int) ($searchTotals->total_searches ?? 0),
@@ -1854,8 +1855,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             },
         ];
 
-        $isSuper = method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']);
-        if (! $isSuper && ! ExplicitPermission::allows($actor, (string) $def->permission_name)) {
+        if (! ExplicitPermission::allows($actor, (string) $def->permission_name)) {
             return $base + [
                 'status' => 'unauthorized',
                 'value' => null,
@@ -1930,14 +1930,23 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                     ->groupBy('metric_date')
                     ->orderBy('metric_date')
                     ->get();
-                $windowDistinct = (int) DB::table('analytics_daily_viewer_uniques')
-                    ->whereBetween('metric_date', [$from, $to])
-                    ->distinct()
-                    ->count('viewer_key');
+                $identityAnalysis = app(ViewerIdentityPolicy::class)->analyzeDistinctViewers('analytics_daily_viewer_uniques', $from, $to);
+
+                if ($rows->isEmpty()) {
+                    return $base + [
+                        'status' => 'unavailable',
+                        'value' => null,
+                        'identity_continuity' => $identityAnalysis['identity_continuity'],
+                        'series' => ['categories' => [], 'values' => []],
+                    ];
+                }
 
                 return $base + [
-                    'status' => $rows->isEmpty() ? 'unavailable' : 'ready',
-                    'value' => $rows->isEmpty() ? null : $windowDistinct,
+                    'status' => $identityAnalysis['status'],
+                    'value' => $identityAnalysis['distinct_viewers'],
+                    'identity_continuity' => $identityAnalysis['identity_continuity'],
+                    'boundary_cutoff_date' => $identityAnalysis['boundary_cutoff_date'],
+                    'explanation' => $identityAnalysis['explanation'],
                     'series' => [
                         'categories' => $rows->pluck('metric_date')->all(),
                         'values' => $rows->map(fn ($r) => (int) $r->unique_viewers)->all(),
@@ -2298,12 +2307,14 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         if ($scope === 'department') {
             abort_if(! $departmentId, 422, 'department_id is required for department dashboards.');
-            $isMember = DB::table('admin_department_staff')
-                ->where('user_id', $actor->getKey())
-                ->where('department_id', $departmentId)
+            $isMember = DB::table('admin_department_staff as ds')
+                ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+                ->where('ds.user_id', $actor->getKey())
+                ->where('ds.department_id', $departmentId)
+                ->where('d.is_active', true)
                 ->exists();
-            $isSuper = method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']);
-            abort_unless($isMember || $isSuper, 403, 'You are not authorized to create a dashboard for another department.');
+            $isSuper = ExplicitPermission::hasGlobalOverride($actor);
+            abort_unless(ExplicitPermission::isAccountEligible($actor) && ($isMember || $isSuper), 403, 'You are not authorized to create a dashboard for another department.');
         }
 
         $id = (string) Str::uuid7();
@@ -2335,12 +2346,14 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         if ($scope === 'department') {
             abort_if(! $departmentId, 422, 'department_id is required for department dashboards.');
-            $isMember = DB::table('admin_department_staff')
-                ->where('user_id', $actor->getKey())
-                ->where('department_id', $departmentId)
+            $isMember = DB::table('admin_department_staff as ds')
+                ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+                ->where('ds.user_id', $actor->getKey())
+                ->where('ds.department_id', $departmentId)
+                ->where('d.is_active', true)
                 ->exists();
-            $isSuper = method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']);
-            abort_unless($isMember || $isSuper, 403, 'You are not authorized to assign a dashboard to another department.');
+            $isSuper = ExplicitPermission::hasGlobalOverride($actor);
+            abort_unless(ExplicitPermission::isAccountEligible($actor) && ($isMember || $isSuper), 403, 'You are not authorized to assign a dashboard to another department.');
         }
 
         $updated = $this->repository->updateDashboardView($id, (int) $actor->getKey(), [

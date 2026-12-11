@@ -4,6 +4,7 @@ namespace App\Services\Governance;
 
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\Analytics\AnalyticsProcessingLease;
 use App\Services\Subscriptions\SubscriptionEntitlementCache;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
@@ -99,71 +100,99 @@ final class PrivacyRequestService
 
     public function resolve(User $actor, string $id, string $summary, string $evidence, AdminAuditLogger $audit): object
     {
-        return $this->transition($actor, $id, 'approved', 'resolved', function (object $request) use ($actor, $summary, $evidence): array {
-            if ((int) $request->decision_by === (int) $actor->getKey()) {
-                throw ValidationException::withMessages(['resolution' => 'A different administrator must attest the resolution.']);
+        $row = DB::table('admin_privacy_requests')->where('id', $id)->first(['request_type']);
+        $lease = null;
+        if ($row && $row->request_type === 'deletion') {
+            $leaseService = app(AnalyticsProcessingLease::class);
+            $lease = $leaseService->acquireWithWait('privacy_account_deletion', 10, 3000);
+            abort_if($lease === null, 409, 'Analytics processing is currently active; retry privacy account deletion shortly.');
+        }
+
+        try {
+            return $this->transition($actor, $id, 'approved', 'resolved', function (object $request) use ($actor, $summary, $evidence): array {
+                if ((int) $request->decision_by === (int) $actor->getKey()) {
+                    throw ValidationException::withMessages(['resolution' => 'A different administrator must attest the resolution.']);
+                }
+
+                $now = now('UTC');
+                $userId = (int) $request->user_id;
+                abort_if($userId <= 0, 422, 'Privacy request has no valid user_id.');
+
+                $extra = [
+                    'resolved_by' => $actor->getKey(),
+                    'resolved_at' => $now,
+                    'executed_at' => $now,
+                    'execution_status' => 'completed',
+                    'execution_error' => null,
+                    'resolution_summary' => $summary,
+                    'evidence_reference' => $evidence,
+                    'active_key' => null,
+                ];
+
+                if ($request->request_type === 'export') {
+                    $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
+                    $exportPath = $this->executeDataExport($request->id, $userId);
+                    $extra['export_path'] = $exportPath;
+                    $extra['export_expires_at'] = $now->copy()->addDays($retentionDays);
+                } elseif ($request->request_type === 'deletion') {
+                    $this->executeAccountDeletion($userId, $now);
+                }
+
+                return $extra;
+            }, 'resolved', $summary, $audit);
+        } finally {
+            if ($lease !== null) {
+                app(AnalyticsProcessingLease::class)->release($lease);
             }
-
-            $now = now('UTC');
-            $userId = (int) $request->user_id;
-            abort_if($userId <= 0, 422, 'Privacy request has no valid user_id.');
-
-            $extra = [
-                'resolved_by' => $actor->getKey(),
-                'resolved_at' => $now,
-                'executed_at' => $now,
-                'execution_status' => 'completed',
-                'execution_error' => null,
-                'resolution_summary' => $summary,
-                'evidence_reference' => $evidence,
-                'active_key' => null,
-            ];
-
-            if ($request->request_type === 'export') {
-                $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
-                $exportPath = $this->executeDataExport($request->id, $userId);
-                $extra['export_path'] = $exportPath;
-                $extra['export_expires_at'] = $now->copy()->addDays($retentionDays);
-            } elseif ($request->request_type === 'deletion') {
-                $this->executeAccountDeletion($userId, $now);
-            }
-
-            return $extra;
-        }, 'resolved', $summary, $audit);
+        }
     }
 
     public function retryExecution(User $actor, string $id, AdminAuditLogger $audit): object
     {
-        return DB::transaction(function () use ($actor, $id, $audit): object {
-            $request = DB::table('admin_privacy_requests')->where('id', $id)->lockForUpdate()->first();
-            abort_if(! $request, 404, 'Privacy request not found.');
-            abort_unless(in_array($request->status, ['approved', 'resolved'], true), 409, 'Only approved or resolved requests can re-run execution.');
+        $row = DB::table('admin_privacy_requests')->where('id', $id)->first(['request_type']);
+        $lease = null;
+        if ($row && $row->request_type === 'deletion') {
+            $leaseService = app(AnalyticsProcessingLease::class);
+            $lease = $leaseService->acquireWithWait('privacy_account_deletion', 10, 3000);
+            abort_if($lease === null, 409, 'Analytics processing is currently active; retry privacy account deletion shortly.');
+        }
 
-            $now = now('UTC');
-            $userId = (int) $request->user_id;
-            abort_if($userId <= 0, 422, 'Privacy request has no valid user_id.');
+        try {
+            return DB::transaction(function () use ($actor, $id, $audit): object {
+                $request = DB::table('admin_privacy_requests')->where('id', $id)->lockForUpdate()->first();
+                abort_if(! $request, 404, 'Privacy request not found.');
+                abort_unless(in_array($request->status, ['approved', 'resolved'], true), 409, 'Only approved or resolved requests can re-run execution.');
 
-            $updates = [
-                'executed_at' => $now,
-                'execution_status' => 'completed',
-                'execution_error' => null,
-                'updated_at' => $now,
-            ];
+                $now = now('UTC');
+                $userId = (int) $request->user_id;
+                abort_if($userId <= 0, 422, 'Privacy request has no valid user_id.');
 
-            if ($request->request_type === 'export') {
-                $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
-                $updates['export_path'] = $this->executeDataExport($request->id, $userId);
-                $updates['export_expires_at'] = $now->copy()->addDays($retentionDays);
-            } elseif ($request->request_type === 'deletion') {
-                $this->executeAccountDeletion($userId, $now);
+                $updates = [
+                    'executed_at' => $now,
+                    'execution_status' => 'completed',
+                    'execution_error' => null,
+                    'updated_at' => $now,
+                ];
+
+                if ($request->request_type === 'export') {
+                    $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
+                    $updates['export_path'] = $this->executeDataExport($request->id, $userId);
+                    $updates['export_expires_at'] = $now->copy()->addDays($retentionDays);
+                } elseif ($request->request_type === 'deletion') {
+                    $this->executeAccountDeletion($userId, $now);
+                }
+
+                DB::table('admin_privacy_requests')->where('id', $id)->update($updates);
+                $this->event($id, $actor->getKey(), 'staff', 'execution_retried', $request->status, $request->status, 'Re-executed privacy operation.');
+                $audit->record($actor, 'privacy.request.execution_retried', 'admin_privacy_requests', $id, null, ['execution_status' => 'completed']);
+
+                return DB::table('admin_privacy_requests')->where('id', $id)->first();
+            }, 3);
+        } finally {
+            if ($lease !== null) {
+                app(AnalyticsProcessingLease::class)->release($lease);
             }
-
-            DB::table('admin_privacy_requests')->where('id', $id)->update($updates);
-            $this->event($id, $actor->getKey(), 'staff', 'execution_retried', $request->status, $request->status, 'Re-executed privacy operation.');
-            $audit->record($actor, 'privacy.request.execution_retried', 'admin_privacy_requests', $id, null, ['execution_status' => 'completed']);
-
-            return DB::table('admin_privacy_requests')->where('id', $id)->first();
-        }, 3);
+        }
     }
 
     public function downloadExport(User $actor, string $id, bool $customerScoped = false): StreamedResponse
@@ -296,8 +325,8 @@ final class PrivacyRequestService
                 'updated_at' => $now,
             ]);
 
-        $salt = (string) (config('app.analytics_hmac_secret') ?: config('app.key'));
-        $erasedViewerKey = 'anon:erased:'.substr(hash_hmac('sha256', "erased|{$userId}", $salt), 0, 32);
+        // Irreversible random erasure token that cannot be re-derived from user_id even with APP_KEY.
+        $erasedViewerKey = 'anon:erased:'.str_replace('-', '', (string) Str::uuid7());
 
         if (Schema::hasTable('analytics_events')) {
             DB::table('analytics_events')
@@ -312,44 +341,44 @@ final class PrivacyRequestService
                 ]);
         }
 
-        if (Schema::hasTable('analytics_session_rollups')) {
-            DB::table('analytics_session_rollups')
-                ->where(function ($q) use ($userId): void {
-                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
-                })
-                ->update([
-                    'user_id' => null,
-                    'viewer_key' => $erasedViewerKey,
-                    'updated_at' => $now,
-                ]);
+        foreach (['analytics_session_rollups', 'analytics_session_rollups_staging'] as $tbl) {
+            if (Schema::hasTable($tbl)) {
+                DB::table($tbl)
+                    ->where(function ($q) use ($userId): void {
+                        $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
+                    })
+                    ->update([
+                        'user_id' => null,
+                        'viewer_key' => $erasedViewerKey,
+                        'updated_at' => $now,
+                    ]);
+            }
         }
 
-        if (Schema::hasTable('analytics_daily_viewer_uniques')) {
-            DB::table('analytics_daily_viewer_uniques')
-                ->where('viewer_key', 'user:'.$userId)
-                ->update(['viewer_key' => $erasedViewerKey, 'is_authenticated' => false]);
+        foreach (['analytics_daily_viewer_uniques', 'analytics_daily_viewer_uniques_staging'] as $tbl) {
+            if (Schema::hasTable($tbl)) {
+                DB::table($tbl)
+                    ->where('viewer_key', 'user:'.$userId)
+                    ->update(['viewer_key' => $erasedViewerKey, 'is_authenticated' => false]);
+            }
         }
 
-        if (Schema::hasTable('analytics_retention_viewer_reach')) {
-            DB::table('analytics_retention_viewer_reach')
-                ->where('viewer_key', 'user:'.$userId)
-                ->update(['viewer_key' => $erasedViewerKey]);
+        foreach (['analytics_retention_viewer_reach', 'analytics_retention_viewer_reach_staging'] as $tbl) {
+            if (Schema::hasTable($tbl)) {
+                DB::table($tbl)
+                    ->where('viewer_key', 'user:'.$userId)
+                    ->update(['viewer_key' => $erasedViewerKey]);
+            }
         }
 
-        if (Schema::hasTable('analytics_customer_daily')) {
-            DB::table('analytics_customer_daily')
-                ->where(function ($q) use ($userId): void {
-                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
-                })
-                ->update(['user_id' => null, 'viewer_key' => $erasedViewerKey, 'updated_at' => $now]);
-        }
-
-        if (Schema::hasTable('analytics_customer_daily_staging')) {
-            DB::table('analytics_customer_daily_staging')
-                ->where(function ($q) use ($userId): void {
-                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
-                })
-                ->update(['user_id' => null, 'viewer_key' => $erasedViewerKey, 'updated_at' => $now]);
+        foreach (['analytics_customer_daily', 'analytics_customer_daily_staging'] as $tbl) {
+            if (Schema::hasTable($tbl)) {
+                DB::table($tbl)
+                    ->where(function ($q) use ($userId): void {
+                        $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
+                    })
+                    ->update(['user_id' => null, 'viewer_key' => $erasedViewerKey, 'updated_at' => $now]);
+            }
         }
 
         DB::afterCommit(static function () use ($userId): void {

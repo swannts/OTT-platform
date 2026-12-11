@@ -116,13 +116,13 @@ final class EnterpriseDomainAndEntityAnalyticsService
 
     private function isSuperOrAdmin(User $actor): bool
     {
-        return method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']);
+        return ExplicitPermission::hasGlobalOverride($actor);
     }
 
     private function hasPerm(User $actor, string $permission, ?string $resourceDepartment = null): bool
     {
-        if ($this->isSuperOrAdmin($actor)) {
-            return true;
+        if (! ExplicitPermission::isAccountEligible($actor)) {
+            abort(403, 'Inactive or suspended accounts cannot access analytics.');
         }
 
         if ($resourceDepartment !== null && $resourceDepartment !== '') {
@@ -913,12 +913,13 @@ final class EnterpriseDomainAndEntityAnalyticsService
             ->orderBy('metric_date')
             ->get();
 
-        $uniqueViewers = (int) DB::table('analytics_daily_viewer_uniques')
-            ->whereBetween('metric_date', [$from, $to])
-            ->where('content_id', $entityId)
-            ->when($normalized === 'tvshow', fn ($q) => $q->whereIn('content_type', ['tvshow', 'tv_show']), fn ($q) => $q->where('content_type', $normalized))
-            ->distinct()
-            ->count('viewer_key');
+        $uniqueAnalysis = app(ViewerIdentityPolicy::class)->analyzeDistinctViewers(
+            'analytics_daily_viewer_uniques',
+            $from,
+            $to,
+            fn ($q) => $q->where('content_id', $entityId)
+                ->when($normalized === 'tvshow', fn ($sub) => $sub->whereIn('content_type', ['tvshow', 'tv_show']), fn ($sub) => $sub->where('content_type', $normalized))
+        );
 
         $charts = [
             [
@@ -964,7 +965,13 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
                 ['label' => 'Qualified Views', 'value' => (int) $daily->sum('qualified_views'), 'period_scope' => 'selected_period'],
-                ['label' => 'Unique Viewers', 'value' => $uniqueViewers, 'period_scope' => 'selected_period'],
+                [
+                    'label' => 'Unique Viewers',
+                    'value' => $uniqueAnalysis['status'] === 'non_comparable' ? 'Non-comparable' : $uniqueAnalysis['distinct_viewers'],
+                    'status' => $uniqueAnalysis['status'],
+                    'identity_continuity' => $uniqueAnalysis['identity_continuity'],
+                    'period_scope' => 'selected_period',
+                ],
                 ['label' => 'Watch Hours', 'value' => round(((int) $daily->sum('watch_seconds')) / 3600, 2), 'period_scope' => 'selected_period'],
                 ['label' => 'Completion Rate', 'value' => $starts > 0 ? round(($completions / $starts) * 100, 2).'%' : 'Unavailable', 'period_scope' => 'selected_period'],
             ],

@@ -169,6 +169,14 @@ export function CustomDashboardsPage() {
       );
     }
 
+    if (res?.status === 'non_comparable' && w.chart_type === 'kpi') {
+      return (
+        <Alert key={idx} severity="warning">
+          {label}: Cross-period total is non-comparable ({res?.explanation || 'Archival pseudonymization boundary crossed between older and recent records'}).
+        </Alert>
+      );
+    }
+
     if (w.chart_type === 'kpi') {
       let formatted = 'Unavailable';
       if (res && res.value !== null && res.value !== undefined) {

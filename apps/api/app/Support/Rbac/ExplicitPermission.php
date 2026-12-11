@@ -10,16 +10,40 @@ use Illuminate\Support\Facades\Schema;
 /** Checks Spatie grants and active temporary permissions directly, without consulting Laravel Gate overrides. */
 final class ExplicitPermission
 {
-    public static function allows(User $user, string $name, ?string $resourceDepartment = null): bool
+    public static function isAccountEligible(User $user): bool
     {
-        $accountIsEligible = $user->newQuery()
+        return $user->newQuery()
             ->whereKey($user->getKey())
             ->where('status', 1)
             ->where('is_banned', 0)
+            ->whereNull('deleted_at')
             ->exists();
+    }
 
-        if (! $accountIsEligible) {
+    public static function hasGlobalOverride(User $user): bool
+    {
+        if (! self::isAccountEligible($user)) {
             return false;
+        }
+
+        return $user->roles()
+            ->whereIn('roles.name', ['super-admin', 'admin'])
+            ->where('roles.is_active', true)
+            ->exists();
+    }
+
+    public static function allows(User $user, string $name, ?string $resourceDepartment = null): bool
+    {
+        if (! self::isAccountEligible($user)) {
+            return false;
+        }
+
+        if ($resourceDepartment !== null && trim($resourceDepartment) === '') {
+            return false;
+        }
+
+        if (self::hasGlobalOverride($user)) {
+            return true;
         }
 
         $permission = Permission::query()
@@ -31,56 +55,43 @@ final class ExplicitPermission
             return false;
         }
 
-        if ($user->permissions()->whereKey($permission->getKey())->exists()
-            || $user->roles()->where('roles.is_active', true)->whereHas('permissions', static function ($query) use ($permission): void {
-                $query->whereKey($permission->getKey());
-            })->exists()) {
-            return true;
+        $hasPermanent = self::hasPermanentPermissionRecord($user, $permission);
+        [$hasUnscopedTemp, $scopedTempDeptIds] = self::resolveActiveTemporaryScopes($user, $name);
+
+        if (! $hasPermanent && ! $hasUnscopedTemp && $scopedTempDeptIds === []) {
+            return false;
         }
 
-        if (Schema::hasTable('admin_temporary_permissions')) {
-            $grants = DB::table('admin_temporary_permissions')
-                ->where('grantee_id', $user->getKey())
-                ->where('permission', $name)
-                ->where('status', 'active')
-                ->whereNull('revoked_at')
-                ->where('expires_at', '>', now('UTC'))
-                ->get(['department_scope']);
-
-            foreach ($grants as $grant) {
-                $scope = trim((string) ($grant->department_scope ?? ''));
-                if ($scope === '') {
-                    return true;
-                }
-                if ($resourceDepartment === null || $resourceDepartment === '') {
-                    continue;
-                }
-                if (Schema::hasTable('admin_department_staff') && Schema::hasTable('admin_departments')) {
-                    $department = DB::table('admin_departments')
-                        ->where('is_active', true)
-                        ->where(function ($q) use ($scope): void {
-                            $q->where('slug', $scope)->orWhere('id', $scope);
-                        })
-                        ->first(['id', 'slug']);
-                    if (! $department) {
-                        continue;
-                    }
-                    $matchesResource = $resourceDepartment === (string) $department->id || $resourceDepartment === (string) $department->slug;
-                    if (! $matchesResource) {
-                        continue;
-                    }
-                    $inDepartment = DB::table('admin_department_staff')
-                        ->where('user_id', $user->getKey())
-                        ->where('department_id', $department->id)
-                        ->exists();
-                    if ($inDepartment) {
-                        return true;
-                    }
-                }
-            }
+        if ($resourceDepartment === null) {
+            return $hasPermanent || $hasUnscopedTemp;
         }
 
-        return false;
+        if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
+            return false;
+        }
+
+        $targetDeptId = DB::table('admin_departments')
+            ->where('is_active', true)
+            ->where(function ($q) use ($resourceDepartment): void {
+                $q->where('id', $resourceDepartment)->orWhere('slug', $resourceDepartment);
+            })
+            ->value('id');
+
+        if ($targetDeptId === null) {
+            return false;
+        }
+
+        $targetDeptId = (string) $targetDeptId;
+        $memberDeptIds = self::activeMemberDepartmentIds($user);
+
+        if ($hasPermanent || $hasUnscopedTemp) {
+            // Staff without any department assignment act globally for permanent/unscoped grants;
+            // department-assigned staff remain isolated to their active departments.
+            return $memberDeptIds === [] || in_array($targetDeptId, $memberDeptIds, true);
+        }
+
+        return in_array($targetDeptId, $memberDeptIds, true)
+            && in_array($targetDeptId, $scopedTempDeptIds, true);
     }
 
     public static function allowsForDepartment(User $user, string $name, string $resourceDepartment): bool
@@ -89,85 +100,85 @@ final class ExplicitPermission
             return false;
         }
 
-        if (! self::allows($user, $name, $resourceDepartment)) {
-            return false;
-        }
-
-        if (self::hasPermanentPermission($user, 'admin.departments.manage')
-            || self::hasPermanentPermission($user, 'admin.roles.manage')) {
-            return true;
-        }
-
-        if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
-            return false;
-        }
-
-        $hasDepartmentMemberships = DB::table('admin_department_staff')
-            ->where('user_id', $user->getKey())
-            ->exists();
-
-        if (! $hasDepartmentMemberships) {
-            return self::hasPermanentPermission($user, $name);
-        }
-
-        return DB::table('admin_department_staff as ds')
-            ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
-            ->where('ds.user_id', $user->getKey())
-            ->where('d.is_active', true)
-            ->where(function ($q) use ($resourceDepartment): void {
-                $q->where('d.id', $resourceDepartment)->orWhere('d.slug', $resourceDepartment);
-            })
-            ->exists();
+        return self::allows($user, $name, $resourceDepartment);
     }
 
     /**
-     * Authoritative department scoping helper.
+     * Authoritative department scoping helper reconciled with allows() / allowsForDepartment().
      *
-     * Returns null only when $user holds unrestricted global/department-override access.
-     * Otherwise returns the exact list of active department IDs the user may read for $permission.
-     * Fails closed (returns []) when department tables are absent or ownership cannot be resolved.
+     * Returns null ONLY for active global override roles or non-departmental staff with
+     * permanent/unscoped grants for $permission.
+     * Department membership or department-management permissions alone NEVER grant $permission.
+     * Fails closed (returns []) when ineligible, lacking $permission, or department schema is absent.
      *
      * @return list<string>|null
      */
     public static function authorizedDepartmentIds(User $user, string $permission): ?array
     {
-        if ((method_exists($user, 'hasAnyRole') && $user->hasAnyRole(['super-admin', 'admin']))
-            || self::hasPermanentPermission($user, Permissions::ADMIN_DEPARTMENTS_MANAGE)
-            || self::hasPermanentPermission($user, Permissions::ADMIN_ROLES_UPDATE)
-            || self::hasPermanentPermission($user, 'admin.roles.manage')) {
+        if (! self::isAccountEligible($user)) {
+            return [];
+        }
+
+        if (self::hasGlobalOverride($user)) {
             return null;
+        }
+
+        $permissionRecord = Permission::query()
+            ->where('name', $permission)
+            ->where('guard_name', 'web')
+            ->first();
+
+        if ($permissionRecord === null) {
+            return [];
+        }
+
+        $hasPermanent = self::hasPermanentPermissionRecord($user, $permissionRecord);
+        [$hasUnscopedTemp, $scopedTempDeptIds] = self::resolveActiveTemporaryScopes($user, $permission);
+
+        if (! $hasPermanent && ! $hasUnscopedTemp && $scopedTempDeptIds === []) {
+            return [];
         }
 
         if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
             return [];
         }
 
-        $memberDeptIds = DB::table('admin_department_staff as ds')
-            ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
-            ->where('ds.user_id', $user->getKey())
-            ->where('d.is_active', true)
-            ->pluck('d.id')
-            ->map(fn ($id): string => (string) $id)
+        $memberDeptIds = self::activeMemberDepartmentIds($user);
+
+        if ($hasPermanent || $hasUnscopedTemp) {
+            return $memberDeptIds === [] ? null : $memberDeptIds;
+        }
+
+        return array_values(array_intersect($memberDeptIds, $scopedTempDeptIds));
+    }
+
+    /**
+     * @return array{0: bool, 1: list<string>}
+     */
+    private static function resolveActiveTemporaryScopes(User $user, string $permission): array
+    {
+        if (! Schema::hasTable('admin_temporary_permissions')) {
+            return [false, []];
+        }
+
+        $scopes = DB::table('admin_temporary_permissions')
+            ->where('grantee_id', $user->getKey())
+            ->where('permission', $permission)
+            ->where('status', 'active')
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', now('UTC'))
+            ->pluck('department_scope')
             ->all();
 
-        $tempScopes = Schema::hasTable('admin_temporary_permissions')
-            ? DB::table('admin_temporary_permissions')
-                ->where('grantee_id', $user->getKey())
-                ->where('permission', $permission)
-                ->where('status', 'active')
-                ->whereNull('revoked_at')
-                ->where('expires_at', '>', now('UTC'))
-                ->pluck('department_scope')
-                ->all()
-            : [];
+        $hasUnscoped = false;
+        $scopedIds = [];
+        $hasDeptTable = Schema::hasTable('admin_departments');
 
-        $hasUnscopedTemp = false;
-        $scopedTempIds = [];
-        foreach ($tempScopes as $scope) {
+        foreach ($scopes as $scope) {
             $trim = trim((string) ($scope ?? ''));
             if ($trim === '') {
-                $hasUnscopedTemp = true;
-            } else {
+                $hasUnscoped = true;
+            } elseif ($hasDeptTable) {
                 $deptId = DB::table('admin_departments')
                     ->where('is_active', true)
                     ->where(function ($q) use ($trim): void {
@@ -175,41 +186,33 @@ final class ExplicitPermission
                     })
                     ->value('id');
                 if ($deptId !== null) {
-                    $scopedTempIds[] = (string) $deptId;
+                    $scopedIds[] = (string) $deptId;
                 }
             }
         }
 
-        if ($memberDeptIds !== []) {
-            if ($scopedTempIds !== [] && ! $hasUnscopedTemp && ! self::hasPermanentPermission($user, $permission)) {
-                return array_values(array_intersect($memberDeptIds, $scopedTempIds));
-            }
-
-            return $memberDeptIds;
-        }
-
-        if ($scopedTempIds !== [] && ! $hasUnscopedTemp) {
-            return array_values(array_unique($scopedTempIds));
-        }
-
-        if ($hasUnscopedTemp || self::hasPermanentPermission($user, $permission)) {
-            return null;
-        }
-
-        return [];
+        return [$hasUnscoped, array_values(array_unique($scopedIds))];
     }
 
-    private static function hasPermanentPermission(User $user, string $name): bool
+    /** @return list<string> */
+    private static function activeMemberDepartmentIds(User $user): array
     {
-        $permission = Permission::query()
-            ->where('name', $name)
-            ->where('guard_name', 'web')
-            ->first();
-
-        if ($permission === null) {
-            return false;
+        if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
+            return [];
         }
 
+        return DB::table('admin_department_staff as ds')
+            ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+            ->where('ds.user_id', $user->getKey())
+            ->where('d.is_active', true)
+            ->pluck('d.id')
+            ->map(fn ($id): string => (string) $id)
+            ->values()
+            ->all();
+    }
+
+    private static function hasPermanentPermissionRecord(User $user, Permission $permission): bool
+    {
         return $user->permissions()->whereKey($permission->getKey())->exists()
             || $user->roles()->where('roles.is_active', true)->whereHas('permissions', static function ($query) use ($permission): void {
                 $query->whereKey($permission->getKey());
