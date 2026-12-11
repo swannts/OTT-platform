@@ -283,56 +283,173 @@ final class AnalyticsFinalIntegrityTest extends TestCase
     {
         $res = $this->postJson('/api/v3/analytics/anonymous-identity')->assertStatus(201);
         $token = (string) $res->json('data.viewer_key');
-        $this->assertStringStartsWith('anon_v1.', $token);
+        $this->assertStringStartsWith('anon_v2.', $token);
+
+        // Renewing preserves underlying HMAC viewer identity without inflating unique counts
+        $renewed = $this->postJson('/api/v3/analytics/anonymous-identity', [
+            'current_viewer_key' => $token,
+        ])->assertStatus(201);
+        $this->assertTrue((bool) $renewed->json('data.renewed'));
+        $renewedToken = (string) $renewed->json('data.viewer_key');
 
         $eventId = (string) Str::uuid7();
+        $eventId2 = (string) Str::uuid7();
         $this->postJson('/api/v3/analytics/events/batch', [
-            'events' => [[
-                'event_id' => $eventId,
-                'schema_version' => '1.0',
-                'event_category' => 'search',
-                'event_type' => 'search_performed',
-                'occurred_at' => now('UTC')->toIso8601String(),
-                'app_id' => 'web',
-                'viewer_key' => $token,
-                'search_query' => 'noor documentary',
-                'search_results_count' => 3,
-            ]],
-        ])->assertStatus(202);
+            'events' => [
+                [
+                    'event_id' => $eventId,
+                    'schema_version' => '1.0',
+                    'event_category' => 'search',
+                    'event_type' => 'search_performed',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => $token,
+                    'search_query' => 'noor@example.com documentary',
+                    'search_results_count' => 3,
+                ],
+                [
+                    'event_id' => $eventId2,
+                    'schema_version' => '1.0',
+                    'event_category' => 'search',
+                    'event_type' => 'search_performed',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => $renewedToken,
+                    'search_query' => 'noor documentary',
+                    'search_results_count' => 3,
+                ],
+            ],
+        ])->assertStatus(202)->assertJsonPath('data.accepted', 2);
 
-        $storedViewer = DB::table('analytics_events')->where('event_id', $eventId)->value('viewer_key');
-        $this->assertNotNull($storedViewer);
-        $this->assertStringStartsWith('anon:', (string) $storedViewer);
+        $stored1 = (string) DB::table('analytics_events')->where('event_id', $eventId)->value('viewer_key');
+        $stored2 = (string) DB::table('analytics_events')->where('event_id', $eventId2)->value('viewer_key');
+        $this->assertStringStartsWith('anon:', $stored1);
+        $this->assertSame($stored1, $stored2);
+        $this->assertSame('[redacted] documentary', DB::table('analytics_events')->where('event_id', $eventId)->value('search_query'));
 
-        // Tampered anon_v1 token signature must be rejected
-        $tampered = substr($token, 0, -4) . 'ffff';
-        $tamperedEventId = (string) Str::uuid7();
+        // Unsigned legacy key & expired/tampered tokens must be rejected
+        $parts = explode('.', $token);
+        $expiredSig = substr(hash_hmac('sha256', "anon_v2|{$parts[1]}|".(time() - 10), (string) (config('app.analytics_hmac_secret') ?: config('app.key'))), 0, 24);
+        $expiredToken = "anon_v2.{$parts[1]}.".(time() - 10).".{$expiredSig}";
+        $tampered = substr($token, 0, -4).'ffff';
+
         $this->postJson('/api/v3/analytics/events/batch', [
-            'events' => [[
-                'event_id' => $tamperedEventId,
-                'schema_version' => '1.0',
-                'event_category' => 'search',
-                'event_type' => 'search_performed',
-                'occurred_at' => now('UTC')->toIso8601String(),
-                'app_id' => 'web',
-                'viewer_key' => $tampered,
-                'search_query' => 'tampered',
-                'search_results_count' => 0,
-            ]],
+            'events' => [
+                [
+                    'event_id' => (string) Str::uuid7(),
+                    'schema_version' => '1.0',
+                    'event_category' => 'search',
+                    'event_type' => 'search_performed',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => $tampered,
+                    'search_query' => 'tampered',
+                    'search_results_count' => 0,
+                ],
+                [
+                    'event_id' => (string) Str::uuid7(),
+                    'schema_version' => '1.0',
+                    'event_category' => 'search',
+                    'event_type' => 'search_performed',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => $expiredToken,
+                    'search_query' => 'expired',
+                    'search_results_count' => 0,
+                ],
+                [
+                    'event_id' => (string) Str::uuid7(),
+                    'schema_version' => '1.0',
+                    'event_category' => 'search',
+                    'event_type' => 'search_performed',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => 'unsigned-client-generated-id-12345',
+                    'search_query' => 'unsigned',
+                    'search_results_count' => 0,
+                ],
+            ],
         ])->assertStatus(202)
-            ->assertJsonPath('data.rejected', 1);
-        $this->assertNull(DB::table('analytics_events')->where('event_id', $tamperedEventId)->value('viewer_key'));
+            ->assertJsonPath('data.accepted', 0)
+            ->assertJsonPath('data.rejected', 3);
     }
 
-    public function test_domain_summary_and_entity_endpoints_enforce_permissions(): void
+    public function test_domain_summary_and_entity_endpoints_enforce_strict_permissions(): void
     {
         $viewer = User::factory()->create();
         $this->actingAs($viewer, 'sanctum')
             ->getJson('/api/admin/analytics/hub/domain-summary?domain=finance&from=2026-12-01&to=2026-12-09')
             ->assertStatus(403);
         $this->actingAs($viewer, 'sanctum')
-            ->getJson('/api/admin/analytics/hub/entity?entity_type=customer&entity_id=' . $viewer->id)
+            ->getJson('/api/admin/analytics/hub/entity?entity_type=customer&entity_id='.$viewer->id)
             ->assertStatus(403);
+
+        // Customer account viewing does not authorize customer financial history
+        $supportAgent = User::factory()->create();
+        $supportAgent->givePermissionTo(['admin.access', 'admin.users.view', 'support.playback.view']);
+        $custRes = $this->actingAs($supportAgent, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/entity?entity_type=customer&entity_id='.$viewer->id)
+            ->assertOk();
+        $this->assertFalse((bool) $custRes->json('data.financial_access_authorized'));
+        $this->assertSame('restricted', $custRes->json('data.kpis.0.status'));
+
+        // Marketing permissions cannot access advertising domain or advertising_campaign entity
+        $marketing = User::factory()->create();
+        $marketing->givePermissionTo(['admin.access', 'marketing.campaigns.manage']);
+        $this->actingAs($marketing, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/domain-summary?domain=advertising&from=2026-12-01&to=2026-12-09')
+            ->assertStatus(403);
+        $this->actingAs($marketing, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/entity?entity_type=advertising_campaign&entity_id=non-existent')
+            ->assertStatus(403);
+
+        // Marketing campaign entity analytics works with marketing.campaigns.manage
+        $mktCampId = DB::table('marketing_campaigns')->insertGetId([
+            'name' => 'Ramadan Launch',
+            'kind' => 'campaign',
+            'channel' => 'email',
+            'status' => 'active',
+            'body' => 'Synthetic body',
+            'created_by' => $marketing->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $mktRes = $this->actingAs($marketing, 'sanctum')
+            ->getJson("/api/admin/analytics/hub/entity?entity_type=marketing_campaign&entity_id={$mktCampId}")
+            ->assertOk();
+        $this->assertSame('marketing_campaign', $mktRes->json('data.entity_type'));
+        $this->assertSame('Ramadan Launch', $mktRes->json('data.title'));
+
+        // Content approval sees content approvals only, not pending refunds/expenses; content.view cannot access acquisition
+        $contentApprover = User::factory()->create();
+        $contentApprover->givePermissionTo(['admin.access', 'content.view', 'content.approve']);
+        $this->actingAs($contentApprover, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/domain-summary?domain=acquisition&from=2026-12-01&to=2026-12-09')
+            ->assertStatus(403);
+        $approvalsRes = $this->actingAs($contentApprover, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/domain-summary?domain=approvals&from=2026-12-01&to=2026-12-09')
+            ->assertOk();
+        $labels = collect($approvalsRes->json('data.kpis'))->pluck('label')->all();
+        $this->assertNotContains('Pending Refunds', $labels);
+        $this->assertNotContains('Pending Expense Claims', $labels);
+
+        // Partner directory viewing cannot expose partner royalty financial figures
+        $partnerViewer = User::factory()->create();
+        $partnerViewer->givePermissionTo(['admin.access', 'partners.directory.view']);
+        $partnerId = (string) Str::uuid7();
+        DB::table('commercial_partners')->insert([
+            'id' => $partnerId,
+            'legal_name' => 'Dhaka Studio Ltd',
+            'display_name' => 'Dhaka Studio',
+            'partner_type' => 'licensor',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $partnerRes = $this->actingAs($partnerViewer, 'sanctum')
+            ->getJson("/api/admin/analytics/hub/entity?entity_type=partner&entity_id={$partnerId}")
+            ->assertOk();
+        $this->assertTrue((bool) $partnerRes->json('data.financial_access_restricted'));
 
         $manager = User::factory()->create();
         $manager->assignRole('analytics_manager');
@@ -340,5 +457,81 @@ final class AnalyticsFinalIntegrityTest extends TestCase
             ->getJson('/api/admin/analytics/hub/domain-summary?domain=catalog&from=2026-12-01&to=2026-12-09')
             ->assertOk()
             ->assertJsonStructure(['data' => ['domain', 'kpis', 'charts']]);
+    }
+
+    public function test_streaming_success_uses_matched_sessions_and_staged_backfill_marks_published(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-09 18:00:00', 'UTC'));
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+
+        $u = User::factory()->create();
+        $sOk = (string) Str::uuid7();
+        $sMidErr = (string) Str::uuid7();
+        $sFail = (string) Str::uuid7();
+
+        foreach ([$sOk, $sMidErr, $sFail] as $sid) {
+            DB::table('playback_sessions')->insert([
+                'session_id' => $sid,
+                'user_id' => $u->id,
+                'content_type' => 'movie',
+                'content_id' => '9901',
+                'last_heartbeat_at' => now(),
+                'expires_at' => now()->addHour(),
+                'created_at' => now()->subMinutes(10),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $t = Carbon::parse('2026-12-09 17:52:00', 'UTC');
+        $baseRow = [
+            'schema_version' => '1.0',
+            'event_category' => 'playback',
+            'app_id' => 'web',
+            'viewer_key' => "user:{$u->id}",
+            'user_id' => $u->id,
+            'content_type' => 'movie',
+            'content_id' => '9901',
+            'device_class' => 'desktop_web',
+            'buffer_ms' => null,
+            'received_at' => $t,
+            'created_at' => $t,
+        ];
+        DB::table('analytics_events')->insert([
+            $baseRow + ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_requested', 'occurred_at' => $t, 'playback_session_id' => $sOk],
+            array_merge($baseRow, ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_started', 'occurred_at' => $t->copy()->addSecond(), 'playback_session_id' => $sOk, 'buffer_ms' => 300]),
+            array_merge($baseRow, ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_started', 'occurred_at' => $t->copy()->addSeconds(5), 'playback_session_id' => $sMidErr, 'buffer_ms' => 700]),
+            $baseRow + ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_error', 'occurred_at' => $t->copy()->addSeconds(20), 'playback_session_id' => $sMidErr],
+            $baseRow + ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_error', 'occurred_at' => $t->copy()->addSeconds(25), 'playback_session_id' => $sMidErr],
+            $baseRow + ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_requested', 'occurred_at' => $t->copy()->addSeconds(30), 'playback_session_id' => $sFail],
+            $baseRow + ['id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'event_type' => 'playback_error', 'occurred_at' => $t->copy()->addSeconds(32), 'playback_session_id' => $sFail],
+        ]);
+
+        // Run staged historical backfill for 2026-12-09
+        $backfill = app(AnalyticsRollupService::class)->runBackfill('2026-12-09', '2026-12-10');
+        $this->assertSame('completed', $backfill['status']);
+        $runRow = DB::table('analytics_aggregation_runs')->where('id', $backfill['run_id'])->first();
+        $this->assertSame('published', $runRow->stage_status);
+        $this->assertSame(1, (int) $runRow->is_authoritative);
+
+        $streamRes = $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/streaming?hours=24')
+            ->assertOk();
+
+        // 2 started out of 3 attempted sessions = 66.67%, 1 mid-stream fail out of 2 started = 50%
+        $this->assertEquals(66.67, (float) $streamRes->json('data.summary.playback_success_rate_pct'));
+        $this->assertEquals(50.0, (float) $streamRes->json('data.summary.mid_stream_failure_rate_pct'));
+        $this->assertSame(1, (int) $streamRes->json('data.summary.startup_failed_sessions'));
+        $this->assertSame(1, (int) $streamRes->json('data.summary.mid_stream_failed_sessions'));
+
+        // Small cohort suppression check across devices (< 5 viewers must be masked)
+        $audRes = $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/audience?from=2026-12-09&to=2026-12-10')
+            ->assertOk();
+        $devices = collect($audRes->json('data.devices'));
+        $desktop = $devices->firstWhere('device_class', 'desktop_web');
+        $this->assertNotNull($desktop);
+        $this->assertTrue((bool) $desktop['suppressed']);
+        $this->assertNull($desktop['viewers']);
     }
 }

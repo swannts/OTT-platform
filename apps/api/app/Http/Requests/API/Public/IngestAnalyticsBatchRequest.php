@@ -15,6 +15,7 @@ final class IngestAnalyticsBatchRequest extends ApiFormRequest
     public function rules(): array
     {
         return [
+            'analytics_consent' => ['sometimes', 'boolean'],
             'events' => ['required', 'array', 'min:1', 'max:50'],
             'events.*.event_id' => ['required', 'uuid'],
             'events.*.schema_version' => ['sometimes', 'string', 'max:16'],

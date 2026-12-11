@@ -172,25 +172,37 @@ final class AnalyticsRollupService
                 'window_start' => $fromUtc,
                 'window_end' => $toUtc,
                 'status' => 'running',
+                'stage_status' => 'staging',
                 'events_processed' => 0,
                 'checkpoint_cursor' => 0,
+                'pruned_history_detected' => false,
+                'is_authoritative' => false,
                 'lock_owner' => $lockOwner,
                 'started_at' => $startedAt,
                 'created_at' => $startedAt,
                 'updated_at' => $startedAt,
             ]);
 
-            $total = DB::transaction(function () use ($fromDhaka, $toDhaka, $fromUtc, $toUtc, $startedAt, $runId, $lockOwner, $lease, $chunkSize): int {
+            $total = DB::transaction(function () use ($fromDhaka, $toDhaka, $fromUtc, $toUtc, $startedAt, $runId, $lockOwner, $lease, $chunkSize): int|array {
                 $this->assertAndRenewProcessingLease($lease);
+                $useStaging = DB::getSchemaBuilder()->hasTable('analytics_content_daily_staging')
+                    && DB::getSchemaBuilder()->hasTable('analytics_content_retention_daily_staging');
+
                 // Use a stable receive-time cutoff so events arriving during the rebuild
                 // remain unprocessed and are picked up by the next incremental run.
-                DB::table('analytics_content_daily')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
                 DB::table('analytics_daily_viewer_uniques')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
-                DB::table('analytics_content_retention_daily')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
                 DB::table('analytics_retention_viewer_reach')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
 
+                if ($useStaging) {
+                    DB::table('analytics_content_daily_staging')->where('run_id', $runId)->delete();
+                    DB::table('analytics_content_retention_daily_staging')->where('run_id', $runId)->delete();
+                } else {
+                    DB::table('analytics_content_daily')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
+                    DB::table('analytics_content_retention_daily')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
+                }
+
                 $total = 0;
-                $processEvents = function ($baseQuery) use (&$total, $chunkSize, $fromUtc, $toUtc, $startedAt, $runId, $lockOwner, $lease): void {
+                $processEvents = function ($baseQuery, ?string $checkpointSessionId = null) use (&$total, $chunkSize, $fromUtc, $toUtc, $startedAt, $runId, $lockOwner, $lease, $useStaging): void {
                     $lastId = '';
                     $firstOccurred = (clone $baseQuery)->min('occurred_at');
                     $lastOccurred = $firstOccurred
@@ -216,7 +228,7 @@ final class AnalyticsRollupService
 
                         $total += $batch->filter(fn ($event): bool => $event->processed_at === null
                             || Carbon::parse((string) $event->occurred_at, 'UTC')->betweenIncluded($fromUtc, $toUtc))->count();
-                        $this->processEventCollection($batch, null, false, $lease, [$fromUtc, $toUtc]);
+                        $this->processEventCollection($batch, null, false, $lease, [$fromUtc, $toUtc], $useStaging ? $runId : null);
                         $last = $batch->last();
                         $lastOccurred = Carbon::parse((string) $last->occurred_at, 'UTC');
                         $lastId = (string) $last->id;
@@ -227,6 +239,9 @@ final class AnalyticsRollupService
                             ->update([
                                 'events_processed' => $total,
                                 'checkpoint_cursor' => $total,
+                                'last_processed_session_id' => $checkpointSessionId,
+                                'last_processed_event_at' => $lastOccurred->toDateTimeString(),
+                                'last_processed_event_id' => $lastId,
                                 'updated_at' => now('UTC'),
                             ]);
 
@@ -248,6 +263,7 @@ final class AnalyticsRollupService
                     ->orderBy('playback_session_id')
                     ->chunk(250, function ($sessionRows) use ($startedAt, $processEvents, &$prunedHistoryDetected): void {
                         $sessionIds = $sessionRows->pluck('playback_session_id')->all();
+                        $lastSid = (string) end($sessionIds);
                         $sessionSnapshots = DB::table('analytics_session_rollups')
                             ->whereIn('playback_session_id', $sessionIds)
                             ->get();
@@ -256,7 +272,7 @@ final class AnalyticsRollupService
                         $history = DB::table('analytics_events')
                             ->whereIn('playback_session_id', $sessionIds)
                             ->where('received_at', '<=', $startedAt);
-                        $processEvents($history);
+                        $processEvents($history, $lastSid);
 
                         DB::table('analytics_events')
                             ->whereIn('playback_session_id', $sessionIds)
@@ -278,6 +294,89 @@ final class AnalyticsRollupService
                     ->whereNull('playback_session_id');
                 $processEvents($nonSessionEvents);
 
+                // Atomically publish staged aggregates into the target window under the processing lease
+                if ($useStaging) {
+                    DB::table('analytics_aggregation_runs')
+                        ->where('id', $runId)
+                        ->where('lock_owner', $lockOwner)
+                        ->update(['stage_status' => 'publishing', 'updated_at' => now('UTC')]);
+
+                    DB::table('analytics_content_daily')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
+                    DB::table('analytics_content_daily_staging')
+                        ->where('run_id', $runId)
+                        ->whereBetween('metric_date', [$fromDhaka, $toDhaka])
+                        ->orderBy('metric_date')
+                        ->orderBy('content_type')
+                        ->orderBy('content_id')
+                        ->chunk(500, function ($stagedRows): void {
+                            $now = now('UTC');
+                            $inserts = [];
+                            foreach ($stagedRows as $row) {
+                                $inserts[] = [
+                                    'id' => (string) Str::uuid7(),
+                                    'metric_date' => $row->metric_date,
+                                    'content_type' => $row->content_type,
+                                    'content_id' => $row->content_id,
+                                    'impressions' => (int) $row->impressions,
+                                    'detail_visits' => (int) $row->detail_visits,
+                                    'playback_requests' => (int) $row->playback_requests,
+                                    'playback_starts' => (int) $row->playback_starts,
+                                    'qualified_views' => (int) $row->qualified_views,
+                                    'unique_viewers' => (int) $row->unique_viewers,
+                                    'total_watch_seconds' => (int) $row->total_watch_seconds,
+                                    'completions' => (int) $row->completions,
+                                    'early_abandonments' => (int) $row->early_abandonments,
+                                    'watchlist_adds' => (int) $row->watchlist_adds,
+                                    'favorites' => (int) $row->favorites,
+                                    'playback_errors' => (int) $row->playback_errors,
+                                    'created_at' => $now,
+                                    'updated_at' => $now,
+                                ];
+                            }
+                            if ($inserts !== []) {
+                                DB::table('analytics_content_daily')->insert($inserts);
+                            }
+                        });
+
+                    DB::table('analytics_content_retention_daily')->whereBetween('metric_date', [$fromDhaka, $toDhaka])->delete();
+                    DB::table('analytics_content_retention_daily_staging')
+                        ->where('run_id', $runId)
+                        ->whereBetween('metric_date', [$fromDhaka, $toDhaka])
+                        ->orderBy('metric_date')
+                        ->orderBy('content_type')
+                        ->orderBy('content_id')
+                        ->chunk(500, function ($stagedRows): void {
+                            $now = now('UTC');
+                            $inserts = [];
+                            foreach ($stagedRows as $row) {
+                                $inserts[] = [
+                                    'id' => (string) Str::uuid7(),
+                                    'metric_date' => $row->metric_date,
+                                    'content_type' => $row->content_type,
+                                    'content_id' => $row->content_id,
+                                    'media_version' => $row->media_version,
+                                    'bucket_index' => (int) $row->bucket_index,
+                                    'bucket_start_sec' => (int) $row->bucket_start_sec,
+                                    'bucket_end_sec' => (int) $row->bucket_end_sec,
+                                    'viewers_reached' => (int) $row->viewers_reached,
+                                    'watch_seconds' => (int) $row->watch_seconds,
+                                    'replay_count' => (int) $row->replay_count,
+                                    'seek_forward_count' => (int) $row->seek_forward_count,
+                                    'seek_backward_count' => (int) $row->seek_backward_count,
+                                    'abandonment_count' => (int) $row->abandonment_count,
+                                    'created_at' => $now,
+                                    'updated_at' => $now,
+                                ];
+                            }
+                            if ($inserts !== []) {
+                                DB::table('analytics_content_retention_daily')->insert($inserts);
+                            }
+                        });
+
+                    DB::table('analytics_content_daily_staging')->where('run_id', $runId)->delete();
+                    DB::table('analytics_content_retention_daily_staging')->where('run_id', $runId)->delete();
+                }
+
                 // Publish rebuilt cumulative retention and reconcile event state in the
                 // same transaction as the date-scoped aggregates.
                 $this->rebuildCumulativeRetentionFromDaily();
@@ -295,7 +394,10 @@ final class AnalyticsRollupService
                     ->where('lock_owner', $lockOwner)
                     ->update([
                         'status' => 'completed',
+                        'stage_status' => 'published',
                         'events_processed' => $total,
+                        'pruned_history_detected' => $prunedHistoryDetected,
+                        'is_authoritative' => ! $prunedHistoryDetected,
                         'error_message' => $prunedHistoryDetected ? 'Completed with pruned source event history preserved from snapshots.' : null,
                         'finished_at' => now('UTC'),
                         'updated_at' => now('UTC'),
@@ -520,13 +622,15 @@ final class AnalyticsRollupService
                 $intervals = $this->mergeInterval($intervals, $interval);
             }
             $uniqueCoverage = $this->sumIntervals($intervals);
+            $rewatchCoverageSeconds = max((int) ($snapshot->rewatch_coverage_seconds ?? 0), (int) ($rebuilt->rewatch_coverage_seconds ?? 0));
             $rewatchSeconds = max((int) $snapshot->rewatch_seconds, (int) $rebuilt->rewatch_seconds);
             $snapshotIsNewer = $snapshotHeartbeat !== null && (! $rebuiltAt || $snapshotHeartbeat->greaterThanOrEqualTo($rebuiltAt));
             $latest = $snapshotIsNewer ? $snapshot : $rebuilt;
             $row = [
                 'unique_coverage_seconds' => $uniqueCoverage,
+                'rewatch_coverage_seconds' => $rewatchCoverageSeconds,
                 'rewatch_seconds' => $rewatchSeconds,
-                'accumulated_watched_seconds' => max((int) $snapshot->accumulated_watched_seconds, $uniqueCoverage + $rewatchSeconds),
+                'accumulated_watched_seconds' => max((int) $snapshot->accumulated_watched_seconds, (int) $rebuilt->accumulated_watched_seconds),
                 'paused_seconds' => max((int) ($snapshot->paused_seconds ?? 0), (int) ($rebuilt->paused_seconds ?? 0)),
                 'buffering_seconds' => max((int) ($snapshot->buffering_seconds ?? 0), (int) ($rebuilt->buffering_seconds ?? 0)),
                 'last_playback_speed' => (float) ($latest->last_playback_speed ?? 1.0),
@@ -555,9 +659,9 @@ final class AnalyticsRollupService
         return $anyPruned;
     }
 
-    private function processEventCollection(\Illuminate\Support\Collection $events, ?string $claimToken, bool $updateCumulativeRetention = true, ?array $lease = null, ?array $aggregateWindow = null): int
+    private function processEventCollection(\Illuminate\Support\Collection $events, ?string $claimToken, bool $updateCumulativeRetention = true, ?array $lease = null, ?array $aggregateWindow = null, ?string $stagingRunId = null): int
     {
-        return DB::transaction(function () use ($events, $claimToken, $updateCumulativeRetention, $lease, $aggregateWindow): int {
+        return DB::transaction(function () use ($events, $claimToken, $updateCumulativeRetention, $lease, $aggregateWindow, $stagingRunId): int {
             if ($lease !== null) {
                 $this->assertAndRenewProcessingLease($lease);
             }
@@ -678,6 +782,7 @@ final class AnalyticsRollupService
                         'content_duration_seconds' => $existing->content_duration_seconds ?? ($durations[$contentType.':'.$contentId] ?? null),
                         'accumulated_watched_seconds' => (int) ($existing->accumulated_watched_seconds ?? 0),
                         'unique_coverage_seconds' => (int) ($existing->unique_coverage_seconds ?? 0),
+                        'rewatch_coverage_seconds' => (int) ($existing->rewatch_coverage_seconds ?? 0),
                         'rewatch_seconds' => (int) ($existing->rewatch_seconds ?? 0),
                         'paused_seconds' => (int) ($existing->paused_seconds ?? 0),
                         'buffering_seconds' => (int) ($existing->buffering_seconds ?? 0),
@@ -852,19 +957,21 @@ final class AnalyticsRollupService
                             || ($seq > 0 && $session['last_sequence'] > 0 && $seq < $session['last_sequence']);
 
                         if ($isOutOfOrder) {
-                            // Delayed/out-of-order heartbeat: only fill missing unique coverage within known bounds; never advance head or add rewatch
+                            // Delayed/out-of-order heartbeat: only fill missing unique coverage within known bounds using speed-aware elapsed watch time.
+                            $speed = max(0.25, min(self::MAX_PLAYBACK_SPEED, (float) ($session['last_playback_speed'] ?? 1.0)));
                             $step = min(60, max(0, (int) ($event->watched_seconds ?? 0)));
-                            // Late telemetry may fill previously unseen ranges only inside
-                            // the session's already-authorized playback frontier.
                             if ($step > 0 && $pos >= $step && $pos <= $session['max_position_seconds']) {
                                 $newSegments = $this->uncoveredIntervals($session['watched_intervals'], $pos - $step, $pos);
                                 $session['watched_intervals'] = $this->mergeInterval($session['watched_intervals'], [$pos - $step, $pos]);
                                 $uniqueDelta = $this->sumIntervals($newSegments);
+                                $elapsedDelayed = $uniqueDelta > 0
+                                    ? (int) min($step, max(1, (int) round($uniqueDelta / $speed)))
+                                    : 0;
                                 if ($uniqueDelta > 0) {
                                     $session['unique_coverage_seconds'] = $this->sumIntervals($session['watched_intervals']);
-                                    $session['accumulated_watched_seconds'] = $session['unique_coverage_seconds'] + $session['rewatch_seconds'];
+                                    $session['accumulated_watched_seconds'] += $elapsedDelayed;
                                     if ($inAggregateWindow) {
-                                        $dailyCounters[$dailyKey]['total_watch_seconds'] += $uniqueDelta;
+                                        $dailyCounters[$dailyKey]['total_watch_seconds'] += $elapsedDelayed;
                                         foreach ($newSegments as [$segmentStart, $segmentEnd]) {
                                             $firstB = (int) floor($segmentStart / self::BUCKET_SECONDS);
                                             $lastB = (int) floor(max($segmentStart, $segmentEnd - 1) / self::BUCKET_SECONDS);
@@ -873,8 +980,9 @@ final class AnalyticsRollupService
                                                 $bStart = $b * self::BUCKET_SECONDS;
                                                 $bEnd = $bStart + self::BUCKET_SECONDS;
                                                 $overlap = max(0, min($segmentEnd, $bEnd) - max($segmentStart, $bStart));
-                                                $retentionIncrements[$bKey]['watch_seconds'] += $overlap;
-                                                $retentionDailyIncrements[$dKey]['watch_seconds'] += $overlap;
+                                                $overlapElapsed = (int) max(0, round($overlap / $speed));
+                                                $retentionIncrements[$bKey]['watch_seconds'] += $overlapElapsed;
+                                                $retentionDailyIncrements[$dKey]['watch_seconds'] += $overlapElapsed;
                                                 $reachKey = $dhakaDate.'|'.$bKey.'|'.$viewerKey;
                                                 $retentionReachRows[$reachKey] = [
                                                     'metric_date' => $dhakaDate,
@@ -914,8 +1022,12 @@ final class AnalyticsRollupService
                             break;
                         }
 
+                        $speed = max(0.25, min(self::MAX_PLAYBACK_SPEED, (float) ($session['last_playback_speed'] ?? 1.0)));
+                        $validatedWallElapsed = $session['last_heartbeat_at'] !== null
+                            ? (int) min(self::MAX_CONTINUOUS_STEP_SECONDS, max(0, $signedElapsed))
+                            : (int) min(self::MAX_CONTINUOUS_STEP_SECONDS, max(1, (int) ($event->watched_seconds ?? 15)));
                         $maxAllowedDelta = $session['last_heartbeat_at'] !== null
-                            ? (int) min(self::MAX_CONTINUOUS_STEP_SECONDS, max(10, ceil($signedElapsed * self::MAX_PLAYBACK_SPEED)))
+                            ? (int) min(self::MAX_CONTINUOUS_STEP_SECONDS, max(10, ceil($validatedWallElapsed * $speed)))
                             : self::MAX_CONTINUOUS_STEP_SECONDS;
 
                         $intervalStart = $pos;
@@ -935,59 +1047,63 @@ final class AnalyticsRollupService
                         }
 
                         if ($intervalEnd > $intervalStart) {
-                            $speed = max(0.25, min(4.0, (float) ($session['last_playback_speed'] ?? 1.0)));
                             $rawCoverage = min($maxAllowedDelta, $intervalEnd - $intervalStart);
-                            $elapsedActiveDelta = (int) min(
-                                self::MAX_CONTINUOUS_STEP_SECONDS,
-                                max(1, (int) round($rawCoverage / $speed))
-                            );
-                            $prevIntervals = $session['watched_intervals'];
-                            $prevUnique = $this->sumIntervals($prevIntervals);
-                            $session['watched_intervals'] = $this->mergeInterval($prevIntervals, [$intervalStart, $intervalEnd]);
-                            $newUnique = $this->sumIntervals($session['watched_intervals']);
-                            $uniqueDelta = max(0, $newUnique - $prevUnique);
-                            $rewatchCoverageDelta = max(0, $rawCoverage - $uniqueDelta);
-                            $rewatchElapsedDelta = $rewatchCoverageDelta > 0
-                                ? max(0, $elapsedActiveDelta - (int) round($uniqueDelta / $speed))
+                            $positionElapsed = (int) round($rawCoverage / $speed);
+                            $elapsedActiveDelta = $validatedWallElapsed > 0
+                                ? (int) min($validatedWallElapsed, max(1, $positionElapsed))
                                 : 0;
 
-                            $session['unique_coverage_seconds'] = $newUnique;
-                            $session['rewatch_seconds'] += $rewatchElapsedDelta;
-                            $session['accumulated_watched_seconds'] += $elapsedActiveDelta;
-                            if ($inAggregateWindow) {
-                                $dailyCounters[$dailyKey]['total_watch_seconds'] += $elapsedActiveDelta;
-                            }
+                            if ($elapsedActiveDelta > 0) {
+                                $prevIntervals = $session['watched_intervals'];
+                                $prevUnique = $this->sumIntervals($prevIntervals);
+                                $session['watched_intervals'] = $this->mergeInterval($prevIntervals, [$intervalStart, $intervalEnd]);
+                                $newUnique = $this->sumIntervals($session['watched_intervals']);
+                                $uniqueDelta = max(0, $newUnique - $prevUnique);
+                                $rewatchCoverageDelta = max(0, $rawCoverage - $uniqueDelta);
+                                $uniqueElapsed = $rawCoverage > 0 ? (int) round($elapsedActiveDelta * ($uniqueDelta / $rawCoverage)) : 0;
+                                $rewatchElapsedDelta = $rewatchCoverageDelta > 0 ? max(0, $elapsedActiveDelta - $uniqueElapsed) : 0;
 
-                            $firstB = (int) floor($intervalStart / self::BUCKET_SECONDS);
-                            $lastB = (int) floor(max($intervalStart, $intervalEnd - 1) / self::BUCKET_SECONDS);
-                            for ($b = $firstB; $inAggregateWindow && $b <= $lastB; $b++) {
-                                [$bKey, $dKey] = $ensureBucket($b);
-                                $bStart = $b * self::BUCKET_SECONDS;
-                                $bEnd = $bStart + self::BUCKET_SECONDS;
-                                $overlap = max(0, min($intervalEnd, $bEnd) - max($intervalStart, $bStart));
-                                $overlapElapsed = (int) max(0, round($overlap / $speed));
-                                $retentionIncrements[$bKey]['watch_seconds'] += $overlapElapsed;
-                                $retentionDailyIncrements[$dKey]['watch_seconds'] += $overlapElapsed;
-
-                                if ($rewatchCoverageDelta > 0 && $overlap > 0 && count($this->uncoveredIntervals($prevIntervals, max($intervalStart, $bStart), min($intervalEnd, $bEnd))) < ($overlap > 0 ? 999 : 0)) {
-                                    $uncoveredInBucket = $this->sumIntervals($this->uncoveredIntervals($prevIntervals, max($intervalStart, $bStart), min($intervalEnd, $bEnd)));
-                                    if ($uncoveredInBucket < $overlap) {
-                                        $retentionIncrements[$bKey]['replay_count']++;
-                                        $retentionDailyIncrements[$dKey]['replay_count']++;
-                                    }
+                                $session['unique_coverage_seconds'] = $newUnique;
+                                $session['rewatch_coverage_seconds'] += $rewatchCoverageDelta;
+                                $session['rewatch_seconds'] += $rewatchElapsedDelta;
+                                $session['accumulated_watched_seconds'] += $elapsedActiveDelta;
+                                if ($inAggregateWindow) {
+                                    $dailyCounters[$dailyKey]['total_watch_seconds'] += $elapsedActiveDelta;
                                 }
 
-                                $reachKey = $dhakaDate.'|'.$bKey.'|'.$viewerKey;
-                                $retentionReachRows[$reachKey] = [
-                                    'metric_date' => $dhakaDate,
-                                    'content_type' => $contentType,
-                                    'content_id' => $contentId,
-                                    'media_version' => $mediaVersion,
-                                    'bucket_index' => $b,
-                                    'viewer_key' => $viewerKey,
-                                    'created_at' => $now,
-                                ];
-                                $affectedRetentionKeys[$bKey] = [$contentType, $contentId, $mediaVersion, $b];
+                                $firstB = (int) floor($intervalStart / self::BUCKET_SECONDS);
+                                $lastB = (int) floor(max($intervalStart, $intervalEnd - 1) / self::BUCKET_SECONDS);
+                                for ($b = $firstB; $inAggregateWindow && $b <= $lastB; $b++) {
+                                    [$bKey, $dKey] = $ensureBucket($b);
+                                    $bStart = $b * self::BUCKET_SECONDS;
+                                    $bEnd = $bStart + self::BUCKET_SECONDS;
+                                    $overlap = max(0, min($intervalEnd, $bEnd) - max($intervalStart, $bStart));
+                                    $overlapElapsed = $rawCoverage > 0
+                                        ? (int) max(0, round($elapsedActiveDelta * ($overlap / $rawCoverage)))
+                                        : 0;
+                                    $retentionIncrements[$bKey]['watch_seconds'] += $overlapElapsed;
+                                    $retentionDailyIncrements[$dKey]['watch_seconds'] += $overlapElapsed;
+
+                                    if ($rewatchCoverageDelta > 0 && $overlap > 0) {
+                                        $uncoveredInBucket = $this->sumIntervals($this->uncoveredIntervals($prevIntervals, max($intervalStart, $bStart), min($intervalEnd, $bEnd)));
+                                        if ($uncoveredInBucket < $overlap) {
+                                            $retentionIncrements[$bKey]['replay_count']++;
+                                            $retentionDailyIncrements[$dKey]['replay_count']++;
+                                        }
+                                    }
+
+                                    $reachKey = $dhakaDate.'|'.$bKey.'|'.$viewerKey;
+                                    $retentionReachRows[$reachKey] = [
+                                        'metric_date' => $dhakaDate,
+                                        'content_type' => $contentType,
+                                        'content_id' => $contentId,
+                                        'media_version' => $mediaVersion,
+                                        'bucket_index' => $b,
+                                        'viewer_key' => $viewerKey,
+                                        'created_at' => $now,
+                                    ];
+                                    $affectedRetentionKeys[$bKey] = [$contentType, $contentId, $mediaVersion, $b];
+                                }
                             }
                         }
 
@@ -1077,6 +1193,7 @@ final class AnalyticsRollupService
                         'content_duration_seconds' => $sRow['content_duration_seconds'],
                         'accumulated_watched_seconds' => $sRow['accumulated_watched_seconds'],
                         'unique_coverage_seconds' => $sRow['unique_coverage_seconds'],
+                        'rewatch_coverage_seconds' => $sRow['rewatch_coverage_seconds'],
                         'rewatch_seconds' => $sRow['rewatch_seconds'],
                         'paused_seconds' => $sRow['paused_seconds'],
                         'buffering_seconds' => $sRow['buffering_seconds'],
@@ -1108,15 +1225,21 @@ final class AnalyticsRollupService
                 }
             }
 
+            $dailyTable = $stagingRunId !== null ? 'analytics_content_daily_staging' : 'analytics_content_daily';
             foreach ($dailyCounters as $key => $counter) {
-                DB::table('analytics_content_daily')->insertOrIgnore([
-                    'id' => (string) Str::uuid7(),
+                $insertKey = [
                     'metric_date' => $counter['metric_date'],
                     'content_type' => $counter['content_type'],
                     'content_id' => $counter['content_id'],
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]);
+                ];
+                if ($stagingRunId !== null) {
+                    $insertKey['run_id'] = $stagingRunId;
+                } else {
+                    $insertKey['id'] = (string) Str::uuid7();
+                }
+                DB::table($dailyTable)->insertOrIgnore($insertKey);
 
                 $uniqueCount = isset($affectedDailyKeys[$key])
                     ? DB::table('analytics_daily_viewer_uniques')
@@ -1145,11 +1268,14 @@ final class AnalyticsRollupService
                     $updates['unique_viewers'] = $uniqueCount;
                 }
 
-                DB::table('analytics_content_daily')
+                $q = DB::table($dailyTable)
                     ->where('metric_date', $counter['metric_date'])
                     ->where('content_type', $counter['content_type'])
-                    ->where('content_id', $counter['content_id'])
-                    ->update($updates);
+                    ->where('content_id', $counter['content_id']);
+                if ($stagingRunId !== null) {
+                    $q->where('run_id', $stagingRunId);
+                }
+                $q->update($updates);
             }
 
             if ($retentionReachRows !== []) {
@@ -1158,9 +1284,9 @@ final class AnalyticsRollupService
                 }
             }
 
+            $retDailyTable = $stagingRunId !== null ? 'analytics_content_retention_daily_staging' : 'analytics_content_retention_daily';
             foreach ($retentionDailyIncrements as $dRet) {
-                DB::table('analytics_content_retention_daily')->insertOrIgnore([
-                    'id' => (string) Str::uuid7(),
+                $retInsert = [
                     'metric_date' => $dRet['metric_date'],
                     'content_type' => $dRet['content_type'],
                     'content_id' => $dRet['content_id'],
@@ -1170,7 +1296,13 @@ final class AnalyticsRollupService
                     'bucket_end_sec' => $dRet['bucket_end_sec'],
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]);
+                ];
+                if ($stagingRunId !== null) {
+                    $retInsert['run_id'] = $stagingRunId;
+                } else {
+                    $retInsert['id'] = (string) Str::uuid7();
+                }
+                DB::table($retDailyTable)->insertOrIgnore($retInsert);
 
                 $dailyReach = DB::table('analytics_retention_viewer_reach')
                     ->where('metric_date', $dRet['metric_date'])
@@ -1181,21 +1313,24 @@ final class AnalyticsRollupService
                     ->distinct()
                     ->count('viewer_key');
 
-                DB::table('analytics_content_retention_daily')
+                $rq = DB::table($retDailyTable)
                     ->where('metric_date', $dRet['metric_date'])
                     ->where('content_type', $dRet['content_type'])
                     ->where('content_id', $dRet['content_id'])
                     ->where('media_version', $dRet['media_version'])
-                    ->where('bucket_index', $dRet['bucket_index'])
-                    ->update([
-                        'viewers_reached' => $dailyReach,
-                        'watch_seconds' => DB::raw('watch_seconds + '.(int) $dRet['watch_seconds']),
-                        'replay_count' => DB::raw('replay_count + '.(int) $dRet['replay_count']),
-                        'seek_forward_count' => DB::raw('seek_forward_count + '.(int) $dRet['seek_forward_count']),
-                        'seek_backward_count' => DB::raw('seek_backward_count + '.(int) $dRet['seek_backward_count']),
-                        'abandonment_count' => DB::raw('abandonment_count + '.(int) $dRet['abandonment_count']),
-                        'updated_at' => $now,
-                    ]);
+                    ->where('bucket_index', $dRet['bucket_index']);
+                if ($stagingRunId !== null) {
+                    $rq->where('run_id', $stagingRunId);
+                }
+                $rq->update([
+                    'viewers_reached' => $dailyReach,
+                    'watch_seconds' => DB::raw('watch_seconds + '.(int) $dRet['watch_seconds']),
+                    'replay_count' => DB::raw('replay_count + '.(int) $dRet['replay_count']),
+                    'seek_forward_count' => DB::raw('seek_forward_count + '.(int) $dRet['seek_forward_count']),
+                    'seek_backward_count' => DB::raw('seek_backward_count + '.(int) $dRet['seek_backward_count']),
+                    'abandonment_count' => DB::raw('abandonment_count + '.(int) $dRet['abandonment_count']),
+                    'updated_at' => $now,
+                ]);
             }
 
             if ($updateCumulativeRetention) {

@@ -23,11 +23,11 @@ final class EnterpriseDomainAndEntityAnalyticsService
         'ppv' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::PPV_OPERATIONS_VIEW, Permissions::FINANCE_PAYMENTS_VIEW],
         'finance' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_PAYMENTS_VIEW],
         'accounting' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_ACCOUNTING_VIEW],
-        'expenses' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_EXPENSES_VIEW, Permissions::FINANCE_BUDGETS_VIEW],
+        'expenses' => [Permissions::FINANCE_EXPENSES_VIEW, Permissions::FINANCE_BUDGETS_VIEW],
         'royalties' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_ROYALTIES_VIEW],
-        'advertising' => [Permissions::ADVERTISING_CAMPAIGNS_VIEW, Permissions::FINANCE_ROYALTIES_VIEW],
-        'acquisition' => [Permissions::LICENSING_ACQUISITION_VIEW, Permissions::CONTENT_VIEW],
-        'marketing' => [Permissions::MARKETING_CAMPAIGNS_MANAGE, Permissions::ANALYTICS_AUDIENCE_VIEW],
+        'advertising' => [Permissions::ADVERTISING_CAMPAIGNS_VIEW],
+        'acquisition' => [Permissions::LICENSING_ACQUISITION_VIEW],
+        'marketing' => [Permissions::MARKETING_CAMPAIGNS_MANAGE],
         'support' => [Permissions::SUPPORT_TICKETS_MANAGE, Permissions::SUPPORT_ACCOUNTS_VIEW],
         'security' => [Permissions::SECURITY_GOVERNANCE_VIEW],
         'approvals' => [Permissions::CONTENT_APPROVE, Permissions::FINANCE_EXPENSES_APPROVE, Permissions::FINANCE_REFUNDS_APPROVE, Permissions::ADVERTISING_CAMPAIGNS_APPROVE],
@@ -47,9 +47,11 @@ final class EnterpriseDomainAndEntityAnalyticsService
         'livetv' => [Permissions::ANALYTICS_PLAYBACK_VIEW, Permissions::OPERATIONS_LIVETV_VIEW],
         'customer' => [Permissions::ADMIN_USERS_VIEW, Permissions::SUPPORT_ACCOUNTS_VIEW],
         'plan' => [Permissions::ANALYTICS_SUBSCRIPTIONS_VIEW, Permissions::SUBSCRIPTIONS_VIEW],
+        'advertising_campaign' => [Permissions::ADVERTISING_CAMPAIGNS_VIEW],
+        'marketing_campaign' => [Permissions::MARKETING_CAMPAIGNS_MANAGE],
         'campaign' => [Permissions::ADVERTISING_CAMPAIGNS_VIEW, Permissions::MARKETING_CAMPAIGNS_MANAGE],
         'advertiser' => [Permissions::ADVERTISING_CAMPAIGNS_VIEW],
-        'licensor' => [Permissions::LICENSING_ACQUISITION_VIEW, Permissions::FINANCE_ROYALTIES_VIEW],
+        'licensor' => [Permissions::LICENSING_ACQUISITION_VIEW],
         'partner' => [Permissions::PARTNERS_DIRECTORY_VIEW, Permissions::FINANCE_ROYALTIES_VIEW],
     ];
 
@@ -72,16 +74,16 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'ppv' => $this->ppvDomain($from, $to, $startUtc, $endUtc),
             'finance' => $this->financeDomain($from, $to, $hub),
             'accounting' => $this->accountingDomain($from, $to),
-            'expenses' => $this->expensesDomain($from, $to),
+            'expenses' => $this->expensesDomain($actor, $from, $to),
             'royalties' => $this->royaltiesDomain($from, $to, $hub),
             'advertising' => $this->advertisingDomain($from, $to, $startUtc, $endUtc),
-            'acquisition' => $this->acquisitionDomain($from, $to, $startUtc, $endUtc),
+            'acquisition' => $this->acquisitionDomain($actor, $from, $to, $startUtc, $endUtc),
             'marketing' => $this->marketingDomain($from, $to, $startUtc, $endUtc),
             'support' => $this->supportDomain($startUtc, $endUtc),
             'security' => $this->securityDomain($startUtc, $endUtc),
-            'approvals' => $this->approvalsDomain(),
-            'tasks' => $this->tasksDomain(),
-            'partners' => $this->partnersDomain(),
+            'approvals' => $this->approvalsDomain($actor),
+            'tasks' => $this->tasksDomain($actor),
+            'partners' => $this->partnersDomain($actor),
             default => abort(404, "Unsupported analytics domain '{$domain}'."),
         };
     }
@@ -102,26 +104,118 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'movie', 'tvshow', 'tv_show', 'season', 'episode', 'video', 'livetv' => $this->contentEntity($entityType, $entityId, $from, $to, $startUtc, $endUtc, $hub),
             'customer' => $this->customerEntity($actor, $entityId, $from, $to, $startUtc, $endUtc),
             'plan' => $this->planEntity($entityId, $from, $to, $startUtc, $endUtc),
-            'campaign' => $this->campaignEntity($entityId, $from, $to, $startUtc, $endUtc),
+            'advertising_campaign' => $this->advertisingCampaignEntity($entityId, $from, $to, $startUtc, $endUtc),
+            'marketing_campaign' => $this->marketingCampaignEntity($entityId, $from, $to, $startUtc, $endUtc),
+            'campaign' => $this->legacyDisambiguatedCampaignEntity($actor, $entityId, $from, $to, $startUtc, $endUtc),
             'advertiser' => $this->advertiserEntity($entityId, $from, $to, $startUtc, $endUtc),
-            'licensor' => $this->licensorEntity($entityId, $from, $to),
-            'partner' => $this->partnerEntity($entityId, $from, $to),
+            'licensor' => $this->licensorEntity($actor, $entityId, $from, $to),
+            'partner' => $this->partnerEntity($actor, $entityId, $from, $to),
             default => abort(404, "Unsupported entity_type '{$entityType}'."),
         };
     }
 
-    /** @param list<string> $allowed */
-    private function assertAuthorized(User $actor, array $allowed): void
+    private function isSuperOrAdmin(User $actor): bool
     {
-        if (method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin'])) {
+        return method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']);
+    }
+
+    private function hasPerm(User $actor, string $permission, ?string $resourceDepartment = null): bool
+    {
+        if ($this->isSuperOrAdmin($actor)) {
+            return true;
+        }
+
+        if ($resourceDepartment !== null && $resourceDepartment !== '') {
+            return ExplicitPermission::allowsForDepartment($actor, $permission, $resourceDepartment);
+        }
+
+        return ExplicitPermission::allows($actor, $permission);
+    }
+
+    /** @param list<string> $allowed */
+    private function assertAuthorized(User $actor, array $allowed, ?string $resourceDepartment = null): void
+    {
+        if ($this->isSuperOrAdmin($actor)) {
             return;
         }
         foreach ($allowed as $perm) {
-            if (ExplicitPermission::allows($actor, $perm)) {
+            if ($this->hasPerm($actor, $perm, $resourceDepartment)) {
                 return;
             }
         }
         abort(403, 'You do not have permission to view this analytics summary.');
+    }
+
+    /**
+     * Returns null if actor has unrestricted/global department access for $permission,
+     * or the explicit list of permitted department UUIDs when department-scoped.
+     *
+     * @return list<string>|null
+     */
+    private function scopedDepartmentIds(User $actor, string $permission): ?array
+    {
+        if ($this->isSuperOrAdmin($actor)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_MANAGE)
+            || ExplicitPermission::allows($actor, Permissions::ADMIN_ROLES_UPDATE)) {
+            return null;
+        }
+
+        if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
+            return null;
+        }
+
+        $memberDeptIds = DB::table('admin_department_staff as ds')
+            ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
+            ->where('ds.user_id', $actor->getKey())
+            ->where('d.is_active', true)
+            ->pluck('d.id')
+            ->map(fn ($id): string => (string) $id)
+            ->all();
+
+        // Check department-scoped temporary grants even if user has no permanent global grant.
+        $tempScopes = Schema::hasTable('admin_temporary_permissions')
+            ? DB::table('admin_temporary_permissions')
+                ->where('grantee_id', $actor->getKey())
+                ->where('permission', $permission)
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->where('expires_at', '>', now('UTC'))
+                ->pluck('department_scope')
+                ->all()
+            : [];
+
+        $hasUnscopedTemp = false;
+        $scopedTempIds = [];
+        foreach ($tempScopes as $scope) {
+            $trim = trim((string) ($scope ?? ''));
+            if ($trim === '') {
+                $hasUnscopedTemp = true;
+            } else {
+                $deptId = DB::table('admin_departments')
+                    ->where('is_active', true)
+                    ->where(function ($q) use ($trim): void {
+                        $q->where('slug', $trim)->orWhere('id', $trim);
+                    })
+                    ->value('id');
+                if ($deptId !== null) {
+                    $scopedTempIds[] = (string) $deptId;
+                }
+            }
+        }
+
+        if ($memberDeptIds !== []) {
+            if ($scopedTempIds !== [] && ! $hasUnscopedTemp && ! ExplicitPermission::allows($actor, $permission)) {
+                return array_values(array_intersect($memberDeptIds, $scopedTempIds));
+            }
+
+            return $memberDeptIds;
+        }
+
+        if ($scopedTempIds !== [] && ! $hasUnscopedTemp) {
+            return array_values(array_unique($scopedTempIds));
+        }
+
+        return null;
     }
 
     private function catalogDomain(string $from, string $to, EnterpriseAnalyticsHubService $hub): array
@@ -402,11 +496,16 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function expensesDomain(string $from, string $to): array
+    private function expensesDomain(User $actor, string $from, string $to): array
     {
+        $deptIds = $this->scopedDepartmentIds($actor, Permissions::FINANCE_EXPENSES_VIEW);
+        $hasDeptCol = Schema::hasColumn('finance_expense_claims', 'department_id');
+
         $byCat = DB::table('finance_expense_claims')
             ->whereBetween('incurred_on', [$from, $to])
             ->where('currency', 'BDT')
+            ->when($deptIds !== null && $hasDeptCol, fn ($q) => $q->whereIn('department_id', $deptIds))
+            ->when($deptIds !== null && ! $hasDeptCol, fn ($q) => $q->whereRaw('1 = 0'))
             ->selectRaw("category, SUM(CASE WHEN status='approved' AND paid_at IS NOT NULL THEN amount_minor ELSE 0 END) as paid_minor, SUM(CASE WHEN status='approved' AND paid_at IS NULL THEN amount_minor ELSE 0 END) as unpaid_minor")
             ->groupBy('category')
             ->orderByDesc('paid_minor')
@@ -414,6 +513,8 @@ final class EnterpriseDomainAndEntityAnalyticsService
 
         $byStatus = DB::table('finance_expense_claims')
             ->whereBetween('incurred_on', [$from, $to])
+            ->when($deptIds !== null && $hasDeptCol, fn ($q) => $q->whereIn('department_id', $deptIds))
+            ->when($deptIds !== null && ! $hasDeptCol, fn ($q) => $q->whereRaw('1 = 0'))
             ->selectRaw("CASE WHEN status='approved' AND paid_at IS NOT NULL THEN 'paid' ELSE status END as state, COUNT(*) as total")
             ->groupBy('state')
             ->get();
@@ -529,17 +630,25 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function acquisitionDomain(string $from, string $to, string $startUtc, string $endUtc): array
+    private function acquisitionDomain(User $actor, string $from, string $to, string $startUtc, string $endUtc): array
     {
+        $deptIds = $this->scopedDepartmentIds($actor, Permissions::LICENSING_ACQUISITION_VIEW);
+        $oppHasDept = Schema::hasTable('content_acquisition_opportunities') && Schema::hasColumn('content_acquisition_opportunities', 'department_id');
+        $contractHasDept = Schema::hasTable('content_rights_contracts') && Schema::hasColumn('content_rights_contracts', 'department_id');
+
         $pipeline = Schema::hasTable('content_acquisition_opportunities')
             ? DB::table('content_acquisition_opportunities')
                 ->whereBetween('created_at', [$startUtc, $endUtc])
+                ->when($deptIds !== null && $oppHasDept, fn ($q) => $q->whereIn('department_id', $deptIds))
+                ->when($deptIds !== null && ! $oppHasDept, fn ($q) => $q->whereRaw('1 = 0'))
                 ->selectRaw('stage, COUNT(*) as total')
                 ->groupBy('stage')
                 ->get()
             : collect();
 
         $contracts = DB::table('content_rights_contracts')
+            ->when($deptIds !== null && $contractHasDept, fn ($q) => $q->whereIn('department_id', $deptIds))
+            ->when($deptIds !== null && ! $contractHasDept, fn ($q) => $q->whereRaw('1 = 0'))
             ->selectRaw('status, COUNT(*) as total')
             ->groupBy('status')
             ->get();
@@ -696,46 +805,85 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function approvalsDomain(): array
+    private function approvalsDomain(User $actor): array
     {
-        $contentReviews = Schema::hasTable('admin_content_review_submissions')
-            ? DB::table('admin_content_review_submissions')->selectRaw('status, COUNT(*) as total')->groupBy('status')->get()
-            : collect();
+        $canContent = $this->hasPerm($actor, Permissions::CONTENT_APPROVE);
+        $canRefunds = $this->hasPerm($actor, Permissions::FINANCE_REFUNDS_APPROVE);
+        $canExpenses = $this->hasPerm($actor, Permissions::FINANCE_EXPENSES_APPROVE);
+        $canAds = $this->hasPerm($actor, Permissions::ADVERTISING_CAMPAIGNS_APPROVE);
 
-        $pendingRefunds = DB::table('refund_requests')->where('status', 'pending')->count();
-        $pendingExpenses = DB::table('finance_expense_claims')->where('status', 'pending_approval')->count();
-        $pendingReviews = (int) $contentReviews->where('status', 'in_review')->sum('total');
+        $kpis = [];
+        $queueCats = [];
+        $queueCounts = [];
+        $charts = [];
+
+        if ($canContent && Schema::hasTable('admin_content_review_submissions')) {
+            $contentReviews = DB::table('admin_content_review_submissions')
+                ->selectRaw('status, COUNT(*) as total')
+                ->groupBy('status')
+                ->get();
+            $pendingReviews = (int) $contentReviews->where('status', 'in_review')->sum('total');
+            $kpis[] = ['label' => 'Pending Content Reviews', 'value' => $pendingReviews];
+            $queueCats[] = 'Content Review';
+            $queueCounts[] = $pendingReviews;
+            $charts[] = [
+                'title' => 'Content Submission Decisions',
+                'type' => 'donut',
+                'categories' => $contentReviews->pluck('status')->all(),
+                'series' => $contentReviews->pluck('total')->map(fn ($v) => (int) $v)->all(),
+            ];
+        }
+
+        if ($canRefunds) {
+            $pendingRefunds = DB::table('refund_requests')->where('status', 'pending')->count();
+            $kpis[] = ['label' => 'Pending Refunds', 'value' => $pendingRefunds];
+            $queueCats[] = 'Refund Requests';
+            $queueCounts[] = $pendingRefunds;
+        }
+
+        if ($canExpenses) {
+            $pendingExpenses = DB::table('finance_expense_claims')->where('status', 'pending_approval')->count();
+            $kpis[] = ['label' => 'Pending Expense Claims', 'value' => $pendingExpenses];
+            $queueCats[] = 'Expense Claims';
+            $queueCounts[] = $pendingExpenses;
+        }
+
+        if ($canAds && Schema::hasTable('ad_display_campaigns')) {
+            $pendingAds = DB::table('ad_display_campaigns')->where('status', 'pending_approval')->count();
+            $kpis[] = ['label' => 'Pending Ad Approvals', 'value' => $pendingAds];
+            $queueCats[] = 'Ad Campaigns';
+            $queueCounts[] = $pendingAds;
+        }
+
+        if ($queueCats !== []) {
+            array_unshift($charts, [
+                'title' => 'Authorized Pending Approval Queues',
+                'type' => 'bar',
+                'horizontal' => true,
+                'categories' => $queueCats,
+                'series' => [['name' => 'Pending', 'data' => $queueCounts]],
+            ]);
+        }
 
         return [
             'domain' => 'approvals',
-            'kpis' => [
-                ['label' => 'Pending Content Reviews', 'value' => $pendingReviews],
-                ['label' => 'Pending Refunds', 'value' => $pendingRefunds],
-                ['label' => 'Pending Expense Claims', 'value' => $pendingExpenses],
-            ],
-            'charts' => [
-                [
-                    'title' => 'Pending Approval Queues',
-                    'type' => 'bar',
-                    'horizontal' => true,
-                    'categories' => ['Content Review', 'Refund Requests', 'Expense Claims'],
-                    'series' => [['name' => 'Pending', 'data' => [$pendingReviews, $pendingRefunds, $pendingExpenses]]],
-                ],
-                [
-                    'title' => 'Content Submission Decisions',
-                    'type' => 'donut',
-                    'categories' => $contentReviews->pluck('status')->all(),
-                    'series' => $contentReviews->pluck('total')->map(fn ($v) => (int) $v)->all(),
-                ],
-            ],
+            'kpis' => $kpis,
+            'charts' => $charts,
         ];
     }
 
-    private function tasksDomain(): array
+    private function tasksDomain(User $actor): array
     {
-        $byStatus = DB::table('admin_tasks')->selectRaw('status, COUNT(*) as total')->groupBy('status')->get();
-        $byPriority = DB::table('admin_tasks')->selectRaw('priority, COUNT(*) as total')->groupBy('priority')->get();
-        $overdue = DB::table('admin_tasks')
+        $deptIds = $this->scopedDepartmentIds($actor, Permissions::ADMIN_TASKS_VIEW);
+        $hasDeptCol = Schema::hasColumn('admin_tasks', 'department_id');
+
+        $baseQuery = fn () => DB::table('admin_tasks')
+            ->when($deptIds !== null && $hasDeptCol, fn ($q) => $q->whereIn('department_id', $deptIds))
+            ->when($deptIds !== null && ! $hasDeptCol, fn ($q) => $q->whereRaw('1 = 0'));
+
+        $byStatus = $baseQuery()->selectRaw('status, COUNT(*) as total')->groupBy('status')->get();
+        $byPriority = $baseQuery()->selectRaw('priority, COUNT(*) as total')->groupBy('priority')->get();
+        $overdue = $baseQuery()
             ->whereIn('status', ['open', 'in_progress'])
             ->whereNotNull('due_at')
             ->where('due_at', '<', now('UTC'))
@@ -743,6 +891,7 @@ final class EnterpriseDomainAndEntityAnalyticsService
 
         return [
             'domain' => 'tasks',
+            'department_scoped' => $deptIds !== null,
             'kpis' => [
                 ['label' => 'Total Tasks', 'value' => (int) $byStatus->sum('total')],
                 ['label' => 'Overdue Active Tasks', 'value' => $overdue],
@@ -764,13 +913,14 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function partnersDomain(): array
+    private function partnersDomain(User $actor): array
     {
         $byStatus = DB::table('commercial_partners')->selectRaw('status, COUNT(*) as total')->groupBy('status')->get();
         $byType = DB::table('commercial_partners')->selectRaw('partner_type, COUNT(*) as total')->groupBy('partner_type')->get();
 
         return [
             'domain' => 'partners',
+            'financial_access_authorized' => $this->hasPerm($actor, Permissions::FINANCE_ROYALTIES_VIEW),
             'kpis' => [
                 ['label' => 'Total Commercial Partners', 'value' => (int) $byStatus->sum('total')],
                 ['label' => 'Active Partners', 'value' => (int) $byStatus->where('status', 'active')->sum('total')],
@@ -875,10 +1025,10 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'supports_preview' => $supportsPreview,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
-                ['label' => 'Qualified Views', 'value' => (int) $daily->sum('qualified_views')],
-                ['label' => 'Unique Viewers', 'value' => $uniqueViewers],
-                ['label' => 'Watch Hours', 'value' => round(((int) $daily->sum('watch_seconds')) / 3600, 2)],
-                ['label' => 'Completion Rate', 'value' => $starts > 0 ? round(($completions / $starts) * 100, 2).'%' : 'Unavailable'],
+                ['label' => 'Qualified Views', 'value' => (int) $daily->sum('qualified_views'), 'period_scope' => 'selected_period'],
+                ['label' => 'Unique Viewers', 'value' => $uniqueViewers, 'period_scope' => 'selected_period'],
+                ['label' => 'Watch Hours', 'value' => round(((int) $daily->sum('watch_seconds')) / 3600, 2), 'period_scope' => 'selected_period'],
+                ['label' => 'Completion Rate', 'value' => $starts > 0 ? round(($completions / $starts) * 100, 2).'%' : 'Unavailable', 'period_scope' => 'selected_period'],
             ],
             'charts' => $charts,
         ];
@@ -890,43 +1040,68 @@ final class EnterpriseDomainAndEntityAnalyticsService
         abort_if($user === null, 404, 'Customer not found.');
         $name = trim("{$user->first_name} {$user->last_name}") ?: "Customer #{$customerId}";
 
-        $canPlayback = ExplicitPermission::allows($actor, Permissions::SUPPORT_PLAYBACK_VIEW)
-            || (method_exists($actor, 'hasAnyRole') && $actor->hasAnyRole(['super-admin', 'admin']));
+        $canPlayback = $this->hasPerm($actor, Permissions::SUPPORT_PLAYBACK_VIEW)
+            || $this->hasPerm($actor, Permissions::ANALYTICS_PLAYBACK_VIEW);
+        $canFinance = $this->hasPerm($actor, Permissions::FINANCE_PAYMENTS_VIEW)
+            || $this->hasPerm($actor, Permissions::ANALYTICS_REVENUE_VIEW);
+        $canSubscriptions = $this->hasPerm($actor, Permissions::SUBSCRIPTIONS_VIEW)
+            || $this->hasPerm($actor, Permissions::SUBSCRIPTIONS_SUBSCRIBERS_VIEW)
+            || $this->hasPerm($actor, Permissions::SUPPORT_ACCOUNTS_VIEW);
+        $canSupport = $this->hasPerm($actor, Permissions::SUPPORT_TICKETS_MANAGE)
+            || $this->hasPerm($actor, Permissions::SUPPORT_ACCOUNTS_VIEW);
+
+        // Use validated canonical playback rollups rather than raw analytics_events.SUM(watched_seconds)
         $daily = $canPlayback
-            ? DB::table('analytics_events')
+            ? DB::table('analytics_session_rollups')
                 ->where('user_id', $customerId)
-                ->whereBetween('occurred_at', [$startUtc, $endUtc])
-                ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d, COUNT(*) as events_count, COALESCE(SUM(watched_seconds), 0) as watch_seconds")
+                ->whereRaw('COALESCE(last_heartbeat_at, first_started_at, updated_at) BETWEEN ? AND ?', [$startUtc, $endUtc])
+                ->selectRaw("DATE(CONVERT_TZ(COALESCE(last_heartbeat_at, first_started_at, updated_at), '+00:00', '+06:00')) as d, COUNT(*) as sessions_count, COALESCE(SUM(accumulated_watched_seconds), 0) as watch_seconds")
                 ->groupBy('d')
                 ->orderBy('d')
                 ->get()
             : collect();
 
-        $totalSpentMinor = (int) DB::table('verified_payments')
-            ->where('user_id', $customerId)
-            ->where('currency', 'BDT')
-            ->whereNotNull('fulfilled_at')
-            ->sum('amount_minor');
+        $kpis = [];
+        if ($canFinance) {
+            $totalSpentMinor = (int) DB::table('verified_payments')
+                ->where('user_id', $customerId)
+                ->where('currency', 'BDT')
+                ->whereNotNull('fulfilled_at')
+                ->sum('amount_minor');
+            $kpis[] = ['label' => 'Lifetime Paid (BDT)', 'value_minor' => $totalSpentMinor, 'currency' => 'BDT', 'period_scope' => 'lifetime'];
+            if (Schema::hasTable('pay_per_views')) {
+                $kpis[] = ['label' => 'PPV Purchases', 'value' => DB::table('pay_per_views')->where('user_id', $customerId)->count(), 'period_scope' => 'lifetime'];
+            }
+        } else {
+            $kpis[] = ['label' => 'Lifetime Paid (BDT)', 'value' => 'Restricted', 'status' => 'restricted', 'period_scope' => 'lifetime'];
+        }
+
+        if ($canSubscriptions) {
+            $kpis[] = ['label' => 'Active Subscriptions', 'value' => DB::table('subscriptions')->where('user_id', $customerId)->where('status', 'active')->whereNull('deleted_at')->count(), 'period_scope' => 'current_snapshot'];
+        }
+        if ($canSupport) {
+            $kpis[] = ['label' => 'Support Tickets', 'value' => DB::table('support_tickets')->where('customer_id', $customerId)->count(), 'period_scope' => 'lifetime'];
+        }
+        if ($canPlayback) {
+            $kpis[] = ['label' => 'Validated Watch Minutes', 'value' => round(((int) $daily->sum('watch_seconds')) / 60, 1), 'period_scope' => 'selected_period'];
+        }
 
         return [
             'entity_type' => 'customer',
             'entity_id' => $customerId,
             'title' => $name,
+            'financial_access_authorized' => $canFinance,
+            'playback_access_authorized' => $canPlayback,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
-            'kpis' => [
-                ['label' => 'Lifetime Paid (BDT)', 'value_minor' => $totalSpentMinor, 'currency' => 'BDT'],
-                ['label' => 'Active Subscriptions', 'value' => DB::table('subscriptions')->where('user_id', $customerId)->where('status', 'active')->whereNull('deleted_at')->count()],
-                ['label' => 'PPV Purchases', 'value' => Schema::hasTable('pay_per_views') ? DB::table('pay_per_views')->where('user_id', $customerId)->count() : 0],
-                ['label' => 'Support Tickets', 'value' => DB::table('support_tickets')->where('customer_id', $customerId)->count()],
-            ],
-            'charts' => [
+            'kpis' => $kpis,
+            'charts' => $canPlayback ? [
                 [
-                    'title' => 'Customer Playback Watch Minutes',
+                    'title' => 'Customer Validated Playback Watch Minutes',
                     'type' => 'bar',
                     'categories' => $daily->pluck('d')->all(),
                     'series' => [['name' => 'Watch Minutes', 'data' => $daily->map(fn ($r) => round(((int) $r->watch_seconds) / 60, 1))->all()]],
                 ],
-            ],
+            ] : [],
         ];
     }
 
@@ -952,9 +1127,9 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'title' => (string) $plan->name,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
-                ['label' => 'Plan Revenue (BDT)', 'value_minor' => (int) $daily->sum('revenue_minor'), 'currency' => 'BDT'],
-                ['label' => 'Purchases in Window', 'value' => (int) $daily->sum('purchases')],
-                ['label' => 'Current Active Subscriptions', 'value' => DB::table('subscriptions')->where('plan_id', $plan->id)->where('status', 'active')->whereNull('deleted_at')->count()],
+                ['label' => 'Plan Revenue (BDT)', 'value_minor' => (int) $daily->sum('revenue_minor'), 'currency' => 'BDT', 'period_scope' => 'selected_period'],
+                ['label' => 'Purchases in Window', 'value' => (int) $daily->sum('purchases'), 'period_scope' => 'selected_period'],
+                ['label' => 'Current Active Subscriptions', 'value' => DB::table('subscriptions')->where('plan_id', $plan->id)->where('status', 'active')->whereNull('deleted_at')->count(), 'period_scope' => 'current_snapshot'],
             ],
             'charts' => [
                 [
@@ -968,55 +1143,189 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function campaignEntity(string $campaignId, string $from, string $to, string $startUtc, string $endUtc): array
+    private function legacyDisambiguatedCampaignEntity(User $actor, string $campaignId, string $from, string $to, string $startUtc, string $endUtc): array
     {
-        $camp = DB::table('ad_display_campaigns')->where('id', $campaignId)->first();
-        if ($camp) {
-            $daily = DB::table('ad_delivery_events')
-                ->where('campaign_id', $campaignId)
-                ->whereBetween('occurred_at', [$startUtc, $endUtc])
-                ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d, SUM(CASE WHEN consent_verified=1 AND event_type='impression' THEN 1 ELSE 0 END) as imps, SUM(CASE WHEN consent_verified=1 AND event_type='click' THEN 1 ELSE 0 END) as clicks")
-                ->groupBy('d')
-                ->orderBy('d')
-                ->get();
+        if (DB::table('ad_display_campaigns')->where('id', $campaignId)->exists()) {
+            $this->assertAuthorized($actor, [Permissions::ADVERTISING_CAMPAIGNS_VIEW]);
 
-            return [
-                'entity_type' => 'campaign',
-                'entity_id' => $campaignId,
-                'title' => (string) $camp->name,
-                'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
-                'kpis' => [
-                    ['label' => 'Budget (BDT)', 'value_minor' => (int) $camp->budget_minor, 'currency' => (string) $camp->currency],
-                    ['label' => 'Verified Impressions', 'value' => (int) $daily->sum('imps')],
-                    ['label' => 'Verified Clicks', 'value' => (int) $daily->sum('clicks')],
-                ],
-                'charts' => [
-                    [
-                        'title' => 'Daily Verified Campaign Delivery',
-                        'type' => 'bar',
-                        'categories' => $daily->pluck('d')->all(),
-                        'series' => [
-                            ['name' => 'Impressions', 'data' => $daily->pluck('imps')->map(fn ($v) => (int) $v)->all()],
-                            ['name' => 'Clicks', 'data' => $daily->pluck('clicks')->map(fn ($v) => (int) $v)->all()],
-                        ],
-                    ],
-                ],
-            ];
+            return $this->advertisingCampaignEntity($campaignId, $from, $to, $startUtc, $endUtc);
         }
 
-        $mkt = Schema::hasTable('marketing_campaigns') ? DB::table('marketing_campaigns')->where('id', $campaignId)->first() : null;
-        abort_if($mkt === null, 404, 'Campaign not found.');
+        if (Schema::hasTable('marketing_campaigns') && DB::table('marketing_campaigns')->where('id', $campaignId)->exists()) {
+            $this->assertAuthorized($actor, [Permissions::MARKETING_CAMPAIGNS_MANAGE]);
+
+            return $this->marketingCampaignEntity($campaignId, $from, $to, $startUtc, $endUtc);
+        }
+
+        abort(404, 'Campaign not found.');
+    }
+
+    private function advertisingCampaignEntity(string $campaignId, string $from, string $to, string $startUtc, string $endUtc): array
+    {
+        $camp = DB::table('ad_display_campaigns')->where('id', $campaignId)->first();
+        abort_if($camp === null, 404, 'Advertising campaign not found.');
+
+        $daily = DB::table('ad_delivery_events')
+            ->where('campaign_id', $campaignId)
+            ->whereBetween('occurred_at', [$startUtc, $endUtc])
+            ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d, SUM(CASE WHEN consent_verified=1 AND event_type='impression' THEN 1 ELSE 0 END) as imps, SUM(CASE WHEN consent_verified=1 AND event_type='click' THEN 1 ELSE 0 END) as clicks")
+            ->groupBy('d')
+            ->orderBy('d')
+            ->get();
+
+        $imps = (int) $daily->sum('imps');
+        $clicks = (int) $daily->sum('clicks');
 
         return [
-            'entity_type' => 'campaign',
+            'entity_type' => 'advertising_campaign',
             'entity_id' => $campaignId,
-            'title' => (string) ($mkt->name ?? $mkt->title ?? "Campaign #{$campaignId}"),
+            'title' => (string) $camp->name,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
-                ['label' => 'Status', 'value' => (string) ($mkt->status ?? 'unknown')],
-                ['label' => 'Budget (BDT)', 'value_minor' => (int) ($mkt->budget_minor ?? 0), 'currency' => 'BDT'],
+                ['label' => 'Campaign Budget (BDT)', 'value_minor' => (int) $camp->budget_minor, 'currency' => (string) ($camp->currency ?: 'BDT'), 'period_scope' => 'lifetime'],
+                ['label' => 'Verified Impressions', 'value' => $imps, 'period_scope' => 'selected_period'],
+                ['label' => 'Verified Clicks', 'value' => $clicks, 'period_scope' => 'selected_period'],
+                ['label' => 'Verified CTR', 'value' => $imps > 0 ? round(($clicks / $imps) * 100, 2).'%' : 'Unavailable', 'period_scope' => 'selected_period'],
             ],
-            'charts' => [],
+            'charts' => [
+                [
+                    'title' => 'Daily Verified Campaign Delivery',
+                    'type' => 'bar',
+                    'categories' => $daily->pluck('d')->all(),
+                    'series' => [
+                        ['name' => 'Impressions', 'data' => $daily->pluck('imps')->map(fn ($v) => (int) $v)->all()],
+                        ['name' => 'Clicks', 'data' => $daily->pluck('clicks')->map(fn ($v) => (int) $v)->all()],
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    private function marketingCampaignEntity(string $campaignId, string $from, string $to, string $startUtc, string $endUtc): array
+    {
+        $mkt = Schema::hasTable('marketing_campaigns') ? DB::table('marketing_campaigns')->where('id', $campaignId)->first() : null;
+        abort_if($mkt === null, 404, 'Marketing campaign not found.');
+
+        $daily = Schema::hasTable('marketing_campaign_deliveries')
+            ? DB::table('marketing_campaign_deliveries')
+                ->where('campaign_id', $mkt->id)
+                ->whereRaw('COALESCE(sent_at, created_at) BETWEEN ? AND ?', [$startUtc, $endUtc])
+                ->selectRaw("DATE(CONVERT_TZ(COALESCE(sent_at, created_at), '+00:00', '+06:00')) as d, COUNT(*) as queued, SUM(CASE WHEN sent_at IS NOT NULL THEN 1 ELSE 0 END) as sent, SUM(CASE WHEN opened_at IS NOT NULL THEN 1 ELSE 0 END) as opened, SUM(CASE WHEN clicked_at IS NOT NULL THEN 1 ELSE 0 END) as clicked")
+                ->groupBy('d')
+                ->orderBy('d')
+                ->get()
+            : collect();
+
+        $sent = (int) $daily->sum('sent');
+        $opened = (int) $daily->sum('opened');
+        $clicked = (int) $daily->sum('clicked');
+
+        $engagedUsers = Schema::hasTable('marketing_campaign_deliveries')
+            ? DB::table('marketing_campaign_deliveries')
+                ->where('campaign_id', $mkt->id)
+                ->whereNotNull('sent_at')
+                ->where('sent_at', '<=', $endUtc)
+                ->selectRaw('user_id, MIN(sent_at) as first_touch_at, MAX(CASE WHEN clicked_at IS NOT NULL THEN 1 ELSE 0 END) as has_click')
+                ->groupBy('user_id')
+                ->get()
+            : collect();
+
+        $registrationConversions = 0;
+        $trialConversions = 0;
+        $paidConversions = 0;
+        $attributedRevenueMinor = 0;
+        $couponRedemptions = 0;
+
+        if ($engagedUsers->isNotEmpty()) {
+            $firstTouchMap = $engagedUsers->pluck('first_touch_at', 'user_id');
+            $userIds = $engagedUsers->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+
+            $usersCreated = DB::table('users')
+                ->whereIn('id', $userIds)
+                ->whereBetween('created_at', [$startUtc, $endUtc])
+                ->pluck('created_at', 'id');
+            foreach ($usersCreated as $uid => $createdAt) {
+                $touch = $firstTouchMap->get($uid);
+                if ($touch && Carbon::parse((string) $createdAt, 'UTC')->gte(Carbon::parse((string) $touch, 'UTC'))) {
+                    $registrationConversions++;
+                }
+            }
+
+            $trialRows = DB::table('subscriptions')
+                ->whereIn('user_id', $userIds)
+                ->where('is_trial', 1)
+                ->whereBetween('created_at', [$startUtc, $endUtc])
+                ->get(['user_id', 'created_at']);
+            $trialConvertedUsers = [];
+            foreach ($trialRows as $row) {
+                $touch = $firstTouchMap->get($row->user_id);
+                if ($touch && Carbon::parse((string) $row->created_at, 'UTC')->gte(Carbon::parse((string) $touch, 'UTC'))) {
+                    $trialConvertedUsers[$row->user_id] = true;
+                }
+            }
+            $trialConversions = count($trialConvertedUsers);
+
+            $paymentRows = DB::table('verified_payments')
+                ->whereIn('user_id', $userIds)
+                ->where('currency', 'BDT')
+                ->whereNotNull('fulfilled_at')
+                ->whereBetween('fulfilled_at', [$startUtc, $endUtc])
+                ->get(['user_id', 'amount_minor', 'fulfilled_at']);
+            $paidUsers = [];
+            foreach ($paymentRows as $p) {
+                $touch = $firstTouchMap->get($p->user_id);
+                if ($touch && Carbon::parse((string) $p->fulfilled_at, 'UTC')->gte(Carbon::parse((string) $touch, 'UTC'))) {
+                    $paidUsers[$p->user_id] = true;
+                    $attributedRevenueMinor += (int) $p->amount_minor;
+                }
+            }
+            $paidConversions = count($paidUsers);
+        }
+
+        if (! empty($mkt->coupon_id) && Schema::hasTable('subscription_coupon_reservations')) {
+            $couponRedemptions = (int) DB::table('subscription_coupon_reservations')
+                ->where('coupon_id', $mkt->coupon_id)
+                ->whereBetween('created_at', [$startUtc, $endUtc])
+                ->count();
+        }
+
+        $openRate = $sent > 0 ? round(($opened / $sent) * 100, 2).'%' : 'Unavailable';
+        $ctr = $sent > 0 ? round(($clicked / $sent) * 100, 2).'%' : 'Unavailable';
+
+        return [
+            'entity_type' => 'marketing_campaign',
+            'entity_id' => (string) $mkt->id,
+            'title' => (string) $mkt->name,
+            'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+            'kpis' => [
+                ['label' => 'Campaign Status', 'value' => (string) $mkt->status, 'period_scope' => 'current_snapshot'],
+                ['label' => 'Messages Sent', 'value' => $sent, 'period_scope' => 'selected_period'],
+                ['label' => 'Open Rate / CTR', 'value' => "{$openRate} / {$ctr}", 'period_scope' => 'selected_period'],
+                ['label' => 'Registrations / Trials', 'value' => "{$registrationConversions} / {$trialConversions}", 'period_scope' => 'selected_period'],
+                ['label' => 'Paid Conversions', 'value' => $paidConversions, 'period_scope' => 'selected_period'],
+                ['label' => 'Attributed Revenue (BDT)', 'value_minor' => $attributedRevenueMinor, 'currency' => 'BDT', 'period_scope' => 'selected_period'],
+                ['label' => 'Coupon Reservations', 'value' => $couponRedemptions, 'period_scope' => 'selected_period'],
+                ['label' => 'Campaign Expenditure / CAC', 'value' => 'Unavailable (no campaign-level expense ledger link)', 'status' => 'unavailable', 'period_scope' => 'selected_period'],
+            ],
+            'charts' => [
+                [
+                    'title' => 'Daily Delivery & Engagement Funnel',
+                    'type' => 'bar',
+                    'categories' => $daily->pluck('d')->all(),
+                    'series' => [
+                        ['name' => 'Sent', 'data' => $daily->pluck('sent')->map(fn ($v) => (int) $v)->all()],
+                        ['name' => 'Opened', 'data' => $daily->pluck('opened')->map(fn ($v) => (int) $v)->all()],
+                        ['name' => 'Clicked', 'data' => $daily->pluck('clicked')->map(fn ($v) => (int) $v)->all()],
+                    ],
+                ],
+                [
+                    'title' => 'Campaign Conversion Funnel',
+                    'type' => 'bar',
+                    'horizontal' => true,
+                    'categories' => ['Sent', 'Opened', 'Clicked', 'Trial Conversions', 'Paid Conversions'],
+                    'series' => [['name' => 'Count', 'data' => [$sent, $opened, $clicked, $trialConversions, $paidConversions]]],
+                ],
+            ],
         ];
     }
 
@@ -1035,8 +1344,8 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'title' => (string) $adv->name,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
-                ['label' => 'Campaigns', 'value' => $campaigns->count()],
-                ['label' => 'Total Invoiced (BDT)', 'value_minor' => $invoicedMinor, 'currency' => (string) ($adv->currency ?: 'BDT')],
+                ['label' => 'Campaigns', 'value' => $campaigns->count(), 'period_scope' => 'current_snapshot'],
+                ['label' => 'Total Invoiced (BDT)', 'value_minor' => $invoicedMinor, 'currency' => (string) ($adv->currency ?: 'BDT'), 'period_scope' => 'lifetime'],
             ],
             'charts' => [
                 [
@@ -1051,10 +1360,14 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function licensorEntity(string $licensorId, string $from, string $to): array
+    private function licensorEntity(User $actor, string $licensorId, string $from, string $to): array
     {
         $lic = DB::table('content_acquisition_licensors')->where('id', $licensorId)->first();
         abort_if($lic === null, 404, 'Licensor not found.');
+        $dept = $lic->department_id ?? null;
+        if ($dept !== null && $dept !== '') {
+            $this->assertAuthorized($actor, [Permissions::LICENSING_ACQUISITION_VIEW], (string) $dept);
+        }
         $name = (string) ($lic->display_name ?: $lic->legal_name);
         $opps = DB::table('content_acquisition_opportunities')->where('licensor_id', $licensorId)->selectRaw('stage, COUNT(*) as total')->groupBy('stage')->get();
 
@@ -1064,8 +1377,8 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'title' => $name,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
-                ['label' => 'Opportunities', 'value' => (int) $opps->sum('total')],
-                ['label' => 'Status', 'value' => (string) $lic->status],
+                ['label' => 'Opportunities', 'value' => (int) $opps->sum('total'), 'period_scope' => 'current_snapshot'],
+                ['label' => 'Status', 'value' => (string) $lic->status, 'period_scope' => 'current_snapshot'],
             ],
             'charts' => [
                 [
@@ -1078,11 +1391,30 @@ final class EnterpriseDomainAndEntityAnalyticsService
         ];
     }
 
-    private function partnerEntity(string $partnerId, string $from, string $to): array
+    private function partnerEntity(User $actor, string $partnerId, string $from, string $to): array
     {
         $partner = DB::table('commercial_partners')->where('id', $partnerId)->first();
         abort_if($partner === null, 404, 'Commercial partner not found.');
         $name = (string) ($partner->display_name ?: $partner->legal_name);
+
+        $canRoyalties = $this->hasPerm($actor, Permissions::FINANCE_ROYALTIES_VIEW)
+            || $this->hasPerm($actor, Permissions::ANALYTICS_REVENUE_VIEW);
+
+        if (! $canRoyalties) {
+            return [
+                'entity_type' => 'partner',
+                'entity_id' => $partnerId,
+                'title' => $name,
+                'financial_access_restricted' => true,
+                'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
+                'kpis' => [
+                    ['label' => 'Partner Type', 'value' => (string) $partner->partner_type, 'period_scope' => 'current_snapshot'],
+                    ['label' => 'Status', 'value' => (string) $partner->status, 'period_scope' => 'current_snapshot'],
+                    ['label' => 'Royalty Financials', 'value' => 'Restricted', 'status' => 'restricted', 'period_scope' => 'lifetime'],
+                ],
+                'charts' => [],
+            ];
+        }
 
         $statements = DB::table('royalty_statements')
             ->where('partner_id', $partnerId)
@@ -1096,11 +1428,12 @@ final class EnterpriseDomainAndEntityAnalyticsService
             'entity_type' => 'partner',
             'entity_id' => $partnerId,
             'title' => $name,
+            'financial_access_restricted' => false,
             'window' => ['from' => $from, 'to' => $to, 'timezone' => 'Asia/Dhaka'],
             'kpis' => [
-                ['label' => 'Total Net Payable (BDT)', 'value_minor' => (int) $statements->sum('net_payable_minor'), 'currency' => 'BDT'],
-                ['label' => 'Statements Count', 'value' => DB::table('royalty_statements')->where('partner_id', $partnerId)->count()],
-                ['label' => 'Status', 'value' => (string) $partner->status],
+                ['label' => 'Total Net Payable (BDT)', 'value_minor' => (int) $statements->sum('net_payable_minor'), 'currency' => 'BDT', 'period_scope' => 'lifetime'],
+                ['label' => 'Statements Count', 'value' => DB::table('royalty_statements')->where('partner_id', $partnerId)->count(), 'period_scope' => 'lifetime'],
+                ['label' => 'Status', 'value' => (string) $partner->status, 'period_scope' => 'current_snapshot'],
             ],
             'charts' => [
                 [

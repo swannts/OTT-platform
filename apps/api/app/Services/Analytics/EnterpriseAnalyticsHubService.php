@@ -1264,7 +1264,19 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->selectRaw('device_class, COUNT(DISTINCT viewer_key) as viewers')
             ->groupBy('device_class')
             ->orderByDesc('viewers')
-            ->get();
+            ->get()
+            ->map(function (object $d): array {
+                $v = (int) $d->viewers;
+                $suppressed = $v > 0 && $v < 5;
+
+                return [
+                    'device_class' => $d->device_class,
+                    'viewers' => $suppressed ? null : $v,
+                    'display_viewers' => $suppressed ? '<5' : (string) $v,
+                    'suppressed' => $suppressed,
+                ];
+            })
+            ->all();
 
         $geography = DB::table('analytics_events')
             ->whereBetween('occurred_at', [$startUtc, $endUtc])
@@ -1299,8 +1311,9 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->where('event_category', 'search')
             ->whereNotNull('search_query')
             ->whereBetween('occurred_at', [$startUtc, $endUtc])
-            ->selectRaw('search_query, COUNT(*) as searches, SUM(CASE WHEN search_results_count = 0 THEN 1 ELSE 0 END) as zero_results')
+            ->selectRaw('search_query, COUNT(*) as searches, COUNT(DISTINCT viewer_key) as distinct_viewers, SUM(CASE WHEN search_results_count = 0 THEN 1 ELSE 0 END) as zero_results')
             ->groupBy('search_query')
+            ->havingRaw('COUNT(DISTINCT viewer_key) >= 5')
             ->orderByDesc('searches')
             ->limit(30)
             ->get();
@@ -1323,7 +1336,19 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->groupBy('browser_name')
             ->orderByDesc('viewers')
             ->limit(15)
-            ->get();
+            ->get()
+            ->map(function (object $b): array {
+                $v = (int) $b->viewers;
+                $suppressed = $v > 0 && $v < 5;
+
+                return [
+                    'browser_name' => $b->browser_name,
+                    'viewers' => $suppressed ? null : $v,
+                    'display_viewers' => $suppressed ? '<5' : (string) $v,
+                    'suppressed' => $suppressed,
+                ];
+            })
+            ->all();
 
         $appVersions = DB::table('analytics_events')
             ->whereBetween('occurred_at', [$startUtc, $endUtc])
@@ -1332,7 +1357,20 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->groupBy('app_id', 'app_version')
             ->orderByDesc('viewers')
             ->limit(15)
-            ->get();
+            ->get()
+            ->map(function (object $a): array {
+                $v = (int) $a->viewers;
+                $suppressed = $v > 0 && $v < 5;
+
+                return [
+                    'app_id' => $a->app_id,
+                    'app_version' => $a->app_version,
+                    'viewers' => $suppressed ? null : $v,
+                    'display_viewers' => $suppressed ? '<5' : (string) $v,
+                    'suppressed' => $suppressed,
+                ];
+            })
+            ->all();
 
         $searchTotals = DB::table('analytics_events')
             ->where('event_category', 'search')
@@ -1391,11 +1429,15 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             $windowHours = max(1, $hours);
         }
 
-        // Live active leases must also have a fresh heartbeat or recent start within 5 minutes
-        $freshHeartbeatCutoff = $now->copy()->subMinutes(5);
-        $liveActiveQuery = DB::table('playback_sessions')
+        // 1. All unexpired authorized playback leases (not necessarily actively streaming)
+        $authorizedActiveQuery = DB::table('playback_sessions')
             ->whereNull('ended_at')
-            ->where('expires_at', '>', $now)
+            ->where('expires_at', '>', $now);
+        $authorizedActiveSessions = (int) (clone $authorizedActiveQuery)->count();
+
+        // 2. Estimated live concurrent sessions: fresh heartbeat or newly started within 5 minutes
+        $freshHeartbeatCutoff = $now->copy()->subMinutes(5);
+        $liveActiveQuery = (clone $authorizedActiveQuery)
             ->where(function ($q) use ($freshHeartbeatCutoff): void {
                 $q->where('last_heartbeat_at', '>=', $freshHeartbeatCutoff)
                     ->orWhere(fn ($sub) => $sub->whereNull('last_heartbeat_at')->where('created_at', '>=', $freshHeartbeatCutoff));
@@ -1407,9 +1449,37 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->get();
 
         $totalConcurrentSessions = (int) (clone $liveActiveQuery)->count();
-        $totalConcurrentViewers = (int) (clone $liveActiveQuery)->distinct()->count('user_id');
+        $hasSessionViewerKey = Schema::hasColumn('playback_sessions', 'viewer_key');
+        $liveRows = (clone $liveActiveQuery)->get($hasSessionViewerKey ? ['session_id', 'user_id', 'viewer_key'] : ['session_id', 'user_id']);
+        $estimatedViewerSet = [];
+        $liveSessionIds = [];
+        foreach ($liveRows as $lr) {
+            $liveSessionIds[] = (string) $lr->session_id;
+            $vIdent = $lr->user_id !== null
+                ? 'user:'.$lr->user_id
+                : (($hasSessionViewerKey && ! empty($lr->viewer_key)) ? (string) $lr->viewer_key : 'sess:'.$lr->session_id);
+            $estimatedViewerSet[$vIdent] = true;
+        }
+        $totalConcurrentViewers = count($estimatedViewerSet);
 
-        $liveSessionIds = (clone $liveActiveQuery)->pluck('session_id')->all();
+        // 3. Confirmed active playback: live sessions verified via rollup to have started and not be paused/buffering
+        $confirmedActiveSessions = 0;
+        $confirmedActiveViewers = 0;
+        if ($liveSessionIds !== [] && Schema::hasTable('analytics_session_rollups')) {
+            $confirmedRows = DB::table('analytics_session_rollups')
+                ->whereIn('playback_session_id', $liveSessionIds)
+                ->whereNotNull('first_started_at')
+                ->where('is_paused', false)
+                ->where('is_buffering', false)
+                ->get(['playback_session_id', 'user_id', 'viewer_key']);
+            $confirmedActiveSessions = $confirmedRows->count();
+            $confirmedSet = [];
+            foreach ($confirmedRows as $cr) {
+                $confirmedSet[(string) ($cr->viewer_key ?: ($cr->user_id ? 'user:'.$cr->user_id : 'sess:'.$cr->playback_session_id))] = true;
+            }
+            $confirmedActiveViewers = count($confirmedSet);
+        }
+
         $deviceConcurrency = $liveSessionIds !== []
             ? DB::table('analytics_events')
                 ->whereIn('playback_session_id', $liveSessionIds)
@@ -1427,15 +1497,69 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->orderByDesc('total')
             ->get();
 
-        $playbackCounts = DB::table('analytics_events')
+        // Matched session-level playback startup success & mid-stream failures (no subtraction of arbitrary errors)
+        $sessionOutcomes = DB::table('analytics_events')
+            ->where('event_category', 'playback')
+            ->whereNotNull('playback_session_id')
+            ->whereBetween('occurred_at', [$since, $until])
+            ->selectRaw("playback_session_id,
+                MAX(CASE WHEN event_type = 'playback_requested' THEN 1 ELSE 0 END) as has_request,
+                MAX(CASE WHEN event_type = 'playback_started' THEN 1 ELSE 0 END) as has_start,
+                MIN(CASE WHEN event_type = 'playback_started' THEN occurred_at END) as first_start_at,
+                MAX(CASE WHEN event_type = 'playback_error' THEN 1 ELSE 0 END) as has_error,
+                MAX(CASE WHEN event_type = 'playback_error' THEN occurred_at END) as last_error_at,
+                COALESCE(SUM(buffer_ms), 0) as buf_ms")
+            ->groupBy('playback_session_id')
+            ->get();
+
+        $attemptedSessions = 0;
+        $startedSessions = 0;
+        $startupFailedSessions = 0;
+        $midStreamFailedSessions = 0;
+        foreach ($sessionOutcomes as $so) {
+            if ((int) $so->has_request === 1 || (int) $so->has_start === 1 || (int) $so->has_error === 1) {
+                $attemptedSessions++;
+            }
+            if ((int) $so->has_start === 1) {
+                $startedSessions++;
+                if ((int) $so->has_error === 1 && ($so->last_error_at === null || $so->first_start_at === null || $so->last_error_at >= $so->first_start_at)) {
+                    $midStreamFailedSessions++;
+                }
+            } elseif ((int) $so->has_error === 1) {
+                $startupFailedSessions++;
+            }
+        }
+        $playbackSuccessRate = $attemptedSessions > 0 ? round(($startedSessions / $attemptedSessions) * 100, 2) : null;
+        $midStreamFailureRate = $startedSessions > 0 ? round(($midStreamFailedSessions / $startedSessions) * 100, 2) : null;
+
+        // Startup latency percentiles (from playback_started.buffer_ms)
+        $latencies = DB::table('analytics_events')
+            ->where('event_type', 'playback_started')
+            ->whereBetween('occurred_at', [$since, $until])
+            ->whereNotNull('buffer_ms')
+            ->orderBy('buffer_ms')
+            ->pluck('buffer_ms')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+        $latCount = count($latencies);
+        $startupLatencyP50 = $latCount > 0 ? $latencies[(int) floor(($latCount - 1) * 0.50)] : null;
+        $startupLatencyP95 = $latCount > 0 ? $latencies[(int) floor(($latCount - 1) * 0.95)] : null;
+        $startupLatencyP99 = $latCount > 0 ? $latencies[(int) floor(($latCount - 1) * 0.99)] : null;
+
+        $contentQoe = DB::table('analytics_events')
             ->where('event_category', 'playback')
             ->whereBetween('occurred_at', [$since, $until])
-            ->selectRaw("SUM(CASE WHEN event_type='playback_requested' THEN 1 ELSE 0 END) as reqs, SUM(CASE WHEN event_type='playback_started' THEN 1 ELSE 0 END) as starts, SUM(CASE WHEN event_type='playback_error' THEN 1 ELSE 0 END) as errs")
-            ->first();
-        $reqs = (int) ($playbackCounts->reqs ?? 0);
-        $starts = (int) ($playbackCounts->starts ?? 0);
-        $errs = (int) ($playbackCounts->errs ?? 0);
-        $playbackSuccessRate = $reqs > 0 ? round(max(0, $starts - $errs) / $reqs * 100, 2) : null;
+            ->whereNotNull('content_id')
+            ->selectRaw("content_type, content_id,
+                COUNT(DISTINCT playback_session_id) as sessions,
+                COUNT(DISTINCT CASE WHEN event_type='playback_started' THEN playback_session_id END) as started_sessions,
+                SUM(CASE WHEN event_type='playback_error' THEN 1 ELSE 0 END) as errors,
+                COALESCE(SUM(buffer_ms), 0) as total_buffer_ms")
+            ->groupBy('content_type', 'content_id')
+            ->orderByDesc('errors')
+            ->orderByDesc('total_buffer_ms')
+            ->limit(10)
+            ->get();
 
         $mediaJobs = DB::table('media_processing_jobs')
             ->whereBetween('created_at', [$since, $until])
@@ -1452,10 +1576,14 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             ->get();
 
         // True interval-overlap concurrency over authorized active playback intervals (UTC-safe)
+        $overlapSelectCols = $hasSessionViewerKey
+            ? "session_id, user_id, viewer_key, content_type, created_at as start_utc, LEAST(?, COALESCE(ended_at, LEAST(DATE_ADD(COALESCE(last_heartbeat_at, created_at), INTERVAL 2 MINUTE), expires_at), expires_at)) as end_utc"
+            : "session_id, user_id, content_type, created_at as start_utc, LEAST(?, COALESCE(ended_at, LEAST(DATE_ADD(COALESCE(last_heartbeat_at, created_at), INTERVAL 2 MINUTE), expires_at), expires_at)) as end_utc";
+
         $overlapRaw = DB::table('playback_sessions')
             ->where('created_at', '<=', $until)
             ->whereRaw("COALESCE(ended_at, LEAST(DATE_ADD(COALESCE(last_heartbeat_at, created_at), INTERVAL 2 MINUTE), expires_at), expires_at) >= ?", [$since->toDateTimeString()])
-            ->selectRaw("user_id, content_type, created_at as start_utc, LEAST(?, COALESCE(ended_at, LEAST(DATE_ADD(COALESCE(last_heartbeat_at, created_at), INTERVAL 2 MINUTE), expires_at), expires_at)) as end_utc", [$until->toDateTimeString()])
+            ->selectRaw($overlapSelectCols, [$until->toDateTimeString()])
             ->get();
 
         $bucketAnchorStart = $windowHours <= 168
@@ -1465,6 +1593,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         $hourlyConcurrency = [];
         $historicalPeak = 0;
         $sumHourlyPeak = 0;
+        $sumHourlyAvg = 0.0;
         $bucketCount = 0;
 
         for ($cursor = $bucketAnchorStart->copy(); $cursor->lte($bucketAnchorEnd); $cursor->addHour()) {
@@ -1487,11 +1616,14 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 $totalOverlapDuration += max(0, $cEnd - $cStart);
                 $sweepEvents[] = [$cStart, 1];
                 $sweepEvents[] = [$cEnd, -1];
-                $distinctUsers[(int) $sess->user_id] = true;
+                $viewerIdent = $sess->user_id !== null
+                    ? 'user:'.$sess->user_id
+                    : (($hasSessionViewerKey && ! empty($sess->viewer_key)) ? (string) $sess->viewer_key : 'sess:'.$sess->session_id);
+                $distinctUsers[$viewerIdent] = true;
                 if (in_array(strtolower((string) $sess->content_type), ['live_tv', 'livetv'], true)) {
-                    $liveUsers[(int) $sess->user_id] = true;
+                    $liveUsers[$viewerIdent] = true;
                 } else {
-                    $vodUsers[(int) $sess->user_id] = true;
+                    $vodUsers[$viewerIdent] = true;
                 }
             }
 
@@ -1509,6 +1641,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             $avgInHour = round($totalOverlapDuration / 3600, 2);
             $historicalPeak = max($historicalPeak, $peakInHour);
             $sumHourlyPeak += $peakInHour;
+            $sumHourlyAvg += $avgInHour;
             $bucketCount++;
 
             if ($sweepEvents !== [] || $windowHours <= 48) {
@@ -1546,11 +1679,15 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 ->get()
             : collect();
 
+        $lastRollup = DB::table('analytics_aggregation_runs')->orderByDesc('started_at')->first();
         $infra = [
             'failed_jobs' => DB::table('failed_jobs')->count(),
             'open_incidents' => Schema::hasTable('operations_incidents') ? DB::table('operations_incidents')->whereIn('status', ['open', 'acknowledged'])->count() : 0,
             'open_alerts' => DB::table('analytics_alert_events')->where('status', 'open')->count(),
-            'last_rollup' => DB::table('analytics_aggregation_runs')->orderByDesc('started_at')->first(),
+            'last_rollup' => $lastRollup,
+            'data_completeness' => ($lastRollup && isset($lastRollup->is_authoritative) && ! (bool) $lastRollup->is_authoritative)
+                ? 'partial_pruned'
+                : 'authoritative',
         ];
 
         return [
@@ -1561,11 +1698,23 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 'timezone' => 'Asia/Dhaka',
             ],
             'summary' => [
+                'authorized_active_sessions' => $authorizedActiveSessions,
                 'total_concurrent_sessions' => $totalConcurrentSessions,
                 'total_concurrent_viewers' => $totalConcurrentViewers,
+                'estimated_concurrent_viewers' => $totalConcurrentViewers,
+                'confirmed_active_playback_sessions' => $confirmedActiveSessions,
+                'confirmed_active_viewers' => $confirmedActiveViewers,
                 'historical_peak_concurrency' => $historicalPeak,
-                'historical_avg_concurrency' => $bucketCount > 0 ? round($sumHourlyPeak / $bucketCount, 2) : 0,
+                'historical_avg_concurrency' => $bucketCount > 0 ? round($sumHourlyAvg / $bucketCount, 2) : 0,
+                'attempted_sessions' => $attemptedSessions,
+                'started_sessions' => $startedSessions,
+                'startup_failed_sessions' => $startupFailedSessions,
+                'mid_stream_failed_sessions' => $midStreamFailedSessions,
                 'playback_success_rate_pct' => $playbackSuccessRate,
+                'mid_stream_failure_rate_pct' => $midStreamFailureRate,
+                'startup_latency_p50_ms' => $startupLatencyP50,
+                'startup_latency_p95_ms' => $startupLatencyP95,
+                'startup_latency_p99_ms' => $startupLatencyP99,
             ],
             'active_sessions' => $activeSessions,
             'device_concurrency' => $deviceConcurrency,
@@ -1573,6 +1722,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
             'hourly_overlap_concurrency' => $hourlyConcurrency,
             'hourly_session_starts' => $hourlySessionStarts,
             'qoe_events' => $qoeErrors,
+            'content_qoe' => $contentQoe,
             'error_trend' => $errorTrend,
             'resolution_distribution' => $resolutionDistribution,
             'media_jobs' => $mediaJobs,
@@ -2072,11 +2222,38 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 ];
 
             case 'playback_success_rate':
+                $qoeSessions = DB::table('analytics_events')
+                    ->where('event_category', 'playback')
+                    ->whereNotNull('playback_session_id')
+                    ->whereBetween('occurred_at', [$startUtc, $endUtc])
+                    ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d,
+                        COUNT(DISTINCT CASE WHEN event_type IN ('playback_requested', 'playback_started', 'playback_error') THEN playback_session_id END) as attempted_sessions,
+                        COUNT(DISTINCT CASE WHEN event_type = 'playback_started' THEN playback_session_id END) as started_sessions")
+                    ->groupBy('d')
+                    ->orderBy('d')
+                    ->get();
+
+                if ($qoeSessions->isEmpty()) {
+                    return $base + ['status' => 'unavailable', 'value' => null, 'series' => ['categories' => [], 'values' => []]];
+                }
+
+                $values = $qoeSessions->map(fn ($r) => ((int) $r->attempted_sessions) > 0
+                    ? round(((int) $r->started_sessions / (int) $r->attempted_sessions) * 100, 2)
+                    : 0)->all();
+                $totAttempted = (int) $qoeSessions->sum('attempted_sessions');
+                $val = $totAttempted > 0 ? round(((int) $qoeSessions->sum('started_sessions') / $totAttempted) * 100, 2) : null;
+
+                return $base + [
+                    'status' => $val === null ? 'unavailable' : 'ready',
+                    'value' => $val,
+                    'series' => ['categories' => $qoeSessions->pluck('d')->all(), 'values' => $values],
+                ];
+
             case 'rebuffering_ratio':
                 $qoe = DB::table('analytics_events')
                     ->where('event_category', 'playback')
                     ->whereBetween('occurred_at', [$startUtc, $endUtc])
-                    ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d, SUM(CASE WHEN event_type='playback_requested' THEN 1 ELSE 0 END) as reqs, SUM(CASE WHEN event_type='playback_started' THEN 1 ELSE 0 END) as starts, SUM(CASE WHEN event_type='playback_error' THEN 1 ELSE 0 END) as errs, COALESCE(SUM(buffer_ms), 0) as buf_ms, COALESCE(SUM(watched_seconds), 0) as watch_sec")
+                    ->selectRaw("DATE(CONVERT_TZ(occurred_at, '+00:00', '+06:00')) as d, COALESCE(SUM(buffer_ms), 0) as buf_ms, COALESCE(SUM(watched_seconds), 0) as watch_sec")
                     ->groupBy('d')
                     ->orderBy('d')
                     ->get();
@@ -2085,15 +2262,9 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                     return $base + ['status' => 'unavailable', 'value' => null, 'series' => ['categories' => [], 'values' => []]];
                 }
 
-                if ($metricKey === 'playback_success_rate') {
-                    $values = $qoe->map(fn ($r) => ((int) $r->reqs) > 0 ? round(max(0, (int) $r->starts - (int) $r->errs) / (int) $r->reqs * 100, 2) : 0)->all();
-                    $totReqs = (int) $qoe->sum('reqs');
-                    $val = $totReqs > 0 ? round(max(0, (int) $qoe->sum('starts') - (int) $qoe->sum('errs')) / $totReqs * 100, 2) : null;
-                } else {
-                    $values = $qoe->map(fn ($r) => (((int) $r->watch_sec * 1000) + (int) $r->buf_ms) > 0 ? round((int) $r->buf_ms / (((int) $r->watch_sec * 1000) + (int) $r->buf_ms) * 100, 2) : 0)->all();
-                    $totMs = ((int) $qoe->sum('watch_sec') * 1000) + (int) $qoe->sum('buf_ms');
-                    $val = $totMs > 0 ? round((int) $qoe->sum('buf_ms') / $totMs * 100, 2) : null;
-                }
+                $values = $qoe->map(fn ($r) => (((int) $r->watch_sec * 1000) + (int) $r->buf_ms) > 0 ? round((int) $r->buf_ms / (((int) $r->watch_sec * 1000) + (int) $r->buf_ms) * 100, 2) : 0)->all();
+                $totMs = ((int) $qoe->sum('watch_sec') * 1000) + (int) $qoe->sum('buf_ms');
+                $val = $totMs > 0 ? round((int) $qoe->sum('buf_ms') / $totMs * 100, 2) : null;
 
                 return $base + [
                     'status' => $val === null ? 'unavailable' : 'ready',

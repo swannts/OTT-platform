@@ -69,16 +69,42 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
         private readonly EnterpriseAnalyticsRepositoryInterface $repository,
     ) {}
 
-    public function issueAnonymousIdentity(): array
+    public function issueAnonymousIdentity(?string $currentViewerKey = null): array
     {
-        $id = (string) Str::uuid7();
-        $sig = substr(hash_hmac('sha256', 'anon_v1|'.$id, $this->anonymousSalt()), 0, 24);
         $now = now('UTC');
+        $ttlDays = max(1, (int) config('analytics.anonymous_token_ttl_days', 90));
+        $graceSeconds = max(0, (int) config('analytics.anonymous_token_grace_days', 7)) * 86400;
+        $renewed = false;
+        $id = null;
+
+        if ($currentViewerKey !== null && trim($currentViewerKey) !== '') {
+            $trimmed = trim($currentViewerKey);
+            if (preg_match('/^anon_v2\.([0-9a-f-]{36})\.([0-9]+)\.([0-9a-f]{24})$/i', $trimmed, $m) === 1) {
+                $expTs = (int) $m[2];
+                $expected = substr(hash_hmac('sha256', "anon_v2|{$m[1]}|{$expTs}", $this->anonymousSalt()), 0, 24);
+                if (hash_equals($expected, strtolower($m[3])) && ($expTs + $graceSeconds) >= $now->getTimestamp()) {
+                    $id = $m[1];
+                    $renewed = true;
+                }
+            } elseif (preg_match('/^anon_v1\.([0-9a-f-]{36})\.([0-9a-f]{24})$/i', $trimmed, $m) === 1) {
+                $expected = substr(hash_hmac('sha256', 'anon_v1|'.$m[1], $this->anonymousSalt()), 0, 24);
+                if (hash_equals($expected, strtolower($m[2]))) {
+                    $id = $m[1];
+                    $renewed = true;
+                }
+            }
+        }
+
+        $id ??= (string) Str::uuid7();
+        $expiresAt = $now->copy()->addDays($ttlDays);
+        $expTs = $expiresAt->getTimestamp();
+        $sig = substr(hash_hmac('sha256', "anon_v2|{$id}|{$expTs}", $this->anonymousSalt()), 0, 24);
 
         return [
-            'viewer_key' => "anon_v1.{$id}.{$sig}",
+            'viewer_key' => "anon_v2.{$id}.{$expTs}.{$sig}",
             'issued_at' => $now->toIso8601String(),
-            'expires_at' => $now->copy()->addDays(90)->toIso8601String(),
+            'expires_at' => $expiresAt->toIso8601String(),
+            'renewed' => $renewed,
         ];
     }
 
@@ -94,27 +120,33 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
             return null;
         }
 
-        if (preg_match('/^anon_v1\.([0-9a-f-]{36})\.([0-9a-f]{24})$/i', $raw, $m) === 1) {
-            $expected = substr(hash_hmac('sha256', 'anon_v1|'.$m[1], $this->anonymousSalt()), 0, 24);
-            if (hash_equals($expected, strtolower($m[2]))) {
+        if (preg_match('/^anon_v2\.([0-9a-f-]{36})\.([0-9]+)\.([0-9a-f]{24})$/i', $raw, $m) === 1) {
+            $expTs = (int) $m[2];
+            if ($expTs < now('UTC')->getTimestamp()) {
+                return null;
+            }
+            $expected = substr(hash_hmac('sha256', "anon_v2|{$m[1]}|{$expTs}", $this->anonymousSalt()), 0, 24);
+            if (hash_equals($expected, strtolower($m[3]))) {
                 return 'anon:'.hash_hmac('sha256', $m[1], $this->anonymousSalt());
             }
 
             return null;
         }
 
-        // Fallback compatibility for pre-existing web/mobile clients before token adoption:
-        // Reject trivially short or whitespace strings so unissued client IDs cannot pass junk keys.
-        if (strlen($raw) < 12) {
-            return null;
+        if ((bool) config('analytics.allow_legacy_v1_anon_tokens', false)
+            && preg_match('/^anon_v1\.([0-9a-f-]{36})\.([0-9a-f]{24})$/i', $raw, $m) === 1) {
+            $expected = substr(hash_hmac('sha256', 'anon_v1|'.$m[1], $this->anonymousSalt()), 0, 24);
+            if (hash_equals($expected, strtolower($m[2]))) {
+                return 'anon:'.hash_hmac('sha256', $m[1], $this->anonymousSalt());
+            }
         }
 
-        return 'anon:'.hash_hmac('sha256', substr($raw, 0, 128), $this->anonymousSalt());
+        return null;
     }
 
-    public function ingestBatch(?User $actor, array $events): array
+    public function ingestBatch(?User $actor, array $events, bool $analyticsConsentDenied = false): array
     {
-        if ($actor !== null && $this->hasRevokedAnalyticsConsent((int) $actor->getKey())) {
+        if ($analyticsConsentDenied || ($actor !== null && $this->hasRevokedAnalyticsConsent((int) $actor->getKey()))) {
             return [
                 'accepted' => 0,
                 'deduplicated' => 0,
@@ -186,6 +218,8 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 }
             }
 
+            $authoritativeMediaVersion = $event['media_version'] ?? 'v1';
+
             if (! empty($event['playback_session_id'])) {
                 $session = $sessions->get($event['playback_session_id']);
                 if (! $session) {
@@ -198,6 +232,19 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                     continue;
                 }
 
+                if ($session->user_id === null) {
+                    if ($actor !== null) {
+                        $rejected++;
+                        continue;
+                    }
+                    $resolvedAnonForSession = $this->resolveAnonymousViewerKey((string) ($event['viewer_key'] ?? ''));
+                    $sessionViewerKey = (string) ($session->viewer_key ?? '');
+                    if ($resolvedAnonForSession === null || $sessionViewerKey === '' || ! hash_equals($sessionViewerKey, $resolvedAnonForSession)) {
+                        $rejected++;
+                        continue;
+                    }
+                }
+
                 if ($session->profile_id !== null && $profileId !== null && (int) $session->profile_id !== $profileId) {
                     $rejected++;
                     continue;
@@ -207,6 +254,14 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                     || (string) $session->content_type !== (string) ($contentType ?? '')) {
                     $rejected++;
                     continue;
+                }
+
+                if (isset($session->media_version) && $session->media_version !== null && $session->media_version !== '') {
+                    if (isset($event['media_version']) && $event['media_version'] !== '' && (string) $event['media_version'] !== (string) $session->media_version) {
+                        $rejected++;
+                        continue;
+                    }
+                    $authoritativeMediaVersion = (string) $session->media_version;
                 }
 
                 if ($session->created_at !== null && $occurredAt->lt(Carbon::parse((string) $session->created_at, 'UTC')->subSeconds(60))) {
@@ -246,6 +301,13 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 $viewerKey = $resolvedAnon;
             }
 
+            $sanitizedSearchQuery = null;
+            if (isset($event['search_query'])) {
+                $q = preg_replace('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', '[redacted]', trim((string) $event['search_query'])) ?? '';
+                $q = preg_replace('/(?:\+?\d[\d\s\-().]{6,}\d)/', '[redacted]', $q) ?? $q;
+                $sanitizedSearchQuery = mb_substr(trim($q), 0, 160);
+            }
+
             $rows[] = [
                 'id' => (string) Str::uuid7(),
                 'event_id' => $event['event_id'],
@@ -262,13 +324,13 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 'playback_session_id' => $event['playback_session_id'] ?? null,
                 'content_type' => $contentType,
                 'content_id' => $contentId,
-                'media_version' => $event['media_version'] ?? 'v1',
+                'media_version' => $authoritativeMediaVersion,
                 'device_class' => $event['device_class'] ?? null,
                 'os_name' => $event['os_name'] ?? null,
                 'browser_name' => $event['browser_name'] ?? null,
                 'country_code' => isset($event['country_code']) ? strtoupper((string) $event['country_code']) : null,
                 'division_name' => $event['division_name'] ?? null,
-                'search_query' => isset($event['search_query']) ? mb_substr(trim((string) $event['search_query']), 0, 160) : null,
+                'search_query' => $sanitizedSearchQuery,
                 'search_results_count' => $event['search_results_count'] ?? null,
                 'position_seconds' => $positionSeconds,
                 'sequence_number' => isset($event['sequence_number']) ? max(0, (int) $event['sequence_number']) : null,

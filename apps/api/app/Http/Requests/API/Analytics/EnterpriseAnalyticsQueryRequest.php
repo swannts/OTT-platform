@@ -64,7 +64,7 @@ final class EnterpriseAnalyticsQueryRequest extends ApiFormRequest
             'entertainment_id' => ['sometimes', 'string', 'max:64'],
             'metric_key' => ['sometimes', 'string', 'max:64'],
             'domain' => ['sometimes', 'string', 'in:catalog,media,livetv,customers,subscriptions,ppv,finance,accounting,expenses,royalties,advertising,acquisition,marketing,support,security,approvals,tasks,partners,operations'],
-            'entity_type' => ['sometimes', 'string', 'in:movie,tvshow,tv_show,season,episode,video,livetv,customer,plan,campaign,advertiser,licensor,partner'],
+            'entity_type' => ['sometimes', 'string', 'in:movie,tvshow,tv_show,season,episode,video,livetv,customer,plan,advertising_campaign,marketing_campaign,campaign,advertiser,licensor,partner'],
             'entity_id' => ['sometimes', 'string', 'max:64'],
             'hours' => ['sometimes', 'integer', 'min:1', 'max:720'],
             'status' => ['sometimes', 'nullable', 'in:open,acknowledged,resolved'],

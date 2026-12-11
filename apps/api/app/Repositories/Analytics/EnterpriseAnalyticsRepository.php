@@ -5,6 +5,7 @@ namespace App\Repositories\Analytics;
 use App\Contracts\Repositories\EnterpriseAnalyticsRepositoryInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class EnterpriseAnalyticsRepository implements EnterpriseAnalyticsRepositoryInterface
 {
@@ -23,9 +24,17 @@ final class EnterpriseAnalyticsRepository implements EnterpriseAnalyticsReposito
             return collect();
         }
 
+        $cols = ['session_id', 'user_id', 'profile_id', 'content_id', 'content_type', 'ended_at', 'expires_at', 'created_at'];
+        if (Schema::hasColumn('playback_sessions', 'viewer_key')) {
+            $cols[] = 'viewer_key';
+        }
+        if (Schema::hasColumn('playback_sessions', 'media_version')) {
+            $cols[] = 'media_version';
+        }
+
         return DB::table('playback_sessions')
             ->whereIn('session_id', $sessionIds)
-            ->get(['session_id', 'user_id', 'profile_id', 'content_id', 'content_type', 'ended_at', 'expires_at', 'created_at'])
+            ->get($cols)
             ->keyBy('session_id');
     }
 

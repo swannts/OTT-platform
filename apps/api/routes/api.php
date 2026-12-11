@@ -55,7 +55,7 @@ Route::get('v3/homepage-config', [\App\Http\Controllers\API\AdminMarketingContro
 
 // Public Global SEO Settings
 Route::get('v3/seo-settings', [\Modules\SEO\Http\Controllers\SEOController::class, 'getSeoSettingsApi']);
-Route::post('v3/analytics/anonymous-identity', [\App\Http\Controllers\API\AnalyticsIngestionController::class, 'issueAnonymousIdentity'])->middleware('throttle:60,1');
+Route::post('v3/analytics/anonymous-identity', [\App\Http\Controllers\API\AnalyticsIngestionController::class, 'issueAnonymousIdentity'])->middleware('throttle:30,1');
 Route::post('v3/analytics/events', [\App\Http\Controllers\API\VisitorAnalyticsController::class, 'store'])->middleware('throttle:120,1');
 Route::post('v3/analytics/events/batch', [\App\Http\Controllers\API\AnalyticsIngestionController::class, 'storeBatch'])->middleware('throttle:120,1');
 

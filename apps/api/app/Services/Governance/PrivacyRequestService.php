@@ -296,6 +296,46 @@ final class PrivacyRequestService
                 'updated_at' => $now,
             ]);
 
+        $salt = (string) (config('app.analytics_hmac_secret') ?: config('app.key'));
+        $erasedViewerKey = 'anon:erased:'.substr(hash_hmac('sha256', "erased|{$userId}", $salt), 0, 32);
+
+        if (Schema::hasTable('analytics_events')) {
+            DB::table('analytics_events')
+                ->where(function ($q) use ($userId): void {
+                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
+                })
+                ->update([
+                    'user_id' => null,
+                    'profile_id' => null,
+                    'search_query' => null,
+                    'viewer_key' => $erasedViewerKey,
+                ]);
+        }
+
+        if (Schema::hasTable('analytics_session_rollups')) {
+            DB::table('analytics_session_rollups')
+                ->where(function ($q) use ($userId): void {
+                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
+                })
+                ->update([
+                    'user_id' => null,
+                    'viewer_key' => $erasedViewerKey,
+                    'updated_at' => $now,
+                ]);
+        }
+
+        if (Schema::hasTable('analytics_daily_viewer_uniques')) {
+            DB::table('analytics_daily_viewer_uniques')
+                ->where('viewer_key', 'user:'.$userId)
+                ->update(['viewer_key' => $erasedViewerKey, 'is_authenticated' => false]);
+        }
+
+        if (Schema::hasTable('analytics_retention_viewer_reach')) {
+            DB::table('analytics_retention_viewer_reach')
+                ->where('viewer_key', 'user:'.$userId)
+                ->update(['viewer_key' => $erasedViewerKey]);
+        }
+
         DB::afterCommit(static function () use ($userId): void {
             SubscriptionEntitlementCache::invalidateFor($userId);
         });
