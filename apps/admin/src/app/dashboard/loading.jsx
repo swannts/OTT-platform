@@ -1,7 +1,7 @@
-import { LoadingScreen } from 'src/components/loading-screen';
+import { DashboardPageSkeleton } from 'src/components/skeletons';
 
 // ----------------------------------------------------------------------
 
 export default function Loading() {
-  return <LoadingScreen />;
+  return <DashboardPageSkeleton />;
 }
