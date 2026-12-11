@@ -82,12 +82,17 @@ final class ExplicitPermission
         }
 
         $targetDeptId = (string) $targetDeptId;
+        $hasAnyAssignment = self::hasAnyDepartmentAssignment($user);
         $memberDeptIds = self::activeMemberDepartmentIds($user);
 
         if ($hasPermanent || $hasUnscopedTemp) {
             // Staff without any department assignment act globally for permanent/unscoped grants;
-            // department-assigned staff remain isolated to their active departments.
-            return $memberDeptIds === [] || in_array($targetDeptId, $memberDeptIds, true);
+            // staff assigned to inactive departments fail closed rather than escalating to global access.
+            if (! $hasAnyAssignment) {
+                return true;
+            }
+
+            return in_array($targetDeptId, $memberDeptIds, true);
         }
 
         return in_array($targetDeptId, $memberDeptIds, true)
@@ -143,10 +148,15 @@ final class ExplicitPermission
             return [];
         }
 
+        $hasAnyAssignment = self::hasAnyDepartmentAssignment($user);
         $memberDeptIds = self::activeMemberDepartmentIds($user);
 
         if ($hasPermanent || $hasUnscopedTemp) {
-            return $memberDeptIds === [] ? null : $memberDeptIds;
+            if (! $hasAnyAssignment) {
+                return null;
+            }
+
+            return $memberDeptIds;
         }
 
         return array_values(array_intersect($memberDeptIds, $scopedTempDeptIds));
@@ -192,6 +202,17 @@ final class ExplicitPermission
         }
 
         return [$hasUnscoped, array_values(array_unique($scopedIds))];
+    }
+
+    private static function hasAnyDepartmentAssignment(User $user): bool
+    {
+        if (! Schema::hasTable('admin_department_staff')) {
+            return false;
+        }
+
+        return DB::table('admin_department_staff')
+            ->where('user_id', $user->getKey())
+            ->exists();
     }
 
     /** @return list<string> */

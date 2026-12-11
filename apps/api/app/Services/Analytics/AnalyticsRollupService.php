@@ -1045,13 +1045,23 @@ final class AnalyticsRollupService
                         });
                 }
 
-                // 6. Rebuild cumulative retention & mark ONLY in-window cutoff events as processed
+                // 6. Rebuild cumulative retention & mark ONLY non-pruned in-window cutoff events as processed
                 $this->rebuildCumulativeRetentionFromDaily();
+
+                $prunedSessionIds = DB::table('analytics_backfill_session_snapshots')
+                    ->where('run_id', $runId)
+                    ->where('history_pruned', true)
+                    ->pluck('playback_session_id')
+                    ->all();
 
                 DB::table('analytics_events')
                     ->whereBetween('occurred_at', [$fromUtc, $toUtc])
                     ->where('received_at', '<=', $inputCutoffAt)
                     ->whereNull('processed_at')
+                    ->when($prunedSessionIds !== [], fn ($q) => $q->where(function ($sub) use ($prunedSessionIds): void {
+                        $sub->whereNull('playback_session_id')
+                            ->orWhereNotIn('playback_session_id', $prunedSessionIds);
+                    }))
                     ->update([
                         'processed_at' => $now,
                         'claim_token' => null,
@@ -1266,7 +1276,15 @@ final class AnalyticsRollupService
                 ->where('playback_session_id', $snapshot->playback_session_id)
                 ->update(['history_pruned' => true]);
 
-            if (! $rebuilt) {
+            $hasUnprocessed = DB::table('analytics_events')
+                ->where('playback_session_id', $snapshot->playback_session_id)
+                ->where('received_at', '<=', $receivedBefore)
+                ->whereNull('processed_at')
+                ->exists();
+
+            if (! $rebuilt || $hasUnprocessed) {
+                // Preserve exact pre-reconstruction live snapshot when history is pruned
+                // and unprocessed events exist so runIncremental() can cleanly apply them on top.
                 $this->upsertStagedSessionFromSnapshot($runId, $snapshot, $now);
                 continue;
             }

@@ -1257,4 +1257,87 @@ final class AnalyticsFinalIntegrityTest extends TestCase
         $this->assertNotNull(DB::table('playback_sessions')->where('session_id', $s1['session_id'])->value('ended_at'));
         $this->assertNull(DB::table('playback_sessions')->where('session_id', $s2['session_id'])->value('ended_at'));
     }
+
+    public function test_inactive_department_assignment_fails_closed_instead_of_escalating_to_global_access(): void
+    {
+        $inactiveDeptId = (string) Str::uuid7();
+        $activeOtherDeptId = (string) Str::uuid7();
+        DB::table('admin_departments')->insert([
+            [
+                'id' => $inactiveDeptId, 'name' => 'Inactive Dept', 'slug' => 'inactive-dept-' . Str::random(5),
+                'is_active' => false, 'created_at' => now(), 'updated_at' => now(),
+            ],
+            [
+                'id' => $activeOtherDeptId, 'name' => 'Other Active Dept', 'slug' => 'other-active-' . Str::random(5),
+                'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+            ],
+        ]);
+
+        $staff = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $staff->givePermissionTo(['admin.access', Permissions::FINANCE_EXPENSES_VIEW]);
+        DB::table('admin_department_staff')->insert([
+            'department_id' => $inactiveDeptId,
+            'user_id' => $staff->id,
+            'created_at' => now(),
+        ]);
+
+        $this->assertFalse(ExplicitPermission::allowsForDepartment($staff, Permissions::FINANCE_EXPENSES_VIEW, $activeOtherDeptId));
+        $this->assertSame([], ExplicitPermission::authorizedDepartmentIds($staff, Permissions::FINANCE_EXPENSES_VIEW));
+    }
+
+    public function test_partial_history_backfill_preserves_and_reconciles_subsequent_unprocessed_events(): void
+    {
+        $user = User::factory()->create();
+        $movieId = (string) Str::uuid7();
+        $sid = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Partial History Merge Movie', 'type' => 'movie', 'duration' => '00:05:00',
+            'status' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $t0 = Carbon::parse('2026-12-09 10:00:00', 'UTC');
+        DB::table('analytics_events')->insert([
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $t0, 'received_at' => $t0, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $t0,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $t0->copy()->addSeconds(30), 'received_at' => $t0, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 30, 'watched_seconds' => 30, 'sequence_number' => 2, 'created_at' => $t0,
+            ],
+        ]);
+
+        $rollup = app(AnalyticsRollupService::class);
+        $rollup->runIncremental(500);
+
+        // Prune older processed events, then ingest a new unprocessed heartbeat
+        DB::table('analytics_events')->where('playback_session_id', $sid)->delete();
+        $hb2Id = (string) Str::uuid7();
+        DB::table('analytics_events')->insert([
+            'id' => $hb2Id, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+            'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+            'occurred_at' => $t0->copy()->addSeconds(60), 'received_at' => $t0->copy()->addSeconds(60), 'app_id' => 'web',
+            'viewer_key' => "user:{$user->id}", 'user_id' => $user->id, 'playback_session_id' => $sid,
+            'content_type' => 'movie', 'content_id' => $movieId, 'position_seconds' => 60, 'watched_seconds' => 30,
+            'sequence_number' => 3, 'processed_at' => null, 'created_at' => $t0->copy()->addSeconds(60),
+        ]);
+
+        $backfill = $rollup->runBackfill('2026-12-09', '2026-12-09', 100);
+        $this->assertTrue((bool) $backfill['pruned_history_detected']);
+        // Live aggregates stay preserved and HB2 remains unprocessed for runIncremental()
+        $this->assertSame(30, (int) DB::table('analytics_session_rollups')->where('playback_session_id', $sid)->value('accumulated_watched_seconds'));
+        $this->assertNull(DB::table('analytics_events')->where('id', $hb2Id)->value('processed_at'));
+
+        $rollup->runIncremental(500);
+
+        $this->assertSame(60, (int) DB::table('analytics_session_rollups')->where('playback_session_id', $sid)->value('accumulated_watched_seconds'));
+        $this->assertSame(60, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->value('total_watch_seconds'));
+        $this->assertSame(60, (int) DB::table('analytics_customer_daily')->where('user_id', $user->id)->where('metric_date', '2026-12-09')->value('active_watch_seconds'));
+    }
 }
