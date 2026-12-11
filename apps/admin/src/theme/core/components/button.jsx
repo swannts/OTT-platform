@@ -33,9 +33,17 @@ const softVariant = {
       !ownerState.disabled && ownerState.variant === 'soft' && ownerState.color === color,
     style: ({ theme }) => ({
       color: theme.vars.palette[color].dark,
-      backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.16),
-      '&:hover': { backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.32) },
-      [stylesMode.dark]: { color: theme.vars.palette[color].light },
+      backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.08),
+      '&:hover': {
+        backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.16),
+      },
+      [stylesMode.dark]: {
+        color: theme.vars.palette[color].light,
+        backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.14),
+        '&:hover': {
+          backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.24),
+        },
+      },
     }),
   })),
   base: [
@@ -43,7 +51,9 @@ const softVariant = {
       props: ({ ownerState }) => ownerState.variant === 'soft',
       style: ({ theme }) => ({
         backgroundColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.08),
-        '&:hover': { backgroundColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.24) },
+        '&:hover': {
+          backgroundColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.16),
+        },
         [`&.${buttonClasses.disabled}`]: {
           backgroundColor: theme.vars.palette.action.disabledBackground,
         },
@@ -78,6 +88,15 @@ const MuiButton = {
    * STYLE
    *************************************** */
   styleOverrides: {
+    root: ({ theme }) => ({
+      fontWeight: 600,
+      whiteSpace: 'nowrap',
+      borderRadius: theme.shape.borderRadius,
+      transition: theme.transitions.create(
+        ['background-color', 'border-color', 'box-shadow', 'color'],
+        { duration: theme.transitions.duration.short }
+      ),
+    }),
     /**
      * @variant contained
      */
@@ -111,18 +130,36 @@ const MuiButton = {
     outlined: ({ theme, ownerState }) => {
       const styled = {
         colors: styleColors(ownerState, (color) => ({
-          borderColor: varAlpha(theme.vars.palette[color].mainChannel, 0.48),
+          borderColor: varAlpha(theme.vars.palette[color].mainChannel, 0.36),
+          backgroundColor: theme.vars.palette.background.paper,
+          '&:hover': {
+            borderColor: theme.vars.palette[color].main,
+            backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.08),
+          },
         })),
         inheritColor: {
           ...(ownerState.color === 'inherit' &&
             !ownerState.disabled && {
-              borderColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.32),
-              '&:hover': { backgroundColor: theme.vars.palette.action.hover },
+              color: theme.vars.palette.text.primary,
+              borderColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.24),
+              backgroundColor: theme.vars.palette.background.paper,
+              boxShadow: `0 1px 2px 0 ${varAlpha(theme.vars.palette.grey['500Channel'], 0.1)}`,
+              '&:hover': {
+                borderColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.44),
+                backgroundColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.06),
+              },
+              [stylesMode.dark]: {
+                backgroundColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.08),
+                borderColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.24),
+                boxShadow: 'none',
+                '&:hover': {
+                  borderColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.44),
+                  backgroundColor: varAlpha(theme.vars.palette.grey['500Channel'], 0.14),
+                },
+              },
             }),
         },
-        base: {
-          '&:hover': { borderColor: 'currentColor', boxShadow: '0 0 0 0.75px currentColor' },
-        },
+        base: {},
       };
       return { ...styled.base, ...styled.inheritColor, ...styled.colors };
     },
@@ -131,6 +168,11 @@ const MuiButton = {
      */
     text: ({ ownerState, theme }) => {
       const styled = {
+        colors: styleColors(ownerState, (color) => ({
+          '&:hover': {
+            backgroundColor: varAlpha(theme.vars.palette[color].mainChannel, 0.08),
+          },
+        })),
         inheritColor: {
           ...(ownerState.color === 'inherit' &&
             !ownerState.disabled && {
@@ -138,27 +180,28 @@ const MuiButton = {
             }),
         },
       };
-      return { ...styled.inheritColor };
+      return { ...styled.inheritColor, ...styled.colors };
     },
     /**
      * @size
      */
     sizeSmall: ({ ownerState }) => ({
-      height: 30,
-      ...(ownerState.variant === 'text'
-        ? { paddingLeft: '4px', paddingRight: '4px' }
-        : { paddingLeft: '8px', paddingRight: '8px' }),
-    }),
-    sizeMedium: ({ ownerState }) => ({
-      ...(ownerState.variant === 'text'
-        ? { paddingLeft: '8px', paddingRight: '8px' }
-        : { paddingLeft: '12px', paddingRight: '12px' }),
-    }),
-    sizeLarge: ({ ownerState }) => ({
-      height: 48,
+      height: 32,
       ...(ownerState.variant === 'text'
         ? { paddingLeft: '10px', paddingRight: '10px' }
+        : { paddingLeft: '12px', paddingRight: '12px' }),
+    }),
+    sizeMedium: ({ ownerState }) => ({
+      height: 38,
+      ...(ownerState.variant === 'text'
+        ? { paddingLeft: '12px', paddingRight: '12px' }
         : { paddingLeft: '16px', paddingRight: '16px' }),
+    }),
+    sizeLarge: ({ ownerState }) => ({
+      height: 46,
+      ...(ownerState.variant === 'text'
+        ? { paddingLeft: '14px', paddingRight: '14px' }
+        : { paddingLeft: '20px', paddingRight: '20px' }),
     }),
   },
 };
