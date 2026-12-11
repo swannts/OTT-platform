@@ -336,6 +336,22 @@ final class PrivacyRequestService
                 ->update(['viewer_key' => $erasedViewerKey]);
         }
 
+        if (Schema::hasTable('analytics_customer_daily')) {
+            DB::table('analytics_customer_daily')
+                ->where(function ($q) use ($userId): void {
+                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
+                })
+                ->update(['user_id' => null, 'viewer_key' => $erasedViewerKey, 'updated_at' => $now]);
+        }
+
+        if (Schema::hasTable('analytics_customer_daily_staging')) {
+            DB::table('analytics_customer_daily_staging')
+                ->where(function ($q) use ($userId): void {
+                    $q->where('user_id', $userId)->orWhere('viewer_key', 'user:'.$userId);
+                })
+                ->update(['user_id' => null, 'viewer_key' => $erasedViewerKey, 'updated_at' => $now]);
+        }
+
         DB::afterCommit(static function () use ($userId): void {
             SubscriptionEntitlementCache::invalidateFor($userId);
         });

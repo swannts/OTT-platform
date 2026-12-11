@@ -112,13 +112,16 @@ class PlaybackAuthorizationAction
             return ['ok' => false, 'message' => 'A registered playback session is required.', 'status' => 401];
         }
 
+        $authoritativeMediaVersion = $mediaAsset ? 'asset:'.$mediaAsset->id : 'v1';
+
         try {
             $session = $this->sessions->start(
                 $user,
                 $token,
                 (int) $result['profile']->id,
                 (string) $content->id,
-                $type
+                $type,
+                $authoritativeMediaVersion
             );
         } catch (AuthorizationException $exception) {
             return ['ok' => false, 'message' => $exception->getMessage(), 'status' => 403];
@@ -188,6 +191,7 @@ class PlaybackAuthorizationAction
                 'content_id' => $content->id,
                 'content_type' => $type,
                 'profile_id' => $result['profile']->id,
+                'media_version' => $session['media_version'] ?? $authoritativeMediaVersion,
                 'playback_session' => $session,
                 'video_qualities' => $qualities,
                 'drm' => $drmPayload,

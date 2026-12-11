@@ -188,7 +188,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                 continue;
             }
 
-            $occurredAt = Carbon::parse((string) $event['occurred_at'], 'UTC');
+            $occurredAt = Carbon::parse((string) $event['occurred_at'], 'UTC')->utc();
             if ($occurredAt->lt($minAllowedAt) || $occurredAt->gt($maxAllowedAt)) {
                 $rejected++;
                 continue;
@@ -238,8 +238,14 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                         continue;
                     }
                     $resolvedAnonForSession = $this->resolveAnonymousViewerKey((string) ($event['viewer_key'] ?? ''));
+                    if ($resolvedAnonForSession === null) {
+                        $rejected++;
+                        continue;
+                    }
                     $sessionViewerKey = (string) ($session->viewer_key ?? '');
-                    if ($resolvedAnonForSession === null || $sessionViewerKey === '' || ! hash_equals($sessionViewerKey, $resolvedAnonForSession)) {
+                    // If session creation bound a viewer_key, enforce exact ownership;
+                    // allow legacy/unpopulated anonymous sessions with a valid signed server token.
+                    if ($sessionViewerKey !== '' && ! hash_equals($sessionViewerKey, $resolvedAnonForSession)) {
                         $rejected++;
                         continue;
                     }
@@ -264,14 +270,25 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
                     $authoritativeMediaVersion = (string) $session->media_version;
                 }
 
-                if ($session->created_at !== null && $occurredAt->lt(Carbon::parse((string) $session->created_at, 'UTC')->subSeconds(60))) {
-                    $rejected++;
-                    continue;
+                $appTz = (string) config('app.timezone', 'UTC');
+                if ($session->created_at !== null) {
+                    $createdUtc = Carbon::parse((string) $session->created_at, 'UTC');
+                    $createdApp = Carbon::parse((string) $session->created_at, $appTz)->utc();
+                    $earliestValid = $createdApp->lt($createdUtc) ? $createdApp : $createdUtc;
+                    if ($occurredAt->lt($earliestValid->copy()->subSeconds(60))) {
+                        $rejected++;
+                        continue;
+                    }
                 }
 
-                if ($session->ended_at !== null && $occurredAt->gt(Carbon::parse((string) $session->ended_at, 'UTC')->addSeconds(120))) {
-                    $rejected++;
-                    continue;
+                if ($session->ended_at !== null) {
+                    $endedUtc = Carbon::parse((string) $session->ended_at, 'UTC');
+                    $endedApp = Carbon::parse((string) $session->ended_at, $appTz)->utc();
+                    $latestValid = $endedApp->gt($endedUtc) ? $endedApp : $endedUtc;
+                    if ($occurredAt->gt($latestValid->copy()->addSeconds(120))) {
+                        $rejected++;
+                        continue;
+                    }
                 }
             }
 

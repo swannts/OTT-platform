@@ -22,9 +22,9 @@ final class EnterpriseDomainAndEntityAnalyticsService
         'subscriptions' => [Permissions::ANALYTICS_SUBSCRIPTIONS_VIEW, Permissions::SUBSCRIPTIONS_VIEW],
         'ppv' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::PPV_OPERATIONS_VIEW, Permissions::FINANCE_PAYMENTS_VIEW],
         'finance' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_PAYMENTS_VIEW],
-        'accounting' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_ACCOUNTING_VIEW],
+        'accounting' => [Permissions::FINANCE_ACCOUNTING_VIEW],
         'expenses' => [Permissions::FINANCE_EXPENSES_VIEW, Permissions::FINANCE_BUDGETS_VIEW],
-        'royalties' => [Permissions::ANALYTICS_REVENUE_VIEW, Permissions::FINANCE_ROYALTIES_VIEW],
+        'royalties' => [Permissions::FINANCE_ROYALTIES_VIEW],
         'advertising' => [Permissions::ADVERTISING_CAMPAIGNS_VIEW],
         'acquisition' => [Permissions::LICENSING_ACQUISITION_VIEW],
         'marketing' => [Permissions::MARKETING_CAMPAIGNS_MANAGE],
@@ -147,75 +147,13 @@ final class EnterpriseDomainAndEntityAnalyticsService
     }
 
     /**
-     * Returns null if actor has unrestricted/global department access for $permission,
-     * or the explicit list of permitted department UUIDs when department-scoped.
+     * Delegates department scope resolution to ExplicitPermission::authorizedDepartmentIds().
      *
      * @return list<string>|null
      */
     private function scopedDepartmentIds(User $actor, string $permission): ?array
     {
-        if ($this->isSuperOrAdmin($actor)
-            || ExplicitPermission::allows($actor, Permissions::ADMIN_DEPARTMENTS_MANAGE)
-            || ExplicitPermission::allows($actor, Permissions::ADMIN_ROLES_UPDATE)) {
-            return null;
-        }
-
-        if (! Schema::hasTable('admin_department_staff') || ! Schema::hasTable('admin_departments')) {
-            return null;
-        }
-
-        $memberDeptIds = DB::table('admin_department_staff as ds')
-            ->join('admin_departments as d', 'd.id', '=', 'ds.department_id')
-            ->where('ds.user_id', $actor->getKey())
-            ->where('d.is_active', true)
-            ->pluck('d.id')
-            ->map(fn ($id): string => (string) $id)
-            ->all();
-
-        // Check department-scoped temporary grants even if user has no permanent global grant.
-        $tempScopes = Schema::hasTable('admin_temporary_permissions')
-            ? DB::table('admin_temporary_permissions')
-                ->where('grantee_id', $actor->getKey())
-                ->where('permission', $permission)
-                ->where('status', 'active')
-                ->whereNull('revoked_at')
-                ->where('expires_at', '>', now('UTC'))
-                ->pluck('department_scope')
-                ->all()
-            : [];
-
-        $hasUnscopedTemp = false;
-        $scopedTempIds = [];
-        foreach ($tempScopes as $scope) {
-            $trim = trim((string) ($scope ?? ''));
-            if ($trim === '') {
-                $hasUnscopedTemp = true;
-            } else {
-                $deptId = DB::table('admin_departments')
-                    ->where('is_active', true)
-                    ->where(function ($q) use ($trim): void {
-                        $q->where('slug', $trim)->orWhere('id', $trim);
-                    })
-                    ->value('id');
-                if ($deptId !== null) {
-                    $scopedTempIds[] = (string) $deptId;
-                }
-            }
-        }
-
-        if ($memberDeptIds !== []) {
-            if ($scopedTempIds !== [] && ! $hasUnscopedTemp && ! ExplicitPermission::allows($actor, $permission)) {
-                return array_values(array_intersect($memberDeptIds, $scopedTempIds));
-            }
-
-            return $memberDeptIds;
-        }
-
-        if ($scopedTempIds !== [] && ! $hasUnscopedTemp) {
-            return array_values(array_unique($scopedTempIds));
-        }
-
-        return null;
+        return ExplicitPermission::authorizedDepartmentIds($actor, $permission);
     }
 
     private function catalogDomain(string $from, string $to, EnterpriseAnalyticsHubService $hub): array
@@ -878,7 +816,7 @@ final class EnterpriseDomainAndEntityAnalyticsService
         $hasDeptCol = Schema::hasColumn('admin_tasks', 'department_id');
 
         $baseQuery = fn () => DB::table('admin_tasks')
-            ->when($deptIds !== null && $hasDeptCol, fn ($q) => $q->whereIn('department_id', $deptIds))
+            ->when($deptIds !== null && $hasDeptCol, fn ($q) => $q->whereNotNull('department_id')->whereIn('department_id', $deptIds))
             ->when($deptIds !== null && ! $hasDeptCol, fn ($q) => $q->whereRaw('1 = 0'));
 
         $byStatus = $baseQuery()->selectRaw('status, COUNT(*) as total')->groupBy('status')->get();
@@ -1050,16 +988,17 @@ final class EnterpriseDomainAndEntityAnalyticsService
         $canSupport = $this->hasPerm($actor, Permissions::SUPPORT_TICKETS_MANAGE)
             || $this->hasPerm($actor, Permissions::SUPPORT_ACCOUNTS_VIEW);
 
-        // Use validated canonical playback rollups rather than raw analytics_events.SUM(watched_seconds)
-        $daily = $canPlayback
-            ? DB::table('analytics_session_rollups')
+        // Use Asia/Dhaka business-day customer daily aggregates so cross-midnight sessions split cleanly across days.
+        $daily = collect();
+        if ($canPlayback && Schema::hasTable('analytics_customer_daily')) {
+            $daily = DB::table('analytics_customer_daily')
                 ->where('user_id', $customerId)
-                ->whereRaw('COALESCE(last_heartbeat_at, first_started_at, updated_at) BETWEEN ? AND ?', [$startUtc, $endUtc])
-                ->selectRaw("DATE(CONVERT_TZ(COALESCE(last_heartbeat_at, first_started_at, updated_at), '+00:00', '+06:00')) as d, COUNT(*) as sessions_count, COALESCE(SUM(accumulated_watched_seconds), 0) as watch_seconds")
-                ->groupBy('d')
-                ->orderBy('d')
-                ->get()
-            : collect();
+                ->whereBetween('metric_date', [$from, $to])
+                ->selectRaw('metric_date as d, SUM(sessions_count) as sessions_count, COALESCE(SUM(active_watch_seconds), 0) as watch_seconds')
+                ->groupBy('metric_date')
+                ->orderBy('metric_date')
+                ->get();
+        }
 
         $kpis = [];
         if ($canFinance) {
@@ -1365,7 +1304,12 @@ final class EnterpriseDomainAndEntityAnalyticsService
         $lic = DB::table('content_acquisition_licensors')->where('id', $licensorId)->first();
         abort_if($lic === null, 404, 'Licensor not found.');
         $dept = $lic->department_id ?? null;
-        if ($dept !== null && $dept !== '') {
+        $deptIds = $this->scopedDepartmentIds($actor, Permissions::LICENSING_ACQUISITION_VIEW);
+        if ($deptIds !== null) {
+            if ($dept === null || $dept === '' || ! in_array((string) $dept, $deptIds, true)) {
+                abort(403, 'You do not have permission to view this department-scoped licensor.');
+            }
+        } elseif ($dept !== null && $dept !== '') {
             $this->assertAuthorized($actor, [Permissions::LICENSING_ACQUISITION_VIEW], (string) $dept);
         }
         $name = (string) ($lic->display_name ?: $lic->legal_name);
@@ -1397,8 +1341,7 @@ final class EnterpriseDomainAndEntityAnalyticsService
         abort_if($partner === null, 404, 'Commercial partner not found.');
         $name = (string) ($partner->display_name ?: $partner->legal_name);
 
-        $canRoyalties = $this->hasPerm($actor, Permissions::FINANCE_ROYALTIES_VIEW)
-            || $this->hasPerm($actor, Permissions::ANALYTICS_REVENUE_VIEW);
+        $canRoyalties = $this->hasPerm($actor, Permissions::FINANCE_ROYALTIES_VIEW);
 
         if (! $canRoyalties) {
             return [

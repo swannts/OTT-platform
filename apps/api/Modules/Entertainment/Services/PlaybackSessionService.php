@@ -5,6 +5,7 @@ namespace Modules\Entertainment\Services;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
 use Modules\Subscriptions\Models\Subscription;
@@ -14,15 +15,20 @@ class PlaybackSessionService
 {
     private const HEARTBEAT_TTL_SECONDS = 120;
 
-    /** @return array{session_id:string, expires_at:string} */
-    public function start(User $user, PersonalAccessToken $token, int $profileId, string $contentId, string $contentType): array
+    /** @return array{session_id:string, expires_at:string, media_version:string, viewer_key:string} */
+    public function start(User $user, PersonalAccessToken $token, int $profileId, string $contentId, string $contentType, ?string $mediaVersion = null): array
     {
-        return DB::transaction(function () use ($user, $token, $profileId, $contentId, $contentType): array {
+        return DB::transaction(function () use ($user, $token, $profileId, $contentId, $contentType, $mediaVersion): array {
             // Serialize starts per account so simultaneous requests cannot exceed the limit.
             $account = DB::table('users')->where('id', $user->id)->lockForUpdate()->first();
             if (! $account || (int) $account->status !== 1 || (int) $account->is_banned !== 0) {
                 throw new AuthorizationException('This account is not eligible for playback.');
             }
+
+            $viewerKey = 'user:'.$user->id;
+            $resolvedMediaVersion = ($mediaVersion !== null && trim($mediaVersion) !== '') ? trim($mediaVersion) : 'v1';
+            $hasViewerCol = Schema::hasColumn('playback_sessions', 'viewer_key');
+            $hasVersionCol = Schema::hasColumn('playback_sessions', 'media_version');
 
             $now = now();
             DB::table('playback_sessions')
@@ -54,7 +60,7 @@ class PlaybackSessionService
                 }
 
                 $sessionId = (string) Str::uuid();
-                DB::table('playback_sessions')->insert([
+                $insertRow = [
                     'session_id' => $sessionId,
                     'user_id' => $user->id,
                     'device_token_id' => $token->getKey(),
@@ -65,19 +71,37 @@ class PlaybackSessionService
                     'expires_at' => $now->copy()->addSeconds(self::HEARTBEAT_TTL_SECONDS),
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]);
+                ];
+                if ($hasViewerCol) {
+                    $insertRow['viewer_key'] = $viewerKey;
+                }
+                if ($hasVersionCol) {
+                    $insertRow['media_version'] = $resolvedMediaVersion;
+                }
+                DB::table('playback_sessions')->insert($insertRow);
             } else {
                 $sessionId = $active->session_id;
-                DB::table('playback_sessions')->where('id', $active->id)->update([
+                $updateRow = [
                     'last_heartbeat_at' => $now,
                     'expires_at' => $now->copy()->addSeconds(self::HEARTBEAT_TTL_SECONDS),
                     'updated_at' => $now,
-                ]);
+                ];
+                if ($hasViewerCol && empty($active->viewer_key)) {
+                    $updateRow['viewer_key'] = $viewerKey;
+                }
+                if ($hasVersionCol && ! empty($active->media_version)) {
+                    $resolvedMediaVersion = (string) $active->media_version;
+                } elseif ($hasVersionCol) {
+                    $updateRow['media_version'] = $resolvedMediaVersion;
+                }
+                DB::table('playback_sessions')->where('id', $active->id)->update($updateRow);
             }
 
             return [
                 'session_id' => $sessionId,
                 'expires_at' => $now->copy()->addSeconds(self::HEARTBEAT_TTL_SECONDS)->toIso8601String(),
+                'media_version' => $resolvedMediaVersion,
+                'viewer_key' => $viewerKey,
             ];
         }, 3);
     }
