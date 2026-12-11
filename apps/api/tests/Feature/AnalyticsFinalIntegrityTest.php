@@ -6,12 +6,19 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Services\Analytics\AnalyticsIngestionService;
+use App\Services\Analytics\AnalyticsProcessingLease;
 use App\Services\Analytics\AnalyticsRollupService;
+use App\Services\Analytics\ViewerIdentityPolicy;
+use App\Support\Rbac\ExplicitPermission;
+use App\Support\Rbac\Permissions;
 use Carbon\Carbon;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Modules\Entertainment\Services\PlaybackSessionService;
 use Modules\Subscriptions\Models\Plan;
 use Modules\Subscriptions\Models\Subscription;
 use Tests\TestCase;
@@ -791,5 +798,463 @@ final class AnalyticsFinalIntegrityTest extends TestCase
         $this->assertNull($r1->search_query);
         $this->assertStringStartsWith('anon:archived:', (string) $r1->viewer_key);
         $this->assertSame($r1->viewer_key, $r2->viewer_key);
+    }
+
+    public function test_interrupted_backfill_event_cursor_resume_and_incompatible_window_rejection(): void
+    {
+        $user = User::factory()->create();
+        $movieId = (string) Str::uuid7();
+        $sid = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Resumable Movie', 'type' => 'movie', 'duration' => '00:10:00',
+            'status' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $t0 = Carbon::parse('2026-12-09 10:00:00', 'UTC');
+        $events = [
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $t0->toDateTimeString(), 'received_at' => $t0->toDateTimeString(),
+                'app_id' => 'web', 'viewer_key' => "user:{$user->id}", 'user_id' => $user->id,
+                'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $t0,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $t0->copy()->addSeconds(30)->toDateTimeString(), 'received_at' => $t0->toDateTimeString(),
+                'app_id' => 'web', 'viewer_key' => "user:{$user->id}", 'user_id' => $user->id,
+                'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 30, 'watched_seconds' => 30, 'sequence_number' => 2, 'created_at' => $t0,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $t0->copy()->addSeconds(60)->toDateTimeString(), 'received_at' => $t0->toDateTimeString(),
+                'app_id' => 'web', 'viewer_key' => "user:{$user->id}", 'user_id' => $user->id,
+                'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 60, 'watched_seconds' => 30, 'sequence_number' => 3, 'created_at' => $t0,
+            ],
+        ];
+        DB::table('analytics_events')->insert($events);
+
+        $rollup = app(AnalyticsRollupService::class);
+        $batchCount = 0;
+        try {
+            $rollup->runBackfill('2026-12-09', '2026-12-09', 1, null, function () use (&$batchCount): void {
+                $batchCount++;
+                if ($batchCount === 2) {
+                    throw new \RuntimeException('Simulated mid-group worker crash');
+                }
+            });
+            $this->fail('Expected simulated crash');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Simulated mid-group worker crash', $e->getMessage());
+        }
+
+        $run = DB::table('analytics_aggregation_runs')->where('job_name', 'analytics_rollup_backfill')->latest('started_at')->first();
+        $this->assertNotNull($run);
+        $this->assertSame('staging', $run->stage_status);
+        $this->assertSame('sessions', $run->processing_phase);
+        $this->assertNull($run->last_processed_session_id);
+        $this->assertSame($sid, $run->current_group_session_id);
+        $this->assertSame(2, (int) $run->events_processed);
+        $this->assertDatabaseMissing('analytics_session_rollups', ['playback_session_id' => $sid]);
+        $this->assertDatabaseMissing('analytics_content_daily', ['content_id' => $movieId]);
+        $this->assertSame(3, DB::table('analytics_events')->where('playback_session_id', $sid)->whereNull('processed_at')->count());
+
+        // Incompatible resume reporting window must fail cleanly
+        try {
+            $rollup->runBackfill('2026-12-08', '2026-12-09', 1, $run->id);
+            $this->fail('Expected window mismatch rejection');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('does not match original window', $e->getMessage());
+        }
+
+        // Resuming from persisted event cursor completes only remaining events and publishes atomically
+        $resumed = $rollup->runBackfill('2026-12-09', '2026-12-09', 1, $run->id);
+        $this->assertSame('completed', $resumed['status']);
+        $this->assertSame(3, (int) $resumed['events_processed']);
+        $this->assertSame(60, (int) DB::table('analytics_session_rollups')->where('playback_session_id', $sid)->value('accumulated_watched_seconds'));
+        $this->assertSame(60, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->value('total_watch_seconds'));
+        $this->assertSame(0, DB::table('analytics_events')->where('playback_session_id', $sid)->whereNull('processed_at')->count());
+    }
+
+    public function test_historical_snapshot_preservation_after_raw_event_pruning(): void
+    {
+        $user = User::factory()->create();
+        $movieId = (string) Str::uuid7();
+        $sid = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Pruned History Movie', 'type' => 'movie', 'duration' => '00:02:00',
+            'status' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $t0 = Carbon::parse('2026-12-09 09:00:00', 'UTC');
+        $ev1 = (string) Str::uuid7();
+        $ev2 = (string) Str::uuid7();
+        DB::table('analytics_events')->insert([
+            [
+                'id' => $ev1, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $t0, 'received_at' => $t0, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $t0,
+            ],
+            [
+                'id' => $ev2, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $t0->copy()->addSeconds(45), 'received_at' => $t0, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 45, 'watched_seconds' => 45, 'sequence_number' => 2, 'created_at' => $t0,
+            ],
+        ]);
+
+        $rollup = app(AnalyticsRollupService::class);
+        $rollup->runIncremental(500);
+
+        $this->assertSame(45, (int) DB::table('analytics_session_rollups')->where('playback_session_id', $sid)->value('accumulated_watched_seconds'));
+        $this->assertSame(45, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->value('total_watch_seconds'));
+
+        // Simulate raw event pruning of earlier events while preserving live aggregates
+        DB::table('analytics_events')->where('playback_session_id', $sid)->delete();
+
+        $res = $rollup->runBackfill('2026-12-09', '2026-12-09', 100);
+        $this->assertTrue((bool) $res['pruned_history_detected']);
+        $this->assertFalse((bool) $res['is_authoritative']);
+        $this->assertSame(45, (int) DB::table('analytics_session_rollups')->where('playback_session_id', $sid)->value('accumulated_watched_seconds'));
+        $this->assertSame(45, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->value('total_watch_seconds'));
+        $this->assertSame(45, (int) DB::table('analytics_customer_daily')->where('user_id', $user->id)->where('metric_date', '2026-12-09')->value('active_watch_seconds'));
+    }
+
+    public function test_failure_before_final_publication_and_duplicate_staged_event_prevention(): void
+    {
+        $user = User::factory()->create();
+        $movieId = (string) Str::uuid7();
+        $sid = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Publish Guard Movie', 'type' => 'movie', 'duration' => '00:05:00',
+            'status' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $t0 = Carbon::parse('2026-12-09 11:00:00', 'UTC');
+        $ev1 = (string) Str::uuid7();
+        $ev2 = (string) Str::uuid7();
+        DB::table('analytics_events')->insert([
+            [
+                'id' => $ev1, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $t0, 'received_at' => $t0, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $t0,
+            ],
+            [
+                'id' => $ev2, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $t0->copy()->addSeconds(30), 'received_at' => $t0, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 30, 'watched_seconds' => 30, 'sequence_number' => 2, 'created_at' => $t0,
+            ],
+        ]);
+
+        $rollup = app(AnalyticsRollupService::class);
+        $capturedRunId = null;
+        try {
+            $rollup->runBackfill('2026-12-09', '2026-12-09', 100, null, null, function (string $runId) use (&$capturedRunId): void {
+                $capturedRunId = $runId;
+                throw new \RuntimeException('Failure right before publication');
+            });
+            $this->fail('Expected failure before publish');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Failure right before publication', $e->getMessage());
+        }
+
+        // Live tables & processed_at remain completely untouched
+        $this->assertDatabaseMissing('analytics_session_rollups', ['playback_session_id' => $sid]);
+        $this->assertDatabaseMissing('analytics_content_daily', ['content_id' => $movieId]);
+        $this->assertDatabaseMissing('analytics_customer_daily', ['user_id' => $user->id]);
+        $this->assertSame(2, DB::table('analytics_events')->where('playback_session_id', $sid)->whereNull('processed_at')->count());
+
+        // Inject duplicate staged event attempt & verify staged dedup table prevents double-counting on replay
+        $this->assertSame(1, DB::table('analytics_content_daily_staging')->where('run_id', $capturedRunId)->where('content_id', $movieId)->count());
+        DB::table('analytics_aggregation_runs')->where('id', $capturedRunId)->update([
+            'processing_phase' => 'sessions',
+            'last_processed_session_id' => null,
+            'current_group_session_id' => null,
+            'last_processed_event_at' => null,
+            'last_processed_event_id' => null,
+        ]);
+        $resumed = $rollup->runBackfill('2026-12-09', '2026-12-09', 100, $capturedRunId);
+        $this->assertSame(2, (int) $resumed['events_processed']);
+        $this->assertSame(30, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->value('total_watch_seconds'));
+    }
+
+    public function test_incremental_aggregation_defers_events_overlapping_interrupted_backfill(): void
+    {
+        $user = User::factory()->create();
+        $movieA = (string) Str::uuid7();
+        $movieB = (string) Str::uuid7();
+        $sidA = (string) Str::uuid7();
+        $sidB = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            ['id' => $movieA, 'name' => 'Backfill Window Movie', 'type' => 'movie', 'duration' => '00:05:00', 'status' => 1, 'created_at' => now(), 'updated_at' => now()],
+            ['id' => $movieB, 'name' => 'Outside Window Movie', 'type' => 'movie', 'duration' => '00:05:00', 'status' => 1, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $tWin = Carbon::parse('2026-12-09 10:00:00', 'UTC');
+        $tOut = Carbon::parse('2026-12-10 10:00:00', 'UTC');
+        DB::table('analytics_events')->insert([
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $tWin, 'received_at' => $tWin, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sidA, 'content_type' => 'movie', 'content_id' => $movieA,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $tWin,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $tOut, 'received_at' => $tOut, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sidB, 'content_type' => 'movie', 'content_id' => $movieB,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $tOut,
+            ],
+        ]);
+
+        $rollup = app(AnalyticsRollupService::class);
+        $interruptedRunId = null;
+        try {
+            $rollup->runBackfill('2026-12-09', '2026-12-09', 1, null, null, function (string $runId) use (&$interruptedRunId): void {
+                $interruptedRunId = $runId;
+                throw new \RuntimeException('Paused before publish');
+            });
+        } catch (\RuntimeException) {
+            // Expected
+        }
+
+        // Incremental run must process movieB (2026-12-10) while deferring movieA inside 2026-12-09 staging backfill window
+        $inc = $rollup->runIncremental(500);
+        $this->assertSame(1, (int) $inc['events_processed']);
+        $this->assertSame(1, (int) ($inc['deferred_for_backfill'] ?? 0));
+        $this->assertDatabaseHas('analytics_session_rollups', ['playback_session_id' => $sidB]);
+        $this->assertDatabaseMissing('analytics_session_rollups', ['playback_session_id' => $sidA]);
+
+        // Finish interrupted backfill
+        $rollup->runBackfill('2026-12-09', '2026-12-09', 100, $interruptedRunId);
+        $this->assertDatabaseHas('analytics_session_rollups', ['playback_session_id' => $sidA]);
+    }
+
+    public function test_cross_midnight_heartbeat_splits_watch_time_proportionally_across_dhaka_days(): void
+    {
+        $user = User::factory()->create();
+        $movieId = (string) Str::uuid7();
+        $sid = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Cross Midnight Allocation Movie', 'type' => 'movie', 'duration' => '00:10:00',
+            'status' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // 2026-12-09 23:59:50 Asia/Dhaka = 17:59:50 UTC
+        $startUtc = Carbon::parse('2026-12-09 23:59:50', 'Asia/Dhaka')->utc();
+        // Single 20s heartbeat at 2026-12-10 00:00:10 Asia/Dhaka -> 10s on 12-09, 10s on 12-10
+        $hbUtc = $startUtc->copy()->addSeconds(20);
+
+        DB::table('analytics_events')->insert([
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $startUtc, 'received_at' => $startUtc, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $startUtc,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $hbUtc, 'received_at' => $hbUtc, 'app_id' => 'web', 'viewer_key' => "user:{$user->id}",
+                'user_id' => $user->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 20, 'watched_seconds' => 20, 'sequence_number' => 2, 'created_at' => $hbUtc,
+            ],
+        ]);
+
+        app(AnalyticsRollupService::class)->runIncremental(500);
+
+        $this->assertSame(10, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->where('metric_date', '2026-12-09')->value('total_watch_seconds'));
+        $this->assertSame(10, (int) DB::table('analytics_content_daily')->where('content_id', $movieId)->where('metric_date', '2026-12-10')->value('total_watch_seconds'));
+        $this->assertSame(10, (int) DB::table('analytics_customer_daily')->where('user_id', $user->id)->where('metric_date', '2026-12-09')->value('active_watch_seconds'));
+        $this->assertSame(10, (int) DB::table('analytics_customer_daily')->where('user_id', $user->id)->where('metric_date', '2026-12-10')->value('active_watch_seconds'));
+        // Session start count only belongs to 12-09 and never inflates on 12-10
+        $this->assertSame(1, (int) DB::table('analytics_customer_daily')->where('user_id', $user->id)->where('metric_date', '2026-12-09')->value('sessions_count'));
+        $this->assertSame(0, (int) DB::table('analytics_customer_daily')->where('user_id', $user->id)->where('metric_date', '2026-12-10')->value('sessions_count'));
+        // Retention bucket watch seconds reconcile cleanly across midnight split
+        $this->assertSame(10, (int) DB::table('analytics_content_retention_daily')->where('content_id', $movieId)->where('metric_date', '2026-12-09')->sum('watch_seconds'));
+        $this->assertSame(10, (int) DB::table('analytics_content_retention_daily')->where('content_id', $movieId)->where('metric_date', '2026-12-10')->sum('watch_seconds'));
+        // Reconciles with canonical session aggregate (20s)
+        $this->assertSame(20, (int) DB::table('analytics_session_rollups')->where('playback_session_id', $sid)->value('accumulated_watched_seconds'));
+    }
+
+    public function test_department_scoped_authorization_consistency_across_explicit_permission_helpers(): void
+    {
+        $deptId = (string) Str::uuid7();
+        DB::table('admin_departments')->insert([
+            'id' => $deptId, 'name' => 'Finance Dept', 'slug' => 'fin-dept-' . Str::random(5), 'is_active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // User holding admin.departments.manage + belonging to department MUST NOT receive finance.expenses.view
+        $deptMgr = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $deptMgr->givePermissionTo(['admin.access', Permissions::ADMIN_DEPARTMENTS_MANAGE]);
+        DB::table('admin_department_staff')->insert(['department_id' => $deptId, 'user_id' => $deptMgr->id, 'created_at' => now()]);
+
+        $this->assertFalse(ExplicitPermission::allows($deptMgr, Permissions::FINANCE_EXPENSES_VIEW, $deptId));
+        $this->assertFalse(ExplicitPermission::allowsForDepartment($deptMgr, Permissions::FINANCE_EXPENSES_VIEW, $deptId));
+        $this->assertSame([], ExplicitPermission::authorizedDepartmentIds($deptMgr, Permissions::FINANCE_EXPENSES_VIEW));
+
+        // Scoped active temp grant works; expired or revoked grant fails cleanly
+        $grantId = (string) Str::uuid7();
+        DB::table('admin_temporary_permissions')->insert([
+            'id' => $grantId, 'grantee_id' => $deptMgr->id, 'permission' => Permissions::FINANCE_EXPENSES_VIEW,
+            'department_scope' => $deptId, 'expires_at' => now('UTC')->addHour(), 'reason' => 'Audit review',
+            'status' => 'active', 'requested_by' => $deptMgr->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->assertTrue(ExplicitPermission::allowsForDepartment($deptMgr, Permissions::FINANCE_EXPENSES_VIEW, $deptId));
+        $this->assertSame([$deptId], ExplicitPermission::authorizedDepartmentIds($deptMgr, Permissions::FINANCE_EXPENSES_VIEW));
+
+        // Revoked grant denies both helpers
+        DB::table('admin_temporary_permissions')->where('id', $grantId)->update(['revoked_at' => now('UTC')]);
+        $this->assertFalse(ExplicitPermission::allowsForDepartment($deptMgr, Permissions::FINANCE_EXPENSES_VIEW, $deptId));
+        $this->assertSame([], ExplicitPermission::authorizedDepartmentIds($deptMgr, Permissions::FINANCE_EXPENSES_VIEW));
+
+        // Banned user is denied even with permanent permission
+        $deptMgr->givePermissionTo(Permissions::FINANCE_EXPENSES_VIEW);
+        $deptMgr->update(['is_banned' => 1]);
+        $this->assertFalse(ExplicitPermission::allowsForDepartment($deptMgr->fresh(), Permissions::FINANCE_EXPENSES_VIEW, $deptId));
+        $this->assertSame([], ExplicitPermission::authorizedDepartmentIds($deptMgr->fresh(), Permissions::FINANCE_EXPENSES_VIEW));
+    }
+
+    public function test_concurrent_retention_protection_staging_run_guard_and_expired_export_cleanup(): void
+    {
+        $leaseService = app(AnalyticsProcessingLease::class);
+        $lease = $leaseService->acquire('test_concurrency_guard', 10);
+        $this->assertNotNull($lease);
+
+        try {
+            // Mutating retention command must fail while lease is active
+            $this->artisan('analytics:prune-events', ['--days' => 90, '--anonymize-only' => true])->assertExitCode(1);
+            // Preview mode remains allowed while lease is active
+            $this->artisan('analytics:prune-events', ['--days' => 90, '--preview' => true])->assertExitCode(0);
+        } finally {
+            $leaseService->release($lease);
+        }
+
+        // Resumable staging run must NOT be purged by --scope=staging even if updated_at is old
+        $stagingRunId = (string) Str::uuid7();
+        $staleAt = now('UTC')->subDays(120);
+        DB::table('analytics_aggregation_runs')->insert([
+            'id' => $stagingRunId, 'job_name' => 'analytics_rollup_backfill',
+            'from_date' => '2026-08-01', 'to_date' => '2026-08-01', 'input_cutoff_at' => $staleAt,
+            'window_start' => $staleAt, 'window_end' => $staleAt, 'status' => 'failed',
+            'stage_status' => 'staging', 'processing_phase' => 'sessions', 'events_processed' => 0,
+            'policy_version' => AnalyticsRollupService::BACKFILL_POLICY_VERSION,
+            'started_at' => $staleAt, 'created_at' => $staleAt, 'updated_at' => $staleAt,
+        ]);
+        DB::table('analytics_content_daily_staging')->insert([
+            'run_id' => $stagingRunId, 'metric_date' => '2026-08-01', 'content_type' => 'movie', 'content_id' => (string) Str::uuid7(),
+            'created_at' => $staleAt, 'updated_at' => $staleAt,
+        ]);
+
+        // Expired privacy export artifact is purged from disk & nulled while staging run survives
+        $user = User::factory()->create();
+        $exportPath = 'privacy-exports/test-expired-'.Str::random(6).'.json';
+        Storage::disk('local')->put($exportPath, '{"expired":true}');
+        $privId = (string) Str::uuid7();
+        DB::table('admin_privacy_requests')->insert([
+            'id' => $privId, 'user_id' => $user->id, 'request_type' => 'export', 'status' => 'resolved',
+            'export_path' => $exportPath, 'export_expires_at' => now('UTC')->subDay(),
+            'created_at' => $staleAt, 'updated_at' => $staleAt,
+        ]);
+
+        $this->artisan('analytics:prune-events', ['--days' => 90])->assertExitCode(0);
+        $this->assertDatabaseHas('analytics_content_daily_staging', ['run_id' => $stagingRunId]);
+        $this->assertFalse(Storage::disk('local')->exists($exportPath));
+        $this->assertNull(DB::table('admin_privacy_requests')->where('id', $privId)->value('export_path'));
+    }
+
+    public function test_distinct_viewer_semantics_after_pseudonymization_marks_cross_boundary_non_comparable(): void
+    {
+        Cache::flush();
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+
+        $viewer = User::factory()->create();
+        $movieId = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId, 'name' => 'Boundary Continuity Movie', 'type' => 'movie',
+            'status' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $oldAt = Carbon::parse('2026-08-01 12:00:00', 'UTC');
+        $recentAt = Carbon::parse('2026-12-05 12:00:00', 'UTC');
+        DB::table('analytics_events')->insert([
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $oldAt, 'received_at' => $oldAt, 'processed_at' => $oldAt, 'app_id' => 'web',
+                'viewer_key' => "user:{$viewer->id}", 'user_id' => $viewer->id, 'content_type' => 'movie', 'content_id' => $movieId,
+                'created_at' => $oldAt,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $recentAt, 'received_at' => $recentAt, 'processed_at' => $recentAt, 'app_id' => 'web',
+                'viewer_key' => "user:{$viewer->id}", 'user_id' => $viewer->id, 'content_type' => 'movie', 'content_id' => $movieId,
+                'created_at' => $recentAt,
+            ],
+        ]);
+        DB::table('analytics_daily_viewer_uniques')->insert([
+            ['metric_date' => '2026-08-01', 'content_type' => 'movie', 'content_id' => $movieId, 'viewer_key' => "user:{$viewer->id}", 'is_authenticated' => true, 'created_at' => $oldAt],
+            ['metric_date' => '2026-12-05', 'content_type' => 'movie', 'content_id' => $movieId, 'viewer_key' => "user:{$viewer->id}", 'is_authenticated' => true, 'created_at' => $recentAt],
+        ]);
+
+        Carbon::setTestNow('2026-12-10 12:00:00');
+        $this->artisan('analytics:prune-events', ['--days' => 90, '--anonymize-only' => true])->assertExitCode(0);
+
+        $singleOld = app(ViewerIdentityPolicy::class)->analyzeDistinctViewers('analytics_daily_viewer_uniques', '2026-08-01', '2026-08-01');
+        $this->assertSame('ready', $singleOld['status']);
+        $this->assertSame(1, $singleOld['distinct_viewers']);
+
+        $res = $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/custom-dashboards/metric-widget?metric_key=unique_viewer&from=2026-08-01&to=2026-12-05')
+            ->assertOk();
+
+        $this->assertSame('non_comparable', $res->json('data.status'));
+        $this->assertNull($res->json('data.value'));
+        $this->assertSame('pseudonymization_boundary_crossed', $res->json('data.identity_continuity'));
+
+        $recentOnly = $this->actingAs($manager, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/custom-dashboards/metric-widget?metric_key=unique_viewer&from=2026-12-05&to=2026-12-05')
+            ->assertOk();
+
+        $this->assertSame('ready', $recentOnly->json('data.status'));
+        $this->assertSame(1, (int) $recentOnly->json('data.value'));
+    }
+
+    public function test_playback_session_start_rotates_session_when_media_version_changes(): void
+    {
+        $user = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $token = $user->createToken('web-device')->accessToken;
+        $profileId = DB::table('user_multi_profiles')->insertGetId([
+            'user_id' => $user->id, 'name' => 'Default', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $movieId = (string) Str::uuid7();
+
+        $service = app(PlaybackSessionService::class);
+        $s1 = $service->start($user, $token, (int) $profileId, $movieId, 'movie', 'asset:10');
+        $s2 = $service->start($user, $token, (int) $profileId, $movieId, 'movie', 'asset:11');
+
+        $this->assertNotSame($s1['session_id'], $s2['session_id']);
+        $this->assertSame('asset:11', $s2['media_version']);
+        $this->assertNotNull(DB::table('playback_sessions')->where('session_id', $s1['session_id'])->value('ended_at'));
+        $this->assertNull(DB::table('playback_sessions')->where('session_id', $s2['session_id'])->value('ended_at'));
     }
 }
