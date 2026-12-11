@@ -19,6 +19,8 @@ class DatabaseSeeder extends Seeder
             return;
         }
 
+        $this->call(LocalPricingReferenceSeeder::class);
+
         // Local seeding initializes RBAC and only creates the explicitly configured
         // role-account fixtures. Catalog and business demo data stay opt-in.
         $this->call(LocalAdminRoleAccountsSeeder::class);

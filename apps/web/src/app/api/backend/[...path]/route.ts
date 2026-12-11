@@ -39,6 +39,18 @@ function clearSession(response: NextResponse, secure: boolean): void {
   });
 }
 
+function isPublicVisitorAnalyticsPath(path: string[]): boolean {
+  return path.length === 3 && path[0] === 'v3' && path[1] === 'analytics' && path[2] === 'events';
+}
+
+function addVisitorAnalyticsCorsHeaders(headers: Headers): Headers {
+  headers.set('access-control-allow-origin', '*');
+  headers.set('access-control-allow-methods', 'POST, OPTIONS');
+  headers.set('access-control-allow-headers', 'Accept, Authorization, Content-Type, Accept-Language, App-Locale');
+  headers.set('access-control-max-age', '600');
+  return headers;
+}
+
 async function forward(request: NextRequest, context: { params: Promise<{ path: string[] }> }): Promise<NextResponse> {
   const { path } = await context.params;
   if (path.length === 0 || path.some((segment) => !/^[A-Za-z0-9._~-]+$/.test(segment) || segment === '.' || segment === '..')) {
@@ -48,12 +60,13 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const normalizedBase = apiBase.replace(/\/$/, '');
   const encodedPath = path.map((segment) => encodeURIComponent(segment)).join('/');
   const target = new URL(`${normalizedBase}/${encodedPath}${request.nextUrl.search}`);
+  const isPublicVisitorAnalytics = isPublicVisitorAnalyticsPath(path);
   const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) {
+  if (!isPublicVisitorAnalytics && origin && origin !== request.nextUrl.origin) {
     return NextResponse.json({ message: 'Origin is not allowed.' }, { status: 403 });
   }
   const fetchSite = request.headers.get('sec-fetch-site');
-  if (fetchSite && fetchSite !== 'same-origin') {
+  if (!isPublicVisitorAnalytics && fetchSite && fetchSite !== 'same-origin') {
     return NextResponse.json({ message: 'Cross-site requests are not allowed.' }, { status: 403 });
   }
 
@@ -65,7 +78,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   });
   const contentType = request.headers.get('content-type');
   if (contentType) headers.set('content-type', contentType);
-  if (cookieToken) headers.set('authorization', `Bearer ${cookieToken}`);
+  if (cookieToken && !isPublicVisitorAnalytics) headers.set('authorization', `Bearer ${cookieToken}`);
 
   let body: ArrayBuffer | undefined;
   if (!['GET', 'HEAD'].includes(request.method)) body = await request.arrayBuffer();
@@ -80,13 +93,16 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
       signal: AbortSignal.timeout(25_000),
     });
   } catch {
-    return NextResponse.json({ message: 'The service is temporarily unavailable.' }, { status: 502 });
+    const errorHeaders = new Headers({ 'content-type': 'application/json' });
+    if (isPublicVisitorAnalytics) addVisitorAnalyticsCorsHeaders(errorHeaders);
+    return NextResponse.json({ message: 'The service is temporarily unavailable.' }, { status: 502, headers: errorHeaders });
   }
 
   const responseHeaders = new Headers({
     'cache-control': 'private, no-store, max-age=0',
     'content-type': upstream.headers.get('content-type') || 'application/json',
   });
+  if (isPublicVisitorAnalytics) addVisitorAnalyticsCorsHeaders(responseHeaders);
   const routeName = path[0];
   if (routeName === 'login' || routeName === 'register') {
     const raw = await upstream.text();
@@ -121,3 +137,15 @@ export const POST = forward;
 export const PUT = forward;
 export const PATCH = forward;
 export const DELETE = forward;
+
+export async function OPTIONS(
+  _request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+): Promise<NextResponse> {
+  const { path } = await context.params;
+  if (!isPublicVisitorAnalyticsPath(path)) {
+    return new NextResponse(null, { status: 405, headers: { allow: 'GET, POST, PUT, PATCH, DELETE' } });
+  }
+
+  return new NextResponse(null, { status: 204, headers: addVisitorAnalyticsCorsHeaders(new Headers()) });
+}

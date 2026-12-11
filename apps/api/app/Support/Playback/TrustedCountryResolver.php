@@ -10,6 +10,13 @@ final class TrustedCountryResolver
 {
     public function resolve(Request $request): ?string
     {
+        $developmentCountry = strtoupper(trim((string) config('playback.trusted_geo.development_country', '')));
+        if (app()->environment('local') && preg_match('/^[A-Z]{2}$/', $developmentCountry)
+            && ! in_array($developmentCountry, ['XX', 'T1', 'A1'], true)
+            && $this->isEnabledCountry($developmentCountry)) {
+            return $developmentCountry;
+        }
+
         $remoteAddress = $request->server->get('REMOTE_ADDR');
         $countryHeader = config('playback.trusted_geo.country_header');
         $trustedCidrs = config('playback.trusted_geo.trusted_proxy_cidrs', []);
@@ -37,12 +44,15 @@ final class TrustedCountryResolver
             return null;
         }
 
+        return $this->isEnabledCountry($countryCode) ? $countryCode : null;
+    }
+
+    private function isEnabledCountry(string $countryCode): bool
+    {
         return Country::query()
             ->where('status', 1)
             ->whereNull('deleted_at')
             ->whereRaw('UPPER(code) = ?', [$countryCode])
-            ->exists()
-            ? $countryCode
-            : null;
+            ->exists();
     }
 }
