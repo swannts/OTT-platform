@@ -562,7 +562,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
 
         $apArAging = DB::table('finance_ap_ar_documents')
             ->whereIn('status', ['pending_approval', 'approved'])
-            ->selectRaw('doc_type, currency, COUNT(*) as doc_count, COALESCE(SUM(total_minor - settled_minor), 0) as open_minor')
+            ->selectRaw('doc_type, currency, COUNT(*) as doc_count, (COALESCE(SUM(total_minor), 0) - COALESCE(SUM(settled_minor), 0)) as open_minor')
             ->groupBy('doc_type', 'currency')
             ->get();
 
@@ -664,7 +664,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                 ->where('currency', 'BDT')
                 ->whereIn('account_code', ['4000', '4100', '4200']);
             if ((clone $glQuery)->exists()) {
-                $recognizedMinor = (int) $glQuery->selectRaw('COALESCE(SUM(credit_minor - debit_minor), 0) as rec_minor')->value('rec_minor');
+                $recognizedMinor = (int) $glQuery->selectRaw('(COALESCE(SUM(credit_minor), 0) - COALESCE(SUM(debit_minor), 0)) as rec_minor')->value('rec_minor');
                 $recognizedStatus = 'gl_posted';
             }
         }
@@ -1988,7 +1988,7 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
                     ->whereBetween('entry_date', [$from, $to])
                     ->where('currency', 'BDT')
                     ->whereIn('account_code', ['4000', '4100', '4200'])
-                    ->selectRaw('entry_date, SUM(credit_minor - debit_minor) as rec_minor')
+                    ->selectRaw('entry_date, (COALESCE(SUM(credit_minor), 0) - COALESCE(SUM(debit_minor), 0)) as rec_minor')
                     ->groupBy('entry_date')
                     ->orderBy('entry_date')
                     ->get();

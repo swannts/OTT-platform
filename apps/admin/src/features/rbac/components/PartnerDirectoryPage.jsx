@@ -37,9 +37,11 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 const TYPES = ['content', 'production', 'distributor', 'advertising', 'affiliate', 'corporate', 'institutional', 'promotional', 'other'];
+const STATUS_COLORS = { draft: 'default', in_review: 'warning', active: 'success', rejected: 'error' };
 const blankContact = () => ({ name: '', role_title: '', email: '', phone: '', is_primary: true });
 const blankPartner = () => ({ legal_name: '', display_name: '', partner_type: 'content', country_code: '', website_url: '', overview: '', notes: '', contacts: [blankContact()], reason: '' });
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
+const partnerStatusColor = (status) => STATUS_COLORS[status] || 'default';
 const firstError = (error) => Object.values(error.response?.data?.errors || {}).flat()[0] || error.response?.data?.message || 'The partner operation could not be completed.';
 
 const PartnerContactSchema = zod.object({
@@ -258,13 +260,13 @@ export function PartnerDirectoryPage() {
           {!loading && rows.map((partner) => <TableRow hover key={partner.id}>
             <TableCell><Typography variant="subtitle2">{partner.display_name || partner.legal_name}</Typography><Typography variant="caption" color="text.secondary">{partner.legal_name}</Typography></TableCell>
             <TableCell>{humanize(partner.partner_type)}</TableCell><TableCell>{partner.country_code || '—'}</TableCell><TableCell>{partner.contact_count ?? 0}</TableCell>
-            <TableCell><Chip size="small" color={partner.status === 'active' ? 'success' : partner.status === 'rejected' ? 'error' : 'default'} label={humanize(partner.status)} /></TableCell>
+            <TableCell><Chip size="small" variant="filled" color={partnerStatusColor(partner.status)} label={humanize(partner.status)} /></TableCell>
             <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
               <Button size="small" onClick={() => setAnalyticsTarget(partner)}>Analytics</Button>
               <Button size="small" onClick={() => openDetails(partner)}>Details</Button>
               {canManage && partner.status !== 'in_review' && <Button size="small" onClick={() => openEdit(partner)}>Edit</Button>}
-              {canManage && ['draft', 'rejected'].includes(partner.status) && <Button size="small" onClick={() => { setSubmitTarget(partner); submitMethods.reset({ reason: '' }); }}>Submit</Button>}
-              {canApprove && partner.status === 'in_review' && <Button size="small" onClick={() => { setReviewTarget(partner); reviewMethods.reset({ decision: 'active', reason: '' }); }}>Review</Button>}
+              {canManage && ['draft', 'rejected'].includes(partner.status) && <Button size="small" variant="outlined" color={partnerStatusColor('in_review')} onClick={() => { setSubmitTarget(partner); submitMethods.reset({ reason: '' }); }}>Submit</Button>}
+              {canApprove && partner.status === 'in_review' && <Button size="small" variant="outlined" color={partnerStatusColor(partner.status)} onClick={() => { setReviewTarget(partner); reviewMethods.reset({ decision: 'active', reason: '' }); }}>Review</Button>}
             </Stack></TableCell>
           </TableRow>)}
           {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No partner records match these filters.</Typography></TableCell></TableRow>}
@@ -275,7 +277,7 @@ export function PartnerDirectoryPage() {
     <Dialog open={Boolean(detail)} onClose={() => !busy && setDetail(null)} fullWidth maxWidth="md">
       <DialogTitle>{detail?.display_name || detail?.legal_name || 'Partner details'}</DialogTitle>
       {detail && <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.partner_type)} /><Chip color={detail.status === 'active' ? 'success' : 'default'} label={humanize(detail.status)} />{detail.country_code && <Chip label={detail.country_code} />}</Stack>
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.partner_type)} /><Chip variant="filled" color={partnerStatusColor(detail.status)} label={humanize(detail.status)} />{detail.country_code && <Chip label={detail.country_code} />}</Stack>
         <Typography variant="body2"><strong>Legal name:</strong> {detail.legal_name}</Typography>
         {detail.website_url && <Typography variant="body2"><strong>Website:</strong> {detail.website_url}</Typography>}
         {detail.overview && <Typography variant="body2">{detail.overview}</Typography>}
@@ -339,7 +341,7 @@ export function PartnerDirectoryPage() {
           <Typography>{submitTarget?.display_name || submitTarget?.legal_name}</Typography>
           <Field.Text name="reason" required multiline minRows={3} label="Submission reason" inputProps={{ minLength: 8, maxLength: 1000 }} />
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setSubmitTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy || (watchedSubmitReason || '').trim().length < 8}>Submit for review</Button></DialogActions>
+        <DialogActions><Button onClick={() => setSubmitTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={partnerStatusColor('in_review')} disabled={busy || (watchedSubmitReason || '').trim().length < 8}>Submit for review</Button></DialogActions>
       </Form>
     </Dialog>
 
@@ -351,7 +353,7 @@ export function PartnerDirectoryPage() {
           <Field.Select name="decision" label="Decision"><MenuItem value="active">Approve directory onboarding</MenuItem><MenuItem value="rejected">Return as rejected</MenuItem></Field.Select>
           <Field.Text name="reason" required multiline minRows={3} label="Decision reason" inputProps={{ minLength: 8, maxLength: 1000 }} />
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setReviewTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy || (watchedDecisionReason || '').trim().length < 8}>Record decision</Button></DialogActions>
+        <DialogActions><Button onClick={() => setReviewTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={partnerStatusColor(reviewMethods.watch('decision') === 'active' ? 'active' : 'rejected')} disabled={busy || (watchedDecisionReason || '').trim().length < 8}>Record decision</Button></DialogActions>
       </Form>
     </Dialog>
 

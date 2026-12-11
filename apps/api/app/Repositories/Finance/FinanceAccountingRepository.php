@@ -277,7 +277,7 @@ final class FinanceAccountingRepository implements FinanceAccountingRepositoryIn
         $openDocuments = DB::table('finance_ap_ar_documents')
             ->where('period', $period)
             ->whereIn('status', ['pending_approval', 'approved'])
-            ->selectRaw('doc_type, currency, COUNT(*) as doc_count, COALESCE(SUM(total_minor - settled_minor), 0) as open_minor')
+            ->selectRaw('doc_type, currency, COUNT(*) as doc_count, (COALESCE(SUM(total_minor), 0) - COALESCE(SUM(settled_minor), 0)) as open_minor')
             ->groupBy('doc_type', 'currency')
             ->get();
 

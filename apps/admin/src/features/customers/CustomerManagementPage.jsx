@@ -105,7 +105,7 @@ export function CustomerManagementPage() {
       ]);
       if (detailResult.status === 'rejected') throw detailResult.reason;
       setDetail(detailResult.value);
-      if (notesResult.status === 'fulfilled') setNotes(notesResult.value.data || []);
+      if (notesResult.status === 'fulfilled') setNotes(Array.isArray(notesResult.value) ? notesResult.value : []);
       else setError('Customer details loaded, but internal notes could not be retrieved.');
       if (canViewPlayback) {
         setPlayback(playbackResult.status === 'fulfilled' ? playbackResult.value : { unavailable: true, sessions: [], events: [] });

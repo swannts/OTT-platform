@@ -53,9 +53,14 @@ export function NavSectionVertical({
 // ----------------------------------------------------------------------
 
 function Group({ items, render, subheader, slotProps, activeNavPath, enabledRootRedirect }) {
-  const [open, setOpen] = useState(false);
-
   const hasActiveItem = isNavGroupActive(items, activeNavPath);
+  const [open, setOpen] = useState(hasActiveItem);
+  const [prevHasActive, setPrevHasActive] = useState(hasActiveItem);
+
+  if (hasActiveItem !== prevHasActive) {
+    setPrevHasActive(hasActiveItem);
+    setOpen(hasActiveItem);
+  }
 
   const handleToggle = useCallback(() => {
     setOpen((prev) => !prev);
