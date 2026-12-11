@@ -22,6 +22,7 @@ class AdminExecutiveDashboardTest extends TestCase
     public function test_dashboard_counts_current_non_trial_and_trial_subscribers_from_subscription_records(): void
     {
         $operator = User::factory()->create();
+        $operator->givePermissionTo('admin.access');
         $operator->givePermissionTo('admin.dashboard.view');
         $operator->givePermissionTo('subscriptions.view');
         $paidAccount = User::factory()->create(['user_type' => 'user', 'is_subscribe' => 0]);
@@ -56,6 +57,7 @@ class AdminExecutiveDashboardTest extends TestCase
     public function test_executive_new_paid_subscriber_metric_excludes_free_grants_and_paid_renewals(): void
     {
         $operator = User::factory()->create();
+        $operator->givePermissionTo('admin.access');
         $operator->givePermissionTo('analytics.revenue.view');
         $freeGrantCustomer = User::factory()->create(['user_type' => 'user']);
         $renewingCustomer = User::factory()->create(['user_type' => 'user']);
@@ -80,6 +82,7 @@ class AdminExecutiveDashboardTest extends TestCase
     public function test_executive_dashboard_rejects_invalid_month_period(): void
     {
         $operator = User::factory()->create();
+        $operator->givePermissionTo('admin.access');
         $operator->givePermissionTo('analytics.revenue.view');
 
         $this->actingAs($operator, 'sanctum')->getJson('/api/admin/executive/overview?period=2026-13')
@@ -89,6 +92,7 @@ class AdminExecutiveDashboardTest extends TestCase
     public function test_executive_overview_exposes_authoritative_customer_lifecycle_counts(): void
     {
         $operator = User::factory()->create(['user_type' => 'admin']);
+        $operator->givePermissionTo('admin.access');
         $operator->givePermissionTo('analytics.revenue.view');
         $paidCustomer = User::factory()->create(['user_type' => 'user']);
         $trialCustomer = User::factory()->create(['user_type' => 'user']);

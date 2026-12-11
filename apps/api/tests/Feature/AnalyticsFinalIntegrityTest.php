@@ -534,4 +534,262 @@ final class AnalyticsFinalIntegrityTest extends TestCase
         $this->assertTrue((bool) $desktop['suppressed']);
         $this->assertNull($desktop['viewers']);
     }
+
+    public function test_accounting_domain_and_department_scoped_resources_enforce_strict_authorization(): void
+    {
+        $revAnalyst = User::factory()->create();
+        $revAnalyst->givePermissionTo(['admin.access', 'analytics.revenue.view']);
+
+        // Revenue analytics permission must not grant unrestricted General Ledger access
+        $this->actingAs($revAnalyst, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/domain-summary?domain=accounting&from=2026-12-01&to=2026-12-09')
+            ->assertStatus(403);
+
+        // Department-scoped staff cannot view tasks or unresolved licensors outside their department
+        $deptA = (string) Str::uuid7();
+        $deptB = (string) Str::uuid7();
+        DB::table('admin_departments')->insert([
+            ['id' => $deptA, 'name' => 'Editorial Dept', 'slug' => 'editorial-dept-'.Str::random(5), 'is_active' => 1, 'created_at' => now(), 'updated_at' => now()],
+            ['id' => $deptB, 'name' => 'Finance Dept', 'slug' => 'finance-dept-'.Str::random(5), 'is_active' => 1, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $deptStaff = User::factory()->create();
+        $deptStaff->givePermissionTo(['admin.access', 'admin.tasks.view', 'licensing.acquisition.view']);
+        DB::table('admin_department_staff')->insert([
+            'department_id' => $deptA,
+            'user_id' => $deptStaff->id,
+        ]);
+
+        DB::table('admin_tasks')->insert([
+            ['id' => (string) Str::uuid7(), 'title' => 'Dept A Task', 'status' => 'open', 'priority' => 'normal', 'department_id' => $deptA, 'created_by' => $revAnalyst->id, 'created_at' => now(), 'updated_at' => now()],
+            ['id' => (string) Str::uuid7(), 'title' => 'Dept B Task', 'status' => 'open', 'priority' => 'normal', 'department_id' => $deptB, 'created_by' => $revAnalyst->id, 'created_at' => now(), 'updated_at' => now()],
+            ['id' => (string) Str::uuid7(), 'title' => 'Unowned Task', 'status' => 'open', 'priority' => 'normal', 'department_id' => null, 'created_by' => $revAnalyst->id, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $tasksRes = $this->actingAs($deptStaff, 'sanctum')
+            ->getJson('/api/admin/analytics/hub/domain-summary?domain=tasks&from=2026-12-01&to=2026-12-09')
+            ->assertOk();
+        $this->assertTrue((bool) $tasksRes->json('data.department_scoped'));
+        $this->assertSame(1, (int) collect($tasksRes->json('data.kpis'))->firstWhere('label', 'Total Tasks')['value']);
+
+        $unownedLicId = (string) Str::uuid7();
+        DB::table('content_acquisition_licensors')->insert([
+            'id' => $unownedLicId,
+            'legal_name' => 'Unowned Studios',
+            'display_name' => 'Unowned Studios',
+            'country_code' => 'BD',
+            'status' => 'active',
+            'created_by' => $revAnalyst->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->actingAs($deptStaff, 'sanctum')
+            ->getJson("/api/admin/analytics/hub/entity?entity_type=licensor&entity_id={$unownedLicId}")
+            ->assertStatus(403);
+    }
+
+    public function test_playback_session_service_binds_viewer_key_and_media_version_authoritatively(): void
+    {
+        $viewer = User::factory()->create(['status' => 1, 'is_banned' => 0]);
+        $tokenModel = $viewer->createToken('playback-device')->accessToken;
+        $profileId = DB::table('user_multi_profiles')->insertGetId([
+            'user_id' => $viewer->id,
+            'name' => 'Primary',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $movieId = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId,
+            'name' => 'Version Bound Movie',
+            'type' => 'movie',
+            'duration' => '00:20:00',
+            'status' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        /** @var \Modules\Entertainment\Services\PlaybackSessionService $sessions */
+        $sessions = app(\Modules\Entertainment\Services\PlaybackSessionService::class);
+        $started = $sessions->start($viewer, $tokenModel, (int) $profileId, $movieId, 'movie', 'asset:42');
+        $this->assertSame('asset:42', $started['media_version']);
+        $this->assertSame("user:{$viewer->id}", $started['viewer_key']);
+
+        $dbSess = DB::table('playback_sessions')->where('session_id', $started['session_id'])->first();
+        $this->assertSame("user:{$viewer->id}", $dbSess->viewer_key);
+        $this->assertSame('asset:42', $dbSess->media_version);
+
+        // Client trying to spoof media_version='tampered-v99' must be rejected; omitted media_version binds to 'asset:42'
+        $this->actingAs($viewer, 'sanctum')->postJson('/api/v3/analytics/events/batch', [
+            'events' => [
+                [
+                    'event_id' => (string) Str::uuid7(),
+                    'schema_version' => '1.0',
+                    'event_category' => 'playback',
+                    'event_type' => 'playback_heartbeat',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => "user:{$viewer->id}",
+                    'profile_id' => $profileId,
+                    'playback_session_id' => $started['session_id'],
+                    'content_type' => 'movie',
+                    'content_id' => $movieId,
+                    'media_version' => 'tampered-v99',
+                    'position_seconds' => 15,
+                    'watched_seconds' => 15,
+                ],
+                [
+                    'event_id' => ($validEv = (string) Str::uuid7()),
+                    'schema_version' => '1.0',
+                    'event_category' => 'playback',
+                    'event_type' => 'playback_heartbeat',
+                    'occurred_at' => now('UTC')->toIso8601String(),
+                    'app_id' => 'web',
+                    'viewer_key' => "user:{$viewer->id}",
+                    'profile_id' => $profileId,
+                    'playback_session_id' => $started['session_id'],
+                    'content_type' => 'movie',
+                    'content_id' => $movieId,
+                    'position_seconds' => 15,
+                    'watched_seconds' => 15,
+                ],
+            ],
+        ])->assertStatus(202)
+            ->assertJsonPath('data.accepted', 1)
+            ->assertJsonPath('data.rejected', 1);
+
+        $this->assertSame('asset:42', DB::table('analytics_events')->where('event_id', $validEv)->value('media_version'));
+    }
+
+    public function test_cross_midnight_playback_splits_customer_daily_and_reconciles_window(): void
+    {
+        $customer = User::factory()->create();
+        $manager = User::factory()->create();
+        $manager->assignRole('analytics_manager');
+        $manager->givePermissionTo(['admin.users.view', 'support.playback.view']);
+
+        $movieId = (string) Str::uuid7();
+        DB::table('entertainments')->insert([
+            'id' => $movieId,
+            'name' => 'Midnight Crossing Feature',
+            'type' => 'movie',
+            'duration' => '01:00:00',
+            'status' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $sid = (string) Str::uuid7();
+        // 23:55 Asia/Dhaka on 2026-12-08 == 17:55 UTC on 2026-12-08
+        $tDay1 = Carbon::parse('2026-12-08 23:55:00', 'Asia/Dhaka')->utc();
+        // 00:05 Asia/Dhaka on 2026-12-09 == 18:05 UTC on 2026-12-08 (still same UTC day, NEXT Dhaka business day!)
+        $tDay2 = Carbon::parse('2026-12-09 00:05:00', 'Asia/Dhaka')->utc();
+
+        DB::table('playback_sessions')->insert([
+            'session_id' => $sid,
+            'user_id' => $customer->id,
+            'viewer_key' => "user:{$customer->id}",
+            'content_type' => 'movie',
+            'content_id' => $movieId,
+            'last_heartbeat_at' => $tDay2->copy()->addSeconds(30),
+            'expires_at' => $tDay2->copy()->addHour(),
+            'created_at' => $tDay1,
+            'updated_at' => $tDay2->copy()->addSeconds(30),
+        ]);
+
+        DB::table('analytics_events')->insert([
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_started',
+                'occurred_at' => $tDay1, 'received_at' => $tDay1, 'app_id' => 'web', 'viewer_key' => "user:{$customer->id}",
+                'user_id' => $customer->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 0, 'watched_seconds' => null, 'sequence_number' => 1, 'created_at' => $tDay1,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $tDay1->copy()->addSeconds(30), 'received_at' => $tDay1, 'app_id' => 'web', 'viewer_key' => "user:{$customer->id}",
+                'user_id' => $customer->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 30, 'watched_seconds' => 30, 'sequence_number' => 2, 'created_at' => $tDay1,
+            ],
+            [
+                'id' => (string) Str::uuid7(), 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'playback', 'event_type' => 'playback_heartbeat',
+                'occurred_at' => $tDay2->copy()->addSeconds(30), 'received_at' => $tDay2, 'app_id' => 'web', 'viewer_key' => "user:{$customer->id}",
+                'user_id' => $customer->id, 'playback_session_id' => $sid, 'content_type' => 'movie', 'content_id' => $movieId,
+                'position_seconds' => 90, 'watched_seconds' => 60, 'sequence_number' => 3, 'created_at' => $tDay2,
+            ],
+        ]);
+
+        app(AnalyticsRollupService::class)->runIncremental(500);
+
+        $day1Sec = (int) DB::table('analytics_customer_daily')
+            ->where('user_id', $customer->id)->where('metric_date', '2026-12-08')->value('active_watch_seconds');
+        $day2Sec = (int) DB::table('analytics_customer_daily')
+            ->where('user_id', $customer->id)->where('metric_date', '2026-12-09')->value('active_watch_seconds');
+
+        $this->assertSame(30, $day1Sec);
+        $this->assertSame(60, $day2Sec);
+
+        // Querying only 2026-12-09 must return ONLY 1.0 minute (60s), not 90s from the session rollup
+        $custRes = $this->actingAs($manager, 'sanctum')
+            ->getJson("/api/admin/analytics/hub/entity?entity_type=customer&entity_id={$customer->id}&from=2026-12-09&to=2026-12-09")
+            ->assertOk();
+        $watchKpi = collect($custRes->json('data.kpis'))->firstWhere('label', 'Validated Watch Minutes');
+        $this->assertEquals(1.0, (float) $watchKpi['value']);
+    }
+
+    public function test_prune_anonymize_only_preserves_viewer_grouping_and_diagnostic_rows(): void
+    {
+        $viewer = User::factory()->create();
+        $oldAt = now('UTC')->subDays(120);
+
+        $diagId = DB::table('playback_diagnostic_events')->insertGetId([
+            'user_id' => $viewer->id,
+            'event_code' => 'old.test_diag',
+            'occurred_at' => $oldAt,
+            'created_at' => $oldAt,
+            'updated_at' => $oldAt,
+        ]);
+        $visId = DB::table('visitor_analytics_events')->insertGetId([
+            'event_name' => 'old_visit',
+            'occurred_at' => $oldAt,
+            'created_at' => $oldAt,
+            'updated_at' => $oldAt,
+        ]);
+        $ev1 = (string) Str::uuid7();
+        $ev2 = (string) Str::uuid7();
+        DB::table('analytics_events')->insert([
+            [
+                'id' => $ev1, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'search', 'event_type' => 'search_performed',
+                'occurred_at' => $oldAt, 'received_at' => $oldAt, 'processed_at' => $oldAt,
+                'app_id' => 'web', 'viewer_key' => "user:{$viewer->id}", 'user_id' => $viewer->id,
+                'search_query' => 'sensitive pii query', 'created_at' => $oldAt,
+            ],
+            [
+                'id' => $ev2, 'event_id' => (string) Str::uuid7(), 'schema_version' => '1.0',
+                'event_category' => 'search', 'event_type' => 'search_performed',
+                'occurred_at' => $oldAt->copy()->addMinutes(5), 'received_at' => $oldAt, 'processed_at' => $oldAt,
+                'app_id' => 'web', 'viewer_key' => "user:{$viewer->id}", 'user_id' => $viewer->id,
+                'search_query' => 'second query', 'created_at' => $oldAt,
+            ],
+        ]);
+
+        // 1. Preview mode must not mutate anything
+        $this->artisan('analytics:prune-events', ['--days' => 90, '--preview' => true])->assertExitCode(0);
+        $this->assertDatabaseHas('analytics_events', ['id' => $ev1, 'user_id' => $viewer->id]);
+
+        // 2. Anonymize-only mode must NOT delete diagnostics or visitor rows, and must assign the SAME pseudonymous viewer_key to both events
+        $this->artisan('analytics:prune-events', ['--days' => 90, '--anonymize-only' => true])->assertExitCode(0);
+        $this->assertDatabaseHas('playback_diagnostic_events', ['id' => $diagId]);
+        $this->assertDatabaseHas('visitor_analytics_events', ['id' => $visId]);
+
+        $r1 = DB::table('analytics_events')->where('id', $ev1)->first();
+        $r2 = DB::table('analytics_events')->where('id', $ev2)->first();
+        $this->assertNull($r1->user_id);
+        $this->assertNull($r1->search_query);
+        $this->assertStringStartsWith('anon:archived:', (string) $r1->viewer_key);
+        $this->assertSame($r1->viewer_key, $r2->viewer_key);
+    }
 }
