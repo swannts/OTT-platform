@@ -710,15 +710,17 @@ class ApiClient {
     });
   }
 
-  async issueAnonymousAnalyticsIdentity(): Promise<{ viewer_key: string }> {
-    const res = await this.request<{ data?: { viewer_key?: string }; viewer_key?: string }>('/v3/analytics/anonymous-identity', {
+  async issueAnonymousAnalyticsIdentity(currentViewerKey?: string | null): Promise<{ viewer_key: string; expires_at?: string }> {
+    const res = await this.request<{ data?: { viewer_key?: string; expires_at?: string }; viewer_key?: string; expires_at?: string }>('/v3/analytics/anonymous-identity', {
       method: 'POST',
+      body: JSON.stringify(currentViewerKey ? { current_viewer_key: currentViewerKey } : {}),
     });
     const viewerKey = res?.data?.viewer_key || res?.viewer_key;
+    const expiresAt = res?.data?.expires_at || res?.expires_at;
     if (!viewerKey) {
       throw new Error('Anonymous viewer identity was not returned.');
     }
-    return { viewer_key: viewerKey };
+    return { viewer_key: viewerKey, expires_at: expiresAt };
   }
 
   async recordAnalyticsBatch(events: Array<{

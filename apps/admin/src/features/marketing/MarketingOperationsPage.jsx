@@ -993,7 +993,7 @@ export function MarketingOperationsPage() {
       <EntityAnalyticsDrawer
         open={Boolean(drawerEntity)}
         onClose={() => setDrawerEntity(null)}
-        entityType="campaign"
+        entityType="marketing_campaign"
         entityId={drawerEntity?.id}
         title={drawerEntity?.title}
       />

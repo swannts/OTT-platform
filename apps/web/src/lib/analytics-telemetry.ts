@@ -29,6 +29,8 @@ export interface QueuedAnalyticsEvent {
 const MAX_BATCH_SIZE = 25;
 const FLUSH_INTERVAL_MS = 10_000;
 const STORAGE_VIEWER_KEY = 'noor_analytics_viewer_key';
+const STORAGE_VIEWER_EXP = 'noor_analytics_viewer_exp';
+const RENEW_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const queue: QueuedAnalyticsEvent[] = [];
 const seenIds = new Set<string>();
@@ -36,7 +38,7 @@ const sessionSeq = new Map<string, number>();
 let flushTimer: number | null = null;
 let flushing = false;
 let initialized = false;
-let identityPromise: Promise<string> | null = null;
+let identityPromise: Promise<string | null> | null = null;
 
 function isConsentDenied(): boolean {
   if (typeof window === 'undefined') return false;
@@ -47,53 +49,60 @@ function isConsentDenied(): boolean {
   }
 }
 
-function getFallbackViewerKey(): string {
-  if (typeof window === 'undefined') return 'web-ssr';
+function getStoredSignedToken(): string | null {
+  if (typeof window === 'undefined') return null;
   try {
     const existing = window.localStorage.getItem(STORAGE_VIEWER_KEY);
-    if (existing) return existing;
-    const created = typeof crypto !== 'undefined' && crypto.randomUUID
-      ? `web-${crypto.randomUUID()}`
-      : `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    window.localStorage.setItem(STORAGE_VIEWER_KEY, created);
-    return created;
-  } catch {
-    return 'web-ephemeral';
-  }
-}
-
-export async function ensureAnonymousViewerIdentity(): Promise<string> {
-  if (typeof window === 'undefined') return 'web-ssr';
-  try {
-    const existing = window.localStorage.getItem(STORAGE_VIEWER_KEY);
-    if (existing && existing.startsWith('anon_v1.')) {
+    if (existing && (existing.startsWith('anon_v2.') || existing.startsWith('anon_v1.'))) {
       return existing;
     }
   } catch {
-    // ignore storage failures
+    // ignore storage errors
+  }
+  return null;
+}
+
+function isTokenExpiringSoon(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const existing = window.localStorage.getItem(STORAGE_VIEWER_KEY);
+    if (!existing || !existing.startsWith('anon_v2.')) return true;
+    const expIso = window.localStorage.getItem(STORAGE_VIEWER_EXP);
+    if (!expIso) return true;
+    const expMs = Date.parse(expIso);
+    return Number.isNaN(expMs) || expMs - Date.now() < RENEW_BEFORE_MS;
+  } catch {
+    return true;
+  }
+}
+
+export async function ensureAnonymousViewerIdentity(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const existing = getStoredSignedToken();
+  if (existing && existing.startsWith('anon_v2.') && !isTokenExpiringSoon()) {
+    return existing;
   }
 
   if (!identityPromise) {
     identityPromise = api
-      .issueAnonymousAnalyticsIdentity()
+      .issueAnonymousAnalyticsIdentity(existing)
       .then((res) => {
         try {
           window.localStorage.setItem(STORAGE_VIEWER_KEY, res.viewer_key);
+          if (res.expires_at) {
+            window.localStorage.setItem(STORAGE_VIEWER_EXP, res.expires_at);
+          }
         } catch {
           // ignore storage failures
         }
         return res.viewer_key;
       })
-      .catch(() => getFallbackViewerKey())
+      .catch(() => existing)
       .finally(() => {
         identityPromise = null;
       });
   }
   return identityPromise;
-}
-
-function getViewerKey(): string {
-  return getFallbackViewerKey();
 }
 
 function getDeviceClass(): string {
@@ -107,16 +116,21 @@ function getDeviceClass(): string {
 export async function flushAnalyticsQueue(): Promise<void> {
   if (flushing || queue.length === 0) return;
   flushing = true;
-  const resolvedViewerKey = await ensureAnonymousViewerIdentity();
-  const batch = queue.splice(0, MAX_BATCH_SIZE).map((evt) => ({
-    ...evt,
-    viewer_key: evt.viewer_key.startsWith('anon_v1.') ? evt.viewer_key : resolvedViewerKey,
-  }));
   try {
-    await api.recordAnalyticsBatch(batch);
-  } catch {
-    if (queue.length + batch.length <= 200) {
-      queue.unshift(...batch);
+    const resolvedViewerKey = await ensureAnonymousViewerIdentity();
+    if (!resolvedViewerKey) {
+      return;
+    }
+    const batch = queue.splice(0, MAX_BATCH_SIZE).map((evt) => ({
+      ...evt,
+      viewer_key: evt.viewer_key.startsWith('anon_v2.') ? evt.viewer_key : resolvedViewerKey,
+    }));
+    try {
+      await api.recordAnalyticsBatch(batch);
+    } catch {
+      if (queue.length + batch.length <= 200) {
+        queue.unshift(...batch);
+      }
     }
   } finally {
     flushing = false;
@@ -176,7 +190,7 @@ export function trackAnalyticsEvent(
     schema_version: '1.0',
     app_id: 'web',
     occurred_at: event.occurred_at || new Date().toISOString(),
-    viewer_key: getViewerKey(),
+    viewer_key: getStoredSignedToken() || 'pending-server-identity',
     device_class: event.device_class ?? getDeviceClass(),
     sequence_number: seq,
   });

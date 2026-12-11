@@ -13,6 +13,7 @@ class AnalyticsTelemetryService {
   static const int _maxBatchSize = 25;
   static const int _maxBufferSize = 200;
   static const String _viewerKeyStorage = 'noor_analytics_viewer_key';
+  static const String _viewerExpStorage = 'noor_analytics_viewer_exp';
 
   final List<Map<String, dynamic>> _queue = <Map<String, dynamic>>[];
   final Set<String> _seenEventIds = <String>{};
@@ -21,12 +22,50 @@ class AnalyticsTelemetryService {
   bool _flushing = false;
   int _consecutiveFailures = 0;
 
-  String _viewerKey() {
+  String? _storedSignedViewerKey() {
     final existing = getStringAsync(_viewerKeyStorage);
-    if (existing.isNotEmpty) return existing;
-    final generated = 'mob-${_uuidV4()}';
-    setValue(_viewerKeyStorage, generated);
-    return generated;
+    if (existing.startsWith('anon_v2.') || existing.startsWith('anon_v1.')) {
+      return existing;
+    }
+    return null;
+  }
+
+  bool _needsIdentityRenewal() {
+    final existing = _storedSignedViewerKey();
+    if (existing == null || !existing.startsWith('anon_v2.')) return true;
+    final expIso = getStringAsync(_viewerExpStorage);
+    final exp = DateTime.tryParse(expIso);
+    if (exp == null) return true;
+    return exp.difference(DateTime.now().toUtc()).inDays < 7;
+  }
+
+  Future<String?> ensureAnonymousIdentity() async {
+    final existing = _storedSignedViewerKey();
+    if (existing != null && existing.startsWith('anon_v2.') && !_needsIdentityRenewal()) {
+      return existing;
+    }
+    try {
+      final res = await handleResponse(
+        await buildHttpResponse(
+          APIEndPoints.analyticsAnonymousIdentity,
+          method: HttpMethodType.POST,
+          request: existing != null ? <String, dynamic>{'current_viewer_key': existing} : <String, dynamic>{},
+        ),
+      );
+      final data = res is Map ? (res['data'] is Map ? res['data'] as Map : res) : null;
+      final token = data?['viewer_key']?.toString();
+      final exp = data?['expires_at']?.toString();
+      if (token != null && token.startsWith('anon_v2.')) {
+        await setValue(_viewerKeyStorage, token);
+        if (exp != null) {
+          await setValue(_viewerExpStorage, exp);
+        }
+        return token;
+      }
+    } catch (_) {
+      // keep existing valid token if offline
+    }
+    return existing;
   }
 
   String _uuidV4() {
@@ -95,7 +134,7 @@ class AnalyticsTelemetryService {
       'event_type': type,
       'occurred_at': DateTime.now().toUtc().toIso8601String(),
       'app_id': appId,
-      'viewer_key': _viewerKey(),
+      'viewer_key': _storedSignedViewerKey() ?? 'pending-server-identity',
       if (deviceClass != null) 'device_class': deviceClass,
       if (playbackSessionId != null) 'playback_session_id': playbackSessionId,
       if (seq != null) 'sequence_number': seq,
@@ -121,22 +160,36 @@ class AnalyticsTelemetryService {
   Future<void> flush() async {
     if (_flushing || _queue.isEmpty) return;
     _flushing = true;
-    final batch = _queue.take(_maxBatchSize).toList(growable: false);
-    _queue.removeRange(0, batch.length);
-
     try {
-      await handleResponse(
-        await buildHttpResponse(
-          APIEndPoints.analyticsEventsBatch,
-          method: HttpMethodType.POST,
-          request: <String, dynamic>{'events': batch},
-        ),
-      );
-      _consecutiveFailures = 0;
-    } catch (_) {
-      _consecutiveFailures++;
-      if (_consecutiveFailures <= 3 && _queue.length + batch.length <= _maxBufferSize) {
-        _queue.insertAll(0, batch);
+      final serverKey = await ensureAnonymousIdentity();
+      if (serverKey == null || serverKey.isEmpty) {
+        return;
+      }
+      final rawBatch = _queue.take(_maxBatchSize).toList(growable: false);
+      _queue.removeRange(0, rawBatch.length);
+      final batch = rawBatch.map((e) {
+        final copy = Map<String, dynamic>.from(e);
+        final current = copy['viewer_key']?.toString() ?? '';
+        if (!current.startsWith('anon_v2.')) {
+          copy['viewer_key'] = serverKey;
+        }
+        return copy;
+      }).toList(growable: false);
+
+      try {
+        await handleResponse(
+          await buildHttpResponse(
+            APIEndPoints.analyticsEventsBatch,
+            method: HttpMethodType.POST,
+            request: <String, dynamic>{'events': batch},
+          ),
+        );
+        _consecutiveFailures = 0;
+      } catch (_) {
+        _consecutiveFailures++;
+        if (_consecutiveFailures <= 3 && _queue.length + batch.length <= _maxBufferSize) {
+          _queue.insertAll(0, batch);
+        }
       }
     } finally {
       _flushing = false;

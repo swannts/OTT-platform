@@ -94,8 +94,8 @@ export function AudienceIntelligencePage() {
               title="Device Class Distribution"
               type="donut"
               loading={loading}
-              categories={devices.map((d) => d.device_class)}
-              series={devices.map((d) => Number(d.viewers || 0))}
+              categories={devices.filter((d) => !d.suppressed && d.viewers !== null).map((d) => d.device_class)}
+              series={devices.filter((d) => !d.suppressed && d.viewers !== null).map((d) => Number(d.viewers))}
             />
           </Box>
         </Stack>
@@ -104,12 +104,12 @@ export function AudienceIntelligencePage() {
           <Grid xs={12} lg={6}>
             <AnalyticsSeriesChart
               title="Regional Audience (Bangladesh Divisions & Countries)"
-              subheader="Distinct viewers by country / division"
+              subheader="Distinct viewers by country / division (cohorts < 5 suppressed)"
               type="bar"
               horizontal
               loading={loading}
-              categories={(data?.geography || []).slice(0, 12).map((g) => (g.division_name ? `${g.division_name} (${g.country_code})` : g.country_code))}
-              series={[{ name: 'Viewers', data: (data?.geography || []).slice(0, 12).map((g) => Number(g.viewers || 0)) }]}
+              categories={(data?.geography || []).filter((g) => !g.suppressed && g.viewers !== null).slice(0, 12).map((g) => (g.division_name ? `${g.division_name} (${g.country_code})` : g.country_code))}
+              series={[{ name: 'Viewers', data: (data?.geography || []).filter((g) => !g.suppressed && g.viewers !== null).slice(0, 12).map((g) => Number(g.viewers)) }]}
             />
           </Grid>
           <Grid xs={12} lg={6}>
@@ -131,8 +131,8 @@ export function AudienceIntelligencePage() {
               title="Browser Distribution"
               type="donut"
               loading={loading}
-              categories={(data?.browsers || []).map((b) => b.browser_name)}
-              series={(data?.browsers || []).map((b) => Number(b.viewers || 0))}
+              categories={(data?.browsers || []).filter((b) => !b.suppressed && b.viewers !== null).map((b) => b.browser_name)}
+              series={(data?.browsers || []).filter((b) => !b.suppressed && b.viewers !== null).map((b) => Number(b.viewers))}
             />
           </Grid>
           <Grid xs={12} lg={6}>
@@ -141,8 +141,8 @@ export function AudienceIntelligencePage() {
               type="bar"
               horizontal
               loading={loading}
-              categories={(data?.app_versions || []).map((a) => `${a.app_id} v${a.app_version}`)}
-              series={[{ name: 'Viewers', data: (data?.app_versions || []).map((a) => Number(a.viewers || 0)) }]}
+              categories={(data?.app_versions || []).filter((a) => !a.suppressed && a.viewers !== null).map((a) => `${a.app_id} v${a.app_version}`)}
+              series={[{ name: 'Viewers', data: (data?.app_versions || []).filter((a) => !a.suppressed && a.viewers !== null).map((a) => Number(a.viewers)) }]}
             />
           </Grid>
           <Grid xs={12}>
@@ -184,7 +184,7 @@ export function AudienceIntelligencePage() {
                   <TableHead><TableRow><TableCell>Country</TableCell><TableCell>Division</TableCell><TableCell>Viewers</TableCell></TableRow></TableHead>
                   <TableBody>
                     {(data?.geography || []).map((g, idx) => (
-                      <TableRow key={`${g.country_code}-${g.division_name}-${idx}`}><TableCell>{g.country_code}</TableCell><TableCell>{g.division_name || '—'}</TableCell><TableCell>{g.viewers}</TableCell></TableRow>
+                      <TableRow key={`${g.country_code}-${g.division_name}-${idx}`}><TableCell>{g.country_code}</TableCell><TableCell>{g.division_name || '—'}</TableCell><TableCell>{g.display_viewers ?? g.viewers ?? '<5'}</TableCell></TableRow>
                     ))}
                     {(data?.geography || []).length === 0 && <TableRow><TableCell colSpan={3} align="center">No geographic telemetry recorded.</TableCell></TableRow>}
                   </TableBody>

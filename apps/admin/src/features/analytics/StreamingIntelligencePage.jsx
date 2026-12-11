@@ -47,13 +47,22 @@ export function StreamingIntelligencePage() {
   }, [load]);
 
   const activeSessions = data?.active_sessions || [];
-  const totalSessions = activeSessions.reduce((acc, s) => acc + Number(s.sessions || 0), 0);
+  const summary = data?.summary || {};
+  const totalSessions = summary.total_concurrent_sessions ?? activeSessions.reduce((acc, s) => acc + Number(s.sessions || 0), 0);
+  const authorizedSessions = summary.authorized_active_sessions ?? totalSessions;
+  const confirmedActive = summary.confirmed_active_playback_sessions ?? 0;
   const totalViewers =
-    data?.total_concurrent_viewers !== null && data?.total_concurrent_viewers !== undefined
-      ? Number(data.total_concurrent_viewers)
+    summary.total_concurrent_viewers !== null && summary.total_concurrent_viewers !== undefined
+      ? Number(summary.total_concurrent_viewers)
       : activeSessions.reduce((acc, s) => acc + Number(s.viewers || 0), 0);
   const overlapRows = data?.hourly_overlap_concurrency || data?.hourly_concurrency || [];
-  const peakConcurrent = overlapRows.reduce((max, r) => Math.max(max, Number(r.peak_sessions ?? r.peak_concurrent ?? r.sessions ?? 0)), 0);
+  const peakConcurrent = summary.historical_peak_concurrency ?? overlapRows.reduce((max, r) => Math.max(max, Number(r.peak_sessions ?? r.peak_concurrent ?? r.sessions ?? 0)), 0);
+  const successRateLabel = summary.playback_success_rate_pct !== null && summary.playback_success_rate_pct !== undefined
+    ? `${summary.playback_success_rate_pct}%`
+    : 'Unavailable';
+  const midStreamFailLabel = summary.mid_stream_failure_rate_pct !== null && summary.mid_stream_failure_rate_pct !== undefined
+    ? `Mid-stream fail: ${summary.mid_stream_failure_rate_pct}%`
+    : 'Mid-stream fail: Unavailable';
 
   return (
     <DashboardContent maxWidth="xl">
@@ -76,12 +85,37 @@ export function StreamingIntelligencePage() {
         </Stack>
 
         {error && <Alert severity="error">{error}</Alert>}
+        {data?.infrastructure?.data_completeness === 'partial_pruned' && (
+          <Alert severity="warning">
+            Part of the historical raw telemetry was pruned prior to the last backfill; snapshot-preserved totals are marked partial.
+          </Alert>
+        )}
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <AnalyticsKpiCard title="Live Active Sessions" value={totalSessions} loading={loading} />
-          <AnalyticsKpiCard title="Deduplicated Live Viewers" value={totalViewers} subtitle={`Window peak overlap: ${peakConcurrent}`} loading={loading} />
-          <AnalyticsKpiCard title="Failed Queue Jobs" value={data?.infrastructure?.failed_jobs ?? 0} loading={loading} />
-          <AnalyticsKpiCard title="Open Incidents / Alerts" value={`${data?.infrastructure?.open_incidents ?? 0} / ${data?.infrastructure?.open_alerts ?? 0}`} loading={loading} />
+          <AnalyticsKpiCard
+            title="Live Concurrent Viewers"
+            value={totalViewers}
+            subtitle={`Active streams: ${confirmedActive} confirmed / ${authorizedSessions} leases`}
+            loading={loading}
+          />
+          <AnalyticsKpiCard
+            title="Live Active Sessions"
+            value={totalSessions}
+            subtitle={`Window peak overlap: ${peakConcurrent}`}
+            loading={loading}
+          />
+          <AnalyticsKpiCard
+            title="Startup Success Rate"
+            value={successRateLabel}
+            subtitle={midStreamFailLabel}
+            loading={loading}
+          />
+          <AnalyticsKpiCard
+            title="Startup Latency (p95)"
+            value={summary.startup_latency_p95_ms !== null && summary.startup_latency_p95_ms !== undefined ? `${summary.startup_latency_p95_ms} ms` : 'Unavailable'}
+            subtitle={`Incidents: ${data?.infrastructure?.open_incidents ?? 0} · Alerts: ${data?.infrastructure?.open_alerts ?? 0}`}
+            loading={loading}
+          />
         </Stack>
 
         {(() => {
@@ -211,7 +245,7 @@ export function StreamingIntelligencePage() {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Job</TableCell><TableCell>Status</TableCell><TableCell>Events Processed</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {data?.infrastructure?.last_rollup ? (
+                    {data?.infrastructure?.last_rollup ? (
                     <TableRow>
                       <TableCell>{data.infrastructure.last_rollup.job_name}</TableCell>
                       <TableCell>{data.infrastructure.last_rollup.status}</TableCell>
@@ -227,6 +261,40 @@ export function StreamingIntelligencePage() {
             </TableContainer>
           </CardContent>
         </Card>
+
+        {(data?.content_qoe || []).length > 0 && (
+          <Card>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 1 }}>Content-Specific Playback QoE (Errors & Buffering)</Typography>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Content Type</TableCell>
+                      <TableCell>Content ID</TableCell>
+                      <TableCell>Attempted Sessions</TableCell>
+                      <TableCell>Started Sessions</TableCell>
+                      <TableCell>Playback Errors</TableCell>
+                      <TableCell>Total Buffer (ms)</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {(data?.content_qoe || []).map((row) => (
+                      <TableRow key={`${row.content_type}-${row.content_id}`}>
+                        <TableCell>{row.content_type}</TableCell>
+                        <TableCell>{row.content_id}</TableCell>
+                        <TableCell>{row.sessions}</TableCell>
+                        <TableCell>{row.started_sessions}</TableCell>
+                        <TableCell>{row.errors}</TableCell>
+                        <TableCell>{row.total_buffer_ms}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
+        )}
       </Stack>
     </DashboardContent>
   );

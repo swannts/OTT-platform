@@ -161,7 +161,7 @@ export function AdvertisingCommercialsPage() {
                                 size="small"
                                 variant="outlined"
                                 onClick={async () => {
-                                  setAnalyticsTarget({ type: 'campaign', id: c.id, title: c.name });
+                                  setAnalyticsTarget({ type: 'advertising_campaign', id: c.id, title: c.name });
                                   try {
                                     const m = await advertisingOpsApi.campaignMetrics(c.id);
                                     setNotice(`${c.name}: ${m.verified_events?.impressions ?? 0} impressions, ${m.verified_events?.clicks ?? 0} clicks (${m.ctr_pct}% CTR), ${m.verified_events?.completions ?? 0} completions.`);

@@ -23,7 +23,19 @@ import {
   PresetWindowSelect,
 } from './AnalyticsWidgets';
 
+const SCOPE_LABELS = {
+  selected_period: 'Selected window',
+  lifetime: 'Lifetime',
+  current_snapshot: 'Current snapshot',
+};
+
 function formatEntityKpi(kpi) {
+  if (kpi.status === 'restricted') {
+    return 'Restricted';
+  }
+  if (kpi.status === 'unavailable') {
+    return 'Unavailable';
+  }
   if (kpi.value_minor !== undefined && kpi.value_minor !== null) {
     if (!kpi.currency || kpi.currency === 'BDT') {
       return formatBdtMinor(kpi.value_minor);
@@ -111,7 +123,13 @@ export function EntityAnalyticsDrawer({
             <Grid container spacing={2}>
               {kpis.map((kpi) => (
                 <Grid key={kpi.label} xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
-                  <AnalyticsKpiCard title={kpi.label} value={formatEntityKpi(kpi)} loading={loading} />
+                  <AnalyticsKpiCard
+                    title={kpi.label}
+                    value={formatEntityKpi(kpi)}
+                    subtitle={SCOPE_LABELS[kpi.period_scope] || undefined}
+                    color={kpi.status === 'restricted' || kpi.status === 'unavailable' ? 'warning' : 'primary'}
+                    loading={loading}
+                  />
                 </Grid>
               ))}
             </Grid>
