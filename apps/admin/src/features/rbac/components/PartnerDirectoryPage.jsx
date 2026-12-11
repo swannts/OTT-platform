@@ -33,6 +33,8 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 const TYPES = ['content', 'production', 'distributor', 'advertising', 'affiliate', 'corporate', 'institutional', 'promotional', 'other'];
 const blankContact = () => ({ name: '', role_title: '', email: '', phone: '', is_primary: true });
@@ -89,6 +91,7 @@ export function PartnerDirectoryPage() {
   const [detail, setDetail] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null);
   const [submitTarget, setSubmitTarget] = useState(null);
+  const [analyticsTarget, setAnalyticsTarget] = useState(null);
 
   const filterMethods = useForm({ defaultValues: { search: '', partner_type: '', status: '' } });
   const editorMethods = useForm({ resolver: zodResolver(PartnerSchema), defaultValues: blankPartner() });
@@ -200,6 +203,7 @@ export function PartnerDirectoryPage() {
   return <DashboardContent>
     <Stack spacing={2.5}>
       <RbacPageHeader title="Partner directory" description="Maintain commercial partner contacts and route onboarding through independent review." action={canManage ? <Button variant="contained" onClick={openCreate}>Add partner</Button> : null} />
+      <SectionAnalyticsSummary domain="partners" defaultOpen={false} />
       <Alert severity="info">Approval activates a directory record only. Contracts, commissions, revenue shares, statements, and settlements are managed separately and are not created here.</Alert>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
@@ -256,6 +260,7 @@ export function PartnerDirectoryPage() {
             <TableCell>{humanize(partner.partner_type)}</TableCell><TableCell>{partner.country_code || '—'}</TableCell><TableCell>{partner.contact_count ?? 0}</TableCell>
             <TableCell><Chip size="small" color={partner.status === 'active' ? 'success' : partner.status === 'rejected' ? 'error' : 'default'} label={humanize(partner.status)} /></TableCell>
             <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
+              <Button size="small" onClick={() => setAnalyticsTarget(partner)}>Analytics</Button>
               <Button size="small" onClick={() => openDetails(partner)}>Details</Button>
               {canManage && partner.status !== 'in_review' && <Button size="small" onClick={() => openEdit(partner)}>Edit</Button>}
               {canManage && ['draft', 'rejected'].includes(partner.status) && <Button size="small" onClick={() => { setSubmitTarget(partner); submitMethods.reset({ reason: '' }); }}>Submit</Button>}
@@ -349,5 +354,13 @@ export function PartnerDirectoryPage() {
         <DialogActions><Button onClick={() => setReviewTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy || (watchedDecisionReason || '').trim().length < 8}>Record decision</Button></DialogActions>
       </Form>
     </Dialog>
+
+    <EntityAnalyticsDrawer
+      open={Boolean(analyticsTarget)}
+      onClose={() => setAnalyticsTarget(null)}
+      entityType="partner"
+      entityId={analyticsTarget?.id}
+      title={analyticsTarget?.display_name || analyticsTarget?.legal_name}
+    />
   </DashboardContent>;
 }

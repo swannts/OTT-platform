@@ -40,6 +40,7 @@ import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/im
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { videoCatalogApi } from './videoCatalog.api';
 
 const emptyForm = {
@@ -268,6 +269,7 @@ export function VideoCatalogPage() {
   const [deleting, setDeleting] = useState(false);
   const [artworkUploading, setArtworkUploading] = useState({});
   const [editing, setEditing] = useState(null);
+  const [analyticsVideo, setAnalyticsVideo] = useState(null);
   const [duplicateMatches, setDuplicateMatches] = useState([]);
   const [duplicateCheckError, setDuplicateCheckError] = useState('');
 
@@ -566,6 +568,7 @@ export function VideoCatalogPage() {
                       <TableCell>{video.media_asset_id ? <Button size="small" component={Link} href={`/dashboard/media/assets/${video.media_asset_id}`}>Asset #{video.media_asset_id}</Button> : <Typography variant="caption" color="text.secondary">No asset linked</Typography>}</TableCell>
                       <TableCell><Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap><Chip size="small" color={video.status === 'published' ? 'success' : 'default'} label={humanize(video.status)} />{video.review_status && <Chip size="small" variant="outlined" color={video.review_status === 'rejected' ? 'error' : video.review_status === 'approved' ? 'success' : 'warning'} label={humanize(video.review_status)} />}</Stack></TableCell>
                       <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                        <Button size="small" onClick={() => setAnalyticsVideo(video)}>Analytics</Button>
                         {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canUpdate && <Button size="small" onClick={() => openEdit(video)}>Edit</Button>}
                         {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canSubmit && <Button size="small" variant="outlined" onClick={() => submitForReview(video)}>Submit for review</Button>}
                         {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canDelete && <Button size="small" color="error" onClick={() => setDeleteTarget(video)}>Delete</Button>}
@@ -633,6 +636,14 @@ export function VideoCatalogPage() {
           <Button color="error" variant="contained" onClick={deleteVideo} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete draft'}</Button>
         </DialogActions>
       </Dialog>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsVideo)}
+        onClose={() => setAnalyticsVideo(null)}
+        entityType="video"
+        entityId={analyticsVideo?.id}
+        title={analyticsVideo?.name}
+      />
     </DashboardContent>
   );
 }

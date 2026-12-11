@@ -48,7 +48,12 @@ export function StreamingIntelligencePage() {
 
   const activeSessions = data?.active_sessions || [];
   const totalSessions = activeSessions.reduce((acc, s) => acc + Number(s.sessions || 0), 0);
-  const totalViewers = activeSessions.reduce((acc, s) => acc + Number(s.viewers || 0), 0);
+  const totalViewers =
+    data?.total_concurrent_viewers !== null && data?.total_concurrent_viewers !== undefined
+      ? Number(data.total_concurrent_viewers)
+      : activeSessions.reduce((acc, s) => acc + Number(s.viewers || 0), 0);
+  const overlapRows = data?.hourly_overlap_concurrency || data?.hourly_concurrency || [];
+  const peakConcurrent = overlapRows.reduce((max, r) => Math.max(max, Number(r.peak_sessions ?? r.peak_concurrent ?? r.sessions ?? 0)), 0);
 
   return (
     <DashboardContent maxWidth="xl">
@@ -73,16 +78,19 @@ export function StreamingIntelligencePage() {
         {error && <Alert severity="error">{error}</Alert>}
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <AnalyticsKpiCard title="Active Playback Sessions" value={totalSessions} loading={loading} />
-          <AnalyticsKpiCard title="Concurrent Viewers" value={totalViewers} loading={loading} />
+          <AnalyticsKpiCard title="Live Active Sessions" value={totalSessions} loading={loading} />
+          <AnalyticsKpiCard title="Deduplicated Live Viewers" value={totalViewers} subtitle={`Window peak overlap: ${peakConcurrent}`} loading={loading} />
           <AnalyticsKpiCard title="Failed Queue Jobs" value={data?.infrastructure?.failed_jobs ?? 0} loading={loading} />
           <AnalyticsKpiCard title="Open Incidents / Alerts" value={`${data?.infrastructure?.open_incidents ?? 0} / ${data?.infrastructure?.open_alerts ?? 0}`} loading={loading} />
         </Stack>
 
         {(() => {
-          const hourly = data?.hourly_concurrency || [];
-          const hourBuckets = [...new Set(hourly.map((r) => r.hour_bucket))].sort();
-          const contentTypes = [...new Set(hourly.map((r) => r.content_type))];
+          const hourly = data?.hourly_overlap_concurrency || data?.hourly_concurrency || [];
+          const hourBuckets = hourly.map((r) => r.hour_bucket);
+          const startsRows = data?.hourly_session_starts || [];
+          const startBuckets = [...new Set(startsRows.map((r) => r.hour_bucket))].sort();
+          const startTypes = [...new Set(startsRows.map((r) => r.content_type))];
+          const deviceConcurrency = data?.device_concurrency || [];
           const errorTrend = data?.error_trend || [];
           const resolutions = data?.resolution_distribution || [];
           const liveTv = data?.live_tv_summary || [];
@@ -90,23 +98,39 @@ export function StreamingIntelligencePage() {
             <Grid container spacing={3}>
               <Grid xs={12} lg={7}>
                 <AnalyticsSeriesChart
-                  title="Playback Sessions History by Content Type"
-                  subheader="Hourly session starts in Asia/Dhaka"
+                  title="Concurrent Playback Activity (True Interval Overlap)"
+                  subheader="Peak & average simultaneous active playback sessions per hour (Asia/Dhaka)"
                   type="area"
-                  stacked
                   allowTypeSwitch
                   loading={loading}
                   categories={hourBuckets}
-                  series={contentTypes.map((ct) => ({
+                  series={[
+                    { name: 'Peak Concurrent Sessions', data: hourly.map((r) => Number(r.peak_sessions ?? 0)) },
+                    { name: 'Avg Concurrent Sessions', data: hourly.map((r) => Number(r.avg_sessions ?? 0)) },
+                    { name: 'Concurrent Viewers', data: hourly.map((r) => Number(r.concurrent_viewers ?? 0)) },
+                    { name: 'Live TV Viewers', data: hourly.map((r) => Number(r.livetv_viewers ?? 0)) },
+                  ]}
+                />
+              </Grid>
+              <Grid xs={12} lg={5}>
+                <AnalyticsSeriesChart
+                  title="Hourly Session Starts (New Leases)"
+                  subheader="Distinct playback sessions initiated per hour (separate from concurrency)"
+                  type="bar"
+                  stacked
+                  allowTypeSwitch
+                  loading={loading}
+                  categories={startBuckets}
+                  series={startTypes.map((ct) => ({
                     name: ct,
-                    data: hourBuckets.map((hb) => {
-                      const match = hourly.find((r) => r.hour_bucket === hb && r.content_type === ct);
+                    data: startBuckets.map((hb) => {
+                      const match = startsRows.find((r) => r.hour_bucket === hb && r.content_type === ct);
                       return Number(match?.sessions || 0);
                     }),
                   }))}
                 />
               </Grid>
-              <Grid xs={12} lg={5}>
+              <Grid xs={12} lg={6}>
                 <AnalyticsSeriesChart
                   title="Playback Diagnostic Error Trend"
                   subheader="Hourly diagnostic events"
@@ -115,6 +139,16 @@ export function StreamingIntelligencePage() {
                   loading={loading}
                   categories={errorTrend.map((e) => e.hour_bucket)}
                   series={[{ name: 'Diagnostic Events', data: errorTrend.map((e) => Number(e.total || 0)) }]}
+                />
+              </Grid>
+              <Grid xs={12} lg={6}>
+                <AnalyticsSeriesChart
+                  title="Live Concurrency by Device Class"
+                  subheader="Current active streams by client platform"
+                  type="donut"
+                  loading={loading}
+                  categories={deviceConcurrency.map((d) => d.device_class)}
+                  series={deviceConcurrency.map((d) => Number(d.viewers ?? d.sessions ?? 0))}
                 />
               </Grid>
               <Grid xs={12} lg={6}>

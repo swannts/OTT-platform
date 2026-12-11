@@ -40,6 +40,7 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { securityGovernanceApi } from './securityGovernance.api';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
@@ -358,6 +359,7 @@ export function SecurityGovernancePage() {
   return (
     <DashboardContent maxWidth="xl">
       <Stack spacing={3}>
+        <SectionAnalyticsSummary domain="security" defaultOpen={false} />
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }}>
           <Box>
             <Typography variant="h4">Security & Access Governance</Typography>

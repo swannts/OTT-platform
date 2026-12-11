@@ -30,6 +30,8 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 const EMPTY_LICENSOR = {
   legal_name: '', display_name: '', country_code: '', primary_contact_name: '',
@@ -105,6 +107,7 @@ export function ContentAcquisitionPage() {
   const [opportunityTarget, setOpportunityTarget] = useState(null);
   const [decisionTarget, setDecisionTarget] = useState(null);
   const [negotiationTarget, setNegotiationTarget] = useState(null);
+  const [analyticsTarget, setAnalyticsTarget] = useState(null);
   const [negotiationEntries, setNegotiationEntries] = useState([]);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -275,6 +278,7 @@ export function ContentAcquisitionPage() {
     <DashboardContent>
       <RbacPageHeader title="Content acquisition" description="Maintain licensor contacts and review acquisition opportunities before contract negotiation." />
       <Stack spacing={2}>
+        <SectionAnalyticsSummary domain="acquisition" defaultOpen={false} />
         {error && <Alert severity="error">{error}</Alert>}
         {message && <Alert severity="success">{message}</Alert>}
         <Alert severity="info">An approval only permits negotiation to proceed. It does not approve a budget, grant content rights, create a signed contract, or authorize payment. Record executed rights in the existing Content licensing workspace.</Alert>
@@ -339,7 +343,7 @@ export function ContentAcquisitionPage() {
             {canManage && <Button variant="outlined" onClick={() => openLicensor()}>Add licensor</Button>}
           </Stack>
           <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Licensor</TableCell><TableCell>Country</TableCell><TableCell>Primary contact</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
-            <TableBody>{licensors.map((licensor) => <TableRow key={licensor.id} hover><TableCell><Typography variant="subtitle2">{licensor.display_name || licensor.legal_name}</Typography>{licensor.display_name && <Typography variant="caption" color="text.secondary">{licensor.legal_name}</Typography>}</TableCell><TableCell>{licensor.country_code || '—'}</TableCell><TableCell>{licensor.primary_contact_name || '—'}<Typography variant="caption" display="block" color="text.secondary">{licensor.primary_contact_email || licensor.primary_contact_phone || ''}</Typography></TableCell><TableCell><Chip size="small" label={licensor.status} color={licensor.status === 'active' ? 'success' : 'default'} /></TableCell><TableCell>{canManage && <Button size="small" onClick={() => openLicensor(licensor)}>Edit</Button>}</TableCell></TableRow>)}
+            <TableBody>{licensors.map((licensor) => <TableRow key={licensor.id} hover><TableCell><Typography variant="subtitle2">{licensor.display_name || licensor.legal_name}</Typography>{licensor.display_name && <Typography variant="caption" color="text.secondary">{licensor.legal_name}</Typography>}</TableCell><TableCell>{licensor.country_code || '—'}</TableCell><TableCell>{licensor.primary_contact_name || '—'}<Typography variant="caption" display="block" color="text.secondary">{licensor.primary_contact_email || licensor.primary_contact_phone || ''}</Typography></TableCell><TableCell><Chip size="small" label={licensor.status} color={licensor.status === 'active' ? 'success' : 'default'} /></TableCell><TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setAnalyticsTarget(licensor)}>Analytics</Button>{canManage && <Button size="small" onClick={() => openLicensor(licensor)}>Edit</Button>}</Stack></TableCell></TableRow>)}
               {!licensors.length && <TableRow><TableCell colSpan={5} align="center">No licensors match this search.</TableCell></TableRow>}
             </TableBody></Table></TableContainer>
         </Card>
@@ -432,6 +436,14 @@ export function ContentAcquisitionPage() {
         </DialogContent>
         <DialogActions><Button onClick={() => setNegotiationTarget(null)} disabled={busy}>Close</Button></DialogActions>
       </Dialog>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsTarget)}
+        onClose={() => setAnalyticsTarget(null)}
+        entityType="licensor"
+        entityId={analyticsTarget?.id}
+        title={analyticsTarget?.display_name || analyticsTarget?.legal_name}
+      />
     </DashboardContent>
   );
 }

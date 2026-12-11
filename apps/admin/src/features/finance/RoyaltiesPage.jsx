@@ -28,6 +28,7 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { royaltiesApi } from './royalties.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 function formatMinor(minor, currency = 'BDT') {
   return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
@@ -63,6 +64,7 @@ export function RoyaltiesPage() {
   const [rules, setRules] = useState([]);
   const [statements, setStatements] = useState([]);
   const [disputes, setDisputes] = useState([]);
+  const [analyticsPartner, setAnalyticsPartner] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -224,8 +226,11 @@ export function RoyaltiesPage() {
                         <TableCell>{formatMinor(s.net_payable_minor, s.currency)}</TableCell>
                         <TableCell><Chip size="small" label={s.status} /></TableCell>
                         <TableCell>
-                          {s.status === 'pending_approval' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</Button>}
-                          {s.status === 'approved' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</Button>}
+                          <Stack direction="row" spacing={0.5}>
+                            <Button size="small" onClick={() => setAnalyticsPartner({ id: s.partner_id, title: s.partner_name || s.partner_id })}>Analytics</Button>
+                            {s.status === 'pending_approval' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</Button>}
+                            {s.status === 'approved' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</Button>}
+                          </Stack>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -382,6 +387,14 @@ export function RoyaltiesPage() {
           </Stack>
         )}
       </Stack>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsPartner)}
+        onClose={() => setAnalyticsPartner(null)}
+        entityType="partner"
+        entityId={analyticsPartner?.id}
+        title={analyticsPartner?.title}
+      />
     </DashboardContent>
   );
 }

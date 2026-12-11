@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -9,9 +9,13 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
 import Grid from '@mui/material/Unstable_Grid2';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { useAuthContext } from 'src/auth/hooks';
+import { PERMISSIONS, hasAnyPermission } from 'src/features/rbac/permissions';
 import { analyticsHubApi } from 'src/features/analytics/analyticsHub.api';
 import { executiveApi } from 'src/features/analytics/executive.api';
 import {
@@ -19,19 +23,22 @@ import {
   AnalyticsKpiCard,
   AnalyticsSeriesChart,
   formatBdtMinor,
+  getDhakaDate,
   PresetWindowSelect,
 } from 'src/features/analytics/components/AnalyticsWidgets';
 
-function getDhakaDate(offsetDays = 0) {
-  const now = new Date();
-  const dhakaNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Dhaka' }));
-  const target = new Date(dhakaNow.getTime() + offsetDays * 86400000);
-  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
-}
-
 export function OttDashboardView() {
+  const { user } = useAuthContext();
+  const canRevenue = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_REVENUE_VIEW, PERMISSIONS.FINANCE_PAYMENTS_VIEW]);
+  const canContent = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_CONTENT_VIEW, PERMISSIONS.CONTENT_VIEW]);
+  const canSubscribers = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_SUBSCRIPTIONS_VIEW, PERMISSIONS.SUBSCRIPTIONS_VIEW]);
+  const canAudience = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_AUDIENCE_VIEW, PERMISSIONS.ADMIN_DASHBOARD_VIEW]);
+  const canStreaming = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_PLAYBACK_VIEW, PERMISSIONS.OPERATIONS_HEALTH_VIEW]);
+  const canExecutive = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_REVENUE_VIEW, PERMISSIONS.FINANCE_ACCOUNTING_VIEW]);
+
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
+  const [granularity, setGranularity] = useState('daily');
   const [coreData, setCoreData] = useState(null);
   const [revenueData, setRevenueData] = useState(null);
   const [contentData, setContentData] = useState(null);
@@ -42,26 +49,31 @@ export function OttDashboardView() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshedAt, setRefreshedAt] = useState('');
+  const requestIdRef = useRef(0);
 
   const period = to.slice(0, 7);
 
   const loadAll = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError('');
     try {
+      const skipped = Promise.resolve({ __skipped: true });
       const [coreRes, revRes, contRes, subRes, audRes, streamRes, execRes] = await Promise.allSettled([
         fetch('/api/admin/dashboard', { cache: 'no-store' }).then(async (r) => {
           const b = await r.json();
           if (!r.ok) throw new Error(b.message || 'Could not load OTT metrics.');
           return b;
         }),
-        analyticsHubApi.revenue({ from, to, granularity: 'daily' }),
-        analyticsHubApi.content({ from, to }),
-        analyticsHubApi.subscribers({ from, to }),
-        analyticsHubApi.audience({ from, to }),
-        analyticsHubApi.streaming({ hours: 168 }),
-        executiveApi.overview({ period }),
+        canRevenue ? analyticsHubApi.revenue({ from, to, granularity }) : skipped,
+        canContent ? analyticsHubApi.content({ from, to }) : skipped,
+        canSubscribers ? analyticsHubApi.subscribers({ from, to }) : skipped,
+        canAudience ? analyticsHubApi.audience({ from, to }) : skipped,
+        canStreaming ? analyticsHubApi.streaming({ from, to, hours: 168 }) : skipped,
+        canExecutive ? executiveApi.overview({ period }) : skipped,
       ]);
+
+      if (reqId !== requestIdRef.current) return;
 
       if (coreRes.status === 'fulfilled') setCoreData(coreRes.value);
       else setError(coreRes.reason?.message || 'Unable to load core platform metrics.');
@@ -80,17 +92,20 @@ export function OttDashboardView() {
         setError(hubFailures.join(' | '));
       }
 
-      setRevenueData(revRes.status === 'fulfilled' ? revRes.value : null);
-      setContentData(contRes.status === 'fulfilled' ? contRes.value : null);
-      setSubscriberData(subRes.status === 'fulfilled' ? subRes.value : null);
-      setAudienceData(audRes.status === 'fulfilled' ? audRes.value : null);
-      setStreamingData(streamRes.status === 'fulfilled' ? streamRes.value : null);
-      setExecData(execRes.status === 'fulfilled' ? execRes.value : null);
+      const pickVal = (res) => (res.status === 'fulfilled' && !res.value?.__skipped ? res.value : null);
+      setRevenueData(pickVal(revRes));
+      setContentData(pickVal(contRes));
+      setSubscriberData(pickVal(subRes));
+      setAudienceData(pickVal(audRes));
+      setStreamingData(pickVal(streamRes));
+      setExecData(pickVal(execRes));
       setRefreshedAt(new Date().toLocaleTimeString('en-BD', { timeZone: 'Asia/Dhaka' }));
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [from, to, period]);
+  }, [from, to, granularity, period, canRevenue, canContent, canSubscribers, canAudience, canStreaming, canExecutive]);
 
   useEffect(() => {
     const id = setTimeout(() => { loadAll(); }, 0);
@@ -131,12 +146,13 @@ export function OttDashboardView() {
     [revBuckets, refundMap, settleMap],
   );
 
-  // Content daily trends
+  // Content daily trends (accept both total_watch_seconds and normalized watch_seconds alias)
   const contentDaily = useMemo(() => contentData?.daily_trend || [], [contentData]);
   const totalViews = contentDaily.reduce((s, r) => s + Number(r.qualified_views || 0), 0);
-  const totalWatchHours = Math.round(
-    contentDaily.reduce((s, r) => s + Number(r.watch_seconds || 0), 0) / 3600 * 100,
-  ) / 100;
+  const totalWatchHours =
+    Math.round(
+      (contentDaily.reduce((s, r) => s + Number(r.total_watch_seconds ?? r.watch_seconds ?? 0), 0) / 3600) * 100,
+    ) / 100;
 
   // Top content leaderboard
   const topTitles = useMemo(() => (contentData?.leaderboard || []).slice(0, 8), [contentData]);
@@ -148,17 +164,35 @@ export function OttDashboardView() {
   // Subscriber daily growth
   const subGrowth = useMemo(() => subscriberData?.daily_growth || [], [subscriberData]);
 
-  // Streaming & ops
+  // Streaming & ops (prefer deduplicated server concurrency count)
   const activeSessions = streamingData?.active_sessions || [];
-  const concurrentViewers = activeSessions.reduce((s, r) => s + Number(r.viewers || 0), 0);
+  const concurrentViewers =
+    streamingData?.total_concurrent_viewers !== null && streamingData?.total_concurrent_viewers !== undefined
+      ? Number(streamingData.total_concurrent_viewers)
+      : activeSessions.reduce((s, r) => s + Number(r.viewers || 0), 0);
   const qoeEvents = streamingData?.qoe_events || [];
   const mediaJobs = streamingData?.media_jobs || [];
 
-  // Operating expenses in BDT from revenueData
-  const paidExpensesMinor = (revenueData?.expense_by_category || []).reduce(
-    (s, r) => s + Number(r.amount_minor || 0),
-    0,
-  );
+  // Operating expenses & Recognized Revenue from authoritative finance sources
+  const paidExpensesMinor =
+    revenueData?.paid_expenses_minor !== null && revenueData?.paid_expenses_minor !== undefined
+      ? Number(revenueData.paid_expenses_minor)
+      : (revenueData?.expense_by_category || []).reduce((s, r) => s + Number(r.amount_minor || 0), 0);
+  const recognizedRevMinor = revenueData?.recognized_revenue_minor;
+  const contributionProfitMinor =
+    revenueData && recognizedRevMinor !== null && recognizedRevMinor !== undefined
+      ? Number(recognizedRevMinor) - paidExpensesMinor
+      : revenueData
+        ? netCashBdtMinor - paidExpensesMinor
+        : null;
+  const adRevenueComposition = useMemo(() => {
+    const ad = revenueData?.ad_revenue || execData?.advertising_revenue;
+    if (!ad) return [];
+    return [
+      { label: 'Paid Ad Invoices', amount: Number(ad.paid_minor ?? revenueData?.ad_paid_revenue_minor ?? 0) / 100 },
+      { label: 'Unpaid / Issued Invoices', amount: Math.max(0, Number(ad.billed_minor ?? 0) - Number(ad.paid_minor ?? 0)) / 100 },
+    ].filter((r) => r.amount > 0);
+  }, [revenueData, execData]);
 
   return (
     <DashboardContent maxWidth="xl">
@@ -192,6 +226,18 @@ export function OttDashboardView() {
 
         <AnalyticsDateFilterBar from={from} to={to} onFromChange={setFrom} onToChange={setTo} onRefresh={loadAll}>
           <PresetWindowSelect onSelect={(f, t) => { setFrom(f); setTo(t); }} />
+          <TextField
+            select
+            size="small"
+            label="Granularity"
+            value={granularity}
+            onChange={(e) => setGranularity(e.target.value)}
+            sx={{ minWidth: { xs: '100%', sm: 135 } }}
+          >
+            <MenuItem value="daily">Daily</MenuItem>
+            <MenuItem value="weekly">Weekly</MenuItem>
+            <MenuItem value="monthly">Monthly</MenuItem>
+          </TextField>
         </AnalyticsDateFilterBar>
 
         {error && <Alert severity="error">{error}</Alert>}
@@ -201,8 +247,8 @@ export function OttDashboardView() {
           <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
               title="Gross Collections (BDT)"
-              value={revenueData ? formatBdtMinor(grossBdtMinor) : 'Unavailable'}
-              deltaPct={revenueData?.previous_period?.growth_pct}
+              value={revenueData ? formatBdtMinor(grossBdtMinor) : canRevenue ? 'Unavailable' : 'No Permission'}
+              deltaPct={revenueData?.previous_period?.gross_growth_pct ?? revenueData?.previous_period?.growth_pct}
               sparkline={revBuckets.map((b) => sumRevBucket(b))}
               subtitle="Fulfilled SSLCOMMERZ payments"
               loading={loading}
@@ -213,6 +259,7 @@ export function OttDashboardView() {
             <AnalyticsKpiCard
               title="Net Cash Collected (BDT)"
               value={revenueData ? formatBdtMinor(netCashBdtMinor) : 'Unavailable'}
+              deltaPct={revenueData?.previous_period?.net_growth_pct}
               sparkline={cashflowBuckets.map((b) => Math.max(0, sumRevBucket(b) - (refundMap.get(b) || 0)))}
               subtitle={`Refunds: ${revenueData ? formatBdtMinor(refundBdtMinor) : '—'}`}
               loading={loading}
@@ -231,9 +278,15 @@ export function OttDashboardView() {
           </Grid>
           <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
-              title="Operating Expenses (BDT)"
-              value={revenueData ? formatBdtMinor(paidExpensesMinor) : 'Unavailable'}
-              subtitle={`Ad paid rev: ${execData ? formatBdtMinor(execData.advertising_revenue?.paid_minor) : '—'}`}
+              title="Recognized Rev / Contribution"
+              value={
+                recognizedRevMinor !== null && recognizedRevMinor !== undefined
+                  ? formatBdtMinor(recognizedRevMinor)
+                  : contributionProfitMinor !== null
+                    ? formatBdtMinor(contributionProfitMinor)
+                    : 'Unavailable'
+              }
+              subtitle={`Paid expenses: ${revenueData ? formatBdtMinor(paidExpensesMinor) : '—'} · Ad rev: ${revenueData ? formatBdtMinor(revenueData.ad_paid_revenue_minor ?? execData?.advertising_revenue?.paid_minor ?? 0) : '—'}`}
               loading={loading}
               color="warning"
             />
@@ -346,7 +399,7 @@ export function OttDashboardView() {
               categories={contentDaily.map((r) => r.metric_date)}
               series={[
                 { name: 'Qualified Views', data: contentDaily.map((r) => Number(r.qualified_views || 0)) },
-                { name: 'Watch Hours', data: contentDaily.map((r) => Math.round((Number(r.watch_seconds || 0) / 3600) * 100) / 100) },
+                { name: 'Watch Hours', data: contentDaily.map((r) => Math.round((Number(r.total_watch_seconds ?? r.watch_seconds ?? 0) / 3600) * 100) / 100) },
               ]}
             />
           </Grid>
@@ -422,12 +475,12 @@ export function OttDashboardView() {
           </Grid>
           <Grid xs={12} lg={3}>
             <AnalyticsSeriesChart
-              title="Media Worker Jobs"
-              subheader="Last 7 days"
+              title="Media Worker & Ads"
+              subheader="Jobs status & ad revenue composition"
               type="donut"
               loading={loading}
-              categories={mediaJobs.map((m) => m.status)}
-              series={mediaJobs.map((m) => Number(m.total || 0))}
+              categories={mediaJobs.length > 0 ? mediaJobs.map((m) => m.status) : adRevenueComposition.map((a) => a.label)}
+              series={mediaJobs.length > 0 ? mediaJobs.map((m) => Number(m.total || 0)) : adRevenueComposition.map((a) => a.amount)}
             />
           </Grid>
         </Grid>

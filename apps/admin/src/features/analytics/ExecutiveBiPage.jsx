@@ -249,17 +249,61 @@ export function ExecutiveBiPage() {
 
         <Card>
           <CardContent>
-            <Typography variant="h6" sx={{ mb: 2 }}>Subscription Cohorts</Typography>
-            <TableContainer>
-              <Table size="small">
-                <TableHead><TableRow><TableCell>Cohort Month</TableCell><TableCell>Subscribers</TableCell><TableCell>Retained Active</TableCell></TableRow></TableHead>
-                <TableBody>
-                  {(data?.cohorts || []).map((c) => (
-                    <TableRow key={c.cohort_month}><TableCell>{c.cohort_month}</TableCell><TableCell>{c.subscribers}</TableCell><TableCell>{c.retained_active}</TableCell></TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <Typography variant="h6" sx={{ mb: 2 }}>Subscription Cohorts (Month-by-Month Retention)</Typography>
+            {(() => {
+              const cohorts = data?.cohorts || [];
+              const maxOffset = Math.max(0, ...cohorts.flatMap((c) => (c.months || []).map((m) => Number(m.month_offset || 0))));
+              const cols = Array.from({ length: maxOffset + 1 }, (_, i) => `M+${i}`);
+              const heat = cohorts.map((c) => ({
+                name: `${c.cohort_month} (${c.subscribers})`,
+                data: cols.map((lbl, idx) => {
+                  const cell = (c.months || []).find((m) => Number(m.month_offset) === idx);
+                  return { x: lbl, y: cell && cell.mature !== false && cell.retention_pct !== null ? Number(cell.retention_pct) : 0 };
+                }),
+              }));
+              return (
+                <Stack spacing={2.5}>
+                  {cohorts.some((c) => Array.isArray(c.months) && c.months.length > 0) && (
+                    <AnalyticsSeriesChart
+                      title="Cohort Retention Matrix (%)"
+                      type="heatmap"
+                      height={Math.max(220, cohorts.length * 40 + 80)}
+                      categories={cols}
+                      series={heat}
+                      valueFormatter={(v) => `${Number(v).toFixed(1)}%`}
+                    />
+                  )}
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Cohort Month</TableCell>
+                          <TableCell>Subscribers</TableCell>
+                          <TableCell>Retained Active</TableCell>
+                          {cols.map((lbl) => <TableCell key={lbl} align="right">{lbl}</TableCell>)}
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {cohorts.map((c) => (
+                          <TableRow key={c.cohort_month}>
+                            <TableCell>{c.cohort_month}</TableCell>
+                            <TableCell>{c.subscribers}</TableCell>
+                            <TableCell>{c.retained_active}</TableCell>
+                            {cols.map((lbl, idx) => {
+                              const cell = (c.months || []).find((m) => Number(m.month_offset) === idx);
+                              if (!cell) return <TableCell key={lbl} align="right">—</TableCell>;
+                              if (cell.mature === false) return <TableCell key={lbl} align="right" sx={{ color: 'text.disabled' }}>Pending</TableCell>;
+                              return <TableCell key={lbl} align="right">{cell.retention_pct}%</TableCell>;
+                            })}
+                          </TableRow>
+                        ))}
+                        {cohorts.length === 0 && <TableRow><TableCell colSpan={3 + cols.length} align="center">No cohort rows recorded for this window.</TableCell></TableRow>}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </Stack>
+              );
+            })()}
           </CardContent>
         </Card>
 

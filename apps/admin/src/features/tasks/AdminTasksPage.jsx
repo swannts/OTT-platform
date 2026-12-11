@@ -31,6 +31,7 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { tasksApi } from './tasks.api';
 
 const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: '' };
@@ -297,6 +298,7 @@ export function AdminTasksPage() {
   return <DashboardContent>
     <Stack spacing={2.5}>
       <RbacPageHeader title={title} description="Assign work to active staff, track deadlines and status, and keep comments and task history together." action={canCreate ? <Button variant="contained" onClick={openCreate}>Create task</Button> : null} />
+      <SectionAnalyticsSummary domain="tasks" defaultOpen={false} />
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       {canCreate && <Card sx={{ p: 2 }}>

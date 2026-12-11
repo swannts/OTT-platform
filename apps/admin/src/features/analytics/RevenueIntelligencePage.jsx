@@ -27,6 +27,7 @@ import {
   AnalyticsSeriesChart,
   exportRowsToCsv,
   formatBdtMinor,
+  getDhakaDate,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
 
@@ -42,8 +43,8 @@ function formatCurrencyMinor(minor, currency) {
 }
 
 export function RevenueIntelligencePage() {
-  const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(() => getDhakaDate(-29));
+  const [to, setTo] = useState(() => getDhakaDate(0));
   const [granularity, setGranularity] = useState('daily');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -121,16 +122,42 @@ export function RevenueIntelligencePage() {
         </AnalyticsDateFilterBar>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
-          <AnalyticsKpiCard title="Gross Collected (BDT)" value={formatBdtMinor(grossBdtMinor)} subtitle="Fulfilled payments in this window." loading={loading} />
+          <AnalyticsKpiCard
+            title="Gross Collected (BDT)"
+            value={formatBdtMinor(grossBdtMinor)}
+            deltaPct={data?.previous_period?.gross_growth_pct ?? data?.previous_period?.growth_pct}
+            subtitle="Fulfilled payments in this window."
+            loading={loading}
+          />
           <AnalyticsKpiCard title="Refunds Executed (BDT)" value={formatBdtMinor(data?.refund_total_minor ?? 0)} subtitle="Confirmed refunds by execution date." loading={loading} />
-          <AnalyticsKpiCard title="Net Cash Collected (BDT)" value={formatBdtMinor(netBdtMinor)} subtitle="Gross collections less executed refunds; may be negative." loading={loading} />
-          <AnalyticsKpiCard title="Settled Net (BDT)" value={formatBdtMinor(data?.settled_net_minor ?? 0)} subtitle="Matched SSLCOMMERZ settlement lines by settlement date." loading={loading} />
-          <AnalyticsKpiCard title="Settled Gateway Fees (BDT)" value={formatBdtMinor(data?.gateway_fees_minor ?? 0)} subtitle="Matched settlement lines only." loading={loading} />
-          <AnalyticsKpiCard title="Recognized Revenue" value="Unavailable" subtitle={data?.recognized_revenue_status || 'Awaiting accounting policy.'} loading={loading} />
+          <AnalyticsKpiCard
+            title="Net Cash Collected (BDT)"
+            value={formatBdtMinor(netBdtMinor)}
+            deltaPct={data?.previous_period?.net_growth_pct}
+            subtitle="Gross collections less executed refunds."
+            loading={loading}
+          />
+          <AnalyticsKpiCard title="Settled Net (BDT)" value={formatBdtMinor(data?.settled_net_minor ?? 0)} subtitle={`Gateway fees: ${formatBdtMinor(data?.gateway_fees_minor ?? 0)}`} loading={loading} />
+          <AnalyticsKpiCard
+            title="Recognized Revenue (GL)"
+            value={
+              data?.recognized_revenue_minor !== null && data?.recognized_revenue_minor !== undefined
+                ? formatBdtMinor(data.recognized_revenue_minor)
+                : 'Unavailable'
+            }
+            subtitle={data?.recognized_revenue_status || 'Posted GL revenue accounts (4xxx).'}
+            loading={loading}
+          />
+          <AnalyticsKpiCard
+            title="Paid vs Unpaid Expenses"
+            value={data ? formatBdtMinor(data.paid_expenses_minor ?? 0) : 'Unavailable'}
+            subtitle={`Approved unpaid: ${data ? formatBdtMinor(data.approved_unpaid_expenses_minor ?? 0) : '—'} · Ad paid: ${data ? formatBdtMinor(data.ad_paid_revenue_minor ?? 0) : '—'}`}
+            loading={loading}
+          />
         </Stack>
 
         <Alert severity="info">
-          Collections and refunds are cash-flow measures, separate from matched settlements. Recognized revenue is unavailable until an accounting policy is configured. Attributed revenue is reported separately by attribution and profitability analytics.
+          Collections and refunds are cash-flow measures, separate from matched SSLCOMMERZ settlements and posted GL recognized revenue.
         </Alert>
 
         <AnalyticsSeriesChart

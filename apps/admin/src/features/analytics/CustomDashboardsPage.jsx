@@ -20,18 +20,21 @@ import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
   AnalyticsSeriesChart,
+  exportRowsToCsv,
   formatBdtMinor,
+  getDhakaDate,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
 
 export function CustomDashboardsPage() {
-  const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(() => getDhakaDate(-29));
+  const [to, setTo] = useState(() => getDhakaDate(0));
   const [dashboards, setDashboards] = useState([]);
   const [metrics, setMetrics] = useState([]);
   const [widgetResults, setWidgetResults] = useState({});
   const [loading, setLoading] = useState(false);
 
+  const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
   const [scope, setScope] = useState('personal');
   const [departmentId, setDepartmentId] = useState('');
@@ -89,18 +92,40 @@ export function CustomDashboardsPage() {
     if (name.trim().length < 2 || draftWidgets.length === 0) return;
     setError('');
     try {
-      await analyticsHubApi.storeDashboard({
+      const payload = {
         name: name.trim(),
         scope,
         department_id: scope === 'department' ? departmentId.trim() : undefined,
+        filters: { from, to },
         widgets: draftWidgets,
-      });
+      };
+      if (editingId) {
+        await analyticsHubApi.updateDashboard(editingId, payload);
+        setNotice('Custom dashboard updated.');
+      } else {
+        await analyticsHubApi.storeDashboard(payload);
+        setNotice('Custom dashboard saved.');
+      }
+      setEditingId(null);
       setName('');
       setDraftWidgets([{ metric_key: metricKey, chart_type: chartType, size: widgetSize }]);
-      setNotice('Custom dashboard saved.');
       await load();
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || 'Unable to save dashboard.');
+    }
+  };
+
+  const selectedMetricDef = metrics.find((m) => m.metric_key === metricKey);
+  const supportedChartTypes = Array.isArray(selectedMetricDef?.supported_charts) && selectedMetricDef.supported_charts.length > 0
+    ? selectedMetricDef.supported_charts
+    : ['kpi', 'area', 'line', 'bar', 'donut', 'pie'];
+
+  const handleMetricChange = (nextKey) => {
+    setMetricKey(nextKey);
+    const def = metrics.find((m) => m.metric_key === nextKey);
+    const allowed = Array.isArray(def?.supported_charts) && def.supported_charts.length > 0 ? def.supported_charts : ['kpi', 'area', 'line', 'bar'];
+    if (!allowed.includes(chartType)) {
+      setChartType(allowed[0]);
     }
   };
 
@@ -110,6 +135,17 @@ export function CustomDashboardsPage() {
 
   const removeDraftWidget = (index) => {
     setDraftWidgets((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const moveDraftWidget = (index, delta) => {
+    setDraftWidgets((prev) => {
+      const nextIdx = index + delta;
+      if (nextIdx < 0 || nextIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
   };
 
   const renderWidget = (w, idx) => {
@@ -206,16 +242,18 @@ export function CustomDashboardsPage() {
                   {scope === 'department' && (
                     <TextField size="small" label="Department UUID *" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required />
                   )}
-                  <TextField select size="small" label="Metric" value={metricKey} onChange={(e) => setMetricKey(e.target.value)} sx={{ minWidth: 220 }}>
+                  <TextField select size="small" label="Metric" value={metricKey} onChange={(e) => handleMetricChange(e.target.value)} sx={{ minWidth: 220 }}>
                     {metrics.map((m) => (
                       <MenuItem key={m.metric_key} value={m.metric_key}>{m.display_name}</MenuItem>
                     ))}
                   </TextField>
-                  <TextField select size="small" label="Chart Type" value={chartType} onChange={(e) => setChartType(e.target.value)} sx={{ minWidth: 120 }}>
-                    <MenuItem value="kpi">KPI Card</MenuItem>
-                    <MenuItem value="area">Area</MenuItem>
-                    <MenuItem value="line">Line</MenuItem>
-                    <MenuItem value="bar">Bar</MenuItem>
+                  <TextField select size="small" label="Chart Type" value={supportedChartTypes.includes(chartType) ? chartType : supportedChartTypes[0]} onChange={(e) => setChartType(e.target.value)} sx={{ minWidth: 120 }}>
+                    {supportedChartTypes.includes('kpi') && <MenuItem value="kpi">KPI Card</MenuItem>}
+                    {supportedChartTypes.includes('area') && <MenuItem value="area">Area</MenuItem>}
+                    {supportedChartTypes.includes('line') && <MenuItem value="line">Line</MenuItem>}
+                    {supportedChartTypes.includes('bar') && <MenuItem value="bar">Bar</MenuItem>}
+                    {supportedChartTypes.includes('donut') && <MenuItem value="donut">Donut</MenuItem>}
+                    {supportedChartTypes.includes('pie') && <MenuItem value="pie">Pie</MenuItem>}
                   </TextField>
                   <TextField select size="small" label="Width" value={widgetSize} onChange={(e) => setWidgetSize(e.target.value)} sx={{ minWidth: 110 }}>
                     <MenuItem value="sm">1/3 (4 cols)</MenuItem>
@@ -223,16 +261,34 @@ export function CustomDashboardsPage() {
                     <MenuItem value="lg">Full (12 cols)</MenuItem>
                   </TextField>
                   <Button type="button" variant="outlined" onClick={addDraftWidget}>Add Widget</Button>
-                  <Button type="submit" variant="contained" disabled={draftWidgets.length === 0}>Save Dashboard</Button>
+                  <Button type="submit" variant="contained" disabled={draftWidgets.length === 0}>{editingId ? 'Update Dashboard' : 'Save Dashboard'}</Button>
+                  {editingId && (
+                    <Button
+                      type="button"
+                      color="inherit"
+                      onClick={() => {
+                        setEditingId(null);
+                        setName('');
+                        setScope('personal');
+                        setDepartmentId('');
+                        setDraftWidgets([{ metric_key: 'qualified_view', chart_type: 'area', size: 'md' }]);
+                      }}
+                    >
+                      Cancel Edit
+                    </Button>
+                  )}
                 </Stack>
                 <Stack direction="row" spacing={1} flexWrap="wrap">
                   {draftWidgets.map((w, idx) => (
-                    <Chip
-                      key={`${w.metric_key}-${idx}`}
-                      size="small"
-                      label={`${w.metric_key} · ${w.chart_type} · ${w.size || 'md'}`}
-                      onDelete={draftWidgets.length > 1 ? () => removeDraftWidget(idx) : undefined}
-                    />
+                    <Stack key={`${w.metric_key}-${idx}`} direction="row" spacing={0.5} alignItems="center">
+                      <Chip
+                        size="small"
+                        label={`${w.metric_key} · ${w.chart_type} · ${w.size || 'md'}`}
+                        onDelete={draftWidgets.length > 1 ? () => removeDraftWidget(idx) : undefined}
+                      />
+                      {idx > 0 && <Button size="small" sx={{ minWidth: 26, px: 0.5 }} onClick={() => moveDraftWidget(idx, -1)}>↑</Button>}
+                      {idx < draftWidgets.length - 1 && <Button size="small" sx={{ minWidth: 26, px: 0.5 }} onClick={() => moveDraftWidget(idx, 1)}>↓</Button>}
+                    </Stack>
                   ))}
                 </Stack>
               </Stack>
@@ -256,7 +312,36 @@ export function CustomDashboardsPage() {
                         ))}
                       </Stack>
                     </Box>
-                    <Stack direction="row" spacing={1}>
+                    <Stack direction="row" spacing={1} flexWrap="wrap">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => {
+                          setEditingId(d.id);
+                          setName(d.name || '');
+                          setScope(d.scope || 'personal');
+                          setDepartmentId(d.department_id || '');
+                          setDraftWidgets(widgets.length > 0 ? widgets : [{ metric_key: 'qualified_view', chart_type: 'area', size: 'md' }]);
+                          const savedFilters = typeof d.filters === 'string' ? JSON.parse(d.filters || '{}') : (d.filters || {});
+                          if (savedFilters.from) setFrom(savedFilters.from);
+                          if (savedFilters.to) setTo(savedFilters.to);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => {
+                          const rows = widgets.map((w) => {
+                            const r = widgetResults[w.metric_key] || {};
+                            return [w.metric_key, r.display_name || w.metric_key, w.chart_type, r.value ?? r.status ?? 'N/A', r.unit || ''];
+                          });
+                          exportRowsToCsv(`${d.name || 'dashboard'}-${from}-to-${to}.csv`, ['Metric Key', 'Label', 'Widget Type', 'Value', 'Unit'], rows);
+                        }}
+                      >
+                        Export CSV
+                      </Button>
                       <Button
                         size="small"
                         variant="outlined"
@@ -264,6 +349,7 @@ export function CustomDashboardsPage() {
                           await analyticsHubApi.storeDashboard({
                             name: `${d.name} (Copy)`,
                             scope: 'personal',
+                            filters: { from, to },
                             widgets,
                           });
                           setNotice('Dashboard duplicated.');

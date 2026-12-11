@@ -39,6 +39,7 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { Iconify } from 'src/components/iconify';
 import { subscriptionsApi } from './subscriptions.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 const emptyPlan = {
   name: '',
@@ -168,6 +169,7 @@ export function SubscriptionManagementPage() {
   const [busy, setBusy] = useState(false);
   const [simulationResult, setSimulationResult] = useState(null);
   const [simulating, setSimulating] = useState(false);
+  const [analyticsPlan, setAnalyticsPlan] = useState(null);
 
   const subscriberFilterMethods = useForm({ defaultValues: defaultSubscriberFilters });
   const simulationMethods = useForm({ resolver: zodResolver(SimulationSchema), defaultValues: defaultSimulation });
@@ -455,11 +457,11 @@ export function SubscriptionManagementPage() {
         <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Plans</Typography>
           {loading || plans.length > 0 ? (
-            <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Base price</TableCell><TableCell>Regional prices</TableCell><TableCell>Billing</TableCell><TableCell>Level</TableCell><TableCell>Subscribers</TableCell><TableCell>Status</TableCell>{canActOnPlans && <TableCell align="right">Actions</TableCell>}</TableRow></TableHead>
-              <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={canActOnPlans ? 8 : 7} /> : plans.map((plan) => <TableRow key={plan.id} hover>
+            <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Base price</TableCell><TableCell>Regional prices</TableCell><TableCell>Billing</TableCell><TableCell>Level</TableCell><TableCell>Subscribers</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={8} /> : plans.map((plan) => <TableRow key={plan.id} hover>
                 <TableCell><Typography variant="subtitle2">{plan.name_translations?.en || plan.name}</Typography>{plan.name_translations?.bn && <Typography variant="caption" color="text.secondary" display="block">{plan.name_translations.bn}</Typography>}<Typography variant="caption" color="text.secondary">{plan.identifier}</Typography></TableCell>
                 <TableCell>{plan.price}</TableCell><TableCell>{plan.regional_prices?.length || 0} countries</TableCell><TableCell>{plan.duration_value} {plan.duration}{plan.duration_value === 1 ? '' : 's'}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.subscriptions_count ?? 0}</TableCell><TableCell>{plan.status ? 'Active' : 'Archived'}</TableCell>
-                {canActOnPlans && <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}>{canUpdate && <Button size="small" onClick={() => { const nextPlan = { name: plan.name_translations?.en ?? plan.name ?? '', name_translations: { bn: plan.name_translations?.bn ?? '' }, price: plan.price ?? '', level: Number(plan.level ?? 1), duration: plan.duration ?? 'month', duration_value: Number(plan.duration_value ?? 1), trial_days: Number(plan.trial_days ?? 0), device_limit: plan.entitlements?.['device-limit'] ?? '', profile_limit: plan.entitlements?.['profile-limit'] ?? '', simultaneous_streams: plan.entitlements?.['simultaneous-streams'] ?? '', max_video_quality: plan.entitlements?.['max-video-quality'] != null ? String(plan.entitlements['max-video-quality']) : '', description: plan.description ?? '', status: plan.status ? 'true' : 'false', regional_prices: plan.regional_prices || [] }; planMethods.reset(nextPlan); setEditing({ ...plan }); }}>Edit</Button>}{canArchive && Boolean(plan.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archive(plan)}>Archive</Button>}</Stack></TableCell>}
+                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}><Button size="small" onClick={() => setAnalyticsPlan(plan)}>Analytics</Button>{canUpdate && <Button size="small" onClick={() => { const nextPlan = { name: plan.name_translations?.en ?? plan.name ?? '', name_translations: { bn: plan.name_translations?.bn ?? '' }, price: plan.price ?? '', level: Number(plan.level ?? 1), duration: plan.duration ?? 'month', duration_value: Number(plan.duration_value ?? 1), trial_days: Number(plan.trial_days ?? 0), device_limit: plan.entitlements?.['device-limit'] ?? '', profile_limit: plan.entitlements?.['profile-limit'] ?? '', simultaneous_streams: plan.entitlements?.['simultaneous-streams'] ?? '', max_video_quality: plan.entitlements?.['max-video-quality'] != null ? String(plan.entitlements['max-video-quality']) : '', description: plan.description ?? '', status: plan.status ? 'true' : 'false', regional_prices: plan.regional_prices || [] }; planMethods.reset(nextPlan); setEditing({ ...plan }); }}>Edit</Button>}{canArchive && Boolean(plan.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archive(plan)}>Archive</Button>}</Stack></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           ) : <Typography color="text.secondary">No plans found.</Typography>}
@@ -763,6 +765,14 @@ export function SubscriptionManagementPage() {
           </Stack>
         </Box>
       </Drawer>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsPlan)}
+        onClose={() => setAnalyticsPlan(null)}
+        entityType="plan"
+        entityId={analyticsPlan?.id}
+        title={analyticsPlan?.name_translations?.en || analyticsPlan?.name}
+      />
     </DashboardContent>
   );
 }

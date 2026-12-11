@@ -26,6 +26,7 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
@@ -70,6 +71,7 @@ export function CustomerManagementPage() {
   const [notes, setNotes] = useState([]);
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [analyticsCustomer, setAnalyticsCustomer] = useState(null);
 
   const filterMethods = useForm({ defaultValues: defaultFilterValues });
   const noteMethods = useForm({ resolver: zodResolver(NoteSchema), defaultValues: { note: '' } });
@@ -197,7 +199,7 @@ export function CustomerManagementPage() {
               <TableCell><Typography variant="subtitle2">{displayName(customer)}</Typography><Typography variant="caption" color="text.secondary">Customer #{customer.id}</Typography></TableCell>
               <TableCell>{customer.email || '—'}</TableCell><TableCell>{customer.mobile || '—'}</TableCell>
               <TableCell><Chip size="small" color={customer.is_banned ? 'error' : customer.status ? 'success' : 'warning'} label={customer.is_banned ? 'Banned' : customer.status ? 'Active' : 'Suspended'} /></TableCell>
-              <TableCell>{formatDate(customer.created_at)}</TableCell><TableCell><Button size="small" onClick={() => openDetails(customer)}>Customer 360°</Button></TableCell>
+              <TableCell>{formatDate(customer.created_at)}</TableCell><TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => openDetails(customer)}>Customer 360°</Button><Button size="small" onClick={() => setAnalyticsCustomer(customer)}>Analytics</Button></Stack></TableCell>
             </TableRow>)}
             {loading && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>Loading customers…</TableCell></TableRow>}
           </TableBody>
@@ -269,6 +271,14 @@ export function CustomerManagementPage() {
           </Form>
         )}
       </Dialog>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsCustomer)}
+        onClose={() => setAnalyticsCustomer(null)}
+        entityType="customer"
+        entityId={analyticsCustomer?.id}
+        title={analyticsCustomer ? displayName(analyticsCustomer) : ''}
+      />
     </DashboardContent>
   );
 }

@@ -38,6 +38,8 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { marketingApi } from './marketing.api';
 import { toast } from 'src/components/snackbar';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
@@ -283,6 +285,7 @@ export function MarketingOperationsPage() {
   const [notice, setNotice] = useState('');
   const [scheduleTarget, setScheduleTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
+  const [drawerEntity, setDrawerEntity] = useState(null);
 
   const campaignMethods = useForm({ resolver: zodResolver(CampaignBuilderSchema), defaultValues: defaultCampaignForm });
   const bannerMethods = useForm({ resolver: zodResolver(BannerSchema), defaultValues: defaultBannerForm });
@@ -738,6 +741,7 @@ export function MarketingOperationsPage() {
     <DashboardContent>
       <RbacPageHeader title="Marketing operations" description="Manage homepage banners, approved campaigns, consent-based notifications, and campaign performance." />
       <Stack spacing={2}>
+        <SectionAnalyticsSummary domain="marketing" defaultOpen={false} />
         {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
         <Grid container spacing={2}>
           <Grid item xs={6} md={2}><Metric label="Campaigns" value={dashboard?.campaigns} /></Grid>
@@ -767,7 +771,7 @@ export function MarketingOperationsPage() {
         </Card>
 
         {tab === 'calendar' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Campaign calendar and approvals</Typography>
-          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{['draft', 'rejected'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => { setSelected(campaign); campaignMethods.reset({ name: campaign.name || '', kind: campaign.kind || 'notification', channel: campaign.channel || 'email', audience_segment: campaign.audience_segment || 'email_consented', subject: campaign.subject || '', body: campaign.body || '', call_to_action: campaign.call_to_action || '', destination_url: campaign.destination_url || '', coupon_id: campaign.coupon_id || '', featured_content: campaign.featured_content?.join(', ') || '', headline: campaign.landing_page?.headline || '', description: campaign.landing_page?.description || '', hero_image: campaign.landing_page?.hero_image || '', variant_b_percent: campaign.variant_b_percent || 0, variant_b_subject: campaign.variant_b?.subject || '', variant_b_body: campaign.variant_b?.body || '', variant_b_url: campaign.variant_b?.destination_url || '' }); setTab('builder'); }}>Edit</Button>}{campaign.status === 'draft' && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</Button>}{canApprove && campaign.status === 'pending_approval' && <><Button size="small" color="error" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</Button><Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</Button></>}{campaign.status === 'approved' && <Button size="small" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</Button>}{['scheduled', 'published'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</Button>}{campaign.published_at && <Button size="small" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); } catch (cause) { setError(message(cause)); } }}>Analytics</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table>}
+          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{['draft', 'rejected'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => { setSelected(campaign); campaignMethods.reset({ name: campaign.name || '', kind: campaign.kind || 'notification', channel: campaign.channel || 'email', audience_segment: campaign.audience_segment || 'email_consented', subject: campaign.subject || '', body: campaign.body || '', call_to_action: campaign.call_to_action || '', destination_url: campaign.destination_url || '', coupon_id: campaign.coupon_id || '', featured_content: campaign.featured_content?.join(', ') || '', headline: campaign.landing_page?.headline || '', description: campaign.landing_page?.description || '', hero_image: campaign.landing_page?.hero_image || '', variant_b_percent: campaign.variant_b_percent || 0, variant_b_subject: campaign.variant_b?.subject || '', variant_b_body: campaign.variant_b?.body || '', variant_b_url: campaign.variant_b?.destination_url || '' }); setTab('builder'); }}>Edit</Button>}{campaign.status === 'draft' && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</Button>}{canApprove && campaign.status === 'pending_approval' && <><Button size="small" color="error" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</Button><Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</Button></>}{campaign.status === 'approved' && <Button size="small" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</Button>}{['scheduled', 'published'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</Button>}{campaign.published_at && <Button size="small" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); setDrawerEntity({ id: campaign.id, title: campaign.name }); } catch (cause) { setError(message(cause)); } }}>Analytics</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table>}
           {analytics && <Stack sx={{ mt: 2 }} spacing={1}><Typography variant="subtitle1">Performance — {analytics.campaign.name}</Typography>{analytics.performance.map((row) => <Typography key={`${row.channel}-${row.variant}-${row.status}`} variant="body2">{row.channel} · variant {row.variant} · {row.status}: {row.count}, opens {row.opens}, clicks {row.clicks}</Typography>)}</Stack>}
         </CardContent></Card>}
 
@@ -985,6 +989,14 @@ export function MarketingOperationsPage() {
           </DialogActions>
         </Form>
       </Dialog>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(drawerEntity)}
+        onClose={() => setDrawerEntity(null)}
+        entityType="campaign"
+        entityId={drawerEntity?.id}
+        title={drawerEntity?.title}
+      />
     </DashboardContent>
   );
 }

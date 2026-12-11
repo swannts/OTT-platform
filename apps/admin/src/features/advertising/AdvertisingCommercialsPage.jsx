@@ -25,6 +25,8 @@ import {
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { advertisingOpsApi } from './advertisingOps.api';
 
 const ADVERTISING_TABS = ['agencies', 'campaigns', 'experiments'];
@@ -36,6 +38,8 @@ export function AdvertisingCommercialsPage() {
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/advertising/commercials', ADVERTISING_TABS, 'agencies');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [analyticsTarget, setAnalyticsTarget] = useState(null);
 
   const agencyMethods = useForm({ resolver: zodResolver(NameSchema), defaultValues: { name: '' } });
   const advertiserMethods = useForm({ resolver: zodResolver(NameSchema), defaultValues: { name: '' } });
@@ -85,7 +89,10 @@ export function AdvertisingCommercialsPage() {
           </Typography>
         </Box>
 
+        <SectionAnalyticsSummary domain="advertising" defaultOpen={false} />
+
         {error && <Alert severity="error">{error}</Alert>}
+        {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
         <Tabs value={tab} onChange={handleTabChange}>
           <Tab value="agencies" label="Agencies & Advertisers" />
@@ -118,12 +125,12 @@ export function AdvertisingCommercialsPage() {
                 <Typography variant="h6" sx={{ mb: 1 }}>Advertisers</Typography>
                 <TableContainer>
                   <Table size="small">
-                    <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Name</TableCell><TableCell>Currency</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+                    <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Name</TableCell><TableCell>Currency</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                     <TableBody>
                       {(data?.advertisers || []).map((a) => (
-                        <TableRow key={a.id}><TableCell>{a.id}</TableCell><TableCell>{a.name}</TableCell><TableCell>{a.currency}</TableCell><TableCell><Chip size="small" label={a.status} /></TableCell></TableRow>
+                        <TableRow key={a.id}><TableCell>{a.id}</TableCell><TableCell>{a.name}</TableCell><TableCell>{a.currency}</TableCell><TableCell><Chip size="small" label={a.status} /></TableCell><TableCell><Button size="small" onClick={() => setAnalyticsTarget({ type: 'advertiser', id: a.id, title: a.name })}>Analytics</Button></TableCell></TableRow>
                       ))}
-                      {(data?.advertisers || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No advertisers.</TableCell></TableRow>}
+                      {(data?.advertisers || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No advertisers.</TableCell></TableRow>}
                     </TableBody>
                   </Table>
                 </TableContainer>
@@ -154,6 +161,7 @@ export function AdvertisingCommercialsPage() {
                                 size="small"
                                 variant="outlined"
                                 onClick={async () => {
+                                  setAnalyticsTarget({ type: 'campaign', id: c.id, title: c.name });
                                   try {
                                     const m = await advertisingOpsApi.campaignMetrics(c.id);
                                     setNotice(`${c.name}: ${m.verified_events?.impressions ?? 0} impressions, ${m.verified_events?.clicks ?? 0} clicks (${m.ctr_pct}% CTR), ${m.verified_events?.completions ?? 0} completions.`);
@@ -262,6 +270,14 @@ export function AdvertisingCommercialsPage() {
           </Card>
         )}
       </Stack>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsTarget)}
+        onClose={() => setAnalyticsTarget(null)}
+        entityType={analyticsTarget?.type}
+        entityId={analyticsTarget?.id}
+        title={analyticsTarget?.title}
+      />
     </DashboardContent>
   );
 }

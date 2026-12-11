@@ -42,6 +42,7 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { catalogApi } from './catalog.api';
 
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -310,6 +311,7 @@ export function CatalogManagementPage() {
   const [episodeDialogOpen, setEpisodeDialogOpen] = useState(false);
   const [editingEpisode, setEditingEpisode] = useState(null);
   const [episodeSaving, setEpisodeSaving] = useState(false);
+  const [analyticsEntity, setAnalyticsEntity] = useState(null);
 
   // Genres state
   const [genreAppliedSearch, setGenreAppliedSearch] = useState('');
@@ -1033,8 +1035,7 @@ export function CatalogManagementPage() {
                               <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
                                 <Button
                                   size="small"
-                                  component={NextLink}
-                                  href={`/dashboard/analytics/content?tab=${item.type === 'tvshow' ? 'series' : 'retention'}&content_type=${item.type}&content_id=${item.id}`}
+                                  onClick={() => setAnalyticsEntity({ type: item.type === 'tvshow' ? 'tvshow' : 'movie', id: item.id, title: item.name })}
                                 >
                                   Analytics
                                 </Button>
@@ -1101,6 +1102,7 @@ export function CatalogManagementPage() {
                             <TableCell><Chip size="small" color={season.status ? 'success' : 'default'} label={season.status ? 'Published' : 'Draft'} /></TableCell>
                             <TableCell align="right">
                               <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                <Button size="small" onClick={() => setAnalyticsEntity({ type: 'season', id: season.id, title: season.name })}>Analytics</Button>
                                 {canUpdate && <Button size="small" onClick={() => openEditSeason(season)}>Edit</Button>}
                                 {canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'season', item: season })}>Delete</Button>}
                               </Stack>
@@ -1176,8 +1178,7 @@ export function CatalogManagementPage() {
                                   <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
                                     <Button
                                       size="small"
-                                      component={NextLink}
-                                      href={`/dashboard/analytics/content?tab=retention&content_type=episode&content_id=${ep.id}`}
+                                      onClick={() => setAnalyticsEntity({ type: 'episode', id: ep.id, title: ep.name })}
                                     >
                                       Analytics
                                     </Button>
@@ -1663,6 +1664,14 @@ export function CatalogManagementPage() {
           <Button color="error" variant="contained" onClick={confirmDelete} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete'}</Button>
         </DialogActions>
       </Dialog>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsEntity)}
+        onClose={() => setAnalyticsEntity(null)}
+        entityType={analyticsEntity?.type}
+        entityId={analyticsEntity?.id}
+        title={analyticsEntity?.title}
+      />
     </DashboardContent>
   );
 }

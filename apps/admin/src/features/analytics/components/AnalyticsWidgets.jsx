@@ -34,6 +34,16 @@ import { formatStr } from 'src/utils/format-time';
 import { Iconify } from 'src/components/iconify';
 import { Chart, useChart } from 'src/components/chart';
 
+export function getDhakaDate(offsetDays = 0) {
+  const target = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(target);
+}
+
 export function formatBdtMinor(minor) {
   if (minor === null || minor === undefined) return 'Unavailable';
   return `BDT ${(Number(minor) / 100).toLocaleString('en-BD', {
@@ -159,10 +169,12 @@ export function AnalyticsSeriesChart({
   onRetry,
   emptyText = 'No recorded data for the selected window.',
   allowTypeSwitch = false,
+  allowedTypes = ['area', 'line', 'bar'],
   allowTableToggle = true,
   allowCsvExport = true,
   allowFullscreen = true,
   unit = '',
+  annotations = null,
   valueFormatter,
   actionSlot,
 }) {
@@ -170,7 +182,8 @@ export function AnalyticsSeriesChart({
   const [activeType, setActiveType] = useState(type);
   const [fullscreen, setFullscreen] = useState(false);
 
-  const effectiveType = allowTypeSwitch ? activeType : type;
+  const normalizedType = allowTypeSwitch && allowedTypes.includes(activeType) ? activeType : type;
+  const effectiveType = normalizedType;
   const isCircular = effectiveType === 'donut' || effectiveType === 'pie' || effectiveType === 'radialBar';
   const isHeatmap = effectiveType === 'heatmap';
 
@@ -182,6 +195,7 @@ export function AnalyticsSeriesChart({
     plotOptions: {
       bar: { horizontal, borderRadius: 4, columnWidth: '58%' },
     },
+    ...(annotations ? { annotations } : {}),
     ...(isCircular ? { labels: Array.isArray(categories) ? categories : [] } : { xaxis: { categories: Array.isArray(categories) ? categories : [] } }),
     ...(valueFormatter ? { yaxis: { labels: { formatter: (val) => valueFormatter(val) } } } : {}),
     tooltip: {
@@ -336,12 +350,13 @@ export function AnalyticsSeriesChart({
                 <ToggleButtonGroup
                   size="small"
                   exclusive
-                  value={activeType}
+                  aria-label={`${title} chart type`}
+                  value={effectiveType}
                   onChange={(_, next) => next && setActiveType(next)}
                 >
-                  <ToggleButton value="area">Area</ToggleButton>
-                  <ToggleButton value="line">Line</ToggleButton>
-                  <ToggleButton value="bar">Bar</ToggleButton>
+                  {allowedTypes.includes('area') && <ToggleButton value="area">Area</ToggleButton>}
+                  {allowedTypes.includes('line') && <ToggleButton value="line">Line</ToggleButton>}
+                  {allowedTypes.includes('bar') && <ToggleButton value="bar">Bar</ToggleButton>}
                 </ToggleButtonGroup>
               )}
               {allowTableToggle && hasData && !isHeatmap && (
@@ -453,6 +468,11 @@ export function AnalyticsDateFilterBar({ from, to, onFromChange, onToChange, onR
 }
 
 export function PresetWindowSelect({ onSelect }) {
+  const fmtParts = (dStr) => {
+    const [y, m, d] = dStr.split('-').map(Number);
+    return { y, m, d };
+  };
+
   return (
     <TextField
       select
@@ -460,34 +480,55 @@ export function PresetWindowSelect({ onSelect }) {
       label="Preset (Asia/Dhaka)"
       defaultValue="30d"
       onChange={(e) => {
-        const now = new Date();
-        const dhakaNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Dhaka' }));
-        const fmt = (d) =>
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         const val = e.target.value;
+        const todayStr = getDhakaDate(0);
+        const { y, m } = fmtParts(todayStr);
+
         if (val === 'today') {
-          const d = fmt(dhakaNow);
-          onSelect(d, d);
+          onSelect(todayStr, todayStr);
           return;
         }
         if (val === 'yesterday') {
-          const y = new Date(dhakaNow.getTime() - 86400000);
-          const d = fmt(y);
-          onSelect(d, d);
+          const yest = getDhakaDate(-1);
+          onSelect(yest, yest);
           return;
         }
-        const to = fmt(dhakaNow);
-        const days = val === '7d' ? 6 : val === '90d' ? 89 : val === '12m' ? 364 : 29;
-        const fromDate = new Date(dhakaNow.getTime() - days * 86400000);
-        onSelect(fmt(fromDate), to);
+        if (val === 'mtd') {
+          onSelect(`${y}-${String(m).padStart(2, '0')}-01`, todayStr);
+          return;
+        }
+        if (val === 'last_month') {
+          const prevMonth = m === 1 ? 12 : m - 1;
+          const prevYear = m === 1 ? y - 1 : y;
+          const lastDay = new Date(Date.UTC(prevYear, prevMonth, 0)).getUTCDate();
+          const pm = String(prevMonth).padStart(2, '0');
+          onSelect(`${prevYear}-${pm}-01`, `${prevYear}-${pm}-${String(lastDay).padStart(2, '0')}`);
+          return;
+        }
+        if (val === 'qtd') {
+          const qStartMonth = Math.floor((m - 1) / 3) * 3 + 1;
+          onSelect(`${y}-${String(qStartMonth).padStart(2, '0')}-01`, todayStr);
+          return;
+        }
+        if (val === 'ytd') {
+          onSelect(`${y}-01-01`, todayStr);
+          return;
+        }
+        const offsetMap = { '7d': -6, '14d': -13, '30d': -29, '90d': -89, '12m': -364 };
+        onSelect(getDhakaDate(offsetMap[val] ?? -29), todayStr);
       }}
-      sx={{ minWidth: { xs: '100%', sm: 165 } }}
+      sx={{ minWidth: { xs: '100%', sm: 175 } }}
     >
       <MenuItem value="today">Today</MenuItem>
       <MenuItem value="yesterday">Yesterday</MenuItem>
       <MenuItem value="7d">Last 7 days</MenuItem>
+      <MenuItem value="14d">Last 14 days</MenuItem>
       <MenuItem value="30d">Last 30 days</MenuItem>
       <MenuItem value="90d">Last 90 days</MenuItem>
+      <MenuItem value="mtd">Month to date (MTD)</MenuItem>
+      <MenuItem value="last_month">Last month</MenuItem>
+      <MenuItem value="qtd">Quarter to date (QTD)</MenuItem>
+      <MenuItem value="ytd">Year to date (YTD)</MenuItem>
       <MenuItem value="12m">Last 12 months</MenuItem>
     </TextField>
   );

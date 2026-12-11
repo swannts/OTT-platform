@@ -28,6 +28,7 @@ import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
@@ -114,6 +115,7 @@ export function LiveTvOperationsPage() {
 
   // Program cancel dialog
   const [cancelProgramTarget, setCancelProgramTarget] = useState(null);
+  const [analyticsChannel, setAnalyticsChannel] = useState(null);
 
   const scheduleMethods = useForm({ resolver: zodResolver(ScheduleSchema), defaultValues: emptyForm });
   const channelMethods = useForm({ resolver: zodResolver(ChannelSchema), defaultValues: emptyChannelForm });
@@ -340,6 +342,7 @@ export function LiveTvOperationsPage() {
                         {probingId === channel.id ? 'Probing…' : 'Probe Stream'}
                       </Button>
                       <Button size="small" onClick={() => loadProbeHistory(channel)}>History</Button>
+                      <Button size="small" onClick={() => setAnalyticsChannel(channel)}>Analytics</Button>
                       {canUpdateChannel && <Button size="small" disabled={busy} onClick={() => openEditChannel(channel)}>Edit</Button>}
                       {canDeleteChannel && <Button size="small" color="error" disabled={busy} onClick={() => setDeleteChannelTarget(channel)}>Delete</Button>}
                       {canTakedown && (
@@ -513,6 +516,14 @@ export function LiveTvOperationsPage() {
           </DialogActions>
         </Form>
       </Dialog>
+
+      <EntityAnalyticsDrawer
+        open={Boolean(analyticsChannel)}
+        onClose={() => setAnalyticsChannel(null)}
+        entityType="livetv"
+        entityId={analyticsChannel?.id}
+        title={analyticsChannel?.name}
+      />
     </DashboardContent>
   );
 }

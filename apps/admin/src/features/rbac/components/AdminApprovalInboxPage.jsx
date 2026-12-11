@@ -32,6 +32,7 @@ import { hasAnyPermission, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { AccessDeniedView } from './AccessDeniedView';
 import { RbacPageHeader } from './RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const APPROVAL_PERMISSIONS = [
   'content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve',
@@ -148,6 +149,7 @@ export function AdminApprovalInboxPage() {
   return (
     <DashboardContent>
       <RbacPageHeader title="Approval inbox" description="Review pending decisions from content, licensing, finance, media and marketing. Final decisions stay in each domain’s controlled workflow." />
+      <SectionAnalyticsSummary domain="approvals" defaultOpen={false} />
       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 2 }}>
         <Chip label={`${meta.total} pending`} color={meta.total ? 'warning' : 'default'} />
         {Object.entries(meta.counts_by_domain || {}).filter(([, count]) => count > 0).map(([key, count]) => (

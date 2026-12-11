@@ -24,12 +24,24 @@ import {
   AnalyticsKpiCard,
   AnalyticsSeriesChart,
   formatBdtMinor,
+  getDhakaDate,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
 
+function formatCurrencyMinor(minor, currency) {
+  if (minor === null || minor === undefined) return 'Unavailable';
+  const code = currency || 'BDT';
+  if (code === 'BDT') return formatBdtMinor(minor);
+  try {
+    return new Intl.NumberFormat('en-BD', { style: 'currency', currency: code, currencyDisplay: 'code' }).format(Number(minor) / 100);
+  } catch {
+    return `${code} ${(Number(minor) / 100).toFixed(2)}`;
+  }
+}
+
 export function CommercialIntelligencePage() {
-  const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(() => getDhakaDate(-29));
+  const [to, setTo] = useState(() => getDhakaDate(0));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -169,12 +181,12 @@ export function CommercialIntelligencePage() {
               <Typography variant="h6" sx={{ mb: 1.5 }}>Royalty Statement Summary</Typography>
               <TableContainer>
                 <Table size="small">
-                  <TableHead><TableRow><TableCell>Status</TableCell><TableCell>Statements</TableCell><TableCell>Net Payable</TableCell></TableRow></TableHead>
+                  <TableHead><TableRow><TableCell>Status</TableCell><TableCell>Currency</TableCell><TableCell>Statements</TableCell><TableCell>Net Payable</TableCell></TableRow></TableHead>
                   <TableBody>
                     {royaltySummary.map((r, idx) => (
-                      <TableRow key={`${r.status}-${idx}`}><TableCell><Chip size="small" label={r.status} /></TableCell><TableCell>{r.statements}</TableCell><TableCell>{formatBdtMinor(r.total_minor)}</TableCell></TableRow>
+                      <TableRow key={`${r.status}-${r.currency || 'BDT'}-${idx}`}><TableCell><Chip size="small" label={r.status} /></TableCell><TableCell>{r.currency || 'BDT'}</TableCell><TableCell>{r.statements}</TableCell><TableCell>{formatCurrencyMinor(r.total_minor, r.currency)}</TableCell></TableRow>
                     ))}
-                    {royaltySummary.length === 0 && <TableRow><TableCell colSpan={3} align="center">No royalty statements.</TableCell></TableRow>}
+                    {royaltySummary.length === 0 && <TableRow><TableCell colSpan={4} align="center">No royalty statements.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -192,7 +204,7 @@ export function CommercialIntelligencePage() {
                       <TableRow key={`${c.partner_name}-${idx}`}>
                         <TableCell>{c.partner_name}</TableCell>
                         <TableCell>{c.commission_type}</TableCell>
-                        <TableCell>{c.rate_bps ? `${(Number(c.rate_bps) / 100).toFixed(2)}%` : formatBdtMinor(c.fixed_minor)}</TableCell>
+                        <TableCell>{c.rate_bps ? `${(Number(c.rate_bps) / 100).toFixed(2)}%` : formatCurrencyMinor(c.fixed_minor, c.currency)}</TableCell>
                         <TableCell><Chip size="small" label={c.status} /></TableCell>
                       </TableRow>
                     ))}

@@ -150,7 +150,7 @@ export function AudienceIntelligencePage() {
               const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
               const heatMap = new Map();
               (data?.dhaka_heatmap || []).forEach((h) => {
-                heatMap.set(`${h.weekday}-${h.hour_of_day}`, Number(h.events_count || 0));
+                heatMap.set(`${h.weekday}-${h.hour_of_day}`, Number(h.distinct_viewers ?? h.events_count ?? 0));
               });
               const hours = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`);
               const heatSeries = weekdayNames.map((label, idx) => ({
@@ -159,8 +159,8 @@ export function AudienceIntelligencePage() {
               }));
               return (
                 <AnalyticsSeriesChart
-                  title="Bangladesh Peak Viewing Hours (Asia/Dhaka Weekday × Hour Heatmap)"
-                  subheader="Event density across local hours of the day"
+                  title="Bangladesh Peak Viewing Hours (Distinct Viewers · Asia/Dhaka Weekday × Hour)"
+                  subheader="Distinct viewers across local hours of the day"
                   type="heatmap"
                   height={280}
                   loading={loading}
@@ -175,7 +175,10 @@ export function AudienceIntelligencePage() {
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <Card sx={{ flex: 1 }}>
             <CardContent>
-              <Typography variant="h6" sx={{ mb: 1.5 }}>Regional Audience (Country / Division)</Typography>
+              <Typography variant="h6" sx={{ mb: 0.5 }}>Regional Audience (Country / Division)</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+                Cohorts with fewer than 5 distinct viewers are privacy-suppressed.
+              </Typography>
               <TableContainer>
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Country</TableCell><TableCell>Division</TableCell><TableCell>Viewers</TableCell></TableRow></TableHead>

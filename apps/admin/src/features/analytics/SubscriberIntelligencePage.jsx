@@ -23,12 +23,13 @@ import {
   AnalyticsKpiCard,
   AnalyticsSeriesChart,
   formatBdtMinor,
+  getDhakaDate,
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
 
 export function SubscriberIntelligencePage() {
-  const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(() => getDhakaDate(-29));
+  const [to, setTo] = useState(() => getDhakaDate(0));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -73,13 +74,17 @@ export function SubscriberIntelligencePage() {
           <AnalyticsKpiCard title="Complimentary Users" value={data?.summary?.active_complimentary_users ?? 0} loading={loading} />
           <AnalyticsKpiCard title="Trial Users" value={data?.summary?.active_trial_users ?? 0} loading={loading} />
           <AnalyticsKpiCard
-            title="Renewal Rate"
-            value={data?.summary?.renewal_rate_pct !== null && data?.summary?.renewal_rate_pct !== undefined ? `${data.summary.renewal_rate_pct}%` : 'Unavailable'}
+            title="Renewal / Churn Rate"
+            value={
+              data?.summary?.renewal_rate_pct !== null && data?.summary?.renewal_rate_pct !== undefined
+                ? `${data.summary.renewal_rate_pct}% / ${data.summary.churn_rate_pct ?? 0}%`
+                : 'Unavailable'
+            }
             subtitle={`Expiries: ${data?.summary?.eligible_expiries ?? 0}`}
             loading={loading}
           />
           <AnalyticsKpiCard
-            title="ARPU (Window)"
+            title="ARPU (Refund-Adjusted)"
             value={data?.summary?.arpu_minor !== null && data?.summary?.arpu_minor !== undefined ? formatBdtMinor(data.summary.arpu_minor) : 'Unavailable'}
             subtitle={`Paying users: ${data?.summary?.paying_users_in_window ?? 0}`}
             loading={loading}
@@ -142,6 +147,65 @@ export function SubscriberIntelligencePage() {
             />
           </Grid>
         </Grid>
+
+        {(() => {
+          const matrix = data?.cohort_retention_matrix || [];
+          const maxOffset = Math.max(0, ...matrix.flatMap((c) => (c.months || []).map((m) => Number(m.month_offset || 0))));
+          const monthLabels = Array.from({ length: maxOffset + 1 }, (_, i) => `M+${i}`);
+          const heatSeries = matrix.map((c) => ({
+            name: `${c.cohort_month} (n=${c.initial_users})`,
+            data: monthLabels.map((lbl, idx) => {
+              const cell = (c.months || []).find((m) => Number(m.month_offset) === idx);
+              return { x: lbl, y: cell && cell.mature !== false && cell.retention_pct !== null ? Number(cell.retention_pct) : 0 };
+            }),
+          }));
+          return (
+            <Stack spacing={3}>
+              <AnalyticsSeriesChart
+                title="Monthly Subscriber Cohort Retention Matrix (%)"
+                subheader="Distinct paid subscribers retained in each subsequent calendar month (Asia/Dhaka)"
+                type="heatmap"
+                height={Math.max(240, matrix.length * 42 + 90)}
+                loading={loading}
+                categories={monthLabels}
+                series={matrix.length > 0 ? heatSeries : []}
+                valueFormatter={(v) => `${Number(v).toFixed(1)}%`}
+              />
+              {matrix.length > 0 && (
+                <Card>
+                  <CardContent>
+                    <Typography variant="h6" sx={{ mb: 1.5 }}>Cohort Retention Detail (Mature vs Immature Months)</Typography>
+                    <TableContainer>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>Cohort Month</TableCell>
+                            <TableCell>Initial Paid Users</TableCell>
+                            {monthLabels.map((lbl) => <TableCell key={lbl} align="right">{lbl}</TableCell>)}
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {matrix.map((c) => (
+                            <TableRow key={c.cohort_month}>
+                              <TableCell>{c.cohort_month}</TableCell>
+                              <TableCell>{c.initial_users}</TableCell>
+                              {monthLabels.map((lbl, idx) => {
+                                const cell = (c.months || []).find((m) => Number(m.month_offset) === idx);
+                                if (!cell) return <TableCell key={lbl} align="right">—</TableCell>;
+                                if (cell.mature === false) return <TableCell key={lbl} align="right" sx={{ color: 'text.disabled' }}>Pending</TableCell>;
+                                return <TableCell key={lbl} align="right">{cell.retention_pct}% ({cell.retained_users})</TableCell>;
+                              })}
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  </CardContent>
+                </Card>
+              )}
+            </Stack>
+          );
+        })()}
 
         <Card>
           <CardContent>

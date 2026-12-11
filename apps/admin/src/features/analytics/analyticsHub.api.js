@@ -23,7 +23,11 @@ export const analyticsHubApi = {
   dashboards: () => axios.get(`${HUB}/custom-dashboards`).then((r) => r.data.data),
   metricWidget: (params) => axios.get(`${HUB}/custom-dashboards/metric-widget`, { params }).then((r) => r.data.data),
   storeDashboard: (data) => axios.post(`${HUB}/custom-dashboards`, data).then((r) => r.data.data),
-  deleteDashboard: (id) => axios.delete(`${HUB}/custom-dashboards/${id}`).then((r) => r.data),
+  updateDashboard: (id, data) => axios.put(`${HUB}/custom-dashboards/${encodeURIComponent(id)}`, data).then((r) => r.data.data),
+  deleteDashboard: (id) => axios.delete(`${HUB}/custom-dashboards/${encodeURIComponent(id)}`).then((r) => r.data),
+  domainSummary: (domain, params) => axios.get(`${HUB}/domain-summary`, { params: { domain, ...(params || {}) } }).then((r) => r.data.data),
+  entityAnalytics: (entityType, entityId, params) =>
+    axios.get(`${HUB}/entity`, { params: { entity_type: entityType, entity_id: entityId, ...(params || {}) } }).then((r) => r.data.data),
   alerts: (params) => axios.get(`${HUB}/alerts`, { params }).then((r) => r.data.data),
   storeAlertRule: (data) => axios.post(`${HUB}/alerts/rules`, data).then((r) => r.data.data),
   decideAlertEvent: (eventId, action) =>

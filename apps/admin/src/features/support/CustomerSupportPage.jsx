@@ -36,6 +36,7 @@ import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { supportApi } from './support.api';
 import { Iconify } from 'src/components/iconify';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const errorText = (error) => error?.response?.data?.message || 'The support request could not be completed.';
 const dateText = (value) => (value ? new Date(value).toLocaleString() : '—');
@@ -375,6 +376,7 @@ export function CustomerSupportPage() {
   return (
     <DashboardContent>
       <RbacPageHeader title="Customer support" description="Investigate accounts, coordinate internal support tickets, and review authorized device and playback diagnostics." />
+      <SectionAnalyticsSummary domain="support" defaultOpen={false} />
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
       {canTickets && <Grid container spacing={2} sx={{ mb: 2 }}>

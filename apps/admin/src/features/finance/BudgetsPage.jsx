@@ -27,6 +27,7 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { budgetsApi } from './budgets.api';
 
 const categories = [['content_acquisition', 'Content acquisition'], ['infrastructure', 'Infrastructure'], ['marketing', 'Marketing'], ['operations', 'Operations']];
@@ -117,6 +118,7 @@ export function BudgetsPage() {
   return <DashboardContent>
     <RbacPageHeader title="Finance budgets" description="Track monthly allocations, review immutable revisions, and compare approved supplier claims." />
     <Stack spacing={2}>
+      <SectionAnalyticsSummary domain="expenses" defaultOpen={false} />
       {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="success">{notice}</Alert>}
       <Alert severity="info">Approved and pending claims are not paid expenses. This comparison shows submitted claim obligations against an approved allocation; it does not represent cash actuals, accounting entries, or settlement.</Alert>
       <Card><CardContent>
