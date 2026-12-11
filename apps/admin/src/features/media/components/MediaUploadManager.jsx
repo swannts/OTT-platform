@@ -20,6 +20,7 @@ import * as tus from 'tus-js-client';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { mediaApi } from '../media.api';
 
 const CATEGORIES = [
@@ -497,11 +498,11 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
                 <Typography variant="caption" color="text.secondary">{item.file?.name || 'Selected media'} · {formatBytes(item.uploadedBytes || 0)} / {formatBytes(item.totalBytes || 0)}</Typography>
               </Box>
               <Stack direction="row" alignItems="center" spacing={0.5}>
-                <Typography variant="caption" color={item.error ? 'error.main' : 'text.secondary'} sx={{ textTransform: 'capitalize' }}>{item.status.replaceAll('_', ' ')}</Typography>
-                {['queued', 'uploading'].includes(item.status) && <Button size="small" onClick={() => pauseTask(item.id)}>Pause</Button>}
-                {item.status === 'paused' && <Button size="small" onClick={() => resumeTask(item.id)}>Resume</Button>}
-                {!['complete', 'duplicate', 'queue_unavailable', 'cancelled', 'processing_queue'].includes(item.status) && <Button size="small" color="error" onClick={() => cancelTask(item.id)}>Cancel</Button>}
-                {item.status === 'failed' && <Button size="small" onClick={() => resumeTask(item.id)}>Retry</Button>}
+                <StatusChip status={item.status} />
+                {['queued', 'uploading'].includes(item.status) && <ActionButton action="pause" onClick={() => pauseTask(item.id)}>Pause</ActionButton>}
+                {item.status === 'paused' && <ActionButton action="activate" onClick={() => resumeTask(item.id)}>Resume</ActionButton>}
+                {!['complete', 'duplicate', 'queue_unavailable', 'cancelled', 'processing_queue'].includes(item.status) && <ActionButton action="cancel" onClick={() => cancelTask(item.id)}>Cancel</ActionButton>}
+                {item.status === 'failed' && <ActionButton action="retry" onClick={() => resumeTask(item.id)}>Retry</ActionButton>}
               </Stack>
             </Stack>
             <LinearProgress variant="determinate" value={item.progress || 0} />

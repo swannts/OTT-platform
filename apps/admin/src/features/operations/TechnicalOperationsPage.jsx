@@ -28,16 +28,13 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchTechnicalOpsOverview, selectOperations } from 'src/store/slices/operationsSlice';
 
 const serviceLabels = {
   application: 'Laravel API', database: 'Database', redis: 'Redis', rabbitmq: 'RabbitMQ', rabbitmq_management: 'RabbitMQ management', go_worker: 'Go worker', backups: 'Backups', media_processing: 'Media processing', playback_geo: 'Playback geo trust',
 };
-
-function StatusChip({ status }) {
-  const color = status === 'ok' ? 'success' : status === 'degraded' || status === 'configured_unverified' ? 'warning' : status === 'not_configured' ? 'default' : 'error';
-  const label = status === 'configured_unverified' ? 'configured · edge unverified' : status || 'unknown';
-  return <Chip size="small" color={color} label={label} />;
-}
 
 function formatBytes(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'not reported';
@@ -64,6 +61,8 @@ const IncidentSchema = zod.object({
 });
 
 export function TechnicalOperationsPage() {
+  const dispatch = useAppDispatch();
+  const { loading: overviewLoading, error: overviewError } = useAppSelector((state) => selectOperations(state).technicalOpsOverview);
   const { user } = useAuthContext();
   const canHealth = hasPermission(user, PERMISSIONS.OPERATIONS_HEALTH_VIEW);
   const canLogs = hasPermission(user, PERMISSIONS.OPERATIONS_LOGS_VIEW);
@@ -143,12 +142,14 @@ export function TechnicalOperationsPage() {
 
   const refresh = useCallback(async () => {
     setError('');
+    if (canHealth) dispatch(fetchTechnicalOpsOverview());
     applyOperations(await loadOperations());
     await loadIncidents();
-  }, [applyOperations, loadIncidents, loadOperations]);
+  }, [applyOperations, canHealth, dispatch, loadIncidents, loadOperations]);
 
   useEffect(() => {
     let active = true;
+    if (canHealth) dispatch(fetchTechnicalOpsOverview());
     loadOperations()
       .then(async (requests) => {
         if (active) {
@@ -162,7 +163,7 @@ export function TechnicalOperationsPage() {
     return () => {
       active = false;
     };
-  }, [applyOperations, loadIncidents, loadOperations]);
+  }, [applyOperations, canHealth, dispatch, loadIncidents, loadOperations]);
 
   const runAction = async (action) => {
     setBusy(true);
@@ -182,8 +183,8 @@ export function TechnicalOperationsPage() {
   return <DashboardContent>
     <RbacPageHeader title="Technical operations" description="Live dependency checks, playback activity and quality signals, bounded failure queues, and audited incident response." />
     <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="operations" /></Box>
-    {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-    <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}><Button onClick={refresh} disabled={busy}>Refresh</Button></Stack>
+    {(error || overviewError) && <Alert severity="error" sx={{ mb: 2 }}>{error || overviewError}</Alert>}
+    <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}><Button onClick={refresh} disabled={busy || overviewLoading}>Refresh</Button></Stack>
 
     {canHealth && <Card sx={{ mb: 3 }}><CardContent>
       <Stack direction="row" justifyContent="space-between" sx={{ mb: 2 }}>
@@ -193,7 +194,7 @@ export function TechnicalOperationsPage() {
       <Grid container spacing={2}>
         {Object.entries(health?.services || {}).map(([key, check]) => <Grid item xs={12} sm={6} md={4} key={key}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-            <Typography>{serviceLabels[key] || key.replaceAll('_', ' ')}</Typography><StatusChip status={check.status} />
+            <Typography>{serviceLabels[key] || key.replaceAll('_', ' ')}</Typography><StatusChip status={check.status === 'configured_unverified' ? 'warning' : check.status} label={check.status === 'configured_unverified' ? 'Configured · edge unverified' : undefined} />
           </Stack>
         </Grid>)}
       </Grid>
@@ -324,7 +325,7 @@ export function TechnicalOperationsPage() {
     {canLogs && <Card sx={{ mb: 3 }}><CardContent>
       <Typography variant="h6" sx={{ mb: 2 }}>Sanitized operations log</Typography>
       <Table size="small"><TableHead><TableRow><TableCell>Time (UTC)</TableCell><TableCell>Severity</TableCell><TableCell>Service</TableCell><TableCell>Event</TableCell><TableCell>Count</TableCell><TableCell>Summary</TableCell></TableRow></TableHead>
-        <TableBody>{logs.map((event) => <TableRow key={event.id}><TableCell>{event.created_at}</TableCell><TableCell><Chip size="small" label={event.severity} /></TableCell><TableCell>{event.service}</TableCell><TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace' }}>{event.event_code}</Typography></TableCell><TableCell>{event.occurrence_count}</TableCell><TableCell>{event.summary}</TableCell></TableRow>)}
+        <TableBody>{logs.map((event) => <TableRow key={event.id}><TableCell>{event.created_at}</TableCell><TableCell><StatusChip status={event.severity} /></TableCell><TableCell>{event.service}</TableCell><TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace' }}>{event.event_code}</Typography></TableCell><TableCell>{event.occurrence_count}</TableCell><TableCell>{event.summary}</TableCell></TableRow>)}
           {logs.length === 0 && <TableRow><TableCell colSpan={6} align="center">No sanitized operations events.</TableCell></TableRow>}
         </TableBody>
       </Table>
@@ -335,7 +336,7 @@ export function TechnicalOperationsPage() {
       <Typography variant="h6" sx={{ mb: 2 }}>Failed Laravel jobs</Typography>
       <Table size="small"><TableHead><TableRow><TableCell>Job</TableCell><TableCell>Queue</TableCell><TableCell>Failed at</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
         <TableBody>{jobs.map((job) => <TableRow key={job.id}><TableCell>{job.job_type}</TableCell><TableCell>{job.queue}</TableCell><TableCell>{job.failed_at}</TableCell>
-          <TableCell align="right">{canRetry && job.retry_allowed && <Button size="small" disabled={busy} onClick={() => runAction(() => rbacApi.retryOperationsJob(job.id))}>Retry</Button>}</TableCell>
+          <TableCell align="right">{canRetry && job.retry_allowed && <ActionButton action="retry" disabled={busy} onClick={() => runAction(() => rbacApi.retryOperationsJob(job.id))}>Retry</ActionButton>}</TableCell>
         </TableRow>)}{jobs.length === 0 && <TableRow><TableCell colSpan={4} align="center">No failed Laravel jobs.</TableCell></TableRow>}</TableBody>
       </Table>
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Payloads and exception traces are not exposed. Only explicitly idempotent campaign delivery jobs can be retried here.</Typography>
@@ -414,9 +415,9 @@ export function TechnicalOperationsPage() {
         </Stack>
         <Stack spacing={1.5}>{incidents.map((incident) => <Stack key={incident.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
           <Stack><Typography variant="subtitle2">{incident.title}</Typography><Typography variant="body2" color="text.secondary">{incident.summary}</Typography><Typography variant="caption">{incident.severity} · {(incident.affected_services || []).map((service) => service.replaceAll('_', ' ')).join(', ') || 'services not specified'} · opened {incident.created_at}</Typography></Stack>
-          <Stack direction="row" spacing={1} alignItems="center"><Chip size="small" label={incident.status} />
-            {incident.status === 'open' && <Button size="small" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'acknowledged' }))}>Acknowledge</Button>}
-            {incident.status !== 'resolved' && <Button size="small" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'resolved' }))}>Resolve</Button>}
+          <Stack direction="row" spacing={1} alignItems="center"><StatusChip status={incident.status} />
+            {incident.status === 'open' && <ActionButton action="acknowledge" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'acknowledged' }))}>Acknowledge</ActionButton>}
+            {incident.status !== 'resolved' && <ActionButton action="resolve" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'resolved' }))}>Resolve</ActionButton>}
           </Stack>
         </Stack>)}{incidents.length === 0 && <Typography color="text.secondary">No incidents recorded.</Typography>}</Stack>
         <TablePagination component="div" count={incidentMeta.total} page={incidentPage}

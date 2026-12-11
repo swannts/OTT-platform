@@ -27,11 +27,15 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearOperationsErrors, fetchAdminTasks, fetchTaskRecurring, selectOperations } from 'src/store/slices/operationsSlice';
 import { tasksApi } from './tasks.api';
 
 const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: '' };
@@ -62,6 +66,8 @@ const dateLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
 
 export function AdminTasksPage() {
+  const dispatch = useAppDispatch();
+  const { tasks: tasksState, taskRecurring: recurringState } = useAppSelector(selectOperations);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.ADMIN_TASKS_VIEW) || hasPermission(user, PERMISSIONS.ADMIN_TASKS_CREATE) || hasPermission(user, PERMISSIONS.ADMIN_TASKS_ASSIGN);
   const canCreate = hasPermission(user, PERMISSIONS.ADMIN_TASKS_CREATE);
@@ -72,15 +78,16 @@ export function AdminTasksPage() {
   const [deadline, setDeadline] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [page, setPage] = useState(0);
-  const [rows, setRows] = useState([]);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
-  const [loading, setLoading] = useState(false);
+  const rows = tasksState.data?.data || [];
+  const meta = tasksState.data?.meta || { current_page: page + 1, last_page: 1, per_page: 25, total: 0 };
+  const loading = tasksState.loading;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [assignees, setAssignees] = useState([]);
   const [departments, setDepartments] = useState([]);
-  const [recurringRows, setRecurringRows] = useState([]);
+  const recurringRows = recurringState.data?.data || [];
+  const displayError = error || tasksState.error || recurringState.error;
   const [recurringEditorOpen, setRecurringEditorOpen] = useState(false);
   const [recurringBusyId, setRecurringBusyId] = useState('');
   const [assigneeSearch, setAssigneeSearch] = useState('');
@@ -105,26 +112,17 @@ export function AdminTasksPage() {
 
   const load = useCallback(async () => {
     if (!canView) return;
-    setLoading(true);
     setError('');
-    try {
-      const result = await tasksApi.list({
-        scope, page: page + 1, per_page: 25,
-        ...(status ? { status } : {}), ...(priority ? { priority } : {}), ...(deadline ? { deadline } : {}), ...(appliedSearch ? { search: appliedSearch } : {}),
-      });
-      setRows(result.data || []);
-      setMeta(result.meta || { current_page: page + 1, last_page: 1, per_page: 25, total: 0 });
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { setLoading(false); }
-  }, [appliedSearch, canView, deadline, page, priority, scope, status]);
+    await dispatch(fetchAdminTasks({
+      scope, page: page + 1, per_page: 25,
+      ...(status ? { status } : {}), ...(priority ? { priority } : {}), ...(deadline ? { deadline } : {}), ...(appliedSearch ? { search: appliedSearch } : {}),
+    }));
+  }, [appliedSearch, canView, deadline, dispatch, page, priority, scope, status]);
 
   const loadRecurring = useCallback(async () => {
     if (!canView) return;
-    try {
-      const result = await tasksApi.recurring();
-      setRecurringRows(result.data || []);
-    } catch (cause) { setError(errorMessage(cause)); }
-  }, [canView]);
+    await dispatch(fetchTaskRecurring());
+  }, [canView, dispatch]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadRecurring(); }, [loadRecurring]);
@@ -299,7 +297,7 @@ export function AdminTasksPage() {
     <Stack spacing={2.5}>
       <RbacPageHeader title={title} description="Assign work to active staff, track deadlines and status, and keep comments and task history together." action={canCreate ? <Button variant="contained" onClick={openCreate}>Create task</Button> : null} />
       <SectionAnalyticsSummary domain="tasks" defaultOpen={false} />
-      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {displayError && <Alert severity="error" onClose={() => { setError(''); dispatch(clearOperationsErrors()); }}>{displayError}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       {canCreate && <Card sx={{ p: 2 }}>
         <Stack spacing={1.5}>
@@ -321,8 +319,8 @@ export function AdminTasksPage() {
                     <TableCell>{humanize(schedule.cadence)}</TableCell>
                     <TableCell>{schedule.assignee || 'Unassigned'}</TableCell>
                     <TableCell>{dateLabel(schedule.next_run_at)}</TableCell>
-                    <TableCell><Chip size="small" label={schedule.is_active ? 'Active' : 'Paused'} color={schedule.is_active ? 'success' : 'default'} /></TableCell>
-                    <TableCell align="right">{canManageSchedule && <Button size="small" disabled={recurringBusyId === schedule.id} onClick={() => setRecurringActive(schedule)}>{schedule.is_active ? 'Pause' : 'Resume'}</Button>}</TableCell>
+                    <TableCell><StatusChip status={schedule.is_active ? 'active' : 'paused'} /></TableCell>
+                    <TableCell align="right">{canManageSchedule && <ActionButton action={schedule.is_active ? 'pause' : 'activate'} disabled={recurringBusyId === schedule.id} onClick={() => setRecurringActive(schedule)}>{schedule.is_active ? 'Pause' : 'Resume'}</ActionButton>}</TableCell>
                   </TableRow>;
                 })}
                 {recurringRows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 2 }}>No recurring schedules are visible to you.</Typography></TableCell></TableRow>}
@@ -443,16 +441,16 @@ export function AdminTasksPage() {
         <Table size="small">
           <TableHead><TableRow><TableCell padding="checkbox"><Checkbox checked={allPageSelected} indeterminate={!allPageSelected && somePageSelected} onChange={(event) => selectPageTasks(event.target.checked)} inputProps={{ 'aria-label': 'Select all tasks on this page' }} /></TableCell><TableCell>Task</TableCell><TableCell>Assignee</TableCell><TableCell>Department</TableCell><TableCell>Priority</TableCell><TableCell>Deadline</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>
-            {loading && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>Loading tasks…</TableCell></TableRow>}
+            {loading && <TableSkeletonRows columns={8} rows={5} hasAvatar={false} hasAction />}
             {!loading && rows.map((task) => <TableRow hover key={task.id}>
               <TableCell padding="checkbox"><Checkbox checked={selectedTaskIds.includes(task.id)} disabled={!selectedTaskIds.includes(task.id) && selectedTaskIds.length >= 50} onChange={() => toggleTaskSelection(task.id)} inputProps={{ 'aria-label': `Select ${task.title}` }} /></TableCell>
               <TableCell><Typography variant="subtitle2">{task.title}</Typography><Typography variant="caption" color="text.secondary">{task.description || `Created ${dateLabel(task.created_at)}`}</Typography>{task.reminder_at && <Typography display="block" variant="caption" color="text.secondary">Reminder {task.reminder_sent_at ? `sent ${dateLabel(task.reminder_sent_at)}` : `at ${dateLabel(task.reminder_at)}`}</Typography>}</TableCell>
               <TableCell>{task.assignee || 'Unassigned'}</TableCell>
               <TableCell>{task.department || '—'}</TableCell>
-              <TableCell><Chip size="small" label={humanize(task.priority)} color={task.priority === 'urgent' ? 'error' : task.priority === 'high' ? 'warning' : 'default'} /></TableCell>
+              <TableCell><StatusChip status={task.priority} /></TableCell>
               <TableCell>{dateLabel(task.due_at)}</TableCell>
-              <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) || departments.some((department) => department.id === task.department_id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <Chip size="small" label={humanize(task.status)} />}</TableCell>
-              <TableCell align="right"><Button size="small" onClick={() => openDetail(task)}>Activity</Button></TableCell>
+              <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) || departments.some((department) => department.id === task.department_id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <StatusChip status={task.status} />}</TableCell>
+              <TableCell align="right"><ActionButton action="history" onClick={() => openDetail(task)}>Activity</ActionButton></TableCell>
             </TableRow>)}
             {!loading && rows.length === 0 && <TableRow><TableCell colSpan={8} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
           </TableBody>
@@ -567,7 +565,7 @@ export function AdminTasksPage() {
         <DialogTitle>{detail.title}</DialogTitle>
         <DialogContent><Stack spacing={2}>
           <Typography color="text.secondary">{detail.description || 'No description provided.'}</Typography>
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.status)} /><Chip label={humanize(detail.priority)} /><Chip label={detail.assignee || 'Unassigned'} />{detail.due_at && <Chip label={`Due ${dateLabel(detail.due_at)}`} />}{detail.reminder_at && <Chip label={detail.reminder_sent_at ? `Reminder sent ${dateLabel(detail.reminder_sent_at)}` : `Reminder ${dateLabel(detail.reminder_at)}`} />}</Stack>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><StatusChip status={detail.status} /><StatusChip status={detail.priority} /><Chip label={detail.assignee || 'Unassigned'} />{detail.due_at && <Chip label={`Due ${dateLabel(detail.due_at)}`} />}{detail.reminder_at && <Chip label={detail.reminder_sent_at ? `Reminder sent ${dateLabel(detail.reminder_sent_at)}` : `Reminder ${dateLabel(detail.reminder_at)}`} />}</Stack>
           <Typography variant="subtitle2">Comments</Typography>
           {(detail.comments || []).map((entry) => <Box key={entry.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}><Typography variant="body2">{entry.body}</Typography><Typography variant="caption" color="text.secondary">{entry.author} · {dateLabel(entry.created_at)}</Typography></Box>)}
           <Form methods={commentMethods} onSubmit={addComment}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Field.Text name="comment" size="small" label="Add an internal comment" inputProps={{ maxLength: 4000 }} /><Button type="submit" disabled={saving} variant="outlined">Comment</Button></Stack></Form>

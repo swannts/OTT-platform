@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,10 +14,11 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { Iconify } from 'src/components/iconify';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission } from 'src/features/rbac/permissions';
-import { analyticsHubApi } from 'src/features/analytics/analyticsHub.api';
-import { executiveApi } from 'src/features/analytics/executive.api';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchDashboardBundle, selectDashboard } from 'src/store/slices/dashboardSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -36,80 +37,47 @@ export function OttDashboardView() {
   const canStreaming = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_PLAYBACK_VIEW, PERMISSIONS.OPERATIONS_HEALTH_VIEW]);
   const canExecutive = hasAnyPermission(user, [PERMISSIONS.ANALYTICS_REVENUE_VIEW, PERMISSIONS.FINANCE_ACCOUNTING_VIEW]);
 
+  const dispatch = useAppDispatch();
+  const {
+    coreData,
+    revenueData,
+    contentData,
+    subscriberData,
+    audienceData,
+    streamingData,
+    execData,
+    error,
+    loading,
+    refreshedAt,
+  } = useAppSelector(selectDashboard);
+
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
   const [granularity, setGranularity] = useState('daily');
-  const [coreData, setCoreData] = useState(null);
-  const [revenueData, setRevenueData] = useState(null);
-  const [contentData, setContentData] = useState(null);
-  const [subscriberData, setSubscriberData] = useState(null);
-  const [audienceData, setAudienceData] = useState(null);
-  const [streamingData, setStreamingData] = useState(null);
-  const [execData, setExecData] = useState(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [refreshedAt, setRefreshedAt] = useState('');
-  const requestIdRef = useRef(0);
 
   const period = to.slice(0, 7);
 
-  const loadAll = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    setLoading(true);
-    setError('');
-    try {
-      const skipped = Promise.resolve({ __skipped: true });
-      const [coreRes, revRes, contRes, subRes, audRes, streamRes, execRes] = await Promise.allSettled([
-        fetch('/api/admin/dashboard', { cache: 'no-store' }).then(async (r) => {
-          const b = await r.json();
-          if (!r.ok) throw new Error(b.message || 'Could not load OTT metrics.');
-          return b;
-        }),
-        canRevenue ? analyticsHubApi.revenue({ from, to, granularity }) : skipped,
-        canContent ? analyticsHubApi.content({ from, to }) : skipped,
-        canSubscribers ? analyticsHubApi.subscribers({ from, to }) : skipped,
-        canAudience ? analyticsHubApi.audience({ from, to }) : skipped,
-        canStreaming ? analyticsHubApi.streaming({ from, to, hours: 168 }) : skipped,
-        canExecutive ? executiveApi.overview({ period }) : skipped,
-      ]);
-
-      if (reqId !== requestIdRef.current) return;
-
-      if (coreRes.status === 'fulfilled') setCoreData(coreRes.value);
-      else setError(coreRes.reason?.message || 'Unable to load core platform metrics.');
-
-      const hubFailures = [
-        ['Revenue', revRes],
-        ['Content', contRes],
-        ['Subscribers', subRes],
-        ['Audience', audRes],
-        ['Streaming', streamRes],
-        ['Executive', execRes],
-      ]
-        .filter(([, r]) => r.status === 'rejected' && r.reason?.response?.status !== 403)
-        .map(([label, r]) => `${label}: ${r.reason?.response?.data?.message || r.reason?.message || 'request failed'}`);
-      if (hubFailures.length > 0 && coreRes.status === 'fulfilled') {
-        setError(hubFailures.join(' | '));
-      }
-
-      const pickVal = (res) => (res.status === 'fulfilled' && !res.value?.__skipped ? res.value : null);
-      setRevenueData(pickVal(revRes));
-      setContentData(pickVal(contRes));
-      setSubscriberData(pickVal(subRes));
-      setAudienceData(pickVal(audRes));
-      setStreamingData(pickVal(streamRes));
-      setExecData(pickVal(execRes));
-      setRefreshedAt(new Date().toLocaleTimeString('en-BD', { timeZone: 'Asia/Dhaka' }));
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [from, to, granularity, period, canRevenue, canContent, canSubscribers, canAudience, canStreaming, canExecutive]);
+  const loadAll = useCallback(() => {
+    dispatch(
+      fetchDashboardBundle({
+        from,
+        to,
+        granularity,
+        period,
+        permissions: {
+          canRevenue,
+          canContent,
+          canSubscribers,
+          canAudience,
+          canStreaming,
+          canExecutive,
+        },
+      })
+    );
+  }, [dispatch, from, to, granularity, period, canRevenue, canContent, canSubscribers, canAudience, canStreaming, canExecutive]);
 
   useEffect(() => {
-    const id = setTimeout(() => { loadAll(); }, 0);
-    return () => clearTimeout(id);
+    loadAll();
   }, [loadAll]);
 
   // Derived BDT revenue series
@@ -201,24 +169,69 @@ export function OttDashboardView() {
           <Box>
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography variant="h4">Executive Command Center</Typography>
-              <Chip size="small" color="primary" variant="soft" label="Asia/Dhaka · BDT" />
+              <Chip size="small" color="primary" variant="soft" label="Asia/Dhaka · ৳" />
               {refreshedAt && <Chip size="small" variant="outlined" label={`Updated ${refreshedAt}`} />}
             </Stack>
             <Typography variant="body2" color="text.secondary">
               Unified financial, subscription, content, audience, and streaming operations intelligence.
             </Typography>
           </Box>
-          <Stack direction="row" spacing={1} flexWrap="wrap">
-            <Button component={Link} href="/dashboard/analytics/executive" size="small" variant="outlined">
-              Executive BI
-            </Button>
-            <Button component={Link} href="/dashboard/analytics/content" size="small" variant="outlined">
-              Content BI
-            </Button>
-            <Button component={Link} href="/dashboard/analytics/revenue" size="small" variant="outlined">
-              Revenue BI
-            </Button>
-            <Button component={Link} href="/dashboard/analytics/custom-dashboards" size="small" variant="contained">
+          <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Stack
+              direction="row"
+              alignItems="center"
+              sx={{
+                p: 0.375,
+                gap: 0.25,
+                borderRadius: 1.25,
+                bgcolor: 'background.paper',
+                border: (theme) => `1px solid ${theme.vars.palette.divider}`,
+                boxShadow: (theme) => `0 1px 2px 0 ${theme.vars.palette.action.hover}`,
+              }}
+            >
+              <Button
+                component={Link}
+                href="/dashboard/analytics/executive"
+                size="small"
+                variant="text"
+                color="inherit"
+                startIcon={<Iconify icon="solar:chart-square-linear" width={16} sx={{ color: 'text.secondary' }} />}
+                sx={{ color: 'text.primary', px: 1.25, borderRadius: 1 }}
+              >
+                Executive BI
+              </Button>
+              <Button
+                component={Link}
+                href="/dashboard/analytics/content"
+                size="small"
+                variant="text"
+                color="inherit"
+                startIcon={<Iconify icon="solar:video-frame-play-horizontal-linear" width={16} sx={{ color: 'text.secondary' }} />}
+                sx={{ color: 'text.primary', px: 1.25, borderRadius: 1 }}
+              >
+                Content BI
+              </Button>
+              <Button
+                component={Link}
+                href="/dashboard/analytics/revenue"
+                size="small"
+                variant="text"
+                color="inherit"
+                startIcon={<Iconify icon="solar:wallet-money-linear" width={16} sx={{ color: 'text.secondary' }} />}
+                sx={{ color: 'text.primary', px: 1.25, borderRadius: 1 }}
+              >
+                Revenue BI
+              </Button>
+            </Stack>
+            <Button
+              component={Link}
+              href="/dashboard/analytics/custom-dashboards"
+              size="small"
+              variant="contained"
+              color="inherit"
+              startIcon={<Iconify icon="solar:widget-5-linear" width={16} />}
+              sx={{ height: 38, px: 1.75, borderRadius: 1.25 }}
+            >
               Custom Dashboards
             </Button>
           </Stack>
@@ -246,7 +259,7 @@ export function OttDashboardView() {
         <Grid container spacing={2}>
           <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
-              title="Gross Collections (BDT)"
+              title="Gross Collections (৳)"
               value={revenueData ? formatBdtMinor(grossBdtMinor) : canRevenue ? 'Unavailable' : 'No Permission'}
               deltaPct={revenueData?.previous_period?.gross_growth_pct ?? revenueData?.previous_period?.growth_pct}
               sparkline={revBuckets.map((b) => sumRevBucket(b))}
@@ -257,7 +270,7 @@ export function OttDashboardView() {
           </Grid>
           <Grid xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
             <AnalyticsKpiCard
-              title="Net Cash Collected (BDT)"
+              title="Net Cash Collected (৳)"
               value={revenueData ? formatBdtMinor(netCashBdtMinor) : 'Unavailable'}
               deltaPct={revenueData?.previous_period?.net_growth_pct}
               sparkline={cashflowBuckets.map((b) => Math.max(0, sumRevBucket(b) - (refundMap.get(b) || 0)))}
@@ -355,29 +368,29 @@ export function OttDashboardView() {
         <Grid container spacing={3}>
           <Grid xs={12} lg={7}>
             <AnalyticsSeriesChart
-              title="Revenue by Purchase Type (BDT)"
+              title="Revenue by Purchase Type (৳)"
               subheader="Subscription vs Pay-Per-View collections in Asia/Dhaka"
               type="bar"
               stacked
               allowTypeSwitch
               loading={loading}
               categories={revBuckets}
-              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
               series={[
-                { name: 'Subscription (BDT)', data: revBuckets.map((b) => sumRevBucket(b, 'subscription')) },
-                { name: 'Pay-Per-View (BDT)', data: revBuckets.map((b) => sumRevBucket(b, 'ppv')) },
+                { name: 'Subscription (৳)', data: revBuckets.map((b) => sumRevBucket(b, 'subscription')) },
+                { name: 'Pay-Per-View (৳)', data: revBuckets.map((b) => sumRevBucket(b, 'ppv')) },
               ]}
             />
           </Grid>
           <Grid xs={12} lg={5}>
             <AnalyticsSeriesChart
-              title="Collections vs Refunds vs Settled Net (BDT)"
+              title="Collections vs Refunds vs Settled Net (৳)"
               subheader="Cash-flow reconciliation over selected window"
               type="line"
               allowTypeSwitch
               loading={loading}
               categories={cashflowBuckets}
-              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
               series={[
                 { name: 'Gross Collected', data: cashflowBuckets.map((b) => sumRevBucket(b)) },
                 { name: 'Executed Refunds', data: cashflowBuckets.map((b) => refundMap.get(b) || 0) },

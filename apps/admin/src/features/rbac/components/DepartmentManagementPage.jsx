@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -24,10 +23,14 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearSliceErrors, fetchDepartments, selectRbac } from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -46,19 +49,21 @@ const DepartmentSchema = zod.object({
 });
 
 export function DepartmentManagementPage() {
+  const dispatch = useAppDispatch();
+  const { data: departmentsResult, loading, error: fetchError } = useAppSelector((state) => selectRbac(state).departments);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.ADMIN_DEPARTMENTS_VIEW) || hasPermission(user, PERMISSIONS.ADMIN_DEPARTMENTS_MANAGE);
   const canManage = hasPermission(user, PERMISSIONS.ADMIN_DEPARTMENTS_MANAGE);
-  const [rows, setRows] = useState([]);
+  const rows = departmentsResult?.data || [];
+  const meta = departmentsResult?.meta || { current_page: 1, last_page: 1, total: 0 };
   const [parentOptions, setParentOptions] = useState([]);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
   const [search, setSearch] = useState('');
   const [active, setActive] = useState('1');
   const [page, setPage] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
   const [editor, setEditor] = useState(null);
   const [staffSearch, setStaffSearch] = useState('');
   const [staffOptions, setStaffOptions] = useState([]);
@@ -72,22 +77,21 @@ export function DepartmentManagementPage() {
 
   const load = useCallback(async () => {
     if (!canView) return;
-    setLoading(true);
-    try {
-      const [result, parentResult] = await Promise.all([
-        rbacApi.listDepartments({ page: page + 1, per_page: 25, ...(search.trim().length >= 2 ? { search: search.trim() } : {}), ...(active ? { active } : {}) }),
-        rbacApi.listDepartments({ per_page: 100, active: '1' }),
-      ]);
-      setRows(result.data || []);
-      setParentOptions(parentResult.data || []);
-      setMeta(result.meta || { current_page: 1, last_page: 1, total: 0 });
-      setError('');
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, [active, canView, page, search]);
+    await Promise.all([
+      dispatch(
+        fetchDepartments({
+          page: page + 1,
+          per_page: 25,
+          ...(search.trim().length >= 2 ? { search: search.trim() } : {}),
+          ...(active ? { active } : {}),
+        })
+      ),
+      rbacApi
+        .listDepartments({ per_page: 100, active: '1' })
+        .then((parentResult) => setParentOptions(parentResult.data || []))
+        .catch(() => {}),
+    ]);
+  }, [active, canView, dispatch, page, search]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -99,17 +103,17 @@ export function DepartmentManagementPage() {
         const result = await rbacApi.departmentStaffOptions(staffSearch.trim() ? { search: staffSearch.trim() } : {});
         if (current) setStaffOptions((previous) => [...new Map([...previous, ...selectedStaff, ...(result.data || [])].map((person) => [person.id, person])).values()]);
       } catch (cause) {
-        if (current) setError(errorMessage(cause));
+        if (current) setActionError(errorMessage(cause));
       }
     }, 200);
     return () => { current = false; clearTimeout(timer); };
   }, [canManage, editor, selectedStaff, staffSearch]);
 
   const parents = useMemo(() => parentOptions.filter((row) => row.id !== editor?.id), [editor?.id, parentOptions]);
-  const openCreate = () => { setEditor('new'); editorMethods.reset(blank); setStaffSearch(''); setError(''); };
+  const openCreate = () => { setEditor('new'); editorMethods.reset(blank); setStaffSearch(''); setActionError(''); };
 
   const openEdit = async (row) => {
-    setError('');
+    setActionError('');
     try {
       const result = await rbacApi.getDepartment(row.id);
       const department = result.data;
@@ -125,11 +129,11 @@ export function DepartmentManagementPage() {
         reason: '',
       });
       setEditor(department);
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
   };
 
   const save = editorMethods.handleSubmit(async (formData) => {
-    setSaving(true); setError(''); setNotice('');
+    setSaving(true); setActionError(''); setNotice('');
     const payload = {
       name: formData.name,
       slug: formData.slug || slugify(formData.name),
@@ -143,7 +147,7 @@ export function DepartmentManagementPage() {
       if (editor === 'new') await rbacApi.createDepartment(payload);
       else await rbacApi.updateDepartment(editor.id, payload);
       setEditor(null); setNotice('Department details and staff assignments were saved.'); await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
     finally { setSaving(false); }
   });
 
@@ -152,7 +156,7 @@ export function DepartmentManagementPage() {
   return <DashboardContent>
     <Stack spacing={2.5}>
       <RbacPageHeader title="Departments" description="Organize active administrative staff into a simple reporting hierarchy." action={canManage ? <Button variant="contained" onClick={openCreate}>Add department</Button> : null} />
-      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {error && <Alert severity="error" onClose={() => { setActionError(''); dispatch(clearSliceErrors()); }}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card sx={{ p: 2 }}>
         <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
@@ -188,11 +192,11 @@ export function DepartmentManagementPage() {
       <TableContainer component={Card}>
         <Table size="small"><TableHead><TableRow><TableCell>Department</TableCell><TableCell>Reports to</TableCell><TableCell>Staff</TableCell><TableCell>Status</TableCell>{canManage && <TableCell align="right">Actions</TableCell>}</TableRow></TableHead>
           <TableBody>
-            {loading && <TableRow><TableCell colSpan={canManage ? 5 : 4} align="center" sx={{ py: 4 }}>Loading departments…</TableCell></TableRow>}
+            {loading && <TableSkeletonRows columns={canManage ? 5 : 4} rows={5} hasAvatar={false} hasAction={canManage} statusCol={3} />}
             {!loading && rows.map((row) => <TableRow hover key={row.id}>
               <TableCell><Typography variant="subtitle2">{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.slug}</Typography></TableCell>
-              <TableCell>{row.parent_name || 'Top level'}</TableCell><TableCell>{row.staff_count}</TableCell><TableCell><Chip size="small" color={row.is_active ? 'success' : 'default'} label={row.is_active ? 'Active' : 'Inactive'} /></TableCell>
-              {canManage && <TableCell align="right"><Button size="small" onClick={() => openEdit(row)}>Edit</Button></TableCell>}
+              <TableCell>{row.parent_name || 'Top level'}</TableCell><TableCell>{row.staff_count}</TableCell><TableCell><StatusChip status={row.is_active ? 'active' : 'inactive'} /></TableCell>
+              {canManage && <TableCell align="right"><ActionButton action="edit" onClick={() => openEdit(row)}>Edit</ActionButton></TableCell>}
             </TableRow>)}
             {!loading && rows.length === 0 && <TableRow><TableCell colSpan={canManage ? 5 : 4} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No departments found.</Typography></TableCell></TableRow>}
           </TableBody>

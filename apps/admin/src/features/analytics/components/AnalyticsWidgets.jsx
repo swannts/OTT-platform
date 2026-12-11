@@ -46,10 +46,12 @@ export function getDhakaDate(offsetDays = 0) {
 
 export function formatBdtMinor(minor) {
   if (minor === null || minor === undefined) return 'Unavailable';
-  return `BDT ${(Number(minor) / 100).toLocaleString('en-BD', {
+  const amount = Number(minor) / 100;
+  const formatted = Math.abs(amount).toLocaleString('en-BD', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+  return amount < 0 ? `-৳${formatted}` : `৳${formatted}`;
 }
 
 export function AnalyticsKpiCard({
@@ -61,12 +63,13 @@ export function AnalyticsKpiCard({
   deltaPct,
   sparkline,
   color = 'primary',
+  icon,
   onClick,
 }) {
   const sparkOptions = useChart({
     chart: { sparkline: { enabled: true } },
     stroke: { width: 2, curve: 'smooth' },
-    fill: { opacity: 0.2 },
+    fill: { opacity: 0.16 },
     tooltip: {
       fixed: { enabled: false },
       x: { show: false },
@@ -80,6 +83,7 @@ export function AnalyticsKpiCard({
 
   const hasSpark = Array.isArray(sparkline) && sparkline.length > 1;
   const deltaNum = deltaPct !== null && deltaPct !== undefined ? Number(deltaPct) : null;
+  const isUnavailable = value === 'Unavailable' || value === null || value === undefined;
 
   return (
     <Card
@@ -88,13 +92,37 @@ export function AnalyticsKpiCard({
         flex: 1,
         width: '100%',
         height: '100%',
-        minHeight: 168,
-        minWidth: 185,
+        minHeight: hasSpark ? 156 : 104,
+        minWidth: 180,
         display: 'flex',
         flexDirection: 'column',
+        position: 'relative',
+        overflow: 'hidden',
+        borderRadius: 2,
+        bgcolor: 'background.paper',
+        border: (theme) => `1px solid ${theme.vars.palette.divider}`,
+        boxShadow: (theme) => `0 1px 3px 0 ${theme.vars.palette.action.hover}`,
         cursor: onClick ? 'pointer' : 'default',
-        transition: 'box-shadow 0.2s ease',
-        '&:hover': onClick ? { boxShadow: (theme) => theme.customShadows?.z8 || 4 } : undefined,
+        transition: 'border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease',
+        '&::before': {
+          content: '""',
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 3,
+          bgcolor: (theme) => theme.vars.palette[color]?.main || theme.vars.palette.primary.main,
+          opacity: isUnavailable ? 0.25 : 0.85,
+        },
+        '&:hover': onClick
+          ? {
+              borderColor: (theme) => theme.vars.palette[color]?.main || theme.vars.palette.primary.main,
+              boxShadow: (theme) => theme.customShadows?.z8 || 4,
+              transform: 'translateY(-1px)',
+            }
+          : {
+              borderColor: (theme) => theme.vars.palette.text.disabled,
+            },
       }}
     >
       <CardContent
@@ -103,50 +131,79 @@ export function AnalyticsKpiCard({
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          pb: 2,
+          p: 2.25,
+          '&:last-child': { pb: 2.25 },
         }}
       >
         <Box>
           <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {title}
-            </Typography>
-            <Stack direction="row" spacing={0.5} alignItems="center">
+            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+              <Box
+                component="span"
+                sx={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  flexShrink: 0,
+                  bgcolor: (theme) => theme.vars.palette[color]?.main || theme.vars.palette.primary.main,
+                  opacity: isUnavailable ? 0.35 : 1,
+                }}
+              />
+              <Typography
+                variant="subtitle2"
+                color="text.secondary"
+                noWrap
+                sx={{ fontSize: '0.8125rem', fontWeight: 600 }}
+              >
+                {title}
+              </Typography>
+            </Stack>
+            <Stack direction="row" spacing={0.5} alignItems="center" flexShrink={0}>
               {deltaNum !== null && !Number.isNaN(deltaNum) && (
                 <Chip
                   size="small"
                   color={deltaNum > 0 ? 'success' : deltaNum < 0 ? 'error' : 'default'}
                   variant="soft"
                   label={`${deltaNum > 0 ? '+' : ''}${deltaNum}%`}
-                  sx={{ height: 20, fontSize: '0.6875rem' }}
+                  sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700 }}
                 />
               )}
-              {badge && <Chip size="small" label={badge} variant="outlined" sx={{ height: 20 }} />}
+              {badge && <Chip size="small" label={badge} variant="soft" sx={{ height: 22, fontWeight: 600 }} />}
+              {icon}
             </Stack>
           </Stack>
 
           {loading ? (
-            <Skeleton variant="text" width="60%" height={36} />
+            <Skeleton variant="text" width="55%" height={40} sx={{ mt: 1 }} />
           ) : (
-            <Typography variant="h5" sx={{ mt: 0.5, color: value === 'Unavailable' ? 'text.secondary' : `${color}.main` }}>
+            <Typography
+              variant="h4"
+              sx={{
+                mt: 1.25,
+                fontWeight: 700,
+                letterSpacing: '-0.02em',
+                fontVariantNumeric: 'tabular-nums',
+                color: isUnavailable ? 'text.disabled' : 'text.primary',
+              }}
+            >
               {value ?? 'Unavailable'}
             </Typography>
           )}
         </Box>
 
-        <Box sx={{ mt: 1, minHeight: 38 }}>
-          {hasSpark && !loading && (
+        {hasSpark && !loading && (
+          <Box sx={{ mt: 1.25, height: 38 }}>
             <Chart
               type="area"
               series={[{ name: title, data: sparkline.map((v) => Number(v || 0)) }]}
               options={sparkOptions}
               height={38}
             />
-          )}
-        </Box>
+          </Box>
+        )}
 
         {subtitle && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: hasSpark ? 1 : 0.75 }}>
             {subtitle}
           </Typography>
         )}

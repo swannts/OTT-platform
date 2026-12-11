@@ -1,10 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { Alert, Box, Button, Card, CardContent, Collapse, Stack, Typography } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
-import { analyticsHubApi } from '../analyticsHub.api';
+import { Iconify } from 'src/components/iconify';
+import { ActionButton } from 'src/components/status';
+import { SectionSnapshotSkeleton } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  fetchDomainSummary,
+  selectDomainSummary,
+  selectDomainSummaryOpen,
+  setDomainSummaryOpen,
+} from 'src/store/slices/analyticsSlice';
 import { AnalyticsKpiCard, AnalyticsSeriesChart, formatBdtMinor, getDhakaDate } from './AnalyticsWidgets';
 
 const DOMAIN_META = {
@@ -29,6 +38,16 @@ const DOMAIN_META = {
   operations: { title: 'Operations & Streaming QoE (30d)', href: '/dashboard/analytics/streaming' },
 };
 
+function inferKpiColor(kpi, index) {
+  const label = String(kpi?.label || '').toLowerCase();
+  if (label.includes('pending') || label.includes('expir') || label.includes('review') || label.includes('queue')) return 'warning';
+  if (label.includes('fail') || label.includes('error') || label.includes('refund') || label.includes('dispute') || label.includes('churn') || label.includes('alert') || label.includes('incident')) return 'error';
+  if (label.includes('revenue') || label.includes('paid') || label.includes('settled') || label.includes('approved') || label.includes('active') || label.includes('profit')) return 'success';
+  if (label.includes('view') || label.includes('watch') || label.includes('stream') || label.includes('audience') || label.includes('user')) return 'info';
+  const cycle = ['primary', 'info', 'warning', 'success'];
+  return cycle[index % cycle.length];
+}
+
 function formatKpiValue(kpi) {
   if (kpi.value_minor !== undefined && kpi.value_minor !== null) {
     if (!kpi.currency || kpi.currency === 'BDT') {
@@ -41,36 +60,35 @@ function formatKpiValue(kpi) {
 
 export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
   const meta = DOMAIN_META[domain];
-  const [open, setOpen] = useState(defaultOpen);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const dispatch = useAppDispatch();
+  const open = useAppSelector(selectDomainSummaryOpen(domain, defaultOpen));
+  const summaryState = useAppSelector(selectDomainSummary(domain));
+  const data = summaryState?.data || null;
+  const loading = Boolean(summaryState?.loading);
+  const error = summaryState?.error || '';
 
-  const fetchSummary = useCallback(() => {
-    if (!meta) return;
-    setLoading(true);
-    setError('');
-    analyticsHubApi
-      .domainSummary(domain, { from: getDhakaDate(-29), to: getDhakaDate(0) })
-      .then((res) => setData(res))
-      .catch((err) => {
-        const status = err?.response?.status;
-        if (status === 403) {
-          setError('You do not have permission to view this domain analytics snapshot.');
-        } else {
-          setError(err?.response?.data?.message || err?.message || 'Analytics unavailable.');
-        }
-      })
-      .finally(() => setLoading(false));
-  }, [domain, meta]);
+  const handleToggleOpen = useCallback(() => {
+    dispatch(setDomainSummaryOpen({ domain, open: !open }));
+  }, [dispatch, domain, open]);
+
+  const fetchSummary = useCallback(
+    (force = false) => {
+      if (!meta) return;
+      dispatch(
+        fetchDomainSummary({
+          domain,
+          params: { from: getDhakaDate(-29), to: getDhakaDate(0) },
+          force,
+        })
+      );
+    },
+    [dispatch, domain, meta]
+  );
 
   useEffect(() => {
-    if (!meta || !open || data) return undefined;
-    const id = setTimeout(() => {
-      fetchSummary();
-    }, 0);
-    return () => clearTimeout(id);
-  }, [meta, open, data, fetchSummary]);
+    if (!meta || !open) return;
+    fetchSummary(false);
+  }, [meta, open, fetchSummary]);
 
   if (!meta) return null;
 
@@ -88,10 +106,28 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
             </Typography>
           </Box>
           <Stack direction="row" spacing={1}>
-            <Button size="small" variant="text" component={Link} href={meta.href}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              component={Link}
+              href={meta.href}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={15} sx={{ color: 'text.secondary' }} />}
+            >
               Open Full BI
             </Button>
-            <Button size="small" variant="outlined" onClick={() => setOpen((v) => !v)}>
+            <Button
+              size="small"
+              variant={open ? 'outlined' : 'contained'}
+              color="inherit"
+              onClick={handleToggleOpen}
+              startIcon={
+                <Iconify
+                  icon={open ? 'solar:alt-arrow-up-linear' : 'solar:graph-up-linear'}
+                  width={15}
+                />
+              }
+            >
               {open ? 'Hide Graphs' : 'Show Graphs'}
             </Button>
           </Stack>
@@ -102,22 +138,25 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
             <Alert
               severity="info"
               action={
-                <Button color="inherit" size="small" onClick={fetchSummary}>
+                <ActionButton action="retry" onClick={() => fetchSummary(true)}>
                   Retry
-                </Button>
+                </ActionButton>
               }
             >
               {error}
             </Alert>
+          ) : loading && !data ? (
+            <SectionSnapshotSkeleton kpis={4} charts={2} chartHeight={220} />
           ) : (
             <Stack spacing={2}>
               {kpis.length > 0 && (
-                <Grid container spacing={1.5}>
-                  {kpis.map((kpi) => (
+                <Grid container spacing={2}>
+                  {kpis.map((kpi, idx) => (
                     <Grid key={kpi.label} xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
                       <AnalyticsKpiCard
                         title={kpi.label}
                         value={formatKpiValue(kpi)}
+                        color={inferKpiColor(kpi, idx)}
                         loading={loading}
                       />
                     </Grid>
@@ -139,7 +178,7 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
                         series={chart.series || []}
                         valueFormatter={
                           chart.currency === 'BDT'
-                            ? (v) => `BDT ${Number(v).toLocaleString('en-BD')}`
+                            ? (v) => `৳${Number(v).toLocaleString('en-BD')}`
                             : undefined
                         }
                       />

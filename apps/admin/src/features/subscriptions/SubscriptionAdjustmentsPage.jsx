@@ -10,7 +10,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -27,9 +26,12 @@ import {
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchSubscriptionAdjustments, selectSubscriptions } from 'src/store/slices/subscriptionsSlice';
 import { subscriptionOpsApi } from './subscriptionOps.api';
 
 const defaultAdjustmentValues = {
@@ -51,36 +53,31 @@ const AdjustmentSchema = zod.object({
 });
 
 export function SubscriptionAdjustmentsPage() {
+  const dispatch = useAppDispatch();
+  const { data: adjustmentsPayload, error: fetchError } = useAppSelector((state) => selectSubscriptions(state).adjustments);
+  const rows = adjustmentsPayload?.data || [];
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_ADJUSTMENTS_VIEW);
   const canManage = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_ADJUSTMENTS_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.SUBSCRIPTIONS_ADJUSTMENTS_APPROVE);
-  const [rows, setRows] = useState([]);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [reviewItem, setReviewItem] = useState(null);
   const [reviewNote, setReviewNote] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
+  const error = actionError || fetchError;
 
   const methods = useForm({
     resolver: zodResolver(AdjustmentSchema),
     defaultValues: defaultAdjustmentValues,
   });
 
-  const load = useCallback(async () => {
-    setError('');
-    try {
-      const res = await subscriptionOpsApi.adjustments({ page: 1 });
-      setRows(res?.data || []);
-    } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load subscription adjustments.');
-    }
-  }, []);
+  const load = useCallback(() => dispatch(fetchSubscriptionAdjustments({ page: 1 })), [dispatch]);
 
   useEffect(() => { if (canView) load(); }, [canView, load]);
 
   const handleSubmit = methods.handleSubmit(async (data) => {
-    setError('');
+    setActionError('');
     try {
       await subscriptionOpsApi.requestAdjustment({
         user_id: Number(data.user_id),
@@ -95,14 +92,14 @@ export function SubscriptionAdjustmentsPage() {
       methods.reset(defaultAdjustmentValues);
       await load();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to submit adjustment.');
+      setActionError(e?.response?.data?.message || e?.message || 'Failed to submit adjustment.');
     }
   });
 
   const submitReview = async () => {
     if (!reviewItem || reviewNote.trim().length < 5) return;
     setReviewBusy(true);
-    setError('');
+    setActionError('');
     try {
       if (reviewItem.decision === 'revoke') {
         await subscriptionOpsApi.revokeAdjustment(reviewItem.id, { reason: reviewNote.trim() });
@@ -115,20 +112,20 @@ export function SubscriptionAdjustmentsPage() {
       setReviewNote('');
       await load();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to process subscription adjustment.');
+      setActionError(e?.response?.data?.message || e?.message || 'Failed to process subscription adjustment.');
     } finally {
       setReviewBusy(false);
     }
   };
 
   const handleReconcile = async (customerId) => {
-    setError('');
+    setActionError('');
     try {
       await subscriptionOpsApi.reconcileCustomer(customerId);
       setNotice(`Entitlements reconciled for customer #${customerId}.`);
       await load();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to reconcile customer entitlements.');
+      setActionError(e?.response?.data?.message || e?.message || 'Failed to reconcile customer entitlements.');
     }
   };
 
@@ -180,20 +177,20 @@ export function SubscriptionAdjustmentsPage() {
                       <TableCell>{r.adjustment_type}</TableCell>
                       <TableCell>{r.days}</TableCell>
                       <TableCell>{r.reason}</TableCell>
-                      <TableCell><Chip size="small" label={r.status} /></TableCell>
+                      <TableCell><StatusChip status={r.status} /></TableCell>
                       <TableCell>
                         <Stack direction="row" spacing={1}>
                           {r.status === 'pending_approval' && canApprove && Number(r.submitted_by) !== Number(user?.id) && (
                             <>
-                              <Button size="small" onClick={() => { setReviewItem({ id: r.id, decision: 'approve' }); setReviewNote(''); }}>Approve</Button>
-                              <Button size="small" color="error" onClick={() => { setReviewItem({ id: r.id, decision: 'reject' }); setReviewNote(''); }}>Reject</Button>
+                              <ActionButton action="approve" onClick={() => { setReviewItem({ id: r.id, decision: 'approve' }); setReviewNote(''); }}>Approve</ActionButton>
+                              <ActionButton action="reject" onClick={() => { setReviewItem({ id: r.id, decision: 'reject' }); setReviewNote(''); }}>Reject</ActionButton>
                             </>
                           )}
                           {r.status === 'applied' && canApprove && (
-                            <Button size="small" color="warning" onClick={() => { setReviewItem({ id: r.id, decision: 'revoke' }); setReviewNote(''); }}>Revoke</Button>
+                            <ActionButton action="revoke" onClick={() => { setReviewItem({ id: r.id, decision: 'revoke' }); setReviewNote(''); }}>Revoke</ActionButton>
                           )}
                           {canManage && r.user_id && (
-                            <Button size="small" variant="outlined" onClick={() => handleReconcile(r.user_id)}>Reconcile</Button>
+                            <ActionButton action="reconcile" onClick={() => handleReconcile(r.user_id)}>Reconcile</ActionButton>
                           )}
                         </Stack>
                       </TableCell>

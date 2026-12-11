@@ -15,7 +15,6 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -30,9 +29,14 @@ import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 import { Scrollbar } from 'src/components/scrollbar';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 
 import { useAuthContext } from 'src/auth/hooks';
+
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAuditLogs, selectRbac } from 'src/store/slices/rbacSlice';
 
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
@@ -110,13 +114,13 @@ function summarizeChange(after, before) {
 // ----------------------------------------------------------------------
 
 export function AuditLogPage() {
+  const dispatch = useAppDispatch();
+  const { data: auditLogsResult, loading, error } = useAppSelector((state) => selectRbac(state).auditLogs);
   const { user } = useAuthContext();
-  const [rows, setRows] = useState([]);
+  const rows = auditLogsResult?.data || [];
+  const total = auditLogsResult?.meta?.total || 0;
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [page, setPage] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [selectedRow, setSelectedRow] = useState(null);
   const [copied, setCopied] = useState(false);
 
@@ -131,41 +135,21 @@ export function AuditLogPage() {
 
   const hasActiveFilters = Object.keys(activeFilters).length > 0;
 
-  const load = useCallback(async () => {
-    return rbacApi.listAuditLogs({ ...activeFilters, page: page + 1, per_page: 25 });
-  }, [activeFilters, page]);
+  const load = useCallback(() => {
+    return dispatch(fetchAuditLogs({ ...activeFilters, page: page + 1, per_page: 25 }));
+  }, [activeFilters, dispatch, page]);
 
   useEffect(() => {
-    let active = true;
-    load()
-      .then((response) => {
-        if (!active) return;
-        setRows(response.data || []);
-        setTotal(response.meta?.total || 0);
-        setError('');
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError.message || 'Audit records could not be loaded.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    load();
   }, [load]);
 
   const updateFilter = (name, value) => {
-    setLoading(true);
-    setError('');
     filterMethods.setValue(name, value);
     setFilters((current) => ({ ...current, [name]: value }));
     setPage(0);
   };
 
   const resetFilters = () => {
-    setLoading(true);
-    setError('');
     filterMethods.reset(EMPTY_FILTERS);
     setFilters(EMPTY_FILTERS);
     setPage(0);
@@ -303,18 +287,7 @@ export function AuditLogPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {loading &&
-                    Array.from({ length: 6 }).map((_, index) => (
-                      <TableRow key={`skeleton-${index}`}>
-                        <TableCell><Skeleton variant="text" width={110} /></TableCell>
-                        <TableCell><Skeleton variant="text" width={140} /></TableCell>
-                        <TableCell><Skeleton variant="rounded" width={150} height={24} /></TableCell>
-                        <TableCell><Skeleton variant="text" width={140} /></TableCell>
-                        <TableCell><Skeleton variant="rounded" width={72} height={24} /></TableCell>
-                        <TableCell><Skeleton variant="text" width={220} /></TableCell>
-                        <TableCell align="right"><Skeleton variant="rounded" width={68} height={28} sx={{ ml: 'auto' }} /></TableCell>
-                      </TableRow>
-                    ))}
+                  {loading && <TableSkeletonRows columns={7} rows={5} hasAvatar={false} hasAction statusCol={4} />}
 
                   {!loading &&
                     rows.map((row) => {
@@ -323,7 +296,6 @@ export function AuditLogPage() {
                       const actorSub = row.actor?.email || (row.actor_id ? `Actor #${row.actor_id}` : 'Automated');
                       const resourceType = row.resource_type?.split('\\').pop() || '—';
                       const resourceId = row.resource_id ? String(row.resource_id) : '';
-                      const isSuccess = row.outcome === 'success';
                       const changePreview = summarizeChange(row.after, row.before);
 
                       return (
@@ -404,13 +376,7 @@ export function AuditLogPage() {
                           </TableCell>
 
                           <TableCell>
-                            <Chip
-                              size="small"
-                              variant="soft"
-                              color={isSuccess ? 'success' : 'error'}
-                              label={isSuccess ? 'Success' : row.outcome || 'Failed'}
-                              sx={{ textTransform: 'capitalize', fontWeight: 600 }}
-                            />
+                            <StatusChip status={row.outcome || 'failed'} />
                           </TableCell>
 
                           <TableCell sx={{ maxWidth: 320 }}>
@@ -420,10 +386,8 @@ export function AuditLogPage() {
                           </TableCell>
 
                           <TableCell align="right">
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="inherit"
+                            <ActionButton
+                              action="view"
                               startIcon={<Iconify icon="solar:eye-bold" width={16} />}
                               onClick={() => {
                                 setCopied(false);
@@ -432,7 +396,7 @@ export function AuditLogPage() {
                               sx={{ whiteSpace: 'nowrap' }}
                             >
                               View
-                            </Button>
+                            </ActionButton>
                           </TableCell>
                         </TableRow>
                       );
@@ -462,8 +426,6 @@ export function AuditLogPage() {
             count={total}
             page={page}
             onPageChange={(_, nextPage) => {
-              setLoading(true);
-              setError('');
               setPage(nextPage);
             }}
             rowsPerPage={25}
@@ -482,13 +444,7 @@ export function AuditLogPage() {
           <Stack direction="row" spacing={1.25} alignItems="center">
             <Typography variant="h6">Audit record details</Typography>
             {selectedRow && (
-              <Chip
-                size="small"
-                variant="soft"
-                color={selectedRow.outcome === 'success' ? 'success' : 'error'}
-                label={selectedRow.outcome === 'success' ? 'Success' : selectedRow.outcome || 'Failed'}
-                sx={{ textTransform: 'capitalize' }}
-              />
+              <StatusChip status={selectedRow.outcome || 'failed'} />
             )}
           </Stack>
           <IconButton aria-label="Close" size="small" onClick={() => setSelectedRow(null)}>

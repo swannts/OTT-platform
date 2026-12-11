@@ -20,7 +20,9 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { analyticsHubApi } from './analyticsHub.api';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchRevenueIntelligence } from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -43,24 +45,16 @@ function formatCurrencyMinor(minor, currency) {
 }
 
 export function RevenueIntelligencePage() {
+  const dispatch = useAppDispatch();
+  const { data, loading, error } = useAppSelector((state) => state.analytics.revenue);
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
   const [granularity, setGranularity] = useState('daily');
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setData(await analyticsHubApi.revenue({ from, to, granularity }));
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load revenue intelligence.');
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to, granularity]);
+  const load = useCallback(
+    () => dispatch(fetchRevenueIntelligence({ from, to, granularity })),
+    [dispatch, from, to, granularity]
+  );
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -123,21 +117,21 @@ export function RevenueIntelligencePage() {
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
           <AnalyticsKpiCard
-            title="Gross Collected (BDT)"
+            title="Gross Collected (৳)"
             value={formatBdtMinor(grossBdtMinor)}
             deltaPct={data?.previous_period?.gross_growth_pct ?? data?.previous_period?.growth_pct}
             subtitle="Fulfilled payments in this window."
             loading={loading}
           />
-          <AnalyticsKpiCard title="Refunds Executed (BDT)" value={formatBdtMinor(data?.refund_total_minor ?? 0)} subtitle="Confirmed refunds by execution date." loading={loading} />
+          <AnalyticsKpiCard title="Refunds Executed (৳)" value={formatBdtMinor(data?.refund_total_minor ?? 0)} subtitle="Confirmed refunds by execution date." loading={loading} />
           <AnalyticsKpiCard
-            title="Net Cash Collected (BDT)"
+            title="Net Cash Collected (৳)"
             value={formatBdtMinor(netBdtMinor)}
             deltaPct={data?.previous_period?.net_growth_pct}
             subtitle="Gross collections less executed refunds."
             loading={loading}
           />
-          <AnalyticsKpiCard title="Settled Net (BDT)" value={formatBdtMinor(data?.settled_net_minor ?? 0)} subtitle={`Gateway fees: ${formatBdtMinor(data?.gateway_fees_minor ?? 0)}`} loading={loading} />
+          <AnalyticsKpiCard title="Settled Net (৳)" value={formatBdtMinor(data?.settled_net_minor ?? 0)} subtitle={`Gateway fees: ${formatBdtMinor(data?.gateway_fees_minor ?? 0)}`} loading={loading} />
           <AnalyticsKpiCard
             title="Recognized Revenue (GL)"
             value={
@@ -161,17 +155,17 @@ export function RevenueIntelligencePage() {
         </Alert>
 
         <AnalyticsSeriesChart
-          title="Gross Collections by Purchase Type (BDT)"
+          title="Gross Collections by Purchase Type (৳)"
           subheader={`Granularity: ${granularity}; foreign currencies are excluded from this chart.`}
           type="bar"
           stacked
           allowTypeSwitch
           loading={loading}
           categories={buckets}
-          valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+          valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
           series={[
-            { name: 'Subscription (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'subscription')) },
-            { name: 'Pay-Per-View (BDT)', data: buckets.map((bucket) => sumBucket(bucket, 'ppv')) },
+            { name: 'Subscription (৳)', data: buckets.map((bucket) => sumBucket(bucket, 'subscription')) },
+            { name: 'Pay-Per-View (৳)', data: buckets.map((bucket) => sumBucket(bucket, 'ppv')) },
           ]}
         />
 
@@ -186,13 +180,13 @@ export function RevenueIntelligencePage() {
             <Grid container spacing={3}>
               <Grid xs={12} lg={6}>
                 <AnalyticsSeriesChart
-                  title="Net Cash, Refunds & Settled Revenue Trend (BDT)"
+                  title="Net Cash, Refunds & Settled Revenue Trend (৳)"
                   subheader="Gross collections, executed refunds, and matched SSLCOMMERZ settlements"
                   type="line"
                   allowTypeSwitch
                   loading={loading}
                   categories={allBuckets}
-                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+                  valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
                   series={[
                     { name: 'Gross Collected', data: allBuckets.map((b) => sumBucket(b)) },
                     { name: 'Executed Refunds', data: allBuckets.map((b) => refundMap.get(b) || 0) },
@@ -203,18 +197,18 @@ export function RevenueIntelligencePage() {
               </Grid>
               <Grid xs={12} lg={6}>
                 <AnalyticsSeriesChart
-                  title="Revenue by Subscription Plan (BDT)"
+                  title="Revenue by Subscription Plan (৳)"
                   subheader="Distribution of fulfilled subscription revenue"
                   type="donut"
                   loading={loading}
                   categories={bdtPlanRows.map((p) => p.plan_name)}
-                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+                  valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
                   series={bdtPlanRows.map((p) => Number(p.gross_minor || 0) / 100)}
                 />
               </Grid>
               <Grid xs={12} lg={4}>
                 <AnalyticsSeriesChart
-                  title="Payment Fulfillment Status (BDT)"
+                  title="Payment Fulfillment Status (৳)"
                   subheader="Fulfilled vs unfulfilled attempts"
                   type="donut"
                   loading={loading}
@@ -224,25 +218,25 @@ export function RevenueIntelligencePage() {
               </Grid>
               <Grid xs={12} lg={4}>
                 <AnalyticsSeriesChart
-                  title="Approved & Paid Expenses by Category (BDT)"
+                  title="Approved & Paid Expenses by Category (৳)"
                   subheader="Operating expense claims in selected window"
                   type="bar"
                   horizontal
                   loading={loading}
                   categories={expenses.map((e) => `${e.category} (${e.status})`)}
-                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
-                  series={[{ name: 'Amount (BDT)', data: expenses.map((e) => Number(e.amount_minor || 0) / 100) }]}
+                  valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
+                  series={[{ name: 'Amount (৳)', data: expenses.map((e) => Number(e.amount_minor || 0) / 100) }]}
                 />
               </Grid>
               <Grid xs={12} lg={4}>
                 <AnalyticsSeriesChart
-                  title="Open AP / AR Aging (BDT)"
+                  title="Open AP / AR Aging (৳)"
                   subheader="Unsettled payable & receivable documents"
                   type="bar"
                   loading={loading}
                   categories={apAr.map((a) => a.doc_type.toUpperCase())}
-                  valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
-                  series={[{ name: 'Open Amount (BDT)', data: apAr.map((a) => Number(a.open_minor || 0) / 100) }]}
+                  valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
+                  series={[{ name: 'Open Amount (৳)', data: apAr.map((a) => Number(a.open_minor || 0) / 100) }]}
                 />
               </Grid>
             </Grid>
@@ -252,15 +246,20 @@ export function RevenueIntelligencePage() {
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <Card sx={{ flex: 1 }}>
             <CardContent>
-              <Typography variant="h6" sx={{ mb: 1.5 }}>Revenue by Subscription Plan (BDT)</Typography>
+              <Typography variant="h6" sx={{ mb: 1.5 }}>Revenue by Subscription Plan (৳)</Typography>
               <TableContainer>
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Plan</TableCell><TableCell>Purchases</TableCell><TableCell>Gross</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {bdtPlanRows.map((plan) => (
-                      <TableRow key={`${plan.plan_id}-${plan.currency}`}><TableCell>{plan.plan_name}</TableCell><TableCell>{plan.purchases}</TableCell><TableCell>{formatBdtMinor(plan.gross_minor)}</TableCell></TableRow>
-                    ))}
-                    {bdtPlanRows.length === 0 && <TableRow><TableCell colSpan={3} align="center">No BDT subscription purchases in window.</TableCell></TableRow>}
+                    {loading ? (
+                      <TableSkeletonRows columns={3} rows={5} hasAction={false} />
+                    ) : bdtPlanRows.length === 0 ? (
+                      <TableRow><TableCell colSpan={3} align="center">No BDT subscription purchases in window.</TableCell></TableRow>
+                    ) : (
+                      bdtPlanRows.map((plan) => (
+                        <TableRow key={`${plan.plan_id}-${plan.currency}`}><TableCell>{plan.plan_name}</TableCell><TableCell>{plan.purchases}</TableCell><TableCell>{formatBdtMinor(plan.gross_minor)}</TableCell></TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -274,10 +273,15 @@ export function RevenueIntelligencePage() {
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Type</TableCell><TableCell>Currency</TableCell><TableCell>Docs</TableCell><TableCell>Open Amount</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data?.ap_ar_aging || []).map((row, idx) => (
-                      <TableRow key={`${row.doc_type}-${row.currency}-${idx}`}><TableCell>{row.doc_type}</TableCell><TableCell>{row.currency}</TableCell><TableCell>{row.doc_count}</TableCell><TableCell>{formatCurrencyMinor(row.open_minor, row.currency)}</TableCell></TableRow>
-                    ))}
-                    {(data?.ap_ar_aging || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No open AP/AR balances.</TableCell></TableRow>}
+                    {loading ? (
+                      <TableSkeletonRows columns={4} rows={5} hasAction={false} />
+                    ) : (data?.ap_ar_aging || []).length === 0 ? (
+                      <TableRow><TableCell colSpan={4} align="center">No open AP/AR balances.</TableCell></TableRow>
+                    ) : (
+                      (data?.ap_ar_aging || []).map((row, idx) => (
+                        <TableRow key={`${row.doc_type}-${row.currency}-${idx}`}><TableCell>{row.doc_type}</TableCell><TableCell>{row.currency}</TableCell><TableCell>{row.doc_count}</TableCell><TableCell>{formatCurrencyMinor(row.open_minor, row.currency)}</TableCell></TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -295,16 +299,21 @@ export function RevenueIntelligencePage() {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Currency</TableCell><TableCell>Transactions</TableCell><TableCell>Gross</TableCell><TableCell>Refunds</TableCell><TableCell>Net collected</TableCell><TableCell>Settled net</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {otherCurrencyRows.map((row) => (
-                    <TableRow key={row.currency}>
-                      <TableCell>{row.currency}</TableCell><TableCell>{row.transaction_count}</TableCell>
-                      <TableCell>{formatCurrencyMinor(row.gross_minor, row.currency)}</TableCell>
-                      <TableCell>{formatCurrencyMinor(row.refund_minor, row.currency)}</TableCell>
-                      <TableCell>{formatCurrencyMinor(row.net_collected_minor, row.currency)}</TableCell>
-                      <TableCell>{formatCurrencyMinor(row.settled_net_minor, row.currency)}</TableCell>
-                    </TableRow>
-                  ))}
-                  {otherCurrencyRows.length === 0 && <TableRow><TableCell colSpan={6} align="center">No non-BDT collections, refunds or settlements in this window.</TableCell></TableRow>}
+                  {loading ? (
+                    <TableSkeletonRows columns={6} rows={5} hasAction={false} />
+                  ) : otherCurrencyRows.length === 0 ? (
+                    <TableRow><TableCell colSpan={6} align="center">No non-BDT collections, refunds or settlements in this window.</TableCell></TableRow>
+                  ) : (
+                    otherCurrencyRows.map((row) => (
+                      <TableRow key={row.currency}>
+                        <TableCell>{row.currency}</TableCell><TableCell>{row.transaction_count}</TableCell>
+                        <TableCell>{formatCurrencyMinor(row.gross_minor, row.currency)}</TableCell>
+                        <TableCell>{formatCurrencyMinor(row.refund_minor, row.currency)}</TableCell>
+                        <TableCell>{formatCurrencyMinor(row.net_collected_minor, row.currency)}</TableCell>
+                        <TableCell>{formatCurrencyMinor(row.settled_net_minor, row.currency)}</TableCell>
+                      </TableRow>
+                    ))
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>

@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -24,11 +23,15 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAutomationOverview, selectOperations } from 'src/store/slices/operationsSlice';
 import { automationApi } from './automation.api';
 
 const errorMessage = (error) => error.response?.data?.message || 'The automation request could not be completed.';
@@ -66,68 +69,65 @@ const RetrySchema = zod.object({
 });
 
 export function AdminAutomationPage() {
+  const dispatch = useAppDispatch();
+  const { data: overview, loading, error: fetchError } = useAppSelector((state) => selectOperations(state).automationOverview);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.OPERATIONS_AUTOMATION_VIEW) || hasPermission(user, PERMISSIONS.OPERATIONS_AUTOMATION_MANAGE);
   const canManage = hasPermission(user, PERMISSIONS.OPERATIONS_AUTOMATION_MANAGE);
-  const [rules, setRules] = useState([]);
-  const [runs, setRuns] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const rules = overview?.rules?.data || [];
+  const runs = overview?.executions?.data || [];
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [retrySelected, setRetrySelected] = useState(null);
   const [history, setHistory] = useState(null);
+  const error = actionError || fetchError;
 
   const createMethods = useForm({ resolver: zodResolver(CreateRuleSchema), defaultValues: defaultCreateValues });
   const statusMethods = useForm({ resolver: zodResolver(StatusSchema), defaultValues: { reason: '' } });
   const retryMethods = useForm({ resolver: zodResolver(RetrySchema), defaultValues: { reason: '' } });
   const triggerType = createMethods.watch('trigger_type');
 
-  const load = useCallback(async () => {
-    if (!canView) return;
-    setLoading(true); setError('');
-    try {
-      const [ruleResult, runResult] = await Promise.all([automationApi.rules({ per_page: 50 }), automationApi.executions({ per_page: 25 })]);
-      setRules(ruleResult.data || []); setRuns(runResult.data || []);
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { setLoading(false); }
-  }, [canView]);
+  const load = useCallback(() => {
+    if (!canView) return Promise.resolve();
+    return dispatch(fetchAutomationOverview({ rulesParams: { per_page: 50 }, executionsParams: { per_page: 25 } }));
+  }, [canView, dispatch]);
 
   useEffect(() => { load(); }, [load]);
 
   const createRule = createMethods.handleSubmit(async (data) => {
-    setError(''); setNotice('');
+    setActionError(''); setNotice('');
     try {
       await automationApi.createRule(data);
       setOpen(false); createMethods.reset(defaultCreateValues);
       setNotice('Automation rule saved as a draft. Review its scope, then activate it.'); await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
   });
 
   const changeStatus = statusMethods.handleSubmit(async (data) => {
     if (!selected) return;
-    setError(''); setNotice('');
+    setActionError(''); setNotice('');
     try {
       await automationApi.setStatus(selected.id, { status: selected.nextStatus, reason: data.reason });
       setSelected(null); statusMethods.reset({ reason: '' }); setNotice('Rule status updated and version history recorded.'); await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
   });
 
   const showHistory = async (rule) => {
     try { setHistory({ name: rule.name, versions: (await automationApi.versions(rule.id)).data || [] }); }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setActionError(errorMessage(cause)); }
   };
 
   const retryExecution = retryMethods.handleSubmit(async (data) => {
     if (!retrySelected) return;
-    setError(''); setNotice('');
+    setActionError(''); setNotice('');
     try {
       await automationApi.retryExecution(retrySelected.id, { reason: data.reason.trim() });
       setRetrySelected(null); retryMethods.reset({ reason: '' });
       setNotice('One audited manual retry was queued. The worker will revalidate the source record and active rule before running it.');
       await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
   });
 
   return (
@@ -142,15 +142,17 @@ export function AdminAutomationPage() {
               <div><Typography variant="h6">Automation rules</Typography><Typography variant="body2" color="text.secondary">Rules currently support support SLA breaches and newly opened technical incidents, with staff-only notifications or idempotent follow-up tasks.</Typography></div>
               {canManage && <Button variant="contained" onClick={() => { createMethods.reset(defaultCreateValues); setOpen(true); }}>Create rule</Button>}
             </Stack>
-            {loading ? <Typography color="text.secondary">Loading rules…</Typography> : rules.length === 0 ? <Alert severity="info">No automation rules have been created.</Alert> :
+            {!loading && rules.length === 0 ? <Alert severity="info">No automation rules have been created.</Alert> :
               <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Trigger</TableCell><TableCell>Action</TableCell><TableCell>Version</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>
-                {rules.map((rule) => <TableRow key={rule.id} hover><TableCell>{rule.name}</TableCell><TableCell>{triggerLabel(rule)}</TableCell><TableCell>{actionLabel(rule.action_type)}</TableCell><TableCell>v{rule.version}</TableCell><TableCell><Chip size="small" label={rule.status} color={rule.status === 'active' ? 'success' : 'default'} /></TableCell><TableCell>{dateLabel(rule.updated_at)}</TableCell><TableCell align="right"><Button size="small" onClick={() => showHistory(rule)}>History</Button>{canManage && rule.status !== 'active' && <Button size="small" onClick={() => { statusMethods.reset({ reason: '' }); setSelected({ id: rule.id, nextStatus: 'active' }); }}>Activate</Button>}{canManage && rule.status === 'active' && <Button size="small" color="warning" onClick={() => { statusMethods.reset({ reason: '' }); setSelected({ id: rule.id, nextStatus: 'paused' }); }}>Pause</Button>}</TableCell></TableRow>)}
+                {loading && <TableSkeletonRows columns={7} rows={5} hasAvatar={false} hasAction statusCol={4} />}
+                {!loading && rules.map((rule) => <TableRow key={rule.id} hover><TableCell>{rule.name}</TableCell><TableCell>{triggerLabel(rule)}</TableCell><TableCell>{actionLabel(rule.action_type)}</TableCell><TableCell>v{rule.version}</TableCell><TableCell><StatusChip status={rule.status} /></TableCell><TableCell>{dateLabel(rule.updated_at)}</TableCell><TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end"><ActionButton action="history" onClick={() => showHistory(rule)}>History</ActionButton>{canManage && rule.status !== 'active' && <ActionButton action="activate" onClick={() => { statusMethods.reset({ reason: '' }); setSelected({ id: rule.id, nextStatus: 'active' }); }}>Activate</ActionButton>}{canManage && rule.status === 'active' && <ActionButton action="pause" onClick={() => { statusMethods.reset({ reason: '' }); setSelected({ id: rule.id, nextStatus: 'paused' }); }}>Pause</ActionButton>}</Stack></TableCell></TableRow>)}
               </TableBody></Table></TableContainer>}
           </Card>
           <Card sx={{ p: 2.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}><Typography variant="h6">Recent executions</Typography><Button size="small" onClick={load} disabled={loading}>Refresh</Button></Stack>
-            {runs.length === 0 ? <Alert severity="info">No rule executions have been recorded.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Rule</TableCell><TableCell>Source</TableCell><TableCell>Event</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Result</TableCell><TableCell>Created</TableCell><TableCell>Recovery</TableCell></TableRow></TableHead><TableBody>
-              {runs.map((run) => <TableRow key={run.id}><TableCell>{run.rule_name}</TableCell><TableCell>{run.source_type === 'support_ticket' ? 'Ticket' : run.source_type === 'operations_incident' ? 'Incident' : label(run.source_type)} · {run.source_id || '—'}</TableCell><TableCell>{run.event_type === 'incident_created' ? 'Incident created' : label(run.event_type || run.context?.breach_kind)}</TableCell><TableCell><Chip size="small" label={run.status} color={run.status === 'completed' ? 'success' : run.status === 'failed' ? 'error' : 'default'} /></TableCell><TableCell>{run.attempt_count}{run.manual_retry_count ? ` · manual retry ${run.manual_retry_count}/1` : ''}</TableCell><TableCell><Stack spacing={0.25}><Typography variant="body2">{run.failure_reason || '—'}</Typography>{run.manual_retry_reason && <Typography variant="caption" color="text.secondary">Manual retry: {run.manual_retry_reason}</Typography>}</Stack></TableCell><TableCell>{dateLabel(run.created_at)}</TableCell><TableCell>{canManage && ['support_ticket', 'operations_incident'].includes(run.source_type) && run.status === 'failed' && Number(run.attempt_count) >= 5 && Number(run.manual_retry_count || 0) === 0 ? <Button size="small" onClick={() => { setRetrySelected(run); retryMethods.reset({ reason: '' }); }}>Retry once</Button> : run.manual_retry_requested_at ? <Typography variant="caption">Requested {dateLabel(run.manual_retry_requested_at)}</Typography> : '—'}</TableCell></TableRow>)}
+            {!loading && runs.length === 0 ? <Alert severity="info">No rule executions have been recorded.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Rule</TableCell><TableCell>Source</TableCell><TableCell>Event</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Result</TableCell><TableCell>Created</TableCell><TableCell>Recovery</TableCell></TableRow></TableHead><TableBody>
+              {loading && <TableSkeletonRows columns={8} rows={5} hasAvatar={false} hasAction statusCol={3} />}
+              {!loading && runs.map((run) => <TableRow key={run.id}><TableCell>{run.rule_name}</TableCell><TableCell>{run.source_type === 'support_ticket' ? 'Ticket' : run.source_type === 'operations_incident' ? 'Incident' : label(run.source_type)} · {run.source_id || '—'}</TableCell><TableCell>{run.event_type === 'incident_created' ? 'Incident created' : label(run.event_type || run.context?.breach_kind)}</TableCell><TableCell><StatusChip status={run.status} /></TableCell><TableCell>{run.attempt_count}{run.manual_retry_count ? ` · manual retry ${run.manual_retry_count}/1` : ''}</TableCell><TableCell><Stack spacing={0.25}><Typography variant="body2">{run.failure_reason || '—'}</Typography>{run.manual_retry_reason && <Typography variant="caption" color="text.secondary">Manual retry: {run.manual_retry_reason}</Typography>}</Stack></TableCell><TableCell>{dateLabel(run.created_at)}</TableCell><TableCell>{canManage && ['support_ticket', 'operations_incident'].includes(run.source_type) && run.status === 'failed' && Number(run.attempt_count) >= 5 && Number(run.manual_retry_count || 0) === 0 ? <ActionButton action="retry" onClick={() => { setRetrySelected(run); retryMethods.reset({ reason: '' }); }}>Retry once</ActionButton> : run.manual_retry_requested_at ? <Typography variant="caption">Requested {dateLabel(run.manual_retry_requested_at)}</Typography> : '—'}</TableCell></TableRow>)}
             </TableBody></Table></TableContainer>}
           </Card>
         </>}

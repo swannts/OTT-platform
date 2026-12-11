@@ -23,6 +23,13 @@ import { varHover } from 'src/components/animate';
 import { Scrollbar } from 'src/components/scrollbar';
 import { CustomTabs } from 'src/components/custom-tabs';
 
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  fetchAdminNotifications,
+  fetchNotificationCounts,
+  selectSettings,
+} from 'src/store/slices/settingsSlice';
+
 import { NotificationItem } from './notification-item';
 import { notificationsApi } from './notifications.api';
 
@@ -38,10 +45,12 @@ const getErrorMessage = (error) =>
   error?.response?.data?.message || 'Notifications could not be loaded. Please try again.';
 
 export function NotificationsDrawer({ sx, ...other }) {
+  const dispatch = useAppDispatch();
+  const { notificationCounts } = useAppSelector(selectSettings);
   const drawer = useBoolean();
   const [currentTab, setCurrentTab] = useState('all');
   const [notifications, setNotifications] = useState([]);
-  const [counts, setCounts] = useState(EMPTY_COUNTS);
+  const [localCounts, setLocalCounts] = useState(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -49,13 +58,16 @@ export function NotificationsDrawer({ sx, ...other }) {
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
 
+  const counts = localCounts || notificationCounts.data || EMPTY_COUNTS;
+
   const refreshCounts = useCallback(async () => {
     try {
-      setCounts(await notificationsApi.counts());
+      const next = await dispatch(fetchNotificationCounts()).unwrap();
+      setLocalCounts(next || EMPTY_COUNTS);
     } catch {
       // Keep the last known unread count if a background refresh is unavailable.
     }
-  }, []);
+  }, [dispatch]);
 
   const loadNotifications = useCallback(
     async (nextPage = 1, append = false, status = currentTab) => {
@@ -64,21 +76,23 @@ export function NotificationsDrawer({ sx, ...other }) {
       setError('');
 
       try {
-        const response = await notificationsApi.list({ status, page: nextPage, per_page: PAGE_SIZE });
+        const response = await dispatch(
+          fetchAdminNotifications({ status, page: nextPage, per_page: PAGE_SIZE })
+        ).unwrap();
         setNotifications((current) =>
           append ? [...current, ...(response.data || [])] : response.data || []
         );
-        setCounts(response.counts || EMPTY_COUNTS);
+        setLocalCounts(response.counts || EMPTY_COUNTS);
         setPage(nextPage);
         setHasMore(nextPage < (response.meta?.last_page || 1));
       } catch (cause) {
-        setError(getErrorMessage(cause));
+        setError(typeof cause === 'string' ? cause : getErrorMessage(cause));
       } finally {
         setLoading(false);
         setLoadingMore(false);
       }
     },
-    [currentTab]
+    [currentTab, dispatch]
   );
 
   useEffect(() => {

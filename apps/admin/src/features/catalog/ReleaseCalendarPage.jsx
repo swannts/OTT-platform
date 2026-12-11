@@ -5,7 +5,6 @@ import { useForm } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -21,22 +20,24 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
-import { rbacApi } from 'src/features/rbac/api/rbac.api';
+import { StatusChip } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchReleaseCalendar, selectCatalog } from 'src/store/slices/catalogSlice';
 
 const typeLabels = { entertainment: 'Movie / series', video: 'Video', episode: 'Episode' };
-const errorText = (error) => error?.response?.data?.message || 'The release calendar could not be loaded.';
 
 export function ReleaseCalendarPage() {
+  const dispatch = useAppDispatch();
+  const { data: calendarPayload, loading, error } = useAppSelector((state) => selectCatalog(state).releaseCalendar);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.CONTENT_VIEW);
   const [filters, setFilters] = useState({ from: '', to: '', content_type: '', publication: '' });
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const rows = calendarPayload?.data || [];
+  const total = calendarPayload?.meta?.total || 0;
 
   const filterMethods = useForm({
     defaultValues: { from: '', to: '', content_type: '', publication: '', search: '' },
@@ -51,23 +52,18 @@ export function ReleaseCalendarPage() {
     setFilters({ from: fromVal, to: toVal, content_type: contentTypeVal, publication: publicationVal });
   }, [fromVal, toVal, contentTypeVal, publicationVal]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     if (!canView) return;
-    setLoading(true); setError('');
-    try {
-      const result = await rbacApi.contentReleaseCalendar({
-        from: filters.from || undefined,
-        to: filters.to || undefined,
-        content_type: filters.content_type || undefined,
-        publication: filters.publication || undefined,
-        search: search || undefined,
-        page: page + 1,
-        per_page: rowsPerPage,
-      });
-      setRows(result.data || []); setTotal(result.meta?.total || 0);
-    } catch (cause) { setError(errorText(cause)); }
-    finally { setLoading(false); }
-  }, [canView, filters, page, rowsPerPage, search]);
+    dispatch(fetchReleaseCalendar({
+      from: filters.from || undefined,
+      to: filters.to || undefined,
+      content_type: filters.content_type || undefined,
+      publication: filters.publication || undefined,
+      search: search || undefined,
+      page: page + 1,
+      per_page: rowsPerPage,
+    }));
+  }, [canView, dispatch, filters, page, rowsPerPage, search]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -96,15 +92,20 @@ export function ReleaseCalendarPage() {
           </Stack>
         </Form>
         <Table size="small" sx={{ minWidth: 800 }}><TableHead><TableRow>{['Release date', 'Content', 'Type', 'Publication', 'Artwork'].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
-          {rows.map((row) => <TableRow key={`${row.content_type}:${row.content_id}`} hover>
-            <TableCell>{dateLabel(row.release_date)}</TableCell>
-            <TableCell><Typography variant="subtitle2">{row.title || `Catalog item ${row.content_id}`}</Typography>{row.series_title && <Typography variant="caption" color="text.secondary">{row.series_title}</Typography>}<Typography display="block" variant="caption" color="text.secondary">{row.content_id}</Typography></TableCell>
-            <TableCell>{typeLabels[row.content_type]}{row.subtype ? ` · ${row.subtype}` : ''}</TableCell>
-            <TableCell><Chip size="small" label={row.publication_status} color={row.publication_status === 'published' ? 'success' : 'default'} /></TableCell>
-            <TableCell>{row.artwork_url ? <a href={row.artwork_url} target="_blank" rel="noreferrer">Preview artwork</a> : '—'}</TableCell>
-          </TableRow>)}
-          {!loading && rows.length === 0 && <TableRow><TableCell colSpan={5} align="center">No catalog releases match these filters.</TableCell></TableRow>}
-          {loading && <TableRow><TableCell colSpan={5} align="center">Loading release calendar…</TableCell></TableRow>}
+          {loading ? (
+            <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction={false} statusCol={3} />
+          ) : (
+            <>
+              {rows.map((row) => <TableRow key={`${row.content_type}:${row.content_id}`} hover>
+                <TableCell>{dateLabel(row.release_date)}</TableCell>
+                <TableCell><Typography variant="subtitle2">{row.title || `Catalog item ${row.content_id}`}</Typography>{row.series_title && <Typography variant="caption" color="text.secondary">{row.series_title}</Typography>}<Typography display="block" variant="caption" color="text.secondary">{row.content_id}</Typography></TableCell>
+                <TableCell>{typeLabels[row.content_type]}{row.subtype ? ` · ${row.subtype}` : ''}</TableCell>
+                <TableCell><StatusChip status={row.publication_status} /></TableCell>
+                <TableCell>{row.artwork_url ? <a href={row.artwork_url} target="_blank" rel="noreferrer">Preview artwork</a> : '—'}</TableCell>
+              </TableRow>)}
+              {rows.length === 0 && <TableRow><TableCell colSpan={5} align="center">No catalog releases match these filters.</TableCell></TableRow>}
+            </>
+          )}
         </TableBody></Table>
         <TablePagination component="div" count={total} page={page} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50]} />
       </CardContent></Card>

@@ -6,7 +6,6 @@ import {
   Box,
   Card,
   CardContent,
-  Chip,
   Stack,
   Table,
   TableBody,
@@ -18,7 +17,10 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { analyticsHubApi } from './analyticsHub.api';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchCommercialIntelligence } from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -40,23 +42,15 @@ function formatCurrencyMinor(minor, currency) {
 }
 
 export function CommercialIntelligencePage() {
+  const dispatch = useAppDispatch();
+  const { data, loading, error } = useAppSelector((state) => state.analytics.commercial);
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setData(await analyticsHubApi.commercial({ from, to }));
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load commercial intelligence.');
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to]);
+  const load = useCallback(
+    () => dispatch(fetchCommercialIntelligence({ from, to })),
+    [dispatch, from, to]
+  );
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -93,8 +87,8 @@ export function CommercialIntelligencePage() {
         </AnalyticsDateFilterBar>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
-          <AnalyticsKpiCard title="Royalty Net Payable (BDT)" value={formatBdtMinor(totalRoyaltyBdtMinor)} loading={loading} color="primary" />
-          <AnalyticsKpiCard title="Ad Invoices Billed (BDT)" value={formatBdtMinor(totalAdBilledMinor)} loading={loading} color="success" />
+          <AnalyticsKpiCard title="Royalty Net Payable (৳)" value={formatBdtMinor(totalRoyaltyBdtMinor)} loading={loading} color="primary" />
+          <AnalyticsKpiCard title="Ad Invoices Billed (৳)" value={formatBdtMinor(totalAdBilledMinor)} loading={loading} color="success" />
           <AnalyticsKpiCard title="Active Ad Campaigns" value={adCampaigns.length} loading={loading} />
           <AnalyticsKpiCard title="Contracts Expiring (60d)" value={(data?.expiring_contracts || []).length} loading={loading} color="warning" />
         </Stack>
@@ -102,13 +96,13 @@ export function CommercialIntelligencePage() {
         <Grid container spacing={3}>
           <Grid xs={12} lg={6}>
             <AnalyticsSeriesChart
-              title="Royalty Obligations by Period (BDT)"
+              title="Royalty Obligations by Period (৳)"
               subheader="Eligible revenue vs net payable royalty"
               type="bar"
               allowTypeSwitch
               loading={loading}
               categories={periods}
-              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
               series={[
                 {
                   name: 'Eligible Revenue',
@@ -123,13 +117,13 @@ export function CommercialIntelligencePage() {
           </Grid>
           <Grid xs={12} lg={6}>
             <AnalyticsSeriesChart
-              title="Ad Campaign Budgets (BDT)"
+              title="Ad Campaign Budgets (৳)"
               subheader="Total vs daily campaign budgets"
               type="bar"
               horizontal
               loading={loading}
               categories={adCampaigns.filter((c) => c.currency === 'BDT').map((c) => c.name)}
-              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
               series={[
                 {
                   name: 'Total Budget',
@@ -183,10 +177,15 @@ export function CommercialIntelligencePage() {
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Status</TableCell><TableCell>Currency</TableCell><TableCell>Statements</TableCell><TableCell>Net Payable</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {royaltySummary.map((r, idx) => (
-                      <TableRow key={`${r.status}-${r.currency || 'BDT'}-${idx}`}><TableCell><Chip size="small" label={r.status} /></TableCell><TableCell>{r.currency || 'BDT'}</TableCell><TableCell>{r.statements}</TableCell><TableCell>{formatCurrencyMinor(r.total_minor, r.currency)}</TableCell></TableRow>
-                    ))}
-                    {royaltySummary.length === 0 && <TableRow><TableCell colSpan={4} align="center">No royalty statements.</TableCell></TableRow>}
+                    {loading ? (
+                      <TableSkeletonRows columns={4} rows={5} hasAction={false} statusCol={0} />
+                    ) : royaltySummary.length === 0 ? (
+                      <TableRow><TableCell colSpan={4} align="center">No royalty statements.</TableCell></TableRow>
+                    ) : (
+                      royaltySummary.map((r, idx) => (
+                        <TableRow key={`${r.status}-${r.currency || 'BDT'}-${idx}`}><TableCell><StatusChip status={r.status} /></TableCell><TableCell>{r.currency || 'BDT'}</TableCell><TableCell>{r.statements}</TableCell><TableCell>{formatCurrencyMinor(r.total_minor, r.currency)}</TableCell></TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -200,15 +199,20 @@ export function CommercialIntelligencePage() {
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Partner</TableCell><TableCell>Type</TableCell><TableCell>Rate / Fixed</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data?.partner_commissions || []).map((c, idx) => (
-                      <TableRow key={`${c.partner_name}-${idx}`}>
-                        <TableCell>{c.partner_name}</TableCell>
-                        <TableCell>{c.commission_type}</TableCell>
-                        <TableCell>{c.rate_bps ? `${(Number(c.rate_bps) / 100).toFixed(2)}%` : formatCurrencyMinor(c.fixed_minor, c.currency)}</TableCell>
-                        <TableCell><Chip size="small" label={c.status} /></TableCell>
-                      </TableRow>
-                    ))}
-                    {(data?.partner_commissions || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No partner commissions.</TableCell></TableRow>}
+                    {loading ? (
+                      <TableSkeletonRows columns={4} rows={5} hasAction={false} statusCol={3} />
+                    ) : (data?.partner_commissions || []).length === 0 ? (
+                      <TableRow><TableCell colSpan={4} align="center">No partner commissions.</TableCell></TableRow>
+                    ) : (
+                      (data?.partner_commissions || []).map((c, idx) => (
+                        <TableRow key={`${c.partner_name}-${idx}`}>
+                          <TableCell>{c.partner_name}</TableCell>
+                          <TableCell>{c.commission_type}</TableCell>
+                          <TableCell>{c.rate_bps ? `${(Number(c.rate_bps) / 100).toFixed(2)}%` : formatCurrencyMinor(c.fixed_minor, c.currency)}</TableCell>
+                          <TableCell><StatusChip status={c.status} /></TableCell>
+                        </TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -223,17 +227,22 @@ export function CommercialIntelligencePage() {
               <Table size="small">
                 <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Licensor</TableCell><TableCell>Content</TableCell><TableCell>Starts</TableCell><TableCell>Ends</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {(data?.expiring_contracts || []).map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>{c.contract_reference || c.id}</TableCell>
-                      <TableCell>{c.licensor || '—'}</TableCell>
-                      <TableCell>{c.content_type} #{c.content_id}</TableCell>
-                      <TableCell>{c.rights_start_date}</TableCell>
-                      <TableCell>{c.rights_end_date}</TableCell>
-                      <TableCell><Chip size="small" label={c.status} /></TableCell>
-                    </TableRow>
-                  ))}
-                  {(data?.expiring_contracts || []).length === 0 && <TableRow><TableCell colSpan={6} align="center">No contracts expiring in the next 60 days.</TableCell></TableRow>}
+                  {loading ? (
+                    <TableSkeletonRows columns={6} rows={5} hasAction={false} statusCol={5} />
+                  ) : (data?.expiring_contracts || []).length === 0 ? (
+                    <TableRow><TableCell colSpan={6} align="center">No contracts expiring in the next 60 days.</TableCell></TableRow>
+                  ) : (
+                    (data?.expiring_contracts || []).map((c) => (
+                      <TableRow key={c.id}>
+                        <TableCell>{c.contract_reference || c.id}</TableCell>
+                        <TableCell>{c.licensor || '—'}</TableCell>
+                        <TableCell>{c.content_type} #{c.content_id}</TableCell>
+                        <TableCell>{c.rights_start_date}</TableCell>
+                        <TableCell>{c.rights_end_date}</TableCell>
+                        <TableCell><StatusChip status={c.status} /></TableCell>
+                      </TableRow>
+                    ))
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>

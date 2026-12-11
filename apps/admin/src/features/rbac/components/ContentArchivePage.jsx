@@ -25,9 +25,13 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchContentArchives } from 'src/store/slices/rbacSlice';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
@@ -47,17 +51,23 @@ const labelOf = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\
 
 export function ContentArchivePage() {
   const { user } = useAuthContext();
+  const dispatch = useAppDispatch();
+  const {
+    data: archivesResponse,
+    loading: archivesLoading,
+    error: archivesError,
+  } = useAppSelector((state) => state.rbac.contentArchives);
+  const archives = archivesResponse?.data || [];
+  const meta = archivesResponse?.meta || { last_page: 1, total: 0 };
   const canArchive = hasPermission(user, PERMISSIONS.CONTENT_ARCHIVE);
   const canRestore = hasPermission(user, PERMISSIONS.CONTENT_ARCHIVE_RESTORE);
   const [contentType, setContentType] = useState('entertainment');
   const [searchText, setSearchText] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
-  const [archives, setArchives] = useState([]);
   const [archiveTypeFilter, setArchiveTypeFilter] = useState('');
   const [page, setPage] = useState(0);
-  const [meta, setMeta] = useState({ last_page: 1, total: 0 });
-  const [loading, setLoading] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -68,19 +78,17 @@ export function ContentArchivePage() {
   const archiveFilterMethods = useForm({ defaultValues: { content_type: '' } });
   const actionMethods = useForm({ resolver: zodResolver(ActionSchema), defaultValues: { reason: '' } });
 
-  const loadArchives = useCallback(async (nextPage = page, type = archiveTypeFilter) => {
-    setLoading(true);
-    try {
-      const response = await rbacApi.listContentArchives({ page: nextPage + 1, per_page: 20, ...(type ? { content_type: type } : {}) });
-      setArchives(response.data || []);
-      setMeta(response.meta || { last_page: 1, total: 0 });
-      setError('');
-    } catch (cause) {
-      setError(messageOf(cause, 'Archived content could not be loaded.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [archiveTypeFilter, page]);
+  const loadArchives = useCallback(
+    (nextPage = page, type = archiveTypeFilter) =>
+      dispatch(
+        fetchContentArchives({
+          page: nextPage + 1,
+          per_page: 20,
+          ...(type ? { content_type: type } : {}),
+        })
+      ),
+    [archiveTypeFilter, dispatch, page]
+  );
 
   useEffect(() => { loadArchives(); }, [loadArchives]);
 
@@ -90,7 +98,7 @@ export function ContentArchivePage() {
       setError('Enter at least two characters to search published content.');
       return;
     }
-    setLoading(true);
+    setSearching(true);
     setError('');
     try {
       const response = await rbacApi.searchArchiveableContent({ content_type: formData.content_type, search: query });
@@ -99,7 +107,7 @@ export function ContentArchivePage() {
     } catch (cause) {
       setError(messageOf(cause, 'Published content could not be searched.'));
     } finally {
-      setLoading(false);
+      setSearching(false);
     }
   });
 
@@ -140,10 +148,12 @@ export function ContentArchivePage() {
     }
   });
 
+  const displayError = error || archivesError;
+
   return (
     <DashboardContent>
       <RbacPageHeader title="Archived content" description="Remove published titles from the catalog with a reason, retain the history, and restore them to draft for a new review before republishing." />
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {displayError && <Alert severity="error" sx={{ mb: 2 }}>{displayError}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
 
       <Card sx={{ mb: 3 }}>
@@ -175,21 +185,21 @@ export function ContentArchivePage() {
                   setSearchText(event.target.value);
                 }}
               />
-              <Button type="submit" variant="contained" disabled={loading}>Search</Button>
+              <Button type="submit" variant="contained" disabled={searching}>Search</Button>
             </Stack>
           </Form>
           {searchResults.length > 0 && <>
-          {canArchive && <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}><Button variant="outlined" color="warning" disabled={!selectedIds.length || loading} onClick={() => beginAction('archive-many', { content_type: contentType, items: searchResults.filter((item) => selectedIds.includes(item.id)) })}>Archive selected ({selectedIds.length})</Button></Stack>}
+          {canArchive && <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}><Button variant="outlined" color="warning" disabled={!selectedIds.length || searching} onClick={() => beginAction('archive-many', { content_type: contentType, items: searchResults.filter((item) => selectedIds.includes(item.id)) })}>Archive selected ({selectedIds.length})</Button></Stack>}
           <Table size="small" sx={{ mt: 2 }}>
             <TableHead><TableRow>{canArchive && <TableCell padding="checkbox">Select</TableCell>}<TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Release date</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>{searchResults.map((item) => <TableRow key={`${contentType}:${item.id}`}>
               {canArchive && <TableCell padding="checkbox"><Checkbox size="small" checked={selectedIds.includes(item.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} inputProps={{ 'aria-label': `Select ${item.name} for archival` }} /></TableCell>}
               <TableCell><Stack><Typography variant="body2">{item.name}</Typography>{item.name_bn && <Typography variant="caption" color="text.secondary">{item.name_bn}</Typography>}</Stack></TableCell>
               <TableCell>{labelOf(item.type)}</TableCell><TableCell>{item.release_date || '—'}</TableCell>
-              <TableCell align="right"><Button size="small" color="warning" disabled={!canArchive} onClick={() => beginAction('archive', { ...item, content_type: contentType })}>Archive</Button></TableCell>
+              <TableCell align="right"><ActionButton action="archive" disabled={!canArchive} onClick={() => beginAction('archive', { ...item, content_type: contentType })}>Archive</ActionButton></TableCell>
             </TableRow>)}</TableBody>
           </Table></>}
-          {searchResults.length === 0 && searchText.length >= 2 && !loading && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>No published titles matched this search.</Typography>}
+          {searchResults.length === 0 && searchText.length >= 2 && !searching && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>No published titles matched this search.</Typography>}
         </CardContent>
       </Card>
 
@@ -216,12 +226,16 @@ export function ContentArchivePage() {
           </Stack>
           <Table size="small">
             <TableHead><TableRow><TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Archived by</TableCell><TableCell>Archived at</TableCell><TableCell>Reason</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
-            <TableBody>{archives.map((archive) => <TableRow key={archive.id}>
-              <TableCell><Stack><Typography variant="body2">{archive.title}</Typography>{archive.title_bn && <Typography variant="caption" color="text.secondary">{archive.title_bn}</Typography>}</Stack></TableCell>
-              <TableCell><Chip size="small" variant="outlined" label={labelOf(archive.item_type || archive.content_type)} /></TableCell>
-              <TableCell>{archive.archived_by}</TableCell><TableCell>{archive.archived_at ? new Date(archive.archived_at).toLocaleString() : '—'}</TableCell><TableCell>{archive.archive_reason}</TableCell>
-              <TableCell align="right">{canRestore && <Button size="small" onClick={() => beginAction('restore', archive)}>Restore as draft</Button>}</TableCell>
-            </TableRow>)}{archives.length === 0 && <TableRow><TableCell colSpan={6} align="center">{loading ? 'Loading archive history…' : 'No active archive records.'}</TableCell></TableRow>}</TableBody>
+            <TableBody>
+              {archivesLoading && <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction={canRestore} statusCol={1} />}
+              {!archivesLoading && archives.map((archive) => <TableRow key={archive.id}>
+                <TableCell><Stack><Typography variant="body2">{archive.title}</Typography>{archive.title_bn && <Typography variant="caption" color="text.secondary">{archive.title_bn}</Typography>}</Stack></TableCell>
+                <TableCell><Chip size="small" variant="outlined" label={labelOf(archive.item_type || archive.content_type)} /></TableCell>
+                <TableCell>{archive.archived_by}</TableCell><TableCell>{archive.archived_at ? new Date(archive.archived_at).toLocaleString() : '—'}</TableCell><TableCell>{archive.archive_reason}</TableCell>
+                <TableCell align="right">{canRestore && <ActionButton action="restore" onClick={() => beginAction('restore', archive)}>Restore as draft</ActionButton>}</TableCell>
+              </TableRow>)}
+              {!archivesLoading && archives.length === 0 && <TableRow><TableCell colSpan={6} align="center">No active archive records.</TableCell></TableRow>}
+            </TableBody>
           </Table>
           <TablePagination component="div" count={meta.total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={20} rowsPerPageOptions={[20]} labelRowsPerPage="Archived records:" />
         </CardContent>

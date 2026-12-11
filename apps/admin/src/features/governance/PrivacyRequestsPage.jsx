@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -23,9 +22,12 @@ import TableRow from '@mui/material/TableRow';
 import TablePagination from '@mui/material/TablePagination';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchPrivacyRequests, selectGovernance } from 'src/store/slices/governanceSlice';
 import { privacyApi } from './privacy.api';
 
 const statuses = ['received', 'in_review', 'approved', 'rejected', 'resolved'];
@@ -35,42 +37,41 @@ const ActionSchema = zod.object({
 });
 
 export function PrivacyRequestsPage() {
+  const dispatch = useAppDispatch();
+  const { data: privacyResult, error: fetchError } = useAppSelector((state) => selectGovernance(state).privacyRequests);
   const { user } = useAuthContext();
   const [status, setStatus] = useState('');
   const [requestType, setRequestType] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
-  const [meta, setMeta] = useState({ last_page: 1, total: 0 });
-  const [rows, setRows] = useState([]);
+  const rows = privacyResult?.data || [];
+  const meta = privacyResult?.meta || { last_page: 1, total: privacyResult?.data?.length || 0 };
   const [selected, setSelected] = useState(null);
   const [history, setHistory] = useState([]);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState('');
+  const error = actionError || fetchError;
 
   const filterMethods = useForm({ defaultValues: { search: '', status: '', requestType: '' } });
   const actionMethods = useForm({ resolver: zodResolver(ActionSchema), defaultValues: { note: '', evidence: '' } });
-  const load = useCallback(async () => {
-    try {
-      const result = await privacyApi.list({
+  const load = useCallback(() => {
+    return dispatch(
+      fetchPrivacyRequests({
         ...(status ? { status } : {}),
         ...(requestType ? { request_type: requestType } : {}),
         ...(search ? { search } : {}),
         page: page + 1,
         per_page: 25,
-      });
-      setRows(result.data || []);
-      setMeta(result.meta || { last_page: 1, total: result.data?.length || 0 });
-      setError('');
-    } catch (failure) {
-      setError(failure.message || 'Privacy request queue could not be loaded.');
-    }
-  }, [status, requestType, search, page]);
+      })
+    );
+  }, [dispatch, status, requestType, search, page]);
   useEffect(() => { load(); }, [load]);
 
   const run = async (operation) => {
     if (!selected) return;
     setBusy(true);
+    setActionError('');
     try {
       await operation(selected.id);
       const detail = await privacyApi.show(selected.id);
@@ -79,7 +80,7 @@ export function PrivacyRequestsPage() {
       await load();
       return true;
     } catch (failure) {
-      setError(failure.response?.data?.message || failure.message || 'The requested change failed.');
+      setActionError(failure.response?.data?.message || failure.message || 'The requested change failed.');
       return false;
     } finally { setBusy(false); }
   };
@@ -152,7 +153,7 @@ export function PrivacyRequestsPage() {
             <MenuItem value="account_deletion">Account deletion</MenuItem>
           </Field.Select>
         </Stack></Form></Card>
-        <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Customer</TableCell><TableCell>Request</TableCell><TableCell>Status</TableCell><TableCell>Submitted</TableCell><TableCell /></TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={row.id} hover selected={selected?.id === row.id} onClick={async () => { try { const detail = await privacyApi.show(row.id); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setError(failure.message); } }}><TableCell>{`${row.first_name || ''} ${row.last_name || ''}`.trim() || row.email}<Typography variant="caption" display="block" color="text.secondary">{row.email}</Typography></TableCell><TableCell>{row.request_type === 'access_export' ? 'Data access / export' : 'Account deletion'}</TableCell><TableCell><Chip size="small" label={row.status.replace('_', ' ')} /></TableCell><TableCell>{new Date(row.created_at).toLocaleString()}</TableCell><TableCell><Button size="small" onClick={async (event) => { event.stopPropagation(); try { const detail = await privacyApi.show(row.id); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setError(failure.message); } }}>Open</Button></TableCell></TableRow>)}{!rows.length && <TableRow><TableCell colSpan={5}>No requests match these filters.</TableCell></TableRow>}</TableBody></Table></TableContainer>
+        <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Customer</TableCell><TableCell>Request</TableCell><TableCell>Status</TableCell><TableCell>Submitted</TableCell><TableCell /></TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={row.id} hover selected={selected?.id === row.id} onClick={async () => { try { const detail = await privacyApi.show(row.id); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setActionError(failure.message); } }}><TableCell>{`${row.first_name || ''} ${row.last_name || ''}`.trim() || row.email}<Typography variant="caption" display="block" color="text.secondary">{row.email}</Typography></TableCell><TableCell>{row.request_type === 'access_export' ? 'Data access / export' : 'Account deletion'}</TableCell><TableCell><StatusChip status={row.status} /></TableCell><TableCell>{new Date(row.created_at).toLocaleString()}</TableCell><TableCell><ActionButton action="open" onClick={async (event) => { event.stopPropagation(); try { const detail = await privacyApi.show(row.id); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setActionError(failure.message); } }}>Open</ActionButton></TableCell></TableRow>)}{!rows.length && <TableRow><TableCell colSpan={5}>No requests match these filters.</TableCell></TableRow>}</TableBody></Table></TableContainer>
           <TablePagination component="div" count={meta.total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={25} rowsPerPageOptions={[25]} labelRowsPerPage="Requests per page:" />
         </Card>
         {selected && <Card sx={{ p: 3 }}><Stack spacing={2}><Typography variant="h6">Request details</Typography><Typography variant="body2">{selected.customer_note || 'No note provided.'}</Typography><Typography variant="caption" color="text.secondary">Request ID: {selected.id}</Typography><Stack spacing={1}><Typography variant="subtitle2">History</Typography>{history.map((event) => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.created_at).toLocaleString()} · {event.action.replaceAll('_', ' ')}{event.note ? ` — ${event.note}` : ''}</Typography>)}</Stack><Stack direction="row" flexWrap="wrap" gap={1}>
@@ -176,7 +177,7 @@ export function PrivacyRequestsPage() {
                   a.click();
                   URL.revokeObjectURL(url);
                 } catch (failure) {
-                  setError(failure?.response?.data?.message || failure?.message || 'Unable to download privacy export.');
+                  setActionError(failure?.response?.data?.message || failure?.message || 'Unable to download privacy export.');
                 }
               }}
             >

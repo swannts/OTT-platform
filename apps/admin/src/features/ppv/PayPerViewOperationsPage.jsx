@@ -5,7 +5,6 @@ import { useForm } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -18,41 +17,38 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import Link from 'next/link';
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
-import { ppvApi } from './ppv.api';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchPpvOffers, selectSubscriptions } from 'src/store/slices/subscriptionsSlice';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
 const typeOptions = [['', 'All content types'], ['movie', 'Movies / series'], ['episode', 'Episodes'], ['video', 'Videos']];
 
 export function PayPerViewOperationsPage() {
+  const dispatch = useAppDispatch();
+  const { data: offersPayload, loading, error } = useAppSelector((state) => selectSubscriptions(state).ppvOffers);
+  const rows = offersPayload?.data || [];
+  const total = offersPayload?.meta?.total || 0;
   const { user } = useAuthContext();
-  const [rows, setRows] = useState([]);
+  const canView = hasPermission(user, PERMISSIONS.PPV_OPERATIONS_VIEW);
   const [search, setSearch] = useState('');
   const [contentType, setContentType] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
 
   const filterMethods = useForm({ defaultValues: { search: '', content_type: '', status: '' } });
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const result = await ppvApi.offers({ search: search || undefined, content_type: contentType || undefined, status: status || undefined, page: page + 1, per_page: 25 });
-      setRows(result.data || []);
-      setTotal(result.meta?.total || 0);
-      setError('');
-    } catch (failure) {
-      setError(failure.response?.data?.message || failure.message || 'PPV offers could not be loaded.');
-    } finally { setLoading(false); }
-  }, [contentType, page, search, status]);
+  const load = useCallback(() => {
+    if (!canView) return Promise.resolve();
+    return dispatch(fetchPpvOffers({ search: search || undefined, content_type: contentType || undefined, status: status || undefined, page: page + 1, per_page: 25 }));
+  }, [canView, contentType, dispatch, page, search, status]);
   useEffect(() => { void load(); }, [load]);
 
-  if (!hasPermission(user, PERMISSIONS.PPV_OPERATIONS_VIEW)) return <DashboardContent><Alert severity="error">You do not have permission to view PPV operations.</Alert></DashboardContent>;
+  if (!canView) return <DashboardContent><Alert severity="error">You do not have permission to view PPV operations.</Alert></DashboardContent>;
 
   return (
     <DashboardContent>
@@ -73,7 +69,7 @@ export function PayPerViewOperationsPage() {
             </Stack>
           </Form>
         </Card>
-        <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Price</TableCell><TableCell>Purchase terms</TableCell><TableCell>Access</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell></TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={`${row.content_type}:${row.id}`}><TableCell><Typography variant="body2" fontWeight={600}>{row.title || 'Untitled'}</Typography>{row.title_bn && <Typography variant="caption" display="block" color="text.secondary">{row.title_bn}</Typography>}{row.series_title && <Typography variant="caption" display="block" color="text.secondary">{row.series_title}</Typography>}</TableCell><TableCell>{row.content_type}</TableCell><TableCell>{row.price == null ? 'Not set' : `BDT ${Number(row.price).toFixed(2)}`}{row.discount && Number(row.discount) > 0 ? <Typography variant="caption" display="block" color="text.secondary">{row.discount}% discount</Typography> : null}</TableCell><TableCell>{row.purchase_type || 'Not set'}<Typography variant="caption" display="block" color="text.secondary">Access duration: {row.access_duration ?? '—'} day(s)</Typography><Typography variant="caption" display="block" color="text.secondary">Availability window: {row.available_for ?? '—'} day(s)</Typography></TableCell><TableCell><Typography variant="body2">{row.active_access} active</Typography><Typography variant="caption" color="text.secondary">{row.total_access} total records</Typography></TableCell><TableCell><Chip size="small" color={row.status ? 'success' : 'default'} label={row.status ? 'Active' : 'Inactive'} /></TableCell><TableCell>{row.updated_at ? new Date(row.updated_at).toLocaleDateString() : '—'}</TableCell></TableRow>)}{!loading && rows.length === 0 && <TableRow><TableCell colSpan={7}>No PPV offers match these filters.</TableCell></TableRow>}</TableBody></Table></TableContainer><TablePagination component="div" count={total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={25} rowsPerPageOptions={[25]} /></Card>
+        <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Title</TableCell><TableCell>Type</TableCell><TableCell>Price</TableCell><TableCell>Purchase terms</TableCell><TableCell>Access</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={7} rows={5} hasAction={false} statusCol={5} /> : rows.length === 0 ? <TableRow><TableCell colSpan={7}>No PPV offers match these filters.</TableCell></TableRow> : rows.map((row) => <TableRow key={`${row.content_type}:${row.id}`}><TableCell><Typography variant="body2" fontWeight={600}>{row.title || 'Untitled'}</Typography>{row.title_bn && <Typography variant="caption" display="block" color="text.secondary">{row.title_bn}</Typography>}{row.series_title && <Typography variant="caption" display="block" color="text.secondary">{row.series_title}</Typography>}</TableCell><TableCell>{row.content_type}</TableCell><TableCell>{row.price == null ? 'Not set' : `৳${Number(row.price).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}{row.discount && Number(row.discount) > 0 ? <Typography variant="caption" display="block" color="text.secondary">{row.discount}% discount</Typography> : null}</TableCell><TableCell>{row.purchase_type || 'Not set'}<Typography variant="caption" display="block" color="text.secondary">Access duration: {row.access_duration ?? '—'} day(s)</Typography><Typography variant="caption" display="block" color="text.secondary">Availability window: {row.available_for ?? '—'} day(s)</Typography></TableCell><TableCell><Typography variant="body2">{row.active_access} active</Typography><Typography variant="caption" color="text.secondary">{row.total_access} total records</Typography></TableCell><TableCell><StatusChip status={row.status ? 'active' : 'inactive'} /></TableCell><TableCell>{row.updated_at ? new Date(row.updated_at).toLocaleDateString() : '—'}</TableCell></TableRow>)}</TableBody></Table></TableContainer><TablePagination component="div" count={total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={25} rowsPerPageOptions={[25]} /></Card>
         <Typography variant="caption" color="text.secondary">Rental counts are entitlement records in the PPV ledger, not a revenue calculation. Use Finance operations for verified collections, refunds, and provider reconciliation.</Typography>
       </Stack>
     </DashboardContent>

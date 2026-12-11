@@ -5,9 +5,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
+import Divider from '@mui/material/Divider';
+import Grid from '@mui/material/Unstable_Grid2';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -17,8 +19,12 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
+import { Iconify } from 'src/components/iconify';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchSuitabilityCriteria } from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -35,7 +41,12 @@ const CriterionSchema = zod.object({
 
 export function ContentSuitabilityPage() {
   const { user } = useAuthContext();
-  const [rows, setRows] = useState([]);
+  const dispatch = useAppDispatch();
+  const {
+    data: criteriaResponse,
+    error: criteriaError,
+  } = useAppSelector((state) => state.rbac.suitabilityCriteria);
+  const rows = criteriaResponse?.data || [];
   const [showDisabled, setShowDisabled] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -45,12 +56,12 @@ export function ContentSuitabilityPage() {
   const filterMethods = useForm({ defaultValues: { show_disabled: true } });
   const watchedReason = createMethods.watch('reason');
 
-  const load = useCallback(async () => {
-    const response = await rbacApi.contentSuitabilityCriteria({ include_disabled: showDisabled });
-    setRows(response.data || []);
-  }, [showDisabled]);
+  const load = useCallback(
+    () => dispatch(fetchSuitabilityCriteria({ include_disabled: showDisabled })),
+    [dispatch, showDisabled]
+  );
 
-  useEffect(() => { load().catch((loadError) => setError(loadError.response?.data?.message || 'Checklist criteria could not be loaded.')); }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   const save = async (operation) => {
     setBusy(true); setError(''); setMessage('');
@@ -67,27 +78,101 @@ export function ContentSuitabilityPage() {
     })
   );
 
+  const displayError = error || criteriaError;
+
   return (
     <DashboardContent>
       <RbacPageHeader title="Editorial suitability checklist" description="Configure editorial observation criteria used during content review. These observations do not assign legal age classifications." />
       <Stack spacing={2}>
-        {error && <Alert severity="error">{error}</Alert>}
+        {displayError && <Alert severity="error">{displayError}</Alert>}
         {message && <Alert severity="success">{message}</Alert>}
         <Alert severity="info">Disable retired criteria instead of deleting them. A criteria change invalidates saved assessments on pending submissions, which reviewers must complete again.</Alert>
-        <Card sx={{ p: 2 }}>
+        <Card sx={{ p: 3 }}>
           <Form methods={createMethods} onSubmit={createCriterion}>
-            <Stack spacing={1.5}>
-              <Typography variant="h6">Add criterion</Typography>
-              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                <Field.Text name="code" required label="Stable code" fullWidth={false} helperText="Lowercase letters, numbers, underscores" />
-                <Field.Text name="label" required label="Label (English)" />
-                <Field.Text name="label_bn" label="Label (Bangla)" />
-                <Field.Text name="sort_order" type="number" label="Order" fullWidth={false} sx={{ width: 120 }} />
-              </Stack>
-              <Field.Text name="guidance" multiline minRows={2} label="Reviewer guidance" />
-              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
-                <Field.Text name="reason" required label="Reason for configuration change" inputProps={{ minLength: 8, maxLength: 500 }} />
-                <Button type="submit" variant="contained" disabled={busy || (watchedReason || '').trim().length < 8}>Add criterion</Button>
+            <Stack spacing={2.5}>
+              <Box>
+                <Typography variant="h6">Add criterion</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                  Define an editorial observation criterion with English/Bangla labels and reviewer guidance.
+                </Typography>
+              </Box>
+
+              <Grid container spacing={2}>
+                <Grid xs={12} md={3}>
+                  <Field.Text
+                    name="code"
+                    size="small"
+                    required
+                    label="Stable code"
+                    placeholder="e.g. family_values"
+                    helperText="Lowercase letters, numbers, underscores"
+                  />
+                </Grid>
+                <Grid xs={12} md={4}>
+                  <Field.Text
+                    name="label"
+                    size="small"
+                    required
+                    label="Label (English)"
+                    placeholder="e.g. Family suitability"
+                  />
+                </Grid>
+                <Grid xs={12} md={3}>
+                  <Field.Text
+                    name="label_bn"
+                    size="small"
+                    label="Label (Bangla)"
+                    placeholder="Optional Bangla label"
+                  />
+                </Grid>
+                <Grid xs={12} md={2}>
+                  <Field.Text
+                    name="sort_order"
+                    size="small"
+                    type="number"
+                    label="Display order"
+                    helperText="Lower appears first"
+                  />
+                </Grid>
+
+                <Grid xs={12}>
+                  <Field.Text
+                    name="guidance"
+                    size="small"
+                    multiline
+                    minRows={2}
+                    label="Reviewer guidance"
+                    placeholder="Explain what reviewers should observe and document when evaluating this criterion…"
+                  />
+                </Grid>
+              </Grid>
+
+              <Divider />
+
+              <Stack
+                direction={{ xs: 'column', md: 'row' }}
+                spacing={2}
+                alignItems={{ md: 'flex-start' }}
+              >
+                <Field.Text
+                  name="reason"
+                  size="small"
+                  required
+                  label="Reason for configuration change"
+                  placeholder="Briefly explain why this criterion is being added (min 8 characters)"
+                  helperText="Recorded in the administrative audit log."
+                  inputProps={{ minLength: 8, maxLength: 500 }}
+                />
+                <Button
+                  type="submit"
+                  variant="contained"
+                  color="inherit"
+                  disabled={busy || (watchedReason || '').trim().length < 8}
+                  startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+                  sx={{ height: 40, px: 2.5, flexShrink: 0 }}
+                >
+                  Add criterion
+                </Button>
               </Stack>
             </Stack>
           </Form>
@@ -170,8 +255,8 @@ function CriterionRow({ row, busy, onSave }) {
         <TableCell sx={{ minWidth: 240 }}><Stack spacing={1}><Typography variant="caption" color="text.secondary">{row.code}</Typography><Field.Text name="label" size="small" label="Label (English)" /><Field.Text name="label_bn" size="small" label="Label (Bangla)" /></Stack></TableCell>
         <TableCell sx={{ minWidth: 320 }}><Field.Text name="guidance" size="small" label="Guidance" /></TableCell>
         <TableCell><Field.Text name="sort_order" size="small" type="number" fullWidth={false} sx={{ width: 90 }} /></TableCell>
-        <TableCell><Chip size="small" color={watchedEnabled ? 'success' : 'default'} label={watchedEnabled ? 'Active' : 'Disabled'} /><Field.Switch name="enabled" label="" slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }} /></TableCell>
-        <TableCell sx={{ minWidth: 250 }}><Stack spacing={1}><Field.Text name="reason" size="small" label="Change reason" /><Button size="small" disabled={busy || (watchedRowReason || '').trim().length < 8} onClick={handleSave}>Save</Button></Stack></TableCell>
+        <TableCell><StatusChip status={watchedEnabled ? 'active' : 'disabled'} /><Field.Switch name="enabled" label="" slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }} /></TableCell>
+        <TableCell sx={{ minWidth: 250 }}><Stack spacing={1}><Field.Text name="reason" size="small" label="Change reason" /><ActionButton action="update" disabled={busy || (watchedRowReason || '').trim().length < 8} onClick={handleSave}>Save</ActionButton></Stack></TableCell>
       </TableRow>
     </FormProvider>
   );

@@ -19,7 +19,6 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -32,6 +31,10 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { useAuthContext } from 'src/auth/hooks';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { KpiRowSkeleton, ChartCardSkeleton } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearMediaErrors, fetchMediaAssetDetail, selectMedia } from 'src/store/slices/mediaSlice';
 import { MediaUploadManager } from './components/MediaUploadManager';
 import { mediaApi } from './media.api';
 
@@ -69,9 +72,11 @@ const formatBytes = (value) => {
 export function MediaAssetDetailsPage() {
   const params = useParams();
   const assetId = params?.id;
+  const dispatch = useAppDispatch();
+  const { data: assetPayload, loading: assetLoading, error: fetchError } = useAppSelector((state) => selectMedia(state).assetDetail);
+  const asset = assetPayload?.data ?? null;
   const { user } = useAuthContext();
   const permissions = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
-  const [asset, setAsset] = useState(null);
   const [versions, setVersions] = useState([]);
   const [renditions, setRenditions] = useState([]);
   const [history, setHistory] = useState([]);
@@ -86,10 +91,12 @@ export function MediaAssetDetailsPage() {
   const [trackToRemove, setTrackToRemove] = useState(null);
   const [trackPickerOpen, setTrackPickerOpen] = useState(false);
   const [trackFile, setTrackFile] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
+  const loading = initialLoading || (assetLoading && !asset);
+  const error = localError || fetchError;
 
   const previewMethods = useForm({ defaultValues: { quality: -1, subtitle: -1 } });
   const assetMethods = useForm({
@@ -125,40 +132,41 @@ export function MediaAssetDetailsPage() {
 
   const load = useCallback(async (showLoading = true) => {
     if (!assetId) return;
-    if (showLoading) setLoading(true);
-    setError('');
+    if (showLoading) setInitialLoading(true);
+    setLocalError('');
     try {
       const [assetResponse, versionsResponse, renditionsResponse, historyResponse] = await Promise.all([
-        mediaApi.show(assetId),
+        dispatch(fetchMediaAssetDetail(assetId)).unwrap(),
         permissions.has('media.view') ? mediaApi.versions(assetId) : Promise.resolve({ data: [] }),
         permissions.has('media.view') ? mediaApi.fetchRenditions(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
         permissions.has('media.view') ? mediaApi.fetchAssetHistory(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
       ]);
-      setAsset(assetResponse.data);
       resetAssetForm({
-        display_name: assetResponse.data?.display_name || '',
-        description: assetResponse.data?.description || '',
-        category: assetResponse.data?.category || 'video',
+        display_name: assetResponse?.data?.display_name || '',
+        description: assetResponse?.data?.description || '',
+        category: assetResponse?.data?.category || 'video',
       });
       setVersions(versionsResponse.data || []);
       setRenditions(renditionsResponse.data || []);
       setHistory(historyResponse.data || []);
     } catch (cause) {
-      setError(cause.response?.data?.message || 'Asset details could not be loaded.');
+      setLocalError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Asset details could not be loaded.');
     } finally {
-      setLoading(false);
+      setInitialLoading(false);
     }
-  }, [assetId, permissions, resetAssetForm]);
+  }, [assetId, dispatch, permissions, resetAssetForm]);
 
   const refreshAfterUpload = useCallback(async () => {
     try {
-      const [assetResponse, versionsResponse] = await Promise.all([mediaApi.show(assetId), mediaApi.versions(assetId)]);
-      setAsset(assetResponse.data);
+      const [, versionsResponse] = await Promise.all([
+        dispatch(fetchMediaAssetDetail(assetId)).unwrap(),
+        mediaApi.versions(assetId),
+      ]);
       setVersions(versionsResponse.data || []);
     } catch (cause) {
-      setError(cause.response?.data?.message || 'The uploaded version is saved, but the version list could not be refreshed.');
+      setLocalError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'The uploaded version is saved, but the version list could not be refreshed.');
     }
-  }, [assetId]);
+  }, [assetId, dispatch]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -285,21 +293,21 @@ export function MediaAssetDetailsPage() {
     const timer = window.setTimeout(() => {
       mediaApi.contentOptions(contentSearch.trim()).then((response) => {
         if (active) setContentOptions(response.data || []);
-      }).catch((cause) => { if (active) setError(cause.response?.data?.message || 'Content options could not be loaded.'); });
+      }).catch((cause) => { if (active) setLocalError(cause.response?.data?.message || 'Content options could not be loaded.'); });
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
   }, [contentSearch, permissions]);
 
   const perform = async (operation, successMessage) => {
     setBusy(true);
-    setError('');
+    setLocalError('');
     setNotice('');
     try {
       await operation();
       setNotice(successMessage);
       await load(false);
     } catch (cause) {
-      setError(cause.response?.data?.message || 'The media operation could not be completed.');
+      setLocalError(cause.response?.data?.message || 'The media operation could not be completed.');
     } finally {
       setBusy(false);
     }
@@ -315,7 +323,7 @@ export function MediaAssetDetailsPage() {
   });
 
   const addTrack = trackMethods.handleSubmit(async (formData) => {
-    if (!trackFile) { setError('Choose a track file before submitting.'); return; }
+    if (!trackFile) { setLocalError('Choose a track file before submitting.'); return; }
     const body = new FormData();
     body.append('file', trackFile, trackFile.name);
     Object.entries(formData).forEach(([key, value]) => {
@@ -348,7 +356,17 @@ export function MediaAssetDetailsPage() {
     .filter((version) => !version.archived)
     .sort((first, second) => Number(second.version) - Number(first.version))[0] || asset;
 
-  if (loading) return <DashboardContent><Stack spacing={2}><Skeleton height={58} /><Skeleton height={220} variant="rounded" /><Skeleton height={180} variant="rounded" /></Stack></DashboardContent>;
+  if (loading) {
+    return (
+      <DashboardContent>
+        <Stack spacing={2.5}>
+          <KpiRowSkeleton count={4} />
+          <ChartCardSkeleton height={220} />
+          <ChartCardSkeleton height={180} />
+        </Stack>
+      </DashboardContent>
+    );
+  }
 
   return (
     <DashboardContent>
@@ -360,13 +378,13 @@ export function MediaAssetDetailsPage() {
             <Typography variant="body2" color="text.secondary">{asset?.original_name} · Version {asset?.version} · {humanize(asset?.category)}</Typography>
           </Box>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ minWidth: 0, maxWidth: '100%' }}>
-            <Chip label={humanize(asset?.status)} color={asset?.status === 'ready' ? 'success' : asset?.status === 'failed' ? 'error' : 'default'} />
-            <Chip label={`QC: ${humanize(asset?.quality_status)}`} variant="outlined" />
-            <Chip label={`Provider: ${humanize(asset?.processing_provider || 'local')}`} variant="outlined" />
-            {asset?.is_active_version && <Chip label="Active version" color="primary" variant="outlined" />}
+            <StatusChip status={asset?.status} label={humanize(asset?.status)} />
+            <StatusChip status={asset?.quality_status} label={`QC: ${humanize(asset?.quality_status)}`} />
+            <Chip size="small" label={`Provider: ${humanize(asset?.processing_provider || 'local')}`} variant="outlined" />
+            {asset?.is_active_version && <StatusChip status="active" label="Active version" />}
           </Stack>
         </Stack>
-        {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+        {error && <Alert severity="error" onClose={() => { setLocalError(''); dispatch(clearMediaErrors()); }}>{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
         <Grid container spacing={2} sx={{ minWidth: 0 }}>
@@ -500,8 +518,8 @@ export function MediaAssetDetailsPage() {
           </Stack>
           <Table size="small"><TableHead><TableRow><TableCell>Version</TableCell><TableCell>Filename</TableCell><TableCell>Status</TableCell><TableCell>Quality</TableCell><TableCell>Uploaded</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>{versions.map((version) => <TableRow key={version.id} selected={version.is_active}>
-              <TableCell>v{version.version}{version.is_active && <Chip size="small" sx={{ ml: 1 }} label="Active" color="primary" />}</TableCell><TableCell>{version.original_name}</TableCell><TableCell>{humanize(version.status)}</TableCell><TableCell>{humanize(version.quality_status)}</TableCell><TableCell>{version.created_at ? new Date(version.created_at).toLocaleString() : '—'}</TableCell>
-              <TableCell align="right">{permissions.has('media.version.rollback') && !version.is_active && <Button size="small" disabled={busy || version.status !== 'ready' || version.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.rollbackVersion(asset.id, version.id), `Version ${version.version} activated for draft content.`)}>Activate / rollback</Button>}</TableCell>
+              <TableCell>v{version.version}{version.is_active && <StatusChip sx={{ ml: 1 }} status="active" label="Active" />}</TableCell><TableCell>{version.original_name}</TableCell><TableCell>{humanize(version.status)}</TableCell><TableCell>{humanize(version.quality_status)}</TableCell><TableCell>{version.created_at ? new Date(version.created_at).toLocaleString() : '—'}</TableCell>
+              <TableCell align="right">{permissions.has('media.version.rollback') && !version.is_active && <ActionButton action="activate" disabled={busy || version.status !== 'ready' || version.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.rollbackVersion(asset.id, version.id), `Version ${version.version} activated for draft content.`)}>Activate / rollback</ActionButton>}</TableCell>
             </TableRow>)}{!versions.length && <TableRow><TableCell colSpan={6}>No replacement versions are recorded.</TableCell></TableRow>}</TableBody>
           </Table>
         </CardContent></Card>
@@ -531,7 +549,7 @@ export function MediaAssetDetailsPage() {
                       {flags.map((flag) => <Chip key={flag} size="small" color={flag === 'Accessibility' ? 'info' : 'default'} variant="outlined" label={flag} />)}
                     </Stack>
                   </Box>
-                  {canRemove && <Button size="small" color="error" variant="outlined" disabled={busy} onClick={() => setTrackToRemove(item)}>Remove</Button>}
+                  {canRemove && <ActionButton action="remove" disabled={busy} onClick={() => setTrackToRemove(item)}>Remove</ActionButton>}
                 </Box>
               );
             })}

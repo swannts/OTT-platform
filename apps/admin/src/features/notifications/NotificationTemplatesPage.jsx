@@ -8,7 +8,6 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -16,7 +15,6 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -31,6 +29,10 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearCmsErrors, fetchNotificationTemplates, selectCms } from 'src/store/slices/cmsSlice';
 import { notificationTemplatesApi } from './notificationTemplates.api';
 
 const emptyMapping = { subject: '', template_detail: '', notification_subject: '', notification_template_detail: '', notification_message: '', notification_link: '', status: true };
@@ -64,20 +66,22 @@ const readable = (value) => String(value || '').replaceAll('_', ' ').replace(/\b
 const errorText = (error) => error?.response?.data?.message || 'Notification templates could not be loaded.';
 
 export function NotificationTemplatesPage() {
+  const dispatch = useAppDispatch();
+  const { data: templatesPayload, loading, error: fetchError } = useAppSelector((state) => selectCms(state).notificationTemplates);
   const { user } = useAuthContext();
   const canManage = hasPermission(user, PERMISSIONS.MARKETING_NOTIFICATIONS_MANAGE);
-  const [rows, setRows] = useState([]);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [appliedQuery, setAppliedQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [mappingExtra, setMappingExtra] = useState(emptyMapping);
   const [saving, setSaving] = useState(false);
+  const rows = templatesPayload?.data || [];
+  const meta = templatesPayload?.meta || { current_page: page + 1, last_page: 1, per_page: pageSize, total: 0 };
+  const error = actionError || fetchError;
 
   const searchMethods = useForm({ defaultValues: { query: '' } });
   const editorMethods = useForm({ resolver: zodResolver(EditorSchema), defaultValues: emptyEditorValues });
@@ -87,14 +91,10 @@ export function NotificationTemplatesPage() {
   const watchedNotificationTemplateDetail = editorMethods.watch('notification_template_detail');
   const watchedTemplateDetail = editorMethods.watch('template_detail');
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const result = await notificationTemplatesApi.list({ page: page + 1, per_page: pageSize, ...(appliedQuery ? { search: appliedQuery } : {}) });
-      setRows(result.data || []); setMeta(result.meta || { current_page: page + 1, last_page: 1, per_page: pageSize, total: 0 });
-    } catch (cause) { setError(errorText(cause)); }
-    finally { setLoading(false); }
-  }, [appliedQuery, page, pageSize]);
+  const load = useCallback(
+    () => dispatch(fetchNotificationTemplates({ page: page + 1, per_page: pageSize, ...(appliedQuery ? { search: appliedQuery } : {}) })),
+    [appliedQuery, dispatch, page, pageSize]
+  );
 
   useEffect(() => { if (canManage) load(); }, [canManage, load]);
 
@@ -111,7 +111,7 @@ export function NotificationTemplatesPage() {
   }, [editorMethods]);
 
   const openEditor = async (template) => {
-    setError(''); setNotice(''); setSelected(null); setEditorOpen(true);
+    setActionError(''); setNotice(''); setSelected(null); setEditorOpen(true);
     editorMethods.reset(emptyEditorValues);
     setMappingExtra(emptyMapping);
     try {
@@ -135,7 +135,7 @@ export function NotificationTemplatesPage() {
         notification_link: merged.notification_link || '',
         reason: '',
       });
-    } catch (cause) { setError(errorText(cause)); setEditorOpen(false); }
+    } catch (cause) { setActionError(errorText(cause)); setEditorOpen(false); }
   };
 
   const changeMappingScope = (nextLanguage, nextUserType) => {
@@ -146,7 +146,7 @@ export function NotificationTemplatesPage() {
 
   const save = editorMethods.handleSubmit(async (data) => {
     if (!selected) return;
-    setSaving(true); setError(''); setNotice('');
+    setSaving(true); setActionError(''); setNotice('');
     try {
       const mergedMapping = {
         ...mappingExtra,
@@ -169,7 +169,7 @@ export function NotificationTemplatesPage() {
       setEditorOpen(false);
       setNotice('Notification template saved. No notification was sent.');
       await load();
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
     finally { setSaving(false); }
   });
 
@@ -188,7 +188,7 @@ export function NotificationTemplatesPage() {
   return <DashboardContent>
     <Stack spacing={2.5}>
       <RbacPageHeader title="Notification templates" description="Edit existing transactional message templates, delivery channels, and language variants. This workspace does not send notifications." />
-      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {error && <Alert severity="error" onClose={() => { setActionError(''); dispatch(clearCmsErrors()); }}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card><CardContent>
         <Form methods={searchMethods} onSubmit={handleSearch}>
@@ -202,14 +202,14 @@ export function NotificationTemplatesPage() {
       <TableContainer component={Paper} variant="outlined"><Table size="small">
         <TableHead><TableRow><TableCell>Template</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Channels</TableCell><TableCell>Language variants</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
         <TableBody>
-          {loading && Array.from({ length: 5 }, (_, index) => <TableRow key={`loading-${index}`}><TableCell colSpan={6}><Skeleton /></TableCell></TableRow>)}
+          {loading && <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction statusCol={2} />}
           {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No notification templates match this search.</TableCell></TableRow>}
           {!loading && rows.map((template) => <TableRow hover key={template.id}>
             <TableCell><Typography variant="subtitle2">{template.label || readable(template.type)}</Typography><Typography variant="caption" color="text.secondary">{template.name || template.type}</Typography></TableCell>
-            <TableCell>{readable(template.type)}</TableCell><TableCell><Chip size="small" color={template.status ? 'success' : 'default'} label={template.status ? 'Enabled' : 'Disabled'} /></TableCell>
+            <TableCell>{readable(template.type)}</TableCell><TableCell><StatusChip status={template.status ? 'enabled' : 'disabled'} /></TableCell>
             <TableCell>{Object.entries(template.channels || {}).filter(([, enabled]) => Boolean(enabled)).map(([channel]) => readable(channel)).join(', ') || 'None enabled'}</TableCell>
             <TableCell>{[...new Set((template.mappings || []).map((item) => item.language))].map((locale) => locale.toUpperCase()).join(', ') || 'No content mappings'}</TableCell>
-            <TableCell align="right"><Button size="small" onClick={() => openEditor(template)}>Edit template</Button></TableCell>
+            <TableCell align="right"><ActionButton action="edit" onClick={() => openEditor(template)}>Edit template</ActionButton></TableCell>
           </TableRow>)}
         </TableBody>
       </Table><TablePagination component="div" count={meta.total} page={page} rowsPerPage={pageSize} onPageChange={(_event, nextPage) => setPage(nextPage)} onRowsPerPageChange={(event) => { setPage(0); setPageSize(Number(event.target.value)); }} rowsPerPageOptions={[10, 25, 50, 100]} /></TableContainer>

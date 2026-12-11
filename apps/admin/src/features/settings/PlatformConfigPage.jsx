@@ -26,7 +26,10 @@ import {
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchPlatformConfigOverview, selectSettings } from 'src/store/slices/settingsSlice';
 import { platformConfigApi } from './platformConfig.api';
 
 const PLATFORM_CONFIG_TABS = ['feature-flags', 'translations', 'transcode-profiles', 'approval-policies'];
@@ -48,10 +51,12 @@ const PolicySchema = zod.object({
 });
 
 export function PlatformConfigPage() {
+  const dispatch = useAppDispatch();
+  const { data, error: fetchError } = useAppSelector((state) => selectSettings(state).platformConfigOverview);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/settings/platform', PLATFORM_CONFIG_TABS, 'feature-flags');
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
   const flagMethods = useForm({
     resolver: zodResolver(FlagSchema),
@@ -66,14 +71,7 @@ export function PlatformConfigPage() {
     defaultValues: { domain: 'content', default_sla_hours: 24, escalation_role: 'platform_admin', is_active: true },
   });
 
-  const load = useCallback(async () => {
-    setError('');
-    try {
-      setData(await platformConfigApi.overview());
-    } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load platform configuration.');
-    }
-  }, []);
+  const load = useCallback(() => dispatch(fetchPlatformConfigOverview()), [dispatch]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -152,7 +150,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -205,8 +203,8 @@ export function PlatformConfigPage() {
                         <TableRow key={f.id}>
                           <TableCell>{f.flag_key}</TableCell>
                           <TableCell>{f.description || '—'}</TableCell>
-                          <TableCell><Chip size="small" label={f.is_enabled ? 'Enabled' : 'Disabled'} color={f.is_enabled ? 'success' : 'default'} /></TableCell>
-                          <TableCell><Button size="small" onClick={async () => { await platformConfigApi.saveFeatureFlag({ flag_key: f.flag_key, description: f.description, is_enabled: !f.is_enabled }); await load(); }}>Toggle</Button></TableCell>
+                          <TableCell><StatusChip status={f.is_enabled ? 'enabled' : 'disabled'} /></TableCell>
+                          <TableCell><ActionButton action={f.is_enabled ? 'disable' : 'enable'} onClick={async () => { await platformConfigApi.saveFeatureFlag({ flag_key: f.flag_key, description: f.description, is_enabled: !f.is_enabled }); await load(); }}>Toggle</ActionButton></TableCell>
                         </TableRow>
                       ))}
                       {(data?.feature_flags || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No feature flags configured.</TableCell></TableRow>}
@@ -237,7 +235,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -314,7 +312,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -394,7 +392,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -483,7 +481,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -547,7 +545,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -622,7 +620,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -702,7 +700,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -765,7 +763,7 @@ export function PlatformConfigPage() {
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >

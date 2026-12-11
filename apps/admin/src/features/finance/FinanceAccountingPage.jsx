@@ -11,7 +11,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   MenuItem,
   Stack,
   Tab,
@@ -25,12 +24,23 @@ import {
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAccountingOverview, selectFinance } from 'src/store/slices/financeSlice';
 import { accountingApi } from './accounting.api';
 
 function formatMinor(minor, currency = 'BDT') {
-  return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
+  const amount = Number(minor || 0) / 100;
+  const formatted = Math.abs(amount).toLocaleString('en-BD', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (String(currency || 'BDT').toUpperCase() === 'BDT') {
+    return amount < 0 ? `-৳${formatted}` : `৳${formatted}`;
+  }
+  return `${amount < 0 ? '-' : ''}${formatted} ${currency}`;
 }
 
 const FINANCE_TABS = ['trial-balance', 'settlements', 'ledger', 'ap-ar', 'tax-rules'];
@@ -57,15 +67,17 @@ const DocSchema = zod.object({
 });
 
 export function FinanceAccountingPage() {
+  const dispatch = useAppDispatch();
+  const { data: overview, error: fetchError } = useAppSelector((state) => selectFinance(state).accounting);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/finance/accounting', FINANCE_TABS, 'trial-balance');
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
-  const [overview, setOverview] = useState(null);
   const [taxRules, setTaxRules] = useState([]);
   const [settlements, setSettlements] = useState([]);
   const [glEntries, setGlEntries] = useState([]);
   const [documents, setDocuments] = useState([]);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
   const periodMethods = useForm({ defaultValues: { period: new Date().toISOString().slice(0, 7) } });
   const taxMethods = useForm({ resolver: zodResolver(TaxRuleSchema), defaultValues: defaultTaxForm });
@@ -76,40 +88,39 @@ export function FinanceAccountingPage() {
   const watchedTaxName = taxMethods.watch('name');
 
   const loadAll = useCallback(async () => {
-    setError('');
+    setActionError('');
     try {
-      const [ov, tr, st, gl, dc] = await Promise.all([
-        accountingApi.overview({ period }),
+      const [, tr, st, gl, dc] = await Promise.all([
+        dispatch(fetchAccountingOverview({ period })),
         accountingApi.taxRules(),
         accountingApi.settlements({ page: 1 }),
         accountingApi.glEntries({ period, page: 1 }),
         accountingApi.documents({ page: 1 }),
       ]);
-      setOverview(ov);
       setTaxRules(tr || []);
       setSettlements(st?.data || []);
       setGlEntries(gl?.data || []);
       setDocuments(dc?.data || []);
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load accounting workspace.');
+      setActionError(e?.response?.data?.message || e?.message || 'Unable to load accounting workspace.');
     }
-  }, [period]);
+  }, [dispatch, period]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
   const handlePeriodAction = async (action) => {
-    setError('');
+    setActionError('');
     try {
       await accountingApi.transitionPeriod({ period, action });
       setNotice(`Period ${period} updated (${action}).`);
       await loadAll();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Period update failed.');
+      setActionError(e?.response?.data?.message || e?.message || 'Period update failed.');
     }
   };
 
   const handleSaveTax = taxMethods.handleSubmit(async (data) => {
-    setError('');
+    setActionError('');
     try {
       await accountingApi.saveTaxRule({
         ...data,
@@ -119,12 +130,12 @@ export function FinanceAccountingPage() {
       taxMethods.reset(defaultTaxForm);
       await loadAll();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to save tax rule.');
+      setActionError(e?.response?.data?.message || e?.message || 'Failed to save tax rule.');
     }
   });
 
   const handleCreateDoc = docMethods.handleSubmit(async (data) => {
-    setError('');
+    setActionError('');
     try {
       await accountingApi.storeDocument({
         ...data,
@@ -137,7 +148,7 @@ export function FinanceAccountingPage() {
       docMethods.reset(defaultDocForm);
       await loadAll();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to create document.');
+      setActionError(e?.response?.data?.message || e?.message || 'Failed to create document.');
     }
   });
 
@@ -170,7 +181,7 @@ export function FinanceAccountingPage() {
                     a.click();
                     URL.revokeObjectURL(url);
                   } catch (err) {
-                    setError(err?.response?.data?.message || err?.message || 'Failed to export GL CSV.');
+                    setActionError(err?.response?.data?.message || err?.message || 'Failed to export GL CSV.');
                   }
                 }}
               >
@@ -199,7 +210,7 @@ export function FinanceAccountingPage() {
                 <Typography variant="h6" sx={{ mb: 2 }}>Financial Periods</Typography>
                 <Stack direction="row" spacing={1} flexWrap="wrap">
                   {(overview?.periods || []).map((p) => (
-                    <Chip key={p.id} label={`${p.period}: ${p.status}`} color={p.status === 'locked' ? 'error' : p.status === 'closed' ? 'warning' : 'success'} />
+                    <StatusChip key={p.id} status={p.status} label={`${p.period}: ${p.status}`} color={p.status === 'locked' ? 'error' : p.status === 'closed' ? 'warning' : 'success'} />
                   ))}
                   {(overview?.periods || []).length === 0 && <Typography variant="body2" color="text.secondary">All periods default to open until closed or locked.</Typography>}
                 </Stack>
@@ -270,10 +281,10 @@ export function FinanceAccountingPage() {
                         <TableCell>{formatMinor(b.total_fee_minor, b.currency)}</TableCell>
                         <TableCell>{formatMinor(b.total_net_minor, b.currency)}</TableCell>
                         <TableCell>{b.matched_count} / {b.mismatch_count}</TableCell>
-                        <TableCell><Chip size="small" label={b.status} /></TableCell>
+                        <TableCell><StatusChip status={b.status} /></TableCell>
                         <TableCell>
                           {b.status !== 'posted' && (
-                            <Button size="small" onClick={async () => { await accountingApi.postSettlement(b.id); await loadAll(); }}>Post to GL</Button>
+                            <ActionButton action="post" onClick={async () => { await accountingApi.postSettlement(b.id); await loadAll(); }}>Post to GL</ActionButton>
                           )}
                         </TableCell>
                       </TableRow>
@@ -346,13 +357,13 @@ export function FinanceAccountingPage() {
                           <TableCell>{d.counterparty_name}</TableCell>
                           <TableCell>{formatMinor(d.total_minor, d.currency)}</TableCell>
                           <TableCell>{formatMinor(d.settled_minor, d.currency)}</TableCell>
-                          <TableCell><Chip size="small" label={d.status} /></TableCell>
+                          <TableCell><StatusChip status={d.status} /></TableCell>
                           <TableCell>
                             {d.status === 'pending_approval' && (
-                              <Button size="small" onClick={async () => { await accountingApi.reviewDocument(d.id, { decision: 'approve', note: 'Approved' }); await loadAll(); }}>Approve</Button>
+                              <ActionButton action="approve" onClick={async () => { await accountingApi.reviewDocument(d.id, { decision: 'approve', note: 'Approved' }); await loadAll(); }}>Approve</ActionButton>
                             )}
                             {d.status === 'approved' && (
-                              <Button size="small" onClick={async () => { await accountingApi.settleDocument(d.id, { amount_minor: Number(d.total_minor) - Number(d.settled_minor) }); await loadAll(); }}>Settle</Button>
+                              <ActionButton action="settle" onClick={async () => { await accountingApi.settleDocument(d.id, { amount_minor: Number(d.total_minor) - Number(d.settled_minor) }); await loadAll(); }}>Settle</ActionButton>
                             )}
                           </TableCell>
                         </TableRow>
@@ -399,7 +410,7 @@ export function FinanceAccountingPage() {
                           <TableCell>{r.name}</TableCell>
                           <TableCell>{r.scope}</TableCell>
                           <TableCell>{(Number(r.rate_bps) / 100).toFixed(2)}%</TableCell>
-                          <TableCell><Chip size="small" label={r.is_active ? 'Active' : 'Disabled'} color={r.is_active ? 'success' : 'default'} /></TableCell>
+                          <TableCell><StatusChip status={r.is_active ? 'active' : 'disabled'} /></TableCell>
                         </TableRow>
                       ))}
                       {taxRules.length === 0 && <TableRow><TableCell colSpan={5} align="center">No tax rules configured.</TableCell></TableRow>}
@@ -425,7 +436,7 @@ export function FinanceAccountingPage() {
                       const rep = await accountingApi.reconciliationReport({ period });
                       setNotice(`Reconciliation (${rep.period}): ${rep.collected_payments?.length || 0} currency payment groups, ${rep.trial_balance?.length || 0} GL accounts, ${rep.open_ap_ar?.length || 0} open AP/AR groups.`);
                     } catch (err) {
-                      setError(err?.response?.data?.message || err?.message || 'Failed to load reconciliation report.');
+                      setActionError(err?.response?.data?.message || err?.message || 'Failed to load reconciliation report.');
                     }
                   }}
                 >
@@ -442,7 +453,7 @@ export function FinanceAccountingPage() {
                       await accountingApi.savePolicy({ policy_key: key.trim(), policy_value: { account_code: account.trim() } });
                       setNotice(`Accounting policy [${key.trim()}] saved.`);
                     } catch (err) {
-                      setError(err?.response?.data?.message || err?.message || 'Failed to save accounting policy.');
+                      setActionError(err?.response?.data?.message || err?.message || 'Failed to save accounting policy.');
                     }
                   }}
                 >
@@ -458,9 +469,9 @@ export function FinanceAccountingPage() {
                     try {
                       await accountingApi.reviewAdjustment(aid.trim(), { decision: 'approve', note: note.trim() });
                       setNotice(`Accounting adjustment ${aid} approved and posted to GL.`);
-                      await load();
+                      await loadAll();
                     } catch (err) {
-                      setError(err?.response?.data?.message || err?.message || 'Failed to approve adjustment.');
+                      setActionError(err?.response?.data?.message || err?.message || 'Failed to approve adjustment.');
                     }
                   }}
                 >

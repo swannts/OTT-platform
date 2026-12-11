@@ -26,6 +26,10 @@ import {
   Typography,
 } from '@mui/material';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { ActionButton, StatusChip } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchContentIntelligence, selectAnalytics } from 'src/store/slices/analyticsSlice';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
   AnalyticsDateFilterBar,
@@ -40,6 +44,8 @@ import { ContentAutocompleteSelector } from './components/ContentAutocompleteSel
 const TABS = ['overview', 'retention', 'series', 'profitability'];
 
 export function ContentIntelligencePage() {
+  const dispatch = useAppDispatch();
+  const { data, loading, error: fetchError } = useAppSelector((state) => selectAnalytics(state).content);
   const searchParams = useSearchParams();
   const initialTab = TABS.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview';
   const [tab, setTab] = useState(initialTab);
@@ -47,9 +53,8 @@ export function ContentIntelligencePage() {
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [contentType, setContentType] = useState('');
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const error = actionError || fetchError;
 
   const [retSelected, setRetSelected] = useState(null);
   const [compareSelected, setCompareSelected] = useState(null);
@@ -64,19 +69,12 @@ export function ContentIntelligencePage() {
 
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [profData, setProfData] = useState(null);
+  const [profLoading, setProfLoading] = useState(false);
 
-  const loadContent = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await analyticsHubApi.content({ from, to, content_type: contentType || undefined });
-      setData(res);
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load content intelligence.');
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to, contentType]);
+  const loadContent = useCallback(() => {
+    setActionError('');
+    return dispatch(fetchContentIntelligence({ from, to, content_type: contentType || undefined }));
+  }, [contentType, dispatch, from, to]);
 
   useEffect(() => {
     const id = setTimeout(() => { loadContent(); }, 0);
@@ -107,10 +105,10 @@ export function ContentIntelligencePage() {
 
   const loadRetention = async (selected = retSelected, version = retVersion, compare = compareSelected) => {
     if (!selected) {
-      setError('Select a content title first.');
+      setActionError('Select a content title first.');
       return;
     }
-    setError('');
+    setActionError('');
     setPreviewInfo(null);
     try {
       const [primary, secondary] = await Promise.all([
@@ -134,29 +132,32 @@ export function ContentIntelligencePage() {
       setRetData(primary);
       setCompareRetData(secondary);
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load video retention.');
+      setActionError(err?.response?.data?.message || err?.message || 'Unable to load video retention.');
     }
   };
 
   const loadSeries = async () => {
     if (!seriesSelected) {
-      setError('Select a TV series first.');
+      setActionError('Select a TV series first.');
       return;
     }
-    setError('');
+    setActionError('');
     try {
       setSeriesData(await analyticsHubApi.seriesProgression(String(seriesSelected.content_id), { from, to }));
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load series progression.');
+      setActionError(err?.response?.data?.message || err?.message || 'Unable to load series progression.');
     }
   };
 
   const loadProfitability = async () => {
-    setError('');
+    setProfLoading(true);
+    setActionError('');
     try {
       setProfData(await analyticsHubApi.profitability({ period }));
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load content profitability.');
+      setActionError(err?.response?.data?.message || err?.message || 'Unable to load content profitability.');
+    } finally {
+      setProfLoading(false);
     }
   };
 
@@ -263,43 +264,46 @@ export function ContentIntelligencePage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {(data?.leaderboard || []).map((row) => (
-                        <TableRow key={`${row.content_type}-${row.content_id}`}>
-                          <TableCell>
-                            <Stack direction="row" spacing={1.25} alignItems="center">
-                              <Avatar variant="rounded" src={row.poster_url || undefined} sx={{ width: 28, height: 36 }}>
-                                {String(row.title || '?').slice(0, 1)}
-                              </Avatar>
-                              <Box>
-                                <Typography variant="subtitle2">{row.title || `${row.content_type} #${row.content_id}`}</Typography>
-                                <Typography variant="caption" color="text.secondary">{row.content_type} · #{row.content_id}</Typography>
-                              </Box>
-                            </Stack>
-                          </TableCell>
-                          <TableCell>{row.impressions}</TableCell>
-                          <TableCell>{row.playback_starts}</TableCell>
-                          <TableCell>{row.qualified_views}</TableCell>
-                          <TableCell>{row.unique_viewers ?? 0}</TableCell>
-                          <TableCell>{row.watch_hours}</TableCell>
-                          <TableCell>{row.completion_rate_pct !== null ? `${row.completion_rate_pct}%` : '—'}</TableCell>
-                          <TableCell>{row.playback_errors}</TableCell>
-                          <TableCell>
-                            <Button
-                              size="small"
-                              onClick={() => {
-                                const sel = { content_type: row.content_type, content_id: row.content_id, title: row.title, poster_url: row.poster_url };
-                                setRetSelected(sel);
-                                handleTabChange(null, 'retention');
-                                void loadRetention(sel, 'v1', compareSelected);
-                              }}
-                            >
-                              Retention
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {(data?.leaderboard || []).length === 0 && (
+                      {loading ? (
+                        <TableSkeletonRows columns={9} rows={5} hasAvatar hasAction />
+                      ) : (data?.leaderboard || []).length === 0 ? (
                         <TableRow><TableCell colSpan={9} align="center">No rolled-up content metrics in this window.</TableCell></TableRow>
+                      ) : (
+                        (data?.leaderboard || []).map((row) => (
+                          <TableRow key={`${row.content_type}-${row.content_id}`}>
+                            <TableCell>
+                              <Stack direction="row" spacing={1.25} alignItems="center">
+                                <Avatar variant="rounded" src={row.poster_url || undefined} sx={{ width: 28, height: 36 }}>
+                                  {String(row.title || '?').slice(0, 1)}
+                                </Avatar>
+                                <Box>
+                                  <Typography variant="subtitle2">{row.title || `${row.content_type} #${row.content_id}`}</Typography>
+                                  <Typography variant="caption" color="text.secondary">{row.content_type} · #{row.content_id}</Typography>
+                                </Box>
+                              </Stack>
+                            </TableCell>
+                            <TableCell>{row.impressions}</TableCell>
+                            <TableCell>{row.playback_starts}</TableCell>
+                            <TableCell>{row.qualified_views}</TableCell>
+                            <TableCell>{row.unique_viewers ?? 0}</TableCell>
+                            <TableCell>{row.watch_hours}</TableCell>
+                            <TableCell>{row.completion_rate_pct !== null ? `${row.completion_rate_pct}%` : '—'}</TableCell>
+                            <TableCell>{row.playback_errors}</TableCell>
+                            <TableCell>
+                              <ActionButton
+                                action="analytics"
+                                onClick={() => {
+                                  const sel = { content_type: row.content_type, content_id: row.content_id, title: row.title, poster_url: row.poster_url };
+                                  setRetSelected(sel);
+                                  handleTabChange(null, 'retention');
+                                  void loadRetention(sel, 'v1', compareSelected);
+                                }}
+                              >
+                                Retention
+                              </ActionButton>
+                            </TableCell>
+                          </TableRow>
+                        ))
                       )}
                     </TableBody>
                   </Table>
@@ -326,25 +330,26 @@ export function ContentIntelligencePage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {(data?.release_cohorts || []).map((rc) => (
-                        <TableRow key={`rc-${rc.content_type}-${rc.content_id}`}>
-                          <TableCell>{rc.title}</TableCell>
-                          <TableCell>{rc.release_date}</TableCell>
-                          <TableCell>
-                            <Chip
-                              size="small"
-                              label={`${rc.exposure_days}d · ${rc.cohort_status === 'complete_7d' ? 'Complete' : 'Incomplete'}`}
-                              color={rc.cohort_status === 'complete_7d' ? 'success' : 'warning'}
-                              variant="outlined"
-                            />
-                          </TableCell>
-                          <TableCell>{rc.qualified_views}</TableCell>
-                          <TableCell>{rc.watch_hours}</TableCell>
-                          <TableCell>{rc.completion_rate_pct !== null ? `${rc.completion_rate_pct}%` : '—'}</TableCell>
-                        </TableRow>
-                      ))}
-                      {(data?.release_cohorts || []).length === 0 && (
+                      {loading ? (
+                        <TableSkeletonRows columns={6} rows={5} hasAction={false} statusCol={2} />
+                      ) : (data?.release_cohorts || []).length === 0 ? (
                         <TableRow><TableCell colSpan={6} align="center">No release-cohort data available yet.</TableCell></TableRow>
+                      ) : (
+                        (data?.release_cohorts || []).map((rc) => (
+                          <TableRow key={`rc-${rc.content_type}-${rc.content_id}`}>
+                            <TableCell>{rc.title}</TableCell>
+                            <TableCell>{rc.release_date}</TableCell>
+                            <TableCell>
+                              <StatusChip
+                                status={rc.cohort_status === 'complete_7d' ? 'complete' : 'partial'}
+                                label={`${rc.exposure_days}d · ${rc.cohort_status === 'complete_7d' ? 'Complete' : 'Incomplete'}`}
+                              />
+                            </TableCell>
+                            <TableCell>{rc.qualified_views}</TableCell>
+                            <TableCell>{rc.watch_hours}</TableCell>
+                            <TableCell>{rc.completion_rate_pct !== null ? `${rc.completion_rate_pct}%` : '—'}</TableCell>
+                          </TableRow>
+                        ))
                       )}
                     </TableBody>
                   </Table>
@@ -453,8 +458,8 @@ export function ContentIntelligencePage() {
                             <TableCell>{b.seek_forward_count} / {b.seek_backward_count}</TableCell>
                             <TableCell>{b.abandonment_count}</TableCell>
                             <TableCell>
-                              <Button
-                                size="small"
+                              <ActionButton
+                                action="preview"
                                 onClick={async () => {
                                   const res = await analyticsHubApi.previewPosition({
                                     content_type: retData.content_type,
@@ -465,7 +470,7 @@ export function ContentIntelligencePage() {
                                 }}
                               >
                                 Preview
-                              </Button>
+                              </ActionButton>
                             </TableCell>
                           </TableRow>
                         ))}
@@ -539,29 +544,32 @@ export function ContentIntelligencePage() {
                       </TableRow>
                     </TableHead>
                 <TableBody>
-                  {(profData?.items || []).map((item, idx) => (
-                    <TableRow key={`${item.content_type}-${item.content_id}-${idx}`}>
-                      <TableCell>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Avatar variant="rounded" src={item.poster_url || undefined} sx={{ width: 24, height: 32 }}>
-                            {String(item.title || '?').slice(0, 1)}
-                          </Avatar>
-                          <Box>
-                            <Typography variant="body2">{item.title || `${item.content_type} #${item.content_id}`}</Typography>
-                            <Typography variant="caption" color="text.secondary">{item.content_type} · #{item.content_id}</Typography>
-                          </Box>
-                        </Stack>
-                      </TableCell>
-                      <TableCell>{formatBdtMinor(item.revenue_minor)}</TableCell>
-                      <TableCell>{formatBdtMinor(item.royalty_cost_minor)}</TableCell>
-                      <TableCell>{formatBdtMinor(item.allocated_cost_minor)}</TableCell>
-                      <TableCell>{formatBdtMinor(item.contribution_profit_minor)}</TableCell>
-                      <TableCell>{item.roi_pct !== null ? `${item.roi_pct}%` : '—'}</TableCell>
-                      <TableCell><Chip size="small" label={item.cost_completeness} /></TableCell>
-                    </TableRow>
-                  ))}
-                  {(profData?.items || []).length === 0 && (
+                  {profLoading ? (
+                    <TableSkeletonRows columns={7} rows={5} hasAvatar hasAction={false} statusCol={6} />
+                  ) : (profData?.items || []).length === 0 ? (
                     <TableRow><TableCell colSpan={7} align="center">No profitability records for {period}.</TableCell></TableRow>
+                  ) : (
+                    (profData?.items || []).map((item, idx) => (
+                      <TableRow key={`${item.content_type}-${item.content_id}-${idx}`}>
+                        <TableCell>
+                          <Stack direction="row" spacing={1} alignItems="center">
+                            <Avatar variant="rounded" src={item.poster_url || undefined} sx={{ width: 24, height: 32 }}>
+                              {String(item.title || '?').slice(0, 1)}
+                            </Avatar>
+                            <Box>
+                              <Typography variant="body2">{item.title || `${item.content_type} #${item.content_id}`}</Typography>
+                              <Typography variant="caption" color="text.secondary">{item.content_type} · #{item.content_id}</Typography>
+                            </Box>
+                          </Stack>
+                        </TableCell>
+                        <TableCell>{formatBdtMinor(item.revenue_minor)}</TableCell>
+                        <TableCell>{formatBdtMinor(item.royalty_cost_minor)}</TableCell>
+                        <TableCell>{formatBdtMinor(item.allocated_cost_minor)}</TableCell>
+                        <TableCell>{formatBdtMinor(item.contribution_profit_minor)}</TableCell>
+                        <TableCell>{item.roi_pct !== null ? `${item.roi_pct}%` : '—'}</TableCell>
+                        <TableCell><StatusChip status={item.cost_completeness} /></TableCell>
+                      </TableRow>
+                    ))
                   )}
                 </TableBody>
               </Table>

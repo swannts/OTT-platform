@@ -6,7 +6,6 @@ import {
   Box,
   Card,
   CardContent,
-  Chip,
   Stack,
   Table,
   TableBody,
@@ -18,21 +17,17 @@ import {
   Typography,
 } from '@mui/material';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { analyticsHubApi } from './analyticsHub.api';
+import { StatusChip } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchMetricDefinitions } from 'src/store/slices/analyticsSlice';
 
 export function MetricDefinitionsPage() {
-  const [rows, setRows] = useState([]);
+  const dispatch = useAppDispatch();
+  const { data: rowsData, error } = useAppSelector((state) => state.analytics.metricDefinitions);
+  const rows = rowsData || [];
   const [search, setSearch] = useState('');
-  const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setError('');
-    try {
-      setRows((await analyticsHubApi.metricDefinitions()) || []);
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load metric definitions.');
-    }
-  }, []);
+  const load = useCallback(() => dispatch(fetchMetricDefinitions()), [dispatch]);
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -81,7 +76,7 @@ export function MetricDefinitionsPage() {
                       <TableCell><code>{m.metric_key}</code></TableCell>
                       <TableCell>{m.display_name}</TableCell>
                       <TableCell>{m.module}</TableCell>
-                      <TableCell><Chip size="small" label={m.classification} color={m.classification === 'measured' ? 'success' : 'warning'} /></TableCell>
+                      <TableCell><StatusChip status={m.classification === 'measured' ? 'verified' : 'warning'} label={m.classification} /></TableCell>
                       <TableCell><code>{m.formula}</code></TableCell>
                       <TableCell>{m.data_source}</TableCell>
                       <TableCell>{m.limitations || '—'}</TableCell>

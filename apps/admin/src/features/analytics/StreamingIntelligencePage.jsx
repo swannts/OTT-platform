@@ -20,26 +20,20 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { analyticsHubApi } from './analyticsHub.api';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchStreamingIntelligence } from 'src/store/slices/analyticsSlice';
 import { AnalyticsKpiCard, AnalyticsSeriesChart } from './components/AnalyticsWidgets';
 
 export function StreamingIntelligencePage() {
+  const dispatch = useAppDispatch();
+  const { data, loading, error } = useAppSelector((state) => state.analytics.streaming);
   const [hours, setHours] = useState(24);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setData(await analyticsHubApi.streaming({ hours }));
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load streaming intelligence.');
-    } finally {
-      setLoading(false);
-    }
-  }, [hours]);
+  const load = useCallback(
+    () => dispatch(fetchStreamingIntelligence({ hours })),
+    [dispatch, hours]
+  );
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -245,7 +239,9 @@ export function StreamingIntelligencePage() {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Job</TableCell><TableCell>Status</TableCell><TableCell>Events Processed</TableCell><TableCell>Started</TableCell><TableCell>Finished</TableCell></TableRow></TableHead>
                 <TableBody>
-                    {data?.infrastructure?.last_rollup ? (
+                  {loading ? (
+                    <TableSkeletonRows columns={5} rows={2} hasAction={false} statusCol={1} />
+                  ) : data?.infrastructure?.last_rollup ? (
                     <TableRow>
                       <TableCell>{data.infrastructure.last_rollup.job_name}</TableCell>
                       <TableCell>{data.infrastructure.last_rollup.status}</TableCell>

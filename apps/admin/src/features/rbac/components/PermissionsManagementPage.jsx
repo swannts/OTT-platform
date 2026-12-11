@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -17,42 +17,29 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { rbacApi } from '../api/rbac.api';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchPermissions, selectRbac } from 'src/store/slices/rbacSlice';
 import { RbacPageHeader } from './RbacPageHeader';
 
 export function PermissionsManagementPage() {
-  const [permissions, setPermissions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const dispatch = useAppDispatch();
+  const { data: permissionsResult, loading, error } = useAppSelector((state) => selectRbac(state).permissions);
+  const permissions = useMemo(() => permissionsResult?.data || [], [permissionsResult]);
   const filterMethods = useForm({ defaultValues: { search: '', module: 'all' } });
   const search = useWatch({ control: filterMethods.control, name: 'search' }) || '';
   const selectedModule = useWatch({ control: filterMethods.control, name: 'module' }) || 'all';
 
   useEffect(() => {
-    let active = true;
     const searchTerm = search.trim();
-    rbacApi
-      .listPermissions({
+    dispatch(
+      fetchPermissions({
         ...(searchTerm ? { search: searchTerm } : {}),
         ...(selectedModule !== 'all' ? { module: selectedModule } : {}),
       })
-      .then((response) => {
-        if (active) {
-          setPermissions(response.data || []);
-          setError('');
-        }
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError.message || 'Permissions could not be loaded.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedModule, search]);
+    );
+  }, [dispatch, selectedModule, search]);
 
   const modules = useMemo(
     () => [...new Set(permissions.map((permission) => permission.module))],
@@ -76,8 +63,6 @@ export function PermissionsManagementPage() {
                 label="Search permissions"
                 fullWidth={false}
                 onChange={(event) => {
-                  setLoading(true);
-                  setError('');
                   filterMethods.setValue('search', event.target.value);
                 }}
               />
@@ -88,8 +73,6 @@ export function PermissionsManagementPage() {
                 sx={{ minWidth: 160 }}
                 aria-label="Filter by module"
                 onChange={(event) => {
-                  setLoading(true);
-                  setError('');
                   filterMethods.setValue('module', event.target.value);
                 }}
               >
@@ -113,7 +96,8 @@ export function PermissionsManagementPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {permissions.map((permission) => (
+                {loading && <TableSkeletonRows columns={4} rows={5} hasAvatar={false} hasAction={false} statusCol={2} />}
+                {!loading && permissions.map((permission) => (
                   <TableRow key={permission.name} hover>
                     <TableCell>
                       <Typography variant="subtitle2" sx={{ fontFamily: 'monospace' }}>
@@ -137,13 +121,6 @@ export function PermissionsManagementPage() {
                   <TableRow>
                     <TableCell colSpan={4} align="center">
                       No permissions match your filters.
-                    </TableCell>
-                  </TableRow>
-                )}
-                {loading && (
-                  <TableRow>
-                    <TableCell colSpan={4} align="center">
-                      Loading permission catalog…
                     </TableCell>
                   </TableRow>
                 )}

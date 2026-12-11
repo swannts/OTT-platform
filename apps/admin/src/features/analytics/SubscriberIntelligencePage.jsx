@@ -17,7 +17,9 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { analyticsHubApi } from './analyticsHub.api';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchSubscriberIntelligence } from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -28,23 +30,15 @@ import {
 } from './components/AnalyticsWidgets';
 
 export function SubscriberIntelligencePage() {
+  const dispatch = useAppDispatch();
+  const { data, loading, error } = useAppSelector((state) => state.analytics.subscribers);
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setData(await analyticsHubApi.subscribers({ from, to }));
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load subscriber intelligence.');
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to]);
+  const load = useCallback(
+    () => dispatch(fetchSubscriberIntelligence({ from, to })),
+    [dispatch, from, to]
+  );
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -120,15 +114,15 @@ export function SubscriberIntelligencePage() {
           </Grid>
           <Grid xs={12} lg={6}>
             <AnalyticsSeriesChart
-              title="Monthly Subscription ARPU Trend (BDT)"
+              title="Monthly Subscription ARPU Trend (৳)"
               subheader="Average revenue per paying subscriber per month"
               type="line"
               allowTypeSwitch
               loading={loading}
               categories={(data?.arpu_trend || []).map((r) => r.month)}
-              valueFormatter={(v) => `BDT ${Number(v).toLocaleString('en-BD')}`}
+              valueFormatter={(v) => `৳${Number(v).toLocaleString('en-BD')}`}
               series={[
-                { name: 'ARPU (BDT)', data: (data?.arpu_trend || []).map((r) => Number(r.arpu_minor || 0) / 100) },
+                { name: 'ARPU (৳)', data: (data?.arpu_trend || []).map((r) => Number(r.arpu_minor || 0) / 100) },
               ]}
             />
           </Grid>
@@ -214,15 +208,20 @@ export function SubscriberIntelligencePage() {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Status</TableCell><TableCell>Paid</TableCell><TableCell>Governed Complimentary</TableCell><TableCell>Trial</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {(data?.status_breakdown || []).map((row) => (
-                    <TableRow key={row.status}>
-                      <TableCell>{row.status}</TableCell>
-                      <TableCell>{row.paid_count}</TableCell>
-                      <TableCell>{row.governed_count}</TableCell>
-                      <TableCell>{row.trial_count}</TableCell>
-                    </TableRow>
-                  ))}
-                  {(data?.status_breakdown || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No subscription rows found.</TableCell></TableRow>}
+                  {loading ? (
+                    <TableSkeletonRows columns={4} rows={5} hasAction={false} />
+                  ) : (data?.status_breakdown || []).length === 0 ? (
+                    <TableRow><TableCell colSpan={4} align="center">No subscription rows found.</TableCell></TableRow>
+                  ) : (
+                    (data?.status_breakdown || []).map((row) => (
+                      <TableRow key={row.status}>
+                        <TableCell>{row.status}</TableCell>
+                        <TableCell>{row.paid_count}</TableCell>
+                        <TableCell>{row.governed_count}</TableCell>
+                        <TableCell>{row.trial_count}</TableCell>
+                      </TableRow>
+                    ))
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>

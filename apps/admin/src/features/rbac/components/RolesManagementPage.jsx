@@ -28,10 +28,19 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from '../permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  clearSliceErrors,
+  fetchPermissions,
+  fetchRoles,
+  selectRbac,
+} from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
@@ -44,13 +53,20 @@ const RoleSchema = zod.object({
 });
 
 export function RolesManagementPage() {
+  const dispatch = useAppDispatch();
+  const {
+    data: rolesResult,
+    loading: rolesLoading,
+    error: rolesError,
+  } = useAppSelector((state) => selectRbac(state).roles);
+  const {
+    data: permissionsResult,
+    loading: permissionsLoading,
+    error: permissionsError,
+  } = useAppSelector((state) => selectRbac(state).permissions);
   const { user, checkUserSession } = useAuthContext();
-  const [roles, setRoles] = useState([]);
-  const [permissionGroups, setPermissionGroups] = useState({});
   const [page, setPage] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [dialog, setDialog] = useState(false);
   const [history, setHistory] = useState(null);
@@ -65,41 +81,37 @@ export function RolesManagementPage() {
 
   const canCreateRoles = hasPermission(user, PERMISSIONS.ADMIN_ROLES_CREATE);
   const canUpdateRoles = hasPermission(user, PERMISSIONS.ADMIN_ROLES_UPDATE);
+  const canViewPermissions = hasPermission(user, PERMISSIONS.ADMIN_PERMISSIONS_VIEW);
   const canManagePermissions = hasPermission(user, PERMISSIONS.ADMIN_PERMISSIONS_MANAGE);
 
-  const load = useCallback(async () => {
-    return Promise.all([
-      rbacApi.listRoles({
-        search,
-        scope: scope === 'all' ? undefined : scope,
-        page: page + 1,
-        per_page: 25,
-      }),
-      hasPermission(user, PERMISSIONS.ADMIN_PERMISSIONS_VIEW)
-        ? rbacApi.listPermissions()
-        : Promise.resolve({ groups: {} }),
-    ]);
-  }, [page, scope, search, user]);
+  const roles = rolesResult?.data || [];
+  const total = rolesResult?.meta?.total || 0;
+  const permissionGroups = useMemo(
+    () => (canViewPermissions ? permissionsResult?.groups || {} : {}),
+    [canViewPermissions, permissionsResult]
+  );
+  const loading = rolesLoading || (canViewPermissions && permissionsLoading);
+  const error = actionError || rolesError || (canViewPermissions ? permissionsError : '');
+
+  const load = useCallback(() => {
+    const tasks = [
+      dispatch(
+        fetchRoles({
+          search,
+          scope: scope === 'all' ? undefined : scope,
+          page: page + 1,
+          per_page: 25,
+        })
+      ),
+    ];
+    if (canViewPermissions) {
+      tasks.push(dispatch(fetchPermissions()));
+    }
+    return Promise.all(tasks);
+  }, [canViewPermissions, dispatch, page, scope, search]);
 
   useEffect(() => {
-    let active = true;
-    load()
-      .then(([roleResponse, permissionResponse]) => {
-        if (!active) return;
-        setRoles(roleResponse.data || []);
-        setTotal(roleResponse.meta?.total || 0);
-        setPermissionGroups(permissionResponse.groups || {});
-        setError('');
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError.message || 'Roles could not be loaded.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    load();
   }, [load]);
 
   const permissionOptions = useMemo(() => Object.entries(permissionGroups), [permissionGroups]);
@@ -144,9 +156,8 @@ export function RolesManagementPage() {
   };
 
   const save = roleMethods.handleSubmit(async (data) => {
-    setLoading(true);
     setSaving(true);
-    setError('');
+    setActionError('');
     try {
       const payload = {
         title: data.title,
@@ -158,15 +169,10 @@ export function RolesManagementPage() {
       else await rbacApi.createRole(payload);
       setDialog(false);
       setNotice(selected ? 'Role updated.' : 'Role created.');
-      const [roleResponse, permissionResponse] = await load();
-      setRoles(roleResponse.data || []);
-      setTotal(roleResponse.meta?.total || 0);
-      setPermissionGroups(permissionResponse.groups || {});
-      setLoading(false);
+      await load();
       await checkUserSession();
     } catch (saveError) {
-      setError(saveError.message || 'The role could not be saved.');
-      setLoading(false);
+      setActionError(saveError.message || 'The role could not be saved.');
     } finally {
       setSaving(false);
     }
@@ -174,19 +180,13 @@ export function RolesManagementPage() {
 
   const removeRole = async (role) => {
     if (!window.confirm(`Delete the custom role “${role.title}”?`)) return;
-    setLoading(true);
-    setError('');
+    setActionError('');
     try {
       await rbacApi.deleteRole(role.id);
       setNotice('Role deleted.');
-      const [roleResponse, permissionResponse] = await load();
-      setRoles(roleResponse.data || []);
-      setTotal(roleResponse.meta?.total || 0);
-      setPermissionGroups(permissionResponse.groups || {});
-      setLoading(false);
+      await load();
     } catch (deleteError) {
-      setError(deleteError.message || 'The role could not be deleted.');
-      setLoading(false);
+      setActionError(deleteError.message || 'The role could not be deleted.');
     }
   };
 
@@ -194,7 +194,7 @@ export function RolesManagementPage() {
     try {
       setHistory(await rbacApi.getRole(role.id));
     } catch (historyError) {
-      setError(historyError.message || 'Role details could not be loaded.');
+      setActionError(historyError.message || 'Role details could not be loaded.');
     }
   };
 
@@ -217,7 +217,13 @@ export function RolesManagementPage() {
       />
       <Stack spacing={2}>
         {error && (
-          <Alert severity="error" onClose={() => setError('')}>
+          <Alert
+            severity="error"
+            onClose={() => {
+              setActionError('');
+              dispatch(clearSliceErrors());
+            }}
+          >
             {error}
           </Alert>
         )}
@@ -235,8 +241,6 @@ export function RolesManagementPage() {
                 size="small"
                 fullWidth={false}
                 onChange={(event) => {
-                  setLoading(true);
-                  setError('');
                   filterMethods.setValue('search', event.target.value);
                   setPage(0);
                 }}
@@ -247,8 +251,6 @@ export function RolesManagementPage() {
                 fullWidth={false}
                 sx={{ minWidth: 160 }}
                 onChange={(event) => {
-                  setLoading(true);
-                  setError('');
                   filterMethods.setValue('scope', event.target.value);
                   setPage(0);
                 }}
@@ -272,7 +274,8 @@ export function RolesManagementPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {roles.map((role) => (
+                {loading && <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction statusCol={1} />}
+                {!loading && roles.map((role) => (
                   <TableRow key={role.id} hover>
                     <TableCell>
                       <Typography variant="subtitle2">{role.title}</Typography>
@@ -287,11 +290,7 @@ export function RolesManagementPage() {
                           label={role.is_system ? 'System' : 'Custom'}
                           variant="outlined"
                         />
-                        <Chip
-                          size="small"
-                          color={role.is_active ? 'success' : 'default'}
-                          label={role.is_active ? 'Active' : 'Inactive'}
-                        />
+                        <StatusChip status={role.is_active ? 'active' : 'inactive'} />
                       </Stack>
                     </TableCell>
                     <TableCell>{role.permissions?.length || 0}</TableCell>
@@ -330,13 +329,6 @@ export function RolesManagementPage() {
                     </TableCell>
                   </TableRow>
                 )}
-                {loading && (
-                  <TableRow>
-                    <TableCell colSpan={5} align="center">
-                      Loading roles…
-                    </TableCell>
-                  </TableRow>
-                )}
               </TableBody>
             </Table>
           </TableContainer>
@@ -345,8 +337,6 @@ export function RolesManagementPage() {
             count={total}
             page={page}
             onPageChange={(_, nextPage) => {
-              setLoading(true);
-              setError('');
               setPage(nextPage);
             }}
             rowsPerPage={25}

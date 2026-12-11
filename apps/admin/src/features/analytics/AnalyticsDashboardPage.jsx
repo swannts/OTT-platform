@@ -17,7 +17,6 @@ import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -33,10 +32,14 @@ import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 import { Chart, useChart } from 'src/components/chart';
+import { ChartCardSkeleton, KpiRowSkeleton, TableSkeletonRows } from 'src/components/skeletons';
+import { ActionButton, StatusChip } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAnalyticsOverview, fetchAnalyticsReports, selectAnalytics } from 'src/store/slices/analyticsSlice';
 import { analyticsApi } from './analytics.api';
 
 const GROUPS = [
@@ -156,16 +159,22 @@ function AnalyticsTrendChart({ title, description, rows, series, categoryKey = '
   </Card>;
 }
 
-function DataTable({ title, columns, rows, keyField }) {
+function DataTable({ title, columns, rows, keyField, loading = false }) {
   return <Card sx={{ mt: 2, border: 1, borderColor: 'divider', boxShadow: 'none' }}>
     <CardContent sx={{ p: 0 }}>
       <Typography variant="subtitle1" sx={{ px: 2.5, py: 2, fontWeight: 650 }}>{title}</Typography>
       <Divider />
-      {!rows?.length ? <Typography color="text.secondary" sx={{ p: 2.5 }}>No qualifying data for this period.</Typography> :
+      {!loading && !rows?.length ? <Typography color="text.secondary" sx={{ p: 2.5 }}>No qualifying data for this period.</Typography> :
         <TableContainer>
           <Table size="small" sx={{ minWidth: 480 }}>
             <TableHead><TableRow>{columns.map((column) => <TableCell key={column.key} sx={{ fontWeight: 650, color: 'text.secondary' }}>{column.label}</TableCell>)}</TableRow></TableHead>
-            <TableBody>{rows.map((row, index) => <TableRow hover key={row[keyField] || `${title}-${index}`}>{columns.map((column) => <TableCell key={column.key}>{row[column.key] ?? '—'}</TableCell>)}</TableRow>)}</TableBody>
+            <TableBody>
+              {loading ? (
+                <TableSkeletonRows columns={columns.length} rows={5} hasAction={false} />
+              ) : (
+                rows.map((row, index) => <TableRow hover key={row[keyField] || `${title}-${index}`}>{columns.map((column) => <TableCell key={column.key}>{row[column.key] ?? '—'}</TableCell>)}</TableRow>)
+              )}
+            </TableBody>
           </Table>
         </TableContainer>}
     </CardContent>
@@ -180,19 +189,24 @@ function SectionHeading({ title }) {
 }
 
 export function AnalyticsDashboardPage() {
+  const dispatch = useAppDispatch();
+  const { data, loading: overviewLoading, error: overviewError } = useAppSelector((state) => selectAnalytics(state).overview);
+  const { data: reportsPayload, loading: reportsLoading, error: reportsError } = useAppSelector((state) => selectAnalytics(state).reports);
   const { user } = useAuthContext();
   const permissions = GROUPS.filter((group) => hasPermission(user, group.permission));
   const canExport = hasPermission(user, PERMISSIONS.ANALYTICS_EXPORT);
   const [selectedGroup, setSelectedGroup] = useState('audience');
   const [appliedRange, setAppliedRange] = useState({ from: priorMonth, to: today });
   const [appliedFilters, setAppliedFilters] = useState({});
-  const [data, setData] = useState(null);
   const [realtime, setRealtime] = useState(null);
-  const [reports, setReports] = useState([]);
-  const [reportsBusy, setReportsBusy] = useState(false);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState('');
+  const [actionReportsBusy, setActionReportsBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const reports = Array.isArray(reportsPayload) ? reportsPayload : (reportsPayload?.data || []);
+  const busy = overviewLoading || actionBusy;
+  const reportsBusy = reportsLoading || actionReportsBusy;
+  const error = actionError || overviewError || reportsError;
   const filterMethods = useForm({
     defaultValues: {
       from: priorMonth,
@@ -234,45 +248,19 @@ export function AnalyticsDashboardPage() {
   };
 
   const loadDashboard = useCallback(async () => {
-    const result = await analyticsApi.dashboard({ ...appliedRange, ...appliedFilters });
-    const reportPage = canExport ? await analyticsApi.reports() : null;
-    return { result, reportPage };
-  }, [appliedRange, appliedFilters, canExport]);
+    setActionError('');
+    const tasks = [dispatch(fetchAnalyticsOverview({ ...appliedRange, ...appliedFilters }))];
+    if (canExport) tasks.push(dispatch(fetchAnalyticsReports()));
+    await Promise.all(tasks);
+  }, [appliedRange, appliedFilters, canExport, dispatch]);
 
   const refresh = useCallback(async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const { result, reportPage } = await loadDashboard();
-      setData(result);
-      if (reportPage) setReports(reportPage.data || []);
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
+    await loadDashboard();
   }, [loadDashboard]);
 
   useEffect(() => {
-    if (!canAccess) return undefined;
-
-    let active = true;
-    loadDashboard()
-      .then(({ result, reportPage }) => {
-        if (!active) return;
-        setData(result);
-        if (reportPage) setReports(reportPage.data || []);
-        setError('');
-      })
-      .catch((cause) => {
-        if (active) setError(errorText(cause));
-      })
-      .finally(() => {
-        if (active) setBusy(false);
-      });
-    return () => {
-      active = false;
-    };
+    if (!canAccess) return;
+    void loadDashboard();
   }, [canAccess, loadDashboard]);
 
   useEffect(() => {
@@ -294,39 +282,30 @@ export function AnalyticsDashboardPage() {
       const blob = await analyticsApi.export({ group, ...appliedRange, ...appliedFilters });
       const url = window.URL.createObjectURL(blob); const anchor = document.createElement('a');
       anchor.href = url; anchor.download = `ott-${group}-analytics-${appliedRange.from}-${appliedRange.to}.csv`; anchor.click(); window.URL.revokeObjectURL(url);
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
   };
 
   const refreshReports = async () => {
     if (!canExport) return;
-    setReportsBusy(true);
-    try {
-      const reportPage = await analyticsApi.reports();
-      setReports(reportPage.data || []);
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setReportsBusy(false);
-    }
+    setActionError('');
+    await dispatch(fetchAnalyticsReports());
   };
 
   const cancelReport = async (report) => {
-    setReportsBusy(true);
-    setError('');
+    setActionReportsBusy(true);
+    setActionError('');
     try {
       await analyticsApi.cancelReport(report.id);
       setNotice(`Report #${report.id} cancelled.`);
-      const reportPage = await analyticsApi.reports();
-      setReports(reportPage.data || []);
+      await dispatch(fetchAnalyticsReports());
     } catch (cause) {
-      setError(errorText(cause));
+      setActionError(errorText(cause));
     } finally {
-      setReportsBusy(false);
+      setActionReportsBusy(false);
     }
   };
 
   const applyPeriodFilters = filterMethods.handleSubmit((formData) => {
-    setBusy(true);
     setAppliedRange({ from: formData.from, to: formData.to });
     setAppliedFilters({
       content_type: formData.content_type,
@@ -336,13 +315,13 @@ export function AnalyticsDashboardPage() {
   });
 
   const schedule = scheduleMethods.handleSubmit(async (formData) => {
-    setBusy(true); setError(''); setNotice('');
+    setActionBusy(true); setActionError(''); setNotice('');
     try {
       await analyticsApi.scheduleReport({ group: formData.group, ...appliedRange, scheduled_at: new Date(formData.scheduled_at).toISOString() });
       setNotice('Aggregate report scheduled. It will appear here after the report runner processes it.');
       await refreshReports();
-    } catch (cause) { setError(errorText(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) { setActionError(errorText(cause)); }
+    finally { setActionBusy(false); }
   });
 
   const downloadReportCsv = async (report) => {
@@ -354,7 +333,7 @@ export function AnalyticsDashboardPage() {
       anchor.download = `ott-${report.metric_group}-report-${report.id}.csv`;
       anchor.click();
       window.URL.revokeObjectURL(url);
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
   };
 
   const downloadReport = async (id) => {
@@ -364,7 +343,7 @@ export function AnalyticsDashboardPage() {
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = window.URL.createObjectURL(blob); const anchor = document.createElement('a');
       anchor.href = url; anchor.download = `ott-${report.metric_group}-report-${report.date_from}-${report.date_to}.json`; anchor.click(); window.URL.revokeObjectURL(url);
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
   };
 
   if (!canAccess) return <DashboardContent><Alert severity="error">You do not have permission to view analytics.</Alert></DashboardContent>;
@@ -468,12 +447,12 @@ export function AnalyticsDashboardPage() {
       </CardContent>
     </Card>
 
-    {busy && !data && <Grid container spacing={2} sx={{ mb: 3 }}>
-      {[0, 1, 2, 3].map((item) => <Grid item xs={6} md={3} key={item}>
-        <Card sx={{ p: 2.5 }}><Skeleton variant="text" width="55%" height={24} /><Skeleton variant="text" width="42%" height={48} /></Card>
-      </Grid>)}
-      <Grid item xs={12}><Skeleton variant="rounded" height={220} /></Grid>
-    </Grid>}
+    {busy && !data && (
+      <Stack spacing={2} sx={{ mb: 3 }}>
+        <KpiRowSkeleton count={4} />
+        <ChartCardSkeleton height={240} />
+      </Stack>
+    )}
 
     <Card sx={{ mb: 3, border: 1, borderColor: 'divider', boxShadow: 'none' }}>
       <CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}>
@@ -549,19 +528,19 @@ export function AnalyticsDashboardPage() {
       </Form>
     </CardContent></Card>
     <Stack direction="row" justifyContent="flex-end" sx={{ mt: 2 }}><Button onClick={refreshReports} disabled={reportsBusy}>{reportsBusy ? 'Refreshing…' : 'Refresh report status'}</Button></Stack>
-    <DataTable title="Scheduled and generated reports" columns={[{ key: 'metric_group', label: 'Report' }, { key: 'date_from', label: 'From' }, { key: 'date_to', label: 'To' }, { key: 'scheduled_at', label: 'Scheduled' }, { key: 'status', label: 'Status' }, { key: 'attempt_display', label: 'Attempts' }, { key: 'claimed_at', label: 'Processing since' }, { key: 'generated_at', label: 'Generated' }, { key: 'error_code', label: 'Issue' }]} rows={reports.map((report) => ({ ...report, attempt_display: `${report.attempts ?? 0} / 3`, claimed_at: dateText(report.claimed_at), scheduled_at: dateText(report.scheduled_at), generated_at: dateText(report.generated_at) }))} keyField="id" />
+    <DataTable title="Scheduled and generated reports" loading={reportsBusy} columns={[{ key: 'metric_group', label: 'Report' }, { key: 'date_from', label: 'From' }, { key: 'date_to', label: 'To' }, { key: 'scheduled_at', label: 'Scheduled' }, { key: 'status', label: 'Status' }, { key: 'attempt_display', label: 'Attempts' }, { key: 'claimed_at', label: 'Processing since' }, { key: 'generated_at', label: 'Generated' }, { key: 'error_code', label: 'Issue' }]} rows={reports.map((report) => ({ ...report, status: <StatusChip status={report.status} />, attempt_display: `${report.attempts ?? 0} / 3`, claimed_at: dateText(report.claimed_at), scheduled_at: dateText(report.scheduled_at), generated_at: dateText(report.generated_at) }))} keyField="id" />
     <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
-      {reports.filter((report) => report.status === 'queued').map((report) => <Button key={report.id} size="small" color="error" disabled={reportsBusy} onClick={() => cancelReport(report)}>Cancel report #{report.id}</Button>)}
+      {reports.filter((report) => report.status === 'queued').map((report) => <ActionButton key={report.id} action="cancel" disabled={reportsBusy} onClick={() => cancelReport(report)}>Cancel report #{report.id}</ActionButton>)}
     </Stack>
     <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
       {reports.filter((report) => ['ready', 'completed'].includes(report.status)).map((report) => (
         <Stack key={report.id} direction="row" spacing={0.5}>
-          <Button size="small" variant="outlined" startIcon={<Iconify icon="solar:download-outline" />} onClick={() => downloadReportCsv(report)}>
+          <ActionButton action="download" startIcon={<Iconify icon="solar:download-outline" />} onClick={() => downloadReportCsv(report)}>
             Download CSV (#{report.id})
-          </Button>
-          <Button size="small" onClick={() => downloadReport(report.id)}>
+          </ActionButton>
+          <ActionButton action="download" onClick={() => downloadReport(report.id)}>
             Download JSON (#{report.id})
-          </Button>
+          </ActionButton>
         </Stack>
       ))}
     </Stack>

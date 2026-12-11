@@ -13,7 +13,6 @@ import {
   Card,
   CardContent,
   Checkbox,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -37,10 +36,13 @@ import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
 
 import { formatStr } from 'src/utils/format-time';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchSecurityGovernanceOverview, selectGovernance } from 'src/store/slices/governanceSlice';
 import { securityGovernanceApi } from './securityGovernance.api';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
@@ -51,12 +53,13 @@ const CaseSchema = zod.object({
 });
 
 export function SecurityGovernancePage() {
+  const dispatch = useAppDispatch();
+  const { data, error: fetchError } = useAppSelector((state) => selectGovernance(state).securityGovernanceOverview);
   const { user } = useAuthContext();
   const canManageSecurity = hasPermission(user, PERMISSIONS.SECURITY_GOVERNANCE_MANAGE);
   const canApproveSecurity = hasPermission(user, PERMISSIONS.SECURITY_GOVERNANCE_APPROVE);
   const canReviewAccess = hasPermission(user, PERMISSIONS.SECURITY_GOVERNANCE_APPROVE);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/governance/security', SECURITY_GOVERNANCE_TABS, 'cases');
-  const [data, setData] = useState(null);
   const [reviewSubjects, setReviewSubjects] = useState([]);
   const [reviewSearch, setReviewSearch] = useState('');
   const [selectedReviewStaffId, setSelectedReviewStaffId] = useState('');
@@ -129,14 +132,11 @@ export function SecurityGovernancePage() {
 
   const load = useCallback(async () => {
     setError('');
-    try {
-      const overview = await securityGovernanceApi.overview();
-      setData(overview);
-      mfaMethods.reset({ mfa_enforced: Boolean(overview?.mfa_enforced) });
-    } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load security governance.');
+    const action = await dispatch(fetchSecurityGovernanceOverview());
+    if (fetchSecurityGovernanceOverview.fulfilled.match(action)) {
+      mfaMethods.reset({ mfa_enforced: Boolean(action.payload?.mfa_enforced) });
     }
-  }, [mfaMethods]);
+  }, [dispatch, mfaMethods]);
 
   const loadSecurityCases = useCallback(async () => {
     const requestSequence = ++caseRequestSequence.current;
@@ -386,7 +386,7 @@ export function SecurityGovernancePage() {
           </Form>
         </Stack>
 
-        {error && <Alert severity="error">{error}</Alert>}
+        {(error || fetchError) && <Alert severity="error">{error || fetchError}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
         <Tabs value={tab} onChange={handleTabChange}>
@@ -443,16 +443,18 @@ export function SecurityGovernancePage() {
                       {securityCases.map((c) => (
                         <TableRow key={c.id}>
                           <TableCell>{c.case_type}</TableCell>
-                          <TableCell><Chip size="small" label={c.severity} /></TableCell>
+                          <TableCell><StatusChip status={c.severity} /></TableCell>
                           <TableCell>{c.summary}</TableCell>
-                          <TableCell><Chip size="small" label={c.status} /></TableCell>
+                          <TableCell><StatusChip status={c.status} /></TableCell>
                           <TableCell>
-                            {canApproveSecurity && c.status === 'open' && <Button size="small" onClick={() => { setCaseTransition({ id: c.id, status: 'investigating' }); setCaseTransitionNote(''); }}>Investigate</Button>}
-                            {canApproveSecurity && ['open', 'investigating'].includes(c.status) && <>
-                              <Button size="small" onClick={() => { setCaseTransition({ id: c.id, status: 'resolved' }); setCaseTransitionNote(''); }}>Resolve</Button>
-                              <Button size="small" color="error" onClick={() => { setCaseTransition({ id: c.id, status: 'dismissed' }); setCaseTransitionNote(''); }}>Dismiss</Button>
-                            </>}
-                            <Button size="small" onClick={() => showCaseHistory(c.id)}>{caseHistoryId === c.id ? 'Hide history' : 'History'}</Button>
+                            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                              {canApproveSecurity && c.status === 'open' && <ActionButton action="review" onClick={() => { setCaseTransition({ id: c.id, status: 'investigating' }); setCaseTransitionNote(''); }}>Investigate</ActionButton>}
+                              {canApproveSecurity && ['open', 'investigating'].includes(c.status) && <>
+                                <ActionButton action="resolve" onClick={() => { setCaseTransition({ id: c.id, status: 'resolved' }); setCaseTransitionNote(''); }}>Resolve</ActionButton>
+                                <ActionButton action="reject" onClick={() => { setCaseTransition({ id: c.id, status: 'dismissed' }); setCaseTransitionNote(''); }}>Dismiss</ActionButton>
+                              </>}
+                              <ActionButton action="history" onClick={() => showCaseHistory(c.id)}>{caseHistoryId === c.id ? 'Hide history' : 'History'}</ActionButton>
+                            </Stack>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -490,8 +492,8 @@ export function SecurityGovernancePage() {
                         <TableCell>{tp.grantee_email || tp.grantee_id}</TableCell>
                         <TableCell>{tp.permission}</TableCell>
                         <TableCell>{tp.expires_at}</TableCell>
-                        <TableCell><Chip size="small" label={tp.status} /></TableCell>
-                        <TableCell>{tp.status === 'pending_approval' && <Button size="small" onClick={async () => { await securityGovernanceApi.approveTempPermission(tp.id); await load(); }}>Approve</Button>}</TableCell>
+                        <TableCell><StatusChip status={tp.status} /></TableCell>
+                        <TableCell>{tp.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await securityGovernanceApi.approveTempPermission(tp.id); await load(); }}>Approve</ActionButton>}</TableCell>
                       </TableRow>
                     ))}
                     {(data?.temporary_permissions || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No temporary permissions.</TableCell></TableRow>}
@@ -515,7 +517,7 @@ export function SecurityGovernancePage() {
                         <TableCell>{d.delegate_email || d.delegate_id}</TableCell>
                         <TableCell>{d.domain}</TableCell>
                         <TableCell>{d.expires_at}</TableCell>
-                        <TableCell><Chip size="small" label={d.status} /></TableCell>
+                        <TableCell><StatusChip status={d.status} /></TableCell>
                       </TableRow>
                     ))}
                     {(data?.delegations || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No approval delegations.</TableCell></TableRow>}
@@ -538,7 +540,7 @@ export function SecurityGovernancePage() {
                         <TableCell>{s.email}</TableCell>
                         <TableCell>{s.name}</TableCell>
                         <TableCell>{s.last_used_at || s.created_at}</TableCell>
-                        <TableCell><Button size="small" color="error" onClick={async () => { await securityGovernanceApi.revokeSession(s.id); await load(); }}>Revoke</Button></TableCell>
+                        <TableCell><ActionButton action="revoke" onClick={async () => { await securityGovernanceApi.revokeSession(s.id); await load(); }}>Revoke</ActionButton></TableCell>
                       </TableRow>
                     ))}
                     {(data?.active_staff_sessions || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No active staff sessions.</TableCell></TableRow>}
@@ -565,8 +567,8 @@ export function SecurityGovernancePage() {
                   <Box key={campaign.id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
                     <Box><Typography variant="subtitle2">{campaign.name}</Typography><Typography variant="caption" color="text.secondary">Due {new Date(campaign.due_at).toLocaleString()} · Created by {campaign.creator_email || 'staff'}</Typography></Box>
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Chip size="small" label={`${Number(campaign.completed_items) + Number(campaign.waived_items)}/${campaign.total_items} resolved${Number(campaign.waived_items) ? ` · ${campaign.waived_items} waived` : ''}`} color={campaign.status === 'completed' ? 'success' : new Date(campaign.due_at) < new Date() ? 'error' : 'default'} />
-                      {canManageSecurity && <Button size="small" onClick={() => manageCampaign(campaign)}>Manage assignments</Button>}
+                      <StatusChip status={campaign.status === 'completed' ? 'completed' : new Date(campaign.due_at) < new Date() ? 'overdue' : 'default'} label={`${Number(campaign.completed_items) + Number(campaign.waived_items)}/${campaign.total_items} resolved${Number(campaign.waived_items) ? ` · ${campaign.waived_items} waived` : ''}`} />
+                      {canManageSecurity && <ActionButton action="manage" onClick={() => manageCampaign(campaign)}>Manage assignments</ActionButton>}
                     </Stack>
                   </Box>
                 ))}</Stack> : <Typography variant="body2" color="text.secondary">No review cycles have been created.</Typography>}
@@ -578,7 +580,7 @@ export function SecurityGovernancePage() {
                 <Stack spacing={1}>{reviewAssignments.map((assignment) => (
                   <Box key={assignment.id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
                     <Box><Typography variant="subtitle2">{`${assignment.first_name || ''} ${assignment.last_name || ''}`.trim() || assignment.email}</Typography><Typography variant="caption" color="text.secondary">{assignment.campaign_name} · due {new Date(assignment.due_at).toLocaleString()}</Typography></Box>
-                    <Button size="small" onClick={() => loadAssignedReview(assignment)}>Review access</Button>
+                    <ActionButton action="review" onClick={() => loadAssignedReview(assignment)}>Review access</ActionButton>
                   </Box>
                 ))}</Stack>
               </CardContent>
@@ -628,9 +630,9 @@ export function SecurityGovernancePage() {
                           <TableCell>{ar.staff_email || ar.subject_staff_id}</TableCell>
                           <TableCell>
                             <Stack direction="row" spacing={0.75} alignItems="center">
-                              <Chip size="small" label={ar.decision === 'revoke_required' ? 'Correction required' : ar.decision} color={ar.decision === 'revoke_required' ? 'warning' : 'success'} />
+                              <StatusChip status={ar.decision} label={ar.decision === 'revoke_required' ? 'Correction required' : undefined} />
                               {ar.remediation_status && ar.remediation_status !== 'none' && (
-                                <Chip size="small" variant="outlined" label={ar.remediation_status} color={ar.remediation_status === 'verified' ? 'success' : 'warning'} />
+                                <StatusChip status={ar.remediation_status} variant="outlined" />
                               )}
                             </Stack>
                           </TableCell>
@@ -639,9 +641,8 @@ export function SecurityGovernancePage() {
                             {ar.notes}
                             {ar.remediation_status === 'pending_remediation' && canApprove && Number(ar.subject_staff_id) !== Number(user?.id) && (
                               <Box sx={{ mt: 0.75 }}>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
+                                <ActionButton
+                                  action="verify"
                                   onClick={async () => {
                                     const notes = window.prompt('Verification notes for permission correction (min 5 chars):', 'Verified revoked roles/permissions');
                                     if (!notes || notes.trim().length < 5) return;
@@ -655,7 +656,7 @@ export function SecurityGovernancePage() {
                                   }}
                                 >
                                   Verify Remediation
-                                </Button>
+                                </ActionButton>
                               </Box>
                             )}
                           </TableCell>
@@ -722,7 +723,7 @@ export function SecurityGovernancePage() {
               return <Card variant="outlined" key={item.id}><CardContent><Stack spacing={1.5}>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
                   <Box><Typography variant="subtitle2">{subjectName}</Typography><Typography variant="caption" color="text.secondary">{item.subject_email} · Current reviewer: {reviewerName} · {item.status}</Typography></Box>
-                  {item.status === 'pending' && <Chip size="small" label="Pending" />}
+                  {item.status === 'pending' && <StatusChip status="pending" />}
                 </Stack>
                 {item.status === 'pending' && <>
                   <TextField select size="small" label="Reassign to reviewer" value={draft.reviewerId || ''} onChange={(event) => updateCampaignItemDraft(item.id, 'reviewerId', event.target.value)}>
@@ -735,11 +736,9 @@ export function SecurityGovernancePage() {
                   </Stack>
                 </>}
                 {item.status === 'pending_waiver' && canApprove && Number(item.waiver_requested_by) !== Number(user?.id) && Number(item.subject_staff_id) !== Number(user?.id) && (
-                  <Stack direction="row" spacing={1} justifyContent="flex-end">
-                    <Button
-                      size="small"
-                      variant="contained"
-                      color="success"
+                  <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                    <ActionButton
+                      action="approve"
                       onClick={async () => {
                         try {
                           await securityGovernanceApi.approveAccessReviewCampaignItemWaiver(managedCampaign.id, item.id, { decision: 'approve', reason: draft.reason || 'Independent waiver approved' });
@@ -752,10 +751,9 @@ export function SecurityGovernancePage() {
                       }}
                     >
                       Approve Waiver
-                    </Button>
-                    <Button
-                      size="small"
-                      color="error"
+                    </ActionButton>
+                    <ActionButton
+                      action="reject"
                       onClick={async () => {
                         try {
                           await securityGovernanceApi.approveAccessReviewCampaignItemWaiver(managedCampaign.id, item.id, { decision: 'reject', reason: draft.reason || 'Waiver rejected' });
@@ -768,7 +766,7 @@ export function SecurityGovernancePage() {
                       }}
                     >
                       Reject Waiver
-                    </Button>
+                    </ActionButton>
                   </Stack>
                 )}
               </Stack></CardContent></Card>;

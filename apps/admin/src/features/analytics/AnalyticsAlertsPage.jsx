@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   MenuItem,
   Stack,
   Table,
@@ -20,9 +19,11 @@ import {
   Typography,
 } from '@mui/material';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { ActionButton, StatusChip } from 'src/components/status';
 import { useAuthContext } from 'src/auth/hooks';
-import { hasPermission } from 'src/features/rbac/permissions.utils';
-import { PERMISSIONS } from 'src/features/rbac/permissions';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAnalyticsAlerts } from 'src/store/slices/analyticsSlice';
 import { analyticsHubApi } from './analyticsHub.api';
 
 const ALERT_METRICS = [
@@ -46,25 +47,24 @@ const ALERT_METRICS = [
 ];
 
 export function AnalyticsAlertsPage() {
+  const dispatch = useAppDispatch();
+  const { data: alertsData, error: fetchError } = useAppSelector((state) => state.analytics.alerts);
+  const data = alertsData || { rules: [], events: [] };
   const { user } = useAuthContext();
   const canManageAlerts = hasPermission(user, PERMISSIONS.OPERATIONS_INCIDENTS_MANAGE);
-  const [data, setData] = useState({ rules: [], events: [] });
   const [name, setName] = useState('');
   const [metricKey, setMetricKey] = useState('playback_error_rate_pct');
   const [warningThreshold, setWarningThreshold] = useState('5');
   const [criticalThreshold, setCriticalThreshold] = useState('20');
   const [severity, setSeverity] = useState('warning');
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
-  const load = useCallback(async () => {
-    setError('');
-    try {
-      setData((await analyticsHubApi.alerts({})) || { rules: [], events: [] });
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load analytics alerts.');
-    }
-  }, []);
+  const load = useCallback(() => {
+    setActionError('');
+    return dispatch(fetchAnalyticsAlerts());
+  }, [dispatch]);
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -74,7 +74,7 @@ export function AnalyticsAlertsPage() {
   const handleCreateRule = async (e) => {
     e.preventDefault();
     if (name.trim().length < 3) return;
-    setError('');
+    setActionError('');
     try {
       await analyticsHubApi.storeAlertRule({
         name: name.trim(),
@@ -87,7 +87,7 @@ export function AnalyticsAlertsPage() {
       setNotice('Alert threshold rule saved.');
       await load();
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to save alert rule.');
+      setActionError(err?.response?.data?.message || err?.message || 'Unable to save alert rule.');
     }
   };
 
@@ -141,15 +141,17 @@ export function AnalyticsAlertsPage() {
                       <TableCell>{ev.rule_name || ev.rule_id}</TableCell>
                       <TableCell>{ev.metric_key}</TableCell>
                       <TableCell>{ev.observed_value} / {ev.threshold_value}</TableCell>
-                      <TableCell><Chip size="small" label={ev.severity} color={ev.severity === 'critical' ? 'error' : 'warning'} /></TableCell>
-                      <TableCell><Chip size="small" label={ev.status} /></TableCell>
+                      <TableCell><StatusChip status={ev.severity} /></TableCell>
+                      <TableCell><StatusChip status={ev.status} /></TableCell>
                       <TableCell>
-                        {canManageAlerts && ev.status === 'open' && (
-                          <Button size="small" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'acknowledge'); await load(); }}>Acknowledge</Button>
-                        )}
-                        {canManageAlerts && ev.status !== 'resolved' && (
-                          <Button size="small" color="success" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'resolve'); await load(); }}>Resolve</Button>
-                        )}
+                        <Stack direction="row" spacing={0.75}>
+                          {canManageAlerts && ev.status === 'open' && (
+                            <ActionButton action="acknowledge" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'acknowledge'); await load(); }}>Acknowledge</ActionButton>
+                          )}
+                          {canManageAlerts && ev.status !== 'resolved' && (
+                            <ActionButton action="resolve" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'resolve'); await load(); }}>Resolve</ActionButton>
+                          )}
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   ))}

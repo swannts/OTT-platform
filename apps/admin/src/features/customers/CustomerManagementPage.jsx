@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -31,6 +30,10 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { supportApi } from 'src/features/support/support.api';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows, DetailDrawerSkeleton } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchCustomers, selectCustomers } from 'src/store/slices/customersSlice';
 import { customersApi } from './customers.api';
 
 const errorMessage = (error) => error?.response?.data?.message || 'The customer operation could not be completed.';
@@ -53,17 +56,19 @@ const ActionSchema = zod.object({
 });
 
 export function CustomerManagementPage() {
+  const dispatch = useAppDispatch();
+  const { data: customersResult, loading, error: fetchError } = useAppSelector((state) => selectCustomers(state).customers);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.ADMIN_USERS_VIEW);
   const canEdit = hasPermission(user, PERMISSIONS.ADMIN_USERS_UPDATE);
   const canSuspend = hasPermission(user, PERMISSIONS.ADMIN_USERS_SUSPEND);
   const canBan = hasPermission(user, PERMISSIONS.ADMIN_USERS_BAN);
   const canViewPlayback = hasPermission(user, PERMISSIONS.SUPPORT_PLAYBACK_VIEW);
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({ page: 0, perPage: 25, total: 0 });
+  const rows = customersResult?.data || [];
+  const total = customersResult?.total || 0;
+  const [pagination, setPagination] = useState({ page: 0, perPage: 25 });
   const [filters, setFilters] = useState(defaultFilterValues);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -72,21 +77,16 @@ export function CustomerManagementPage() {
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
   const [analyticsCustomer, setAnalyticsCustomer] = useState(null);
+  const error = actionError || fetchError;
 
   const filterMethods = useForm({ defaultValues: defaultFilterValues });
   const noteMethods = useForm({ resolver: zodResolver(NoteSchema), defaultValues: { note: '' } });
   const actionMethods = useForm({ resolver: zodResolver(ActionSchema), defaultValues: defaultAccountValues });
   const noteInputValue = useWatch({ control: noteMethods.control, name: 'note' });
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const result = await customersApi.list({ page: pagination.page + 1, per_page: pagination.perPage, ...filters });
-      setRows(result.data || []);
-      setPagination((current) => ({ ...current, total: result.total || 0 }));
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { setLoading(false); }
-  }, [filters, pagination.page, pagination.perPage]);
+  const load = useCallback(() => {
+    return dispatch(fetchCustomers({ page: pagination.page + 1, per_page: pagination.perPage, ...filters }));
+  }, [dispatch, filters, pagination.page, pagination.perPage]);
 
   const updateFilter = (key, value) => {
     setPagination((current) => ({ ...current, page: 0 }));
@@ -96,7 +96,7 @@ export function CustomerManagementPage() {
   useEffect(() => { if (canView) load(); }, [canView, load]);
 
   const openDetails = async (customer) => {
-    setSelected(customer); setDetail(null); setPlayback(null); setNotes([]); setError('');
+    setSelected(customer); setDetail(null); setPlayback(null); setNotes([]); setActionError('');
     try {
       const [detailResult, notesResult, playbackResult] = await Promise.allSettled([
         customersApi.get(customer.id),
@@ -106,11 +106,11 @@ export function CustomerManagementPage() {
       if (detailResult.status === 'rejected') throw detailResult.reason;
       setDetail(detailResult.value);
       if (notesResult.status === 'fulfilled') setNotes(Array.isArray(notesResult.value) ? notesResult.value : []);
-      else setError('Customer details loaded, but internal notes could not be retrieved.');
+      else setActionError('Customer details loaded, but internal notes could not be retrieved.');
       if (canViewPlayback) {
         setPlayback(playbackResult.status === 'fulfilled' ? playbackResult.value : { unavailable: true, sessions: [], events: [] });
       }
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
   };
 
   const handleSearch = filterMethods.handleSubmit((data) => {
@@ -120,14 +120,14 @@ export function CustomerManagementPage() {
 
   const submitNoteAction = noteMethods.handleSubmit(async (data) => {
     if (!selected || action?.type !== 'note') return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       const created = await customersApi.addNote(selected.id, { note: data.note.trim() });
       setNotes((current) => [created, ...current]);
       noteMethods.reset({ note: '' });
       setNotice('Internal note added.');
       setAction(null);
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
     finally { setBusy(false); }
   });
 
@@ -137,7 +137,7 @@ export function CustomerManagementPage() {
       actionMethods.setError('email', { message: 'Email is required.' });
       return;
     }
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       if (action.type === 'status') await customersApi.setStatus(selected.id, { status: action.status, reason: data.reason.trim() });
       if (action.type === 'reset') await customersApi.sendPasswordReset(selected.id, { reason: data.reason.trim() });
@@ -158,7 +158,7 @@ export function CustomerManagementPage() {
       setAction(null);
       actionMethods.reset(defaultAccountValues);
       if (action.type === 'status') { setSelected(null); setDetail(null); }
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setActionError(errorMessage(cause)); }
     finally { setBusy(false); }
   });
 
@@ -194,27 +194,32 @@ export function CustomerManagementPage() {
         <Table size="small">
           <TableHead><TableRow>{['Customer', 'Email', 'Phone', 'Status', 'Joined', ''].map((title) => <TableCell key={title}>{title}</TableCell>)}</TableRow></TableHead>
           <TableBody>
-            {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No customers match these filters.</TableCell></TableRow>}
-            {rows.map((customer) => <TableRow key={customer.id} hover>
-              <TableCell><Typography variant="subtitle2">{displayName(customer)}</Typography><Typography variant="caption" color="text.secondary">Customer #{customer.id}</Typography></TableCell>
-              <TableCell>{customer.email || '—'}</TableCell><TableCell>{customer.mobile || '—'}</TableCell>
-              <TableCell><Chip size="small" color={customer.is_banned ? 'error' : customer.status ? 'success' : 'warning'} label={customer.is_banned ? 'Banned' : customer.status ? 'Active' : 'Suspended'} /></TableCell>
-              <TableCell>{formatDate(customer.created_at)}</TableCell><TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => openDetails(customer)}>Customer 360°</Button><Button size="small" onClick={() => setAnalyticsCustomer(customer)}>Analytics</Button></Stack></TableCell>
-            </TableRow>)}
-            {loading && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>Loading customers…</TableCell></TableRow>}
+            {loading ? (
+              <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction statusCol={3} />
+            ) : (
+              <>
+                {rows.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No customers match these filters.</TableCell></TableRow>}
+                {rows.map((customer) => <TableRow key={customer.id} hover>
+                  <TableCell><Typography variant="subtitle2">{displayName(customer)}</Typography><Typography variant="caption" color="text.secondary">Customer #{customer.id}</Typography></TableCell>
+                  <TableCell>{customer.email || '—'}</TableCell><TableCell>{customer.mobile || '—'}</TableCell>
+                  <TableCell><StatusChip status={customer.is_banned ? 'banned' : customer.status ? 'active' : 'suspended'} /></TableCell>
+                  <TableCell>{formatDate(customer.created_at)}</TableCell><TableCell><Stack direction="row" spacing={0.5}><ActionButton action="details" onClick={() => openDetails(customer)}>Customer 360°</ActionButton><ActionButton action="analytics" onClick={() => setAnalyticsCustomer(customer)}>Analytics</ActionButton></Stack></TableCell>
+                </TableRow>)}
+              </>
+            )}
           </TableBody>
         </Table>
-        <TablePagination component="div" count={pagination.total} page={pagination.page} rowsPerPage={pagination.perPage} onPageChange={(_event, page) => setPagination((current) => ({ ...current, page }))} onRowsPerPageChange={(event) => setPagination({ page: 0, perPage: Number(event.target.value), total: pagination.total })} rowsPerPageOptions={[10, 25, 50, 100]} />
+        <TablePagination component="div" count={total} page={pagination.page} rowsPerPage={pagination.perPage} onPageChange={(_event, page) => setPagination((current) => ({ ...current, page }))} onRowsPerPageChange={(event) => setPagination({ page: 0, perPage: Number(event.target.value) })} rowsPerPageOptions={[10, 25, 50, 100]} />
       </TableContainer>
 
       <Dialog open={Boolean(selected)} onClose={() => { setSelected(null); setDetail(null); }} fullWidth maxWidth="lg">
         <DialogTitle>{selected ? `Customer 360° — ${displayName(selected)}` : 'Customer details'}</DialogTitle>
         <DialogContent dividers>
           {selected && <Stack spacing={2}>
-            {!detail && <Typography color="text.secondary">Loading account history…</Typography>}
+            {!detail && <DetailDrawerSkeleton kpis={4} charts={1} />}
             {detail && <>
               <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1}>
-                <Box><Typography variant="body2">{detail.customer.email} · {detail.customer.mobile || 'No phone'} · Joined {formatDate(detail.customer.created_at)}</Typography><Chip sx={{ mt: 1 }} size="small" label={detail.customer.is_banned ? 'Banned' : detail.customer.status ? 'Active' : 'Suspended'} /></Box>
+                <Box><Typography variant="body2">{detail.customer.email} · {detail.customer.mobile || 'No phone'} · Joined {formatDate(detail.customer.created_at)}</Typography><StatusChip sx={{ mt: 1 }} status={detail.customer.is_banned ? 'banned' : detail.customer.status ? 'active' : 'suspended'} /></Box>
                 <Stack direction="row" spacing={1} flexWrap="wrap">
                   {canEdit && <Button onClick={() => { actionMethods.reset({ reason: '', first_name: detail.customer.first_name || '', last_name: detail.customer.last_name || '', username: detail.customer.username || '', email: detail.customer.email || '', mobile: detail.customer.mobile || '' }); setAction({ type: 'edit' }); }}>Edit account</Button>}
                   {canEdit && <Button onClick={() => { actionMethods.reset(defaultAccountValues); setAction({ type: 'reset' }); }}>Send password reset</Button>}

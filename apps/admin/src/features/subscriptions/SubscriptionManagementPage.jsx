@@ -10,7 +10,6 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -19,7 +18,6 @@ import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -32,11 +30,22 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { Iconify } from 'src/components/iconify';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  fetchCoupons,
+  fetchSubscribers,
+  fetchSubscriptionPerformance,
+  fetchSubscriptionPlans,
+  fetchTrialPolicies,
+  selectSubscriptions,
+} from 'src/store/slices/subscriptionsSlice';
 import { subscriptionsApi } from './subscriptions.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
@@ -135,34 +144,24 @@ const SimulationSchema = zod.object({
   requested_video_quality: zod.string().min(1),
 });
 
-function SubscriptionTableSkeletonRows({ columns, rows = 4 }) {
-  return Array.from({ length: rows }, (_, rowIndex) => (
-    <TableRow key={`loading-row-${rowIndex}`} aria-hidden="true">
-      {Array.from({ length: columns }, (_, columnIndex) => (
-        <TableCell key={`loading-cell-${columnIndex}`}>
-          <Skeleton variant="text" width={columnIndex === 0 ? '78%' : '58%'} />
-        </TableCell>
-      ))}
-    </TableRow>
-  ));
-}
-
 export function SubscriptionManagementPage() {
+  const dispatch = useAppDispatch();
   const { user } = useAuthContext();
-  const [plans, setPlans] = useState([]);
+  const {
+    plans: plansState,
+    subscribers: subscribersState,
+    performance: performanceState,
+    coupons: couponsState,
+    trialPolicies: trialPoliciesState,
+  } = useAppSelector(selectSubscriptions);
   const [pricingOptions, setPricingOptions] = useState({ countries: [], currencies: [] });
-  const [coupons, setCoupons] = useState([]);
-  const [performance, setPerformance] = useState([]);
-  const [subscribers, setSubscribers] = useState([]);
-  const [subscriberMeta, setSubscriberMeta] = useState({ total: 0, per_page: 25 });
   const [subscriberPage, setSubscriberPage] = useState(0);
   const [appliedSubscriberFilters, setAppliedSubscriberFilters] = useState(defaultSubscriberFilters);
   const [selectedSubscriber, setSelectedSubscriber] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
-  const [trialPolicies, setTrialPolicies] = useState([]);
   const [editingTrialPolicy, setEditingTrialPolicy] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [localLoading, setLocalLoading] = useState(true);
+  const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState(null);
   const [editingCoupon, setEditingCoupon] = useState(null);
@@ -207,14 +206,35 @@ export function SubscriptionManagementPage() {
   );
   const { value: activeSection, onChange: handleSectionChange } = useUrlTabs('/dashboard/subscriptions', visibleSections, 'plans');
 
+  const plans = plansState.data?.data || [];
+  const performance = performanceState.data?.data || [];
+  const subscribers = canViewSubscribers ? (subscribersState.data?.data || []) : [];
+  const subscriberMeta = subscribersState.data?.meta
+    || (subscribersState.data?.total != null
+      ? { total: subscribersState.data.total, per_page: subscribersState.data.per_page || 25 }
+      : { total: 0, per_page: 25 });
+  const coupons = canManageCoupons ? (couponsState.data?.data || []) : [];
+  const trialPolicies = canManageTrials ? (trialPoliciesState.data?.data || []) : [];
+  const loading = localLoading
+    || plansState.loading
+    || performanceState.loading
+    || (canViewSubscribers && subscribersState.loading)
+    || (canManageCoupons && couponsState.loading)
+    || (canManageTrials && trialPoliciesState.loading);
+  const error = localError
+    || plansState.error
+    || performanceState.error
+    || (canViewSubscribers ? subscribersState.error : '')
+    || (canManageCoupons ? couponsState.error : '');
+
   const loadSubscriptions = useCallback(async () => {
-    const [plansResponse, performanceResponse, pricingOptionsResponse] = await Promise.all([
-      subscriptionsApi.plans({ per_page: 100 }),
-      subscriptionsApi.performance(),
+    const [, , pricingOptionsResponse] = await Promise.all([
+      dispatch(fetchSubscriptionPlans({ per_page: 100 })).unwrap(),
+      dispatch(fetchSubscriptionPerformance()).unwrap(),
       subscriptionsApi.pricingOptions(),
     ]);
-    const subscribersResponse = canViewSubscribers
-      ? await subscriptionsApi.subscribers({
+    if (canViewSubscribers) {
+      await dispatch(fetchSubscribers({
         page: subscriberPage + 1,
         per_page: 25,
         ...(appliedSubscriberFilters.search ? { search: appliedSubscriberFilters.search } : {}),
@@ -223,37 +243,30 @@ export function SubscriptionManagementPage() {
         ...(appliedSubscriberFilters.plan_id ? { plan_id: appliedSubscriberFilters.plan_id } : {}),
         ...(appliedSubscriberFilters.from ? { from: appliedSubscriberFilters.from } : {}),
         ...(appliedSubscriberFilters.to ? { to: appliedSubscriberFilters.to } : {}),
-      })
-      : null;
-    const couponsResponse = canManageCoupons
-      ? await subscriptionsApi.coupons({ per_page: 100 })
-      : null;
-    const trialPoliciesResponse = canManageTrials
-      ? await subscriptionsApi.trialPolicies({ per_page: 100 }).catch(() => ({ data: [] }))
-      : null;
-    return { plansResponse, performanceResponse, pricingOptionsResponse, subscribersResponse, couponsResponse, trialPoliciesResponse };
-  }, [appliedSubscriberFilters, canManageCoupons, canManageTrials, canViewSubscribers, subscriberPage]);
+      })).unwrap();
+    }
+    if (canManageCoupons) {
+      await dispatch(fetchCoupons({ per_page: 100 })).unwrap();
+    }
+    if (canManageTrials) {
+      await dispatch(fetchTrialPolicies({ per_page: 100 })).unwrap().catch(() => ({ data: [] }));
+    }
+    return { pricingOptionsResponse };
+  }, [appliedSubscriberFilters, canManageCoupons, canManageTrials, canViewSubscribers, dispatch, subscriberPage]);
 
-  const applySubscriptions = useCallback(({ plansResponse, performanceResponse, pricingOptionsResponse, subscribersResponse, couponsResponse, trialPoliciesResponse }) => {
-    setPlans(plansResponse.data || []);
+  const applySubscriptions = useCallback(({ pricingOptionsResponse }) => {
     setPricingOptions(pricingOptionsResponse.data || { countries: [], currencies: [] });
-    setPerformance(performanceResponse.data || []);
-    setSubscribers(subscribersResponse?.data || []);
-    if (subscribersResponse?.meta) setSubscriberMeta(subscribersResponse.meta);
-    else if (subscribersResponse?.total != null) setSubscriberMeta({ total: subscribersResponse.total, per_page: subscribersResponse.per_page || 25 });
-    setCoupons(couponsResponse?.data || []);
-    setTrialPolicies(trialPoliciesResponse?.data || []);
   }, []);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
-    setError('');
+    setLocalLoading(true);
+    setLocalError('');
     try {
       applySubscriptions(await loadSubscriptions());
     } catch (cause) {
-      setError(errorMessage(cause));
+      setLocalError(typeof cause === 'string' ? cause : errorMessage(cause));
     } finally {
-      setLoading(false);
+      setLocalLoading(false);
     }
   }, [applySubscriptions, loadSubscriptions]);
 
@@ -265,14 +278,14 @@ export function SubscriptionManagementPage() {
       .then((result) => {
         if (active) {
           applySubscriptions(result);
-          setError('');
+          setLocalError('');
         }
       })
       .catch((cause) => {
-        if (active) setError(errorMessage(cause));
+        if (active) setLocalError(typeof cause === 'string' ? cause : errorMessage(cause));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setLocalLoading(false);
       });
     return () => {
       active = false;
@@ -280,7 +293,7 @@ export function SubscriptionManagementPage() {
   }, [applySubscriptions, canView, loadSubscriptions]);
 
   const save = planMethods.handleSubmit(async (data) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     const values = {
       name: data.name.trim(),
       name_translations: {
@@ -306,20 +319,20 @@ export function SubscriptionManagementPage() {
       if (editing?.id) await subscriptionsApi.updatePlan(editing.id, values);
       else await subscriptionsApi.createPlan(values);
       setEditing(null); setNotice(editing?.id ? 'Plan updated.' : 'Plan created.'); await refresh();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
   });
 
   const archive = async (plan) => {
     if (!window.confirm(`Archive ${plan.name}? Existing subscribers keep their saved entitlement snapshot.`)) return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     try { await subscriptionsApi.archivePlan(plan.id); setNotice(`${plan.name} archived.`); await refresh(); }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
   };
 
   const runSimulation = simulationMethods.handleSubmit(async (data) => {
-    setSimulationResult(null); setError(''); setSimulating(true);
+    setSimulationResult(null); setLocalError(''); setSimulating(true);
     try {
       const response = await subscriptionsApi.simulate({
         plan_id: Number(data.plan_id),
@@ -330,12 +343,12 @@ export function SubscriptionManagementPage() {
         requested_video_quality: Number(data.requested_video_quality),
       });
       setSimulationResult(response.data);
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setSimulating(false); }
   });
 
   const saveCoupon = couponMethods.handleSubmit(async (data) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     const values = {
       code: data.code.trim().toUpperCase(),
       discount: Number(data.discount),
@@ -352,15 +365,15 @@ export function SubscriptionManagementPage() {
       if (editingCoupon?.id) await subscriptionsApi.updateCoupon(editingCoupon.id, values);
       else await subscriptionsApi.createCoupon(values);
       setEditingCoupon(null); setNotice(editingCoupon?.id ? 'Coupon updated.' : 'Coupon created.'); await refresh();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
   });
 
   const archiveCoupon = async (coupon) => {
     if (!window.confirm(`Deactivate coupon ${coupon.code}? Existing redemptions remain recorded.`)) return;
-    setBusy(true); setError('');
+    setBusy(true); setLocalError('');
     try { await subscriptionsApi.archiveCoupon(coupon.id); setNotice(`${coupon.code} deactivated.`); await refresh(); }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
   };
 
@@ -376,14 +389,14 @@ export function SubscriptionManagementPage() {
 
   const confirmCancelAtPeriodEnd = async () => {
     if (!cancelTarget) return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     try {
       await subscriptionsApi.cancelAtPeriodEnd(cancelTarget.id);
       setNotice(`Subscription #${cancelTarget.id} scheduled for cancellation at period end.`);
       setCancelTarget(null);
       await refresh();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setLocalError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -391,7 +404,7 @@ export function SubscriptionManagementPage() {
 
   const saveTrialPolicy = trialPolicyMethods.handleSubmit(async (data) => {
     if (!editingTrialPolicy) return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     const payload = {
       name: data.name.trim(),
       trial_days: Number(data.trial_days || 0),
@@ -407,7 +420,7 @@ export function SubscriptionManagementPage() {
       setNotice(editingTrialPolicy.id ? 'Trial policy updated.' : 'Trial policy created.');
       await refresh();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setLocalError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -458,10 +471,10 @@ export function SubscriptionManagementPage() {
           <Typography variant="h6" sx={{ mb: 2 }}>Plans</Typography>
           {loading || plans.length > 0 ? (
             <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Base price</TableCell><TableCell>Regional prices</TableCell><TableCell>Billing</TableCell><TableCell>Level</TableCell><TableCell>Subscribers</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-              <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={8} /> : plans.map((plan) => <TableRow key={plan.id} hover>
+              <TableBody>{loading ? <TableSkeletonRows columns={8} rows={5} hasAction statusCol={6} /> : plans.map((plan) => <TableRow key={plan.id} hover>
                 <TableCell><Typography variant="subtitle2">{plan.name_translations?.en || plan.name}</Typography>{plan.name_translations?.bn && <Typography variant="caption" color="text.secondary" display="block">{plan.name_translations.bn}</Typography>}<Typography variant="caption" color="text.secondary">{plan.identifier}</Typography></TableCell>
                 <TableCell>{plan.price}</TableCell><TableCell>{plan.regional_prices?.length || 0} countries</TableCell><TableCell>{plan.duration_value} {plan.duration}{plan.duration_value === 1 ? '' : 's'}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.subscriptions_count ?? 0}</TableCell><TableCell>{plan.status ? 'Active' : 'Archived'}</TableCell>
-                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}><Button size="small" onClick={() => setAnalyticsPlan(plan)}>Analytics</Button>{canUpdate && <Button size="small" onClick={() => { const nextPlan = { name: plan.name_translations?.en ?? plan.name ?? '', name_translations: { bn: plan.name_translations?.bn ?? '' }, price: plan.price ?? '', level: Number(plan.level ?? 1), duration: plan.duration ?? 'month', duration_value: Number(plan.duration_value ?? 1), trial_days: Number(plan.trial_days ?? 0), device_limit: plan.entitlements?.['device-limit'] ?? '', profile_limit: plan.entitlements?.['profile-limit'] ?? '', simultaneous_streams: plan.entitlements?.['simultaneous-streams'] ?? '', max_video_quality: plan.entitlements?.['max-video-quality'] != null ? String(plan.entitlements['max-video-quality']) : '', description: plan.description ?? '', status: plan.status ? 'true' : 'false', regional_prices: plan.regional_prices || [] }; planMethods.reset(nextPlan); setEditing({ ...plan }); }}>Edit</Button>}{canArchive && Boolean(plan.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archive(plan)}>Archive</Button>}</Stack></TableCell>
+                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}><ActionButton action="analytics" onClick={() => setAnalyticsPlan(plan)}>Analytics</ActionButton>{canUpdate && <ActionButton action="edit" onClick={() => { const nextPlan = { name: plan.name_translations?.en ?? plan.name ?? '', name_translations: { bn: plan.name_translations?.bn ?? '' }, price: plan.price ?? '', level: Number(plan.level ?? 1), duration: plan.duration ?? 'month', duration_value: Number(plan.duration_value ?? 1), trial_days: Number(plan.trial_days ?? 0), device_limit: plan.entitlements?.['device-limit'] ?? '', profile_limit: plan.entitlements?.['profile-limit'] ?? '', simultaneous_streams: plan.entitlements?.['simultaneous-streams'] ?? '', max_video_quality: plan.entitlements?.['max-video-quality'] != null ? String(plan.entitlements['max-video-quality']) : '', description: plan.description ?? '', status: plan.status ? 'true' : 'false', regional_prices: plan.regional_prices || [] }; planMethods.reset(nextPlan); setEditing({ ...plan }); }}>Edit</ActionButton>}{canArchive && Boolean(plan.status) && <ActionButton action="archive" disabled={busy} onClick={() => archive(plan)}>Archive</ActionButton>}</Stack></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           ) : <Typography color="text.secondary">No plans found.</Typography>}
@@ -509,20 +522,20 @@ export function SubscriptionManagementPage() {
           {loading || subscribers.length > 0 ? (
             <>
               <Table size="small"><TableHead><TableRow><TableCell>Account</TableCell><TableCell>Plan</TableCell><TableCell>Status</TableCell><TableCell>Started</TableCell><TableCell>Expires</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-                <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} rows={3} /> : subscribers.map((subscriber) => <TableRow key={subscriber.id} hover>
+                <TableBody>{loading ? <TableSkeletonRows columns={6} rows={5} hasAction statusCol={2} /> : subscribers.map((subscriber) => <TableRow key={subscriber.id} hover>
                   <TableCell>#{subscriber.user_id}{subscriber.email && <Typography variant="caption" color="text.secondary" display="block">{subscriber.email}</Typography>}</TableCell>
                   <TableCell>{subscriber.name}</TableCell>
                   <TableCell>
-                    <Chip size="small" label={subscriber.status} color={subscriber.status === 'active' ? 'success' : 'default'} />
-                    {subscriber.cancel_at_period_end && <Chip size="small" color="warning" variant="outlined" label="Cancels at period end" sx={{ ml: 0.75 }} />}
+                    <StatusChip status={subscriber.status} />
+                    {subscriber.cancel_at_period_end && <StatusChip status="scheduled_change" label="Cancels at period end" sx={{ ml: 0.75 }} />}
                   </TableCell>
                   <TableCell>{subscriber.start_date ? new Date(subscriber.start_date).toLocaleDateString() : '—'}</TableCell>
                   <TableCell>{subscriber.end_date ? new Date(subscriber.end_date).toLocaleDateString() : '—'}</TableCell>
                   <TableCell align="right">
                     <Stack direction="row" justifyContent="flex-end" spacing={1}>
-                      <Button size="small" onClick={() => openSubscriberDetail(subscriber)}>Details</Button>
+                      <ActionButton action="details" onClick={() => openSubscriberDetail(subscriber)}>Details</ActionButton>
                       {subscriber.status === 'active' && !subscriber.cancel_at_period_end && (
-                        <Button size="small" color="warning" disabled={busy} onClick={() => setCancelTarget(subscriber)}>Cancel at period end</Button>
+                        <ActionButton action="cancel" disabled={busy} onClick={() => setCancelTarget(subscriber)}>Cancel at period end</ActionButton>
                       )}
                     </Stack>
                   </TableCell>
@@ -542,13 +555,13 @@ export function SubscriptionManagementPage() {
         {activeSection === 'performance' && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Plan comparison and performance</Typography>
           {loading || performance.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Plan</TableCell><TableCell>Price</TableCell><TableCell>Entitlement level</TableCell><TableCell>Active subscribers</TableCell>{showPaidTransactions && <TableCell>Paid transactions</TableCell>}{showGrossRevenue && <TableCell>Gross revenue</TableCell>}</TableRow></TableHead>
-            <TableBody>{loading ? <SubscriptionTableSkeletonRows columns={4 + (showPaidTransactions ? 1 : 0) + (showGrossRevenue ? 1 : 0)} /> : performance.map((plan) => <TableRow key={plan.id}><TableCell>{plan.name}</TableCell><TableCell>{plan.price} / {plan.duration_value} {plan.duration}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.active_subscribers}</TableCell>{showPaidTransactions && <TableCell>{plan.paid_transactions}</TableCell>}{showGrossRevenue && <TableCell>{Object.entries(plan.revenue_by_currency || {}).map(([currency, amount]) => `${currency}: ${amount}`).join(' · ') || '—'}</TableCell>}</TableRow>)}</TableBody>
+            <TableBody>{loading ? <TableSkeletonRows columns={4 + (showPaidTransactions ? 1 : 0) + (showGrossRevenue ? 1 : 0)} rows={5} hasAction={false} /> : performance.map((plan) => <TableRow key={plan.id}><TableCell>{plan.name}</TableCell><TableCell>{plan.price} / {plan.duration_value} {plan.duration}</TableCell><TableCell>{plan.level}</TableCell><TableCell>{plan.active_subscribers}</TableCell>{showPaidTransactions && <TableCell>{plan.paid_transactions}</TableCell>}{showGrossRevenue && <TableCell>{Object.entries(plan.revenue_by_currency || {}).map(([currency, amount]) => `${currency}: ${amount}`).join(' · ') || '—'}</TableCell>}</TableRow>)}</TableBody>
           </Table> : <Typography color="text.secondary">No subscription performance data yet.</Typography>}
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Amounts are grouped by recorded transaction currency. Older transactions without a stored currency are labeled UNRECORDED; no conversion is applied.</Typography>
         </CardContent></Card>}
         {activeSection === 'coupons' && canManageCoupons && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Coupons</Typography>
-          {loading || coupons.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Code</TableCell><TableCell>Discount</TableCell><TableCell>Plans</TableCell><TableCell>Uses / cap</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{loading ? <SubscriptionTableSkeletonRows columns={6} /> : coupons.map((coupon) => <TableRow key={coupon.id}><TableCell>{coupon.code}</TableCell><TableCell>{coupon.discount_type === 'percentage' ? `${coupon.discount}%` : coupon.discount}</TableCell><TableCell>{(coupon.subscription_plans || []).map((plan) => plan.name).join(', ')}</TableCell><TableCell>{coupon.redemptions_count ?? 0} / {coupon.max_redemptions ?? '∞'}<Typography display="block" variant="caption" color="text.secondary">{coupon.pending_reservations_count ?? 0} reserved · {coupon.per_user_limit ?? '∞'} per account</Typography></TableCell><TableCell>{coupon.status ? 'Active' : 'Inactive'}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end"><Button size="small" onClick={() => { couponMethods.reset({ code: coupon.code ?? '', discount: coupon.discount ?? '', discount_type: coupon.discount_type ?? 'percentage', max_redemptions: coupon.max_redemptions ?? '', per_user_limit: coupon.per_user_limit ?? '', subscription_plan_ids: (coupon.subscription_plans || []).map((plan) => String(plan.id)), start_date: coupon.start_date?.slice?.(0, 10) ?? '', expire_date: coupon.expire_date?.slice?.(0, 10) ?? '', description: coupon.description ?? '', status: coupon.status ? 'true' : 'false' }); setEditingCoupon({ ...coupon }); }}>Edit</Button>{Boolean(coupon.status) && <Button size="small" color="warning" disabled={busy} onClick={() => archiveCoupon(coupon)}>Deactivate</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table> : <Typography color="text.secondary">No coupons found.</Typography>}
+          {loading || coupons.length > 0 ? <Table size="small"><TableHead><TableRow><TableCell>Code</TableCell><TableCell>Discount</TableCell><TableCell>Plans</TableCell><TableCell>Uses / cap</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={6} rows={5} hasAction statusCol={4} /> : coupons.map((coupon) => <TableRow key={coupon.id}><TableCell>{coupon.code}</TableCell><TableCell>{coupon.discount_type === 'percentage' ? `${coupon.discount}%` : coupon.discount}</TableCell><TableCell>{(coupon.subscription_plans || []).map((plan) => plan.name).join(', ')}</TableCell><TableCell>{coupon.redemptions_count ?? 0} / {coupon.max_redemptions ?? '∞'}<Typography display="block" variant="caption" color="text.secondary">{coupon.pending_reservations_count ?? 0} reserved · {coupon.per_user_limit ?? '∞'} per account</Typography></TableCell><TableCell>{coupon.status ? 'Active' : 'Inactive'}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><ActionButton action="edit" onClick={() => { couponMethods.reset({ code: coupon.code ?? '', discount: coupon.discount ?? '', discount_type: coupon.discount_type ?? 'percentage', max_redemptions: coupon.max_redemptions ?? '', per_user_limit: coupon.per_user_limit ?? '', subscription_plan_ids: (coupon.subscription_plans || []).map((plan) => String(plan.id)), start_date: coupon.start_date?.slice?.(0, 10) ?? '', expire_date: coupon.expire_date?.slice?.(0, 10) ?? '', description: coupon.description ?? '', status: coupon.status ? 'true' : 'false' }); setEditingCoupon({ ...coupon }); }}>Edit</ActionButton>{Boolean(coupon.status) && <ActionButton action="disable" disabled={busy} onClick={() => archiveCoupon(coupon)}>Deactivate</ActionButton>}</Stack></TableCell></TableRow>)}</TableBody></Table> : <Typography color="text.secondary">No coupons found.</Typography>}
         </CardContent></Card>}
         {activeSection === 'trials' && canManageTrials && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Trial policies</Typography>
@@ -556,14 +569,14 @@ export function SubscriptionManagementPage() {
             <Table size="small">
               <TableHead><TableRow><TableCell>Policy</TableCell><TableCell>Trial days</TableCell><TableCell>Plan</TableCell><TableCell>Eligibility</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {loading ? <SubscriptionTableSkeletonRows columns={6} rows={3} /> : trialPolicies.map((policy) => (
+                {loading ? <TableSkeletonRows columns={6} rows={5} hasAction statusCol={4} /> : trialPolicies.map((policy) => (
                   <TableRow key={policy.id}>
                     <TableCell><Typography variant="subtitle2">{policy.name}</Typography>{policy.description && <Typography variant="caption" color="text.secondary">{policy.description}</Typography>}</TableCell>
                     <TableCell>{policy.trial_days} days</TableCell>
                     <TableCell>{policy.plan_name || plans.find((p) => Number(p.id) === Number(policy.subscription_plan_id))?.name || 'All plans'}</TableCell>
                     <TableCell>{policy.first_subscription_only ? 'First subscription only' : 'All eligible accounts'}</TableCell>
-                    <TableCell><Chip size="small" label={policy.status ? 'Active' : 'Inactive'} color={policy.status ? 'success' : 'default'} /></TableCell>
-                    <TableCell align="right"><Button size="small" onClick={() => { trialPolicyMethods.reset({ name: policy.name ?? '', trial_days: Number(policy.trial_days ?? 7), subscription_plan_id: policy.subscription_plan_id ? String(policy.subscription_plan_id) : '', description: policy.description ?? '', first_subscription_only: Boolean(policy.first_subscription_only), status: Boolean(policy.status) }); setEditingTrialPolicy({ ...policy }); }}>Edit</Button></TableCell>
+                    <TableCell><StatusChip status={policy.status ? 'active' : 'inactive'} /></TableCell>
+                    <TableCell align="right"><ActionButton action="edit" onClick={() => { trialPolicyMethods.reset({ name: policy.name ?? '', trial_days: Number(policy.trial_days ?? 7), subscription_plan_id: policy.subscription_plan_id ? String(policy.subscription_plan_id) : '', description: policy.description ?? '', first_subscription_only: Boolean(policy.first_subscription_only), status: Boolean(policy.status) }); setEditingTrialPolicy({ ...policy }); }}>Edit</ActionButton></TableCell>
                   </TableRow>
                 ))}
               </TableBody>

@@ -11,7 +11,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   Stack,
   Tab,
   Table,
@@ -24,9 +23,12 @@ import {
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAdCommercialsOverview, selectMarketing } from 'src/store/slices/marketingSlice';
 import { advertisingOpsApi } from './advertisingOps.api';
 
 const ADVERTISING_TABS = ['agencies', 'campaigns', 'experiments'];
@@ -35,47 +37,42 @@ const NameSchema = zod.object({
 });
 
 export function AdvertisingCommercialsPage() {
+  const dispatch = useAppDispatch();
+  const { data, error: fetchError } = useAppSelector((state) => selectMarketing(state).adCommercials);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/advertising/commercials', ADVERTISING_TABS, 'agencies');
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [analyticsTarget, setAnalyticsTarget] = useState(null);
+  const error = actionError || fetchError;
 
   const agencyMethods = useForm({ resolver: zodResolver(NameSchema), defaultValues: { name: '' } });
   const advertiserMethods = useForm({ resolver: zodResolver(NameSchema), defaultValues: { name: '' } });
   const agencyName = agencyMethods.watch('name');
   const advertiserName = advertiserMethods.watch('name');
 
-  const load = useCallback(async () => {
-    setError('');
-    try {
-      setData(await advertisingOpsApi.overview());
-    } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load advertising operations.');
-    }
-  }, []);
+  const load = useCallback(() => dispatch(fetchAdCommercialsOverview()), [dispatch]);
 
   useEffect(() => { load(); }, [load]);
 
   const handleAddAgency = agencyMethods.handleSubmit(async (values) => {
-    setError('');
+    setActionError('');
     try {
       await advertisingOpsApi.storeAgency({ name: values.name.trim() });
       agencyMethods.reset({ name: '' });
       await load();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to add agency.');
+      setActionError(e?.response?.data?.message || e?.message || 'Unable to add agency.');
     }
   });
 
   const handleAddAdvertiser = advertiserMethods.handleSubmit(async (values) => {
-    setError('');
+    setActionError('');
     try {
       await advertisingOpsApi.storeAdvertiser({ name: values.name.trim(), currency: 'BDT' });
       advertiserMethods.reset({ name: '' });
       await load();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to add advertiser.');
+      setActionError(e?.response?.data?.message || e?.message || 'Unable to add advertiser.');
     }
   });
 
@@ -128,7 +125,7 @@ export function AdvertisingCommercialsPage() {
                     <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Name</TableCell><TableCell>Currency</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                     <TableBody>
                       {(data?.advertisers || []).map((a) => (
-                        <TableRow key={a.id}><TableCell>{a.id}</TableCell><TableCell>{a.name}</TableCell><TableCell>{a.currency}</TableCell><TableCell><Chip size="small" label={a.status} /></TableCell><TableCell><Button size="small" onClick={() => setAnalyticsTarget({ type: 'advertiser', id: a.id, title: a.name })}>Analytics</Button></TableCell></TableRow>
+                        <TableRow key={a.id}><TableCell>{a.id}</TableCell><TableCell>{a.name}</TableCell><TableCell>{a.currency}</TableCell><TableCell><StatusChip status={a.status} /></TableCell><TableCell><ActionButton action="analytics" onClick={() => setAnalyticsTarget({ type: 'advertiser', id: a.id, title: a.name })}>Analytics</ActionButton></TableCell></TableRow>
                       ))}
                       {(data?.advertisers || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No advertisers.</TableCell></TableRow>}
                     </TableBody>
@@ -153,25 +150,24 @@ export function AdvertisingCommercialsPage() {
                           <TableCell>{c.name}</TableCell>
                           <TableCell>{c.format}</TableCell>
                           <TableCell>{c.budget_minor} {c.currency}</TableCell>
-                          <TableCell><Chip size="small" label={c.status} /></TableCell>
+                          <TableCell><StatusChip status={c.status} /></TableCell>
                           <TableCell>
                             <Stack direction="row" spacing={1}>
-                              {c.status === 'draft' && <Button size="small" onClick={async () => { await advertisingOpsApi.approveDisplayCampaign(c.id); await load(); }}>Approve</Button>}
-                              <Button
-                                size="small"
-                                variant="outlined"
+                              {c.status === 'draft' && <ActionButton action="approve" onClick={async () => { await advertisingOpsApi.approveDisplayCampaign(c.id); await load(); }}>Approve</ActionButton>}
+                              <ActionButton
+                                action="metrics"
                                 onClick={async () => {
                                   setAnalyticsTarget({ type: 'advertising_campaign', id: c.id, title: c.name });
                                   try {
                                     const m = await advertisingOpsApi.campaignMetrics(c.id);
                                     setNotice(`${c.name}: ${m.verified_events?.impressions ?? 0} impressions, ${m.verified_events?.clicks ?? 0} clicks (${m.ctr_pct}% CTR), ${m.verified_events?.completions ?? 0} completions.`);
                                   } catch (err) {
-                                    setError(err?.response?.data?.message || err?.message || 'Failed to load campaign metrics.');
+                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to load campaign metrics.');
                                   }
                                 }}
                               >
                                 Verified Metrics
-                              </Button>
+                              </ActionButton>
                             </Stack>
                           </TableCell>
                         </TableRow>
@@ -194,12 +190,11 @@ export function AdvertisingCommercialsPage() {
                           <TableCell>{inv.invoice_number}</TableCell>
                           <TableCell>{inv.amount_minor} {inv.currency}</TableCell>
                           <TableCell>{inv.verified_impressions ?? 0} imp · {inv.verified_clicks ?? 0} clk · {inv.verified_completions ?? 0} cmp</TableCell>
-                          <TableCell><Chip size="small" label={inv.status} color={inv.status === 'paid' ? 'success' : 'default'} /></TableCell>
+                          <TableCell><StatusChip status={inv.status} /></TableCell>
                           <TableCell>
                             {inv.status === 'issued' && (
-                              <Button
-                                size="small"
-                                variant="contained"
+                              <ActionButton
+                                action="pay"
                                 onClick={async () => {
                                   const ref = window.prompt('Enter payment reference (min 3 chars):');
                                   if (!ref || ref.trim().length < 3) return;
@@ -208,12 +203,12 @@ export function AdvertisingCommercialsPage() {
                                     setNotice(`Invoice ${inv.invoice_number} marked paid.`);
                                     await load();
                                   } catch (err) {
-                                    setError(err?.response?.data?.message || err?.message || 'Failed to mark invoice paid.');
+                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to mark invoice paid.');
                                   }
                                 }}
                               >
                                 Mark Paid
-                              </Button>
+                              </ActionButton>
                             )}
                           </TableCell>
                         </TableRow>
@@ -240,24 +235,23 @@ export function AdvertisingCommercialsPage() {
                         <TableCell>{e.target_region}</TableCell>
                         <TableCell>{e.target_device}</TableCell>
                         <TableCell>{e.traffic_split_pct}%</TableCell>
-                        <TableCell><Chip size="small" label={e.status} color={e.status === 'active' ? 'success' : 'default'} /></TableCell>
+                        <TableCell><StatusChip status={e.status} /></TableCell>
                         <TableCell>
                           {e.status === 'draft' && (
-                            <Button
-                              size="small"
-                              variant="contained"
+                            <ActionButton
+                              action="approve"
                               onClick={async () => {
                                 try {
                                   await advertisingOpsApi.approveExperiment(e.id);
                                   setNotice(`Experiment ${e.name} approved and activated.`);
                                   await load();
                                 } catch (err) {
-                                  setError(err?.response?.data?.message || err?.message || 'Failed to approve experiment.');
+                                  setActionError(err?.response?.data?.message || err?.message || 'Failed to approve experiment.');
                                 }
                               }}
                             >
                               Approve
-                            </Button>
+                            </ActionButton>
                           )}
                         </TableCell>
                       </TableRow>

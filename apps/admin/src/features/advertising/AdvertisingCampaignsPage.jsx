@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -24,11 +23,15 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAdCampaigns, fetchAdRevisions, selectMarketing } from 'src/store/slices/marketingSlice';
 import { advertisingApi } from './advertising.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
@@ -75,27 +78,30 @@ const errorMessage = (error) => error.response?.data?.message || 'The advertisin
 const timeLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : '—';
 
 export function AdvertisingCampaignsPage() {
+  const dispatch = useAppDispatch();
   const { user } = useAuthContext();
+  const { adCampaigns: campaignsState, adRevisions: revisionsState } = useAppSelector(selectMarketing);
   const canView = hasPermission(user, PERMISSIONS.ADVERTISING_CAMPAIGNS_VIEW);
   const canManage = hasPermission(user, PERMISSIONS.ADVERTISING_CAMPAIGNS_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.ADVERTISING_CAMPAIGNS_APPROVE);
-  const [campaigns, setCampaigns] = useState([]);
-  const [revisions, setRevisions] = useState([]);
+  const campaigns = campaignsState.data?.data || [];
+  const campaignTotal = campaignsState.data?.total || 0;
+  const revisions = revisionsState.data?.data || [];
+  const revisionTotal = revisionsState.data?.total || 0;
   const [targetOptions, setTargetOptions] = useState([]);
   const [campaignPage, setCampaignPage] = useState(0);
   const [revisionPage, setRevisionPage] = useState(0);
-  const [campaignTotal, setCampaignTotal] = useState(0);
-  const [revisionTotal, setRevisionTotal] = useState(0);
   const [appliedSearch, setAppliedSearch] = useState('');
   const [targetSearch, setTargetSearch] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [campaignPublicId, setCampaignPublicId] = useState(null);
   const [revisionId, setRevisionId] = useState(null);
   const [review, setReview] = useState(null);
   const [pause, setPause] = useState(null);
+  const loading = campaignsState.loading || revisionsState.loading;
+  const error = localError || campaignsState.error || revisionsState.error;
 
   const searchMethods = useForm({ defaultValues: { search: '' } });
   const editorMethods = useForm({ resolver: zodResolver(CampaignDraftSchema), defaultValues: emptyForm });
@@ -108,17 +114,12 @@ export function AdvertisingCampaignsPage() {
 
   const load = useCallback(async () => {
     if (!canView) return;
-    setLoading(true); setError('');
-    try {
-      const [campaignResult, revisionResult] = await Promise.all([
-        advertisingApi.campaigns({ page: campaignPage + 1, per_page: 10, search: appliedSearch || undefined }),
-        advertisingApi.revisions({ page: revisionPage + 1, per_page: 10 }),
-      ]);
-      setCampaigns(campaignResult.data || []); setCampaignTotal(campaignResult.total || 0);
-      setRevisions(revisionResult.data || []); setRevisionTotal(revisionResult.total || 0);
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { setLoading(false); }
-  }, [appliedSearch, canView, campaignPage, revisionPage]);
+    setLocalError('');
+    await Promise.all([
+      dispatch(fetchAdCampaigns({ page: campaignPage + 1, per_page: 10, search: appliedSearch || undefined })),
+      dispatch(fetchAdRevisions({ page: revisionPage + 1, per_page: 10 })),
+    ]);
+  }, [appliedSearch, canView, campaignPage, dispatch, revisionPage]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -126,12 +127,12 @@ export function AdvertisingCampaignsPage() {
     let active = true;
     advertisingApi.targets({ type: watchedTargetType, search: targetSearch || undefined, per_page: 50 })
       .then((result) => { if (active) setTargetOptions(result.data || []); })
-      .catch((cause) => { if (active) setError(errorMessage(cause)); });
+      .catch((cause) => { if (active) setLocalError(errorMessage(cause)); });
     return () => { active = false; };
   }, [canManage, watchedTargetType, targetSearch]);
 
   const openCreate = () => {
-    setCampaignPublicId(null); setRevisionId(null); editorMethods.reset(emptyForm); setEditorOpen(true); setError('');
+    setCampaignPublicId(null); setRevisionId(null); editorMethods.reset(emptyForm); setEditorOpen(true); setLocalError('');
   };
   const openCampaign = (campaign) => {
     setCampaignPublicId(campaign.public_id); setRevisionId(null);
@@ -148,7 +149,7 @@ export function AdvertisingCampaignsPage() {
       target_selection: (campaign.target_selection || []).map(String),
       reason: '',
     });
-    setEditorOpen(true); setError('');
+    setEditorOpen(true); setLocalError('');
   };
   const openRevision = (revision) => {
     setCampaignPublicId(revision.campaign_public_id); setRevisionId(revision.id);
@@ -165,21 +166,21 @@ export function AdvertisingCampaignsPage() {
       target_selection: (revision.snapshot.target_selection || []).map(String),
       reason: '',
     });
-    setEditorOpen(true); setError('');
+    setEditorOpen(true); setLocalError('');
   };
 
   const saveDraft = editorMethods.handleSubmit(async (data) => {
-    setError(''); setNotice('');
+    setLocalError(''); setNotice('');
     const payload = { ...data, reason: data.reason.trim(), target_selection: (data.target_selection || []).map(String) };
     try {
       if (revisionId) await advertisingApi.updateRevision(revisionId, payload);
       else await advertisingApi.createRevision({ ...payload, campaign_public_id: campaignPublicId || undefined });
       setEditorOpen(false); setNotice('Campaign draft saved. Submit it for independent approval before it changes delivery.'); await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(errorMessage(cause)); }
   });
   const submitRevision = async (revision) => {
     try { await advertisingApi.submit(revision.id); setNotice('Campaign revision submitted for review.'); await load(); }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setLocalError(errorMessage(cause)); }
   };
   const decide = reviewMethods.handleSubmit(async (data) => {
     if (!review) return;
@@ -192,12 +193,12 @@ export function AdvertisingCampaignsPage() {
       if (review.decision === 'approve') await advertisingApi.approve(review.id, { review_note: trimmedNote || undefined });
       else await advertisingApi.reject(review.id, { review_note: trimmedNote });
       setReview(null); reviewMethods.reset({ note: '' }); setNotice(review.decision === 'approve' ? 'Campaign change approved and published.' : 'Campaign revision rejected with feedback.'); await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(errorMessage(cause)); }
   });
   const pauseCampaign = pauseMethods.handleSubmit(async (data) => {
     if (!pause) return;
     try { await advertisingApi.pause(pause.public_id, { reason: data.reason.trim() }); setPause(null); pauseMethods.reset({ reason: '' }); setNotice('Campaign paused immediately and recorded in the audit log.'); await load(); }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setLocalError(errorMessage(cause)); }
   });
   const handleSearch = searchMethods.handleSubmit((data) => {
     setCampaignPage(0); setAppliedSearch((data.search || '').trim());
@@ -227,12 +228,105 @@ export function AdvertisingCampaignsPage() {
                 </Stack>
               </Form>
             </Stack>
-            {loading ? <Typography color="text.secondary">Loading campaigns…</Typography> : campaigns.length === 0 ? <Alert severity="info">No campaigns match this search.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Campaign</TableCell><TableCell>Placement</TableCell><TableCell>Target</TableCell><TableCell>Schedule</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.public_id}><TableCell><Typography variant="body2" fontWeight={600}>{campaign.name}</Typography><Typography variant="caption" color="text.secondary">{campaign.target_selection.length} selected catalog items</Typography></TableCell><TableCell>{campaign.type}</TableCell><TableCell>{campaign.target_type}</TableCell><TableCell>{campaign.start_date || 'Open'} – {campaign.end_date || 'Open'}</TableCell><TableCell><Chip size="small" color={campaign.status ? 'success' : 'default'} label={campaign.status ? 'Active' : 'Paused'} /></TableCell><TableCell align="right">{canManage && <><Button size="small" onClick={() => openCampaign(campaign)}>Propose edit</Button>{campaign.status && <Button size="small" color="error" onClick={() => { setPause({ public_id: campaign.public_id, name: campaign.name }); pauseMethods.reset({ reason: '' }); }}>Pause</Button>}</>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {!loading && campaigns.length === 0 ? (
+              <Alert severity="info">No campaigns match this search.</Alert>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Campaign</TableCell>
+                      <TableCell>Placement</TableCell>
+                      <TableCell>Target</TableCell>
+                      <TableCell>Schedule</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {loading ? (
+                      <TableSkeletonRows columns={6} rows={5} hasAction statusCol={4} />
+                    ) : (
+                      campaigns.map((campaign) => (
+                        <TableRow key={campaign.public_id}>
+                          <TableCell>
+                            <Typography variant="body2" fontWeight={600}>{campaign.name}</Typography>
+                            <Typography variant="caption" color="text.secondary">{campaign.target_selection.length} selected catalog items</Typography>
+                          </TableCell>
+                          <TableCell>{campaign.type}</TableCell>
+                          <TableCell>{campaign.target_type}</TableCell>
+                          <TableCell>{campaign.start_date || 'Open'} – {campaign.end_date || 'Open'}</TableCell>
+                          <TableCell><StatusChip status={campaign.status ? 'active' : 'paused'} /></TableCell>
+                          <TableCell align="right">
+                            {canManage && (
+                              <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                                <ActionButton action="edit" onClick={() => openCampaign(campaign)}>Propose edit</ActionButton>
+                                {campaign.status && (
+                                  <ActionButton action="pause" onClick={() => { setPause({ public_id: campaign.public_id, name: campaign.name }); pauseMethods.reset({ reason: '' }); }}>Pause</ActionButton>
+                                )}
+                              </Stack>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
             <TablePagination component="div" count={campaignTotal} page={campaignPage} onPageChange={(_, value) => setCampaignPage(value)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
           <Card sx={{ p: 2.5 }}>
             <Typography variant="h6" sx={{ mb: 2 }}>Campaign change review</Typography>
-            {revisions.length === 0 ? <Alert severity="info">No campaign revisions are waiting in the review history.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Campaign</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted</TableCell><TableCell>Reason / review note</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{revisions.map((revision) => <TableRow key={revision.id}><TableCell>{revision.snapshot.name}</TableCell><TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'published' ? 'success' : revision.status === 'rejected' ? 'error' : 'default'} /></TableCell><TableCell>{timeLabel(revision.submitted_at)}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right">{canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => openRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision)}>Submit</Button></>}{canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</Button><Button size="small" color="success" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</Button></>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {!loading && revisions.length === 0 ? (
+              <Alert severity="info">No campaign revisions are waiting in the review history.</Alert>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Campaign</TableCell>
+                      <TableCell>Change</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell>Submitted</TableCell>
+                      <TableCell>Reason / review note</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {loading ? (
+                      <TableSkeletonRows columns={6} rows={5} hasAction statusCol={2} />
+                    ) : (
+                      revisions.map((revision) => (
+                        <TableRow key={revision.id}>
+                          <TableCell>{revision.snapshot.name}</TableCell>
+                          <TableCell>{revision.operation}</TableCell>
+                          <TableCell><StatusChip status={revision.status} /></TableCell>
+                          <TableCell>{timeLabel(revision.submitted_at)}</TableCell>
+                          <TableCell>{revision.review_note || revision.change_reason}</TableCell>
+                          <TableCell align="right">
+                            <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                              {canManage && ['draft', 'rejected'].includes(revision.status) && (
+                                <>
+                                  <ActionButton action="edit" onClick={() => openRevision(revision)}>Edit</ActionButton>
+                                  <ActionButton action="submit" onClick={() => submitRevision(revision)}>Submit</ActionButton>
+                                </>
+                              )}
+                              {canApprove && revision.status === 'pending_approval' && (
+                                <>
+                                  <ActionButton action="reject" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</ActionButton>
+                                  <ActionButton action="approve" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</ActionButton>
+                                </>
+                              )}
+                            </Stack>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
             <TablePagination component="div" count={revisionTotal} page={revisionPage} onPageChange={(_, value) => setRevisionPage(value)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
         </>}

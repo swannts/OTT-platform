@@ -6,26 +6,26 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
+import { StatusChip } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchMediaProviders, selectMedia } from 'src/store/slices/mediaSlice';
 import { mediaApi } from '../media.api';
 
 export function MediaProviderSettings() {
-  const [status, setStatus] = useState(null);
-  const [error, setError] = useState('');
+  const dispatch = useAppDispatch();
+  const { data: providersPayload, loading, error } = useAppSelector((state) => selectMedia(state).providers);
+  const status = providersPayload?.data ?? null;
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState(null);
   const [probeError, setProbeError] = useState('');
 
   useEffect(() => {
-    let active = true;
-    mediaApi.providerStatus().then((response) => { if (active) setStatus(response.data); })
-      .catch((cause) => { if (active) setError(cause.response?.data?.message || 'Provider configuration could not be loaded.'); });
-    return () => { active = false; };
-  }, []);
+    dispatch(fetchMediaProviders());
+  }, [dispatch]);
 
   const testConnection = async () => {
     setProbing(true);
@@ -42,7 +42,7 @@ export function MediaProviderSettings() {
   };
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!status) return <Stack spacing={1}><Skeleton variant="rounded" height={100} /><Skeleton variant="rounded" height={220} /></Stack>;
+  if (loading || !status) return <Stack spacing={1}><Skeleton variant="rounded" height={100} /><Skeleton variant="rounded" height={220} /></Stack>;
 
   const configured = [
     ['Stream library ID', Boolean(status.library_id)],
@@ -59,7 +59,7 @@ export function MediaProviderSettings() {
         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
           <Stack><Typography variant="h6">Media provider</Typography><Typography variant="body2" color="text.secondary">Default provider: {status.default_provider}</Typography></Stack>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            <Chip color={status.configured ? 'success' : 'warning'} label={status.configured ? 'Credentials configured · connection unverified' : 'Configuration incomplete'} />
+            <StatusChip status={status.configured ? 'active' : 'warning'} label={status.configured ? 'Credentials configured · connection unverified' : 'Configuration incomplete'} />
             <Button variant="outlined" size="small" disabled={probing} onClick={testConnection}>
               {probing ? 'Testing…' : 'Test provider connection'}
             </Button>
@@ -81,7 +81,7 @@ export function MediaProviderSettings() {
       </Stack></CardContent></Card>
       <Card><CardContent><Stack spacing={1.25}>
         <Typography variant="subtitle1">Configuration presence</Typography>
-        {configured.map(([label, present]) => <Stack key={label} direction="row" justifyContent="space-between" alignItems="center"><Typography variant="body2">{label}</Typography><Chip size="small" color={present ? 'success' : 'default'} label={present ? 'Present' : 'Missing'} /></Stack>)}
+        {configured.map(([label, present]) => <Stack key={label} direction="row" justifyContent="space-between" alignItems="center"><Typography variant="body2">{label}</Typography><StatusChip status={present ? 'active' : 'not_configured'} label={present ? 'Present' : 'Missing'} /></Stack>)}
         <Typography variant="caption" color="text.secondary">Values come from deployment environment configuration. Enter or rotate them in the server secret store, then restart/reload Laravel configuration through your normal operations process.</Typography>
       </Stack></CardContent></Card>
       {!status.configured && <Alert severity="warning">Bunny uploads or protected playback will fail closed until the provider is enabled and required server-side, webhook, and CDN authentication settings are present.</Alert>}

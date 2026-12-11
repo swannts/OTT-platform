@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -8,29 +8,37 @@ import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
+import { CardGridSkeleton } from 'src/components/skeletons';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchTechnicalOpsOverview } from 'src/store/slices/operationsSlice';
 import { hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
-const sections = [
+const domainSections = [
   { permission: 'media.view', title: 'Media', load: rbacApi.mediaOverview },
   { permission: 'subscriptions.view', title: 'Subscriptions', load: rbacApi.subscriptionsOverview },
   { permission: 'finance.payments.view', title: 'Finance', load: rbacApi.financeOverview },
   { permission: 'marketing.campaigns.manage', title: 'Marketing', load: rbacApi.marketingOverview },
   { permission: 'analytics.audience.view', title: 'Analytics', load: rbacApi.analyticsOverview },
-  { permission: 'operations.health.view', title: 'Technical operations', load: rbacApi.operationsOverview },
 ];
 
 export function OperationsOverviewPage() {
   const { user } = useAuthContext();
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const dispatch = useAppDispatch();
+  const technicalOpsState = useAppSelector((state) => state.operations.technicalOpsOverview);
+  const canViewTechnicalOps = hasPermission(user, 'operations.health.view');
+  const [domainResults, setDomainResults] = useState([]);
+  const [domainLoading, setDomainLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    const available = sections.filter((section) => hasPermission(user, section.permission));
+    if (canViewTechnicalOps) {
+      dispatch(fetchTechnicalOpsOverview());
+    }
+    const available = domainSections.filter((section) => hasPermission(user, section.permission));
     Promise.all(available.map(async (section) => {
       try {
         const response = await section.load();
@@ -39,15 +47,30 @@ export function OperationsOverviewPage() {
         return { ...section, data: null, error: error.response?.data?.message || 'This summary could not be loaded.' };
       }
     })).then((items) => {
-      if (active) { setResults(items); setLoading(false); }
+      if (active) { setDomainResults(items); setDomainLoading(false); }
     });
     return () => { active = false; };
-  }, [user]);
+  }, [canViewTechnicalOps, dispatch, user]);
+
+  const results = useMemo(() => {
+    if (!canViewTechnicalOps) return domainResults;
+    return [
+      ...domainResults,
+      {
+        permission: 'operations.health.view',
+        title: 'Technical operations',
+        data: technicalOpsState.data?.data ?? null,
+        error: technicalOpsState.error || '',
+      },
+    ];
+  }, [canViewTechnicalOps, domainResults, technicalOpsState.data, technicalOpsState.error]);
+
+  const loading = domainLoading || (canViewTechnicalOps && technicalOpsState.loading);
 
   return (
     <DashboardContent>
       <RbacPageHeader title="Operations & reports" description="Domain summaries are loaded from permission-protected Laravel endpoints. Sensitive payment, customer, and integration data are not included." />
-      {loading ? <Typography color="text.secondary">Loading authorized summaries…</Typography> : (
+      {loading ? <CardGridSkeleton count={6} md={4} height={180} /> : (
         <Grid container spacing={2}>
           {results.map((section) => (
             <Grid item key={section.title} xs={12} sm={6} lg={4}>

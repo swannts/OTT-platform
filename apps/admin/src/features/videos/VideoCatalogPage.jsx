@@ -20,7 +20,6 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
-import Skeleton from '@mui/material/Skeleton';
 import Slider from '@mui/material/Slider';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -41,6 +40,10 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearCatalogErrors, fetchVideos, selectCatalog } from 'src/store/slices/catalogSlice';
 import { videoCatalogApi } from './videoCatalog.api';
 
 const emptyForm = {
@@ -245,6 +248,8 @@ function ArtworkField({ label, value, onChange, onUpload, uploading, disabled })
 }
 
 export function VideoCatalogPage() {
+  const dispatch = useAppDispatch();
+  const { data: videosPayload, loading, error: fetchError } = useAppSelector((state) => selectCatalog(state).videos);
   const { user } = useAuthContext();
   const canCreate = hasPermission(user, PERMISSIONS.CONTENT_CREATE);
   const canUpdate = hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
@@ -252,16 +257,12 @@ export function VideoCatalogPage() {
   const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
   const canAccessMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) || hasPermission(user, PERMISSIONS.MEDIA_UPLOAD);
   const canAttachMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) && hasPermission(user, PERMISSIONS.MEDIA_UPDATE);
-  const [videos, setVideos] = useState([]);
   const [mediaAssets, setMediaAssets] = useState([]);
-  const [plans, setPlans] = useState([]);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [applied, setApplied] = useState({});
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -272,6 +273,10 @@ export function VideoCatalogPage() {
   const [analyticsVideo, setAnalyticsVideo] = useState(null);
   const [duplicateMatches, setDuplicateMatches] = useState([]);
   const [duplicateCheckError, setDuplicateCheckError] = useState('');
+  const videos = videosPayload?.data || [];
+  const plans = videosPayload?.plans || [];
+  const meta = videosPayload?.meta || { current_page: page + 1, last_page: 1, per_page: pageSize, total: 0 };
+  const error = actionError || fetchError;
 
   const searchMethods = useForm({ defaultValues: { search: '' } });
   const filterMethods = useForm({ defaultValues: { status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' } });
@@ -286,20 +291,10 @@ export function VideoCatalogPage() {
   const watchedThumbnailUrl = editorMethods.watch('thumbnail_url');
   const watchedPosterTvUrl = editorMethods.watch('poster_tv_url');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(() => {
     setError('');
-    try {
-      const response = await videoCatalogApi.list({ ...applied, page: page + 1, per_page: pageSize });
-      setVideos(response.data || []);
-      setPlans(response.plans || []);
-      setMeta(response.meta || { current_page: page + 1, last_page: 1, per_page: pageSize, total: 0 });
-    } catch (cause) {
-      setError(cause.response?.data?.message || 'The video catalog could not be loaded.');
-    } finally {
-      setLoading(false);
-    }
-  }, [applied, page, pageSize]);
+    return dispatch(fetchVideos({ ...applied, page: page + 1, per_page: pageSize }));
+  }, [applied, dispatch, page, pageSize]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -489,7 +484,7 @@ export function VideoCatalogPage() {
           </Stack>
         </Stack>
 
-        {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+        {error && <Alert severity="error" onClose={() => { setError(''); dispatch(clearCatalogErrors()); }}>{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
         <Alert severity="info">Link a ready source asset in the draft editor. Reviewers can approve the video after its artwork, access rules and playback source are ready. Upload and processing remain in Media library.</Alert>
 
@@ -554,34 +549,38 @@ export function VideoCatalogPage() {
           </Form>
         </Dialog>
 
-        {loading ? <Stack spacing={1}>{[0, 1, 2, 3].map((row) => <Skeleton key={row} height={68} variant="rounded" />)}</Stack> : (
-          <Card>
-            <TableContainer>
-              <Table aria-label="Video catalog">
-                <TableHead><TableRow><TableCell>Video</TableCell><TableCell>Access</TableCell><TableCell>Release</TableCell><TableCell>Media source</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-                <TableBody>
-                  {videos.map((video) => (
-                    <TableRow key={video.id} hover>
-                      <TableCell><Stack direction="row" spacing={1.25} alignItems="center"><Avatar variant="rounded" src={video.poster_url || video.thumbnail_url || undefined} alt="" sx={{ width: 52, height: 64, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar><Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{video.name || 'Untitled video'}</Typography>{video.name_bn && <Typography variant="caption" color="text.secondary" display="block" noWrap>{video.name_bn}</Typography>}<Typography variant="caption" color="text.secondary">ID {video.id} · {video.duration || 'Duration not set'}</Typography></Box></Stack></TableCell>
-                      <TableCell><Typography variant="body2">{humanize(video.access)}</Typography>{video.access === 'paid' && <Typography variant="caption" color="text.secondary">{video.plan?.name || 'Plan not assigned'}</Typography>}{video.access === 'pay-per-view' && <Typography variant="caption" color="text.secondary">{video.price ? `${video.price} · ${humanize(video.purchase_type)} · ${video.purchase_type === 'rental' ? `${video.access_duration || '—'} rental days` : `${video.available_for || '—'} days available`}` : 'Price not set'}</Typography>}</TableCell>
-                      <TableCell>{video.release_date || 'Unscheduled'}</TableCell>
-                      <TableCell>{video.media_asset_id ? <Button size="small" component={Link} href={`/dashboard/media/assets/${video.media_asset_id}`}>Asset #{video.media_asset_id}</Button> : <Typography variant="caption" color="text.secondary">No asset linked</Typography>}</TableCell>
-                      <TableCell><Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap><Chip size="small" color={video.status === 'published' ? 'success' : 'default'} label={humanize(video.status)} />{video.review_status && <Chip size="small" variant="outlined" color={video.review_status === 'rejected' ? 'error' : video.review_status === 'approved' ? 'success' : 'warning'} label={humanize(video.review_status)} />}</Stack></TableCell>
-                      <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                        <Button size="small" onClick={() => setAnalyticsVideo(video)}>Analytics</Button>
-                        {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canUpdate && <Button size="small" onClick={() => openEdit(video)}>Edit</Button>}
-                        {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canSubmit && <Button size="small" variant="outlined" onClick={() => submitForReview(video)}>Submit for review</Button>}
-                        {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canDelete && <Button size="small" color="error" onClick={() => setDeleteTarget(video)}>Delete</Button>}
-                      </Stack></TableCell>
-                    </TableRow>
-                  ))}
-                  {!videos.length && <TableRow><TableCell colSpan={6}><Stack alignItems="center" spacing={1} sx={{ py: 5 }}><Iconify icon="solar:videocamera-record-bold-duotone" width={40} /><Typography variant="subtitle1">No videos found</Typography><Typography variant="body2" color="text.secondary">Try clearing filters or create a new video draft.</Typography>{canCreate && <Button onClick={openCreate}>Create video draft</Button>}</Stack></TableCell></TableRow>}
-                </TableBody>
-              </Table>
-            </TableContainer>
-            <TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={pageSize} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, value) => setPage(value)} onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }} />
-          </Card>
-        )}
+        <Card>
+          <TableContainer>
+            <Table aria-label="Video catalog">
+              <TableHead><TableRow><TableCell>Video</TableCell><TableCell>Access</TableCell><TableCell>Release</TableCell><TableCell>Media source</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableBody>
+                {loading ? (
+                  <TableSkeletonRows columns={6} rows={5} hasAvatar hasAction statusCol={4} />
+                ) : (
+                  <>
+                    {videos.map((video) => (
+                      <TableRow key={video.id} hover>
+                        <TableCell><Stack direction="row" spacing={1.25} alignItems="center"><Avatar variant="rounded" src={video.poster_url || video.thumbnail_url || undefined} alt="" sx={{ width: 52, height: 64, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar><Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{video.name || 'Untitled video'}</Typography>{video.name_bn && <Typography variant="caption" color="text.secondary" display="block" noWrap>{video.name_bn}</Typography>}<Typography variant="caption" color="text.secondary">ID {video.id} · {video.duration || 'Duration not set'}</Typography></Box></Stack></TableCell>
+                        <TableCell><Typography variant="body2">{humanize(video.access)}</Typography>{video.access === 'paid' && <Typography variant="caption" color="text.secondary">{video.plan?.name || 'Plan not assigned'}</Typography>}{video.access === 'pay-per-view' && <Typography variant="caption" color="text.secondary">{video.price ? `${video.price} · ${humanize(video.purchase_type)} · ${video.purchase_type === 'rental' ? `${video.access_duration || '—'} rental days` : `${video.available_for || '—'} days available`}` : 'Price not set'}</Typography>}</TableCell>
+                        <TableCell>{video.release_date || 'Unscheduled'}</TableCell>
+                        <TableCell>{video.media_asset_id ? <ActionButton action="open" component={Link} href={`/dashboard/media/assets/${video.media_asset_id}`}>Asset #{video.media_asset_id}</ActionButton> : <Typography variant="caption" color="text.secondary">No asset linked</Typography>}</TableCell>
+                        <TableCell><Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap><StatusChip status={video.status} label={humanize(video.status)} />{video.review_status && <StatusChip status={video.review_status} label={humanize(video.review_status)} />}</Stack></TableCell>
+                        <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                          <ActionButton action="analytics" onClick={() => setAnalyticsVideo(video)}>Analytics</ActionButton>
+                          {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canUpdate && <ActionButton action="edit" onClick={() => openEdit(video)}>Edit</ActionButton>}
+                          {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canSubmit && <ActionButton action="submit" onClick={() => submitForReview(video)}>Submit for review</ActionButton>}
+                          {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canDelete && <ActionButton action="delete" onClick={() => setDeleteTarget(video)}>Delete</ActionButton>}
+                        </Stack></TableCell>
+                      </TableRow>
+                    ))}
+                    {!videos.length && <TableRow><TableCell colSpan={6}><Stack alignItems="center" spacing={1} sx={{ py: 5 }}><Iconify icon="solar:videocamera-record-bold-duotone" width={40} /><Typography variant="subtitle1">No videos found</Typography><Typography variant="body2" color="text.secondary">Try clearing filters or create a new video draft.</Typography>{canCreate && <Button onClick={openCreate}>Create video draft</Button>}</Stack></TableCell></TableRow>}
+                  </>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          <TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={pageSize} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, value) => setPage(value)} onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }} />
+        </Card>
       </Stack>
 
       <Dialog open={editorOpen} onClose={() => !saving && !artworkBusy && setEditorOpen(false)} fullWidth maxWidth="md">

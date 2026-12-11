@@ -22,7 +22,6 @@ import Grid from '@mui/material/Grid';
 import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -34,10 +33,13 @@ import TableRow from '@mui/material/TableRow';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import Chip from '@mui/material/Chip';
 
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows, CardGridSkeleton } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearMediaErrors, fetchMediaAssets, selectMedia } from 'src/store/slices/mediaSlice';
 import { mediaApi } from '../media.api';
 
 const CATEGORIES = ['movie', 'episode', 'trailer', 'teaser', 'standalone_video', 'promotional_video', 'video', 'audio', 'subtitle', 'poster', 'backdrop', 'thumbnail', 'artwork', 'other'];
@@ -73,23 +75,25 @@ function sameFilters(left, right) {
 }
 
 export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, onRefresh }) {
+  const dispatch = useAppDispatch();
+  const { data: assetsPayload, loading, error: fetchError } = useAppSelector((state) => selectMedia(state).assets);
+  const assets = assetsPayload?.data || [];
   const [applied, setApplied] = useState({});
   const [savedSearches, setSavedSearches] = useState([]);
   const [saveSearchOpen, setSaveSearchOpen] = useState(false);
   const [deleteSearchOpen, setDeleteSearchOpen] = useState(false);
   const [savedSearchError, setSavedSearchError] = useState('');
   const [savedSearchBusy, setSavedSearchBusy] = useState(false);
-  const [assets, setAssets] = useState([]);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [view, setView] = useState('table');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState([]);
   const [menu, setMenu] = useState({ anchor: null, asset: null });
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const meta = assetsPayload?.meta || { current_page: page + 1, last_page: 1, per_page: pageSize, total: 0 };
+  const error = localError || fetchError;
 
   const filterMethods = useForm({
     defaultValues: {
@@ -113,18 +117,9 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
 
   const load = useCallback(async (nextPage = page, nextPageSize = pageSize, nextFilters = applied) => {
     const params = Object.fromEntries(Object.entries({ ...nextFilters, page: nextPage + 1, per_page: nextPageSize }).filter(([, value]) => value !== '' && value != null));
-    try {
-      const response = await mediaApi.list(params);
-      setError('');
-      setAssets(response.data || []);
-      setMeta(response.meta || { current_page: nextPage + 1, last_page: 1, per_page: nextPageSize, total: 0 });
-      setSelected([]);
-    } catch (cause) {
-      setError(cause.response?.data?.message || 'The media library could not be loaded.');
-    } finally {
-      setLoading(false);
-    }
-  }, [applied, page, pageSize]);
+    setSelected([]);
+    await dispatch(fetchMediaAssets(params));
+  }, [applied, dispatch, page, pageSize]);
 
   useEffect(() => {
     let active = true;
@@ -137,13 +132,12 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
     mediaApi.savedSearches().then((response) => {
       if (active) setSavedSearches(response.data || []);
     }).catch((cause) => {
-      if (active) setError(cause.response?.data?.message || 'Saved media searches could not be loaded.');
+      if (active) setLocalError(cause.response?.data?.message || 'Saved media searches could not be loaded.');
     });
     return () => { active = false; };
   }, []);
 
   const applyFilters = filterMethods.handleSubmit((formData) => {
-    setLoading(true);
     setPage(0);
     const [sort, sort_dir] = (formData.sort_order || 'created_at:desc').split(':');
     const { sort_order, saved_search_id, ...rest } = formData;
@@ -165,7 +159,6 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
     });
     setApplied(saved ? Object.fromEntries(Object.entries(saved.filters).filter(([, value]) => value !== '')) : {});
     setPage(0);
-    setLoading(true);
   };
 
   const saveSearch = saveSearchMethods.handleSubmit(async (formData) => {
@@ -222,7 +215,6 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
 
   const archiveSelected = archiveMethods.handleSubmit(async (formData) => {
     setConfirmOpen(false);
-    setLoading(true);
     const results = await Promise.allSettled(selected.map((id) => mediaApi.archive(id, formData.reason || '')));
     const archivedCount = results.filter((result) => result.status === 'fulfilled').length;
     const blockedCount = results.length - archivedCount;
@@ -238,7 +230,7 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
       setNotice(response.data?.queue_available === false ? 'Retry was not accepted by the processing queue.' : `Processing retry queued for ${asset.display_name || asset.original_name}.`);
       await load();
       onRefresh?.();
-    } catch (cause) { setError(cause.response?.data?.message || 'Processing retry could not be queued.'); }
+    } catch (cause) { setLocalError(cause.response?.data?.message || 'Processing retry could not be queued.'); }
   };
 
   const toggleSelected = (id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -247,7 +239,7 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
 
   return (
     <Stack spacing={2.5}>
-      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {error && <Alert severity="error" onClose={() => { setLocalError(''); dispatch(clearMediaErrors()); }}>{error}</Alert>}
       {notice && <Alert severity="info" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card><Form methods={filterMethods} onSubmit={applyFilters}><CardContent>
         <Stack spacing={2}>
@@ -286,29 +278,37 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
         </Stack>
       </CardContent></Form></Card>
 
-      {loading ? <Stack spacing={1}>{[0, 1, 2, 3].map((row) => <Skeleton key={row} variant="rounded" height={74} />)}</Stack> : view === 'table' ? (
+      {view === 'table' ? (
         <Card><TableContainer>
           <Table size="small" aria-label="Media assets">
             <TableHead><TableRow><TableCell padding="checkbox"><Checkbox checked={allSelected} indeterminate={selected.length > 0 && !allSelected} onChange={toggleAll} inputProps={{ 'aria-label': 'Select all visible media' }} /></TableCell><TableCell>Asset</TableCell><TableCell>Metadata</TableCell><TableCell>Availability</TableCell><TableCell>Quality</TableCell><TableCell>Content</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
             <TableBody>
-              {assets.map((asset) => (
-                <TableRow key={asset.id} hover>
-                  <TableCell padding="checkbox"><Checkbox checked={selected.includes(asset.id)} onChange={() => toggleSelected(asset.id)} inputProps={{ 'aria-label': `Select ${asset.display_name || asset.original_name}` }} /></TableCell>
-                  <TableCell><Stack direction="row" spacing={1.25} alignItems="center">
-                    {asset.thumbnail_url ? <Avatar variant="rounded" src={asset.thumbnail_url} alt="" sx={{ width: 64, height: 42, bgcolor: 'action.hover' }} /> : <Avatar variant="rounded" sx={{ width: 64, height: 42, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar>}
-                    <Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary" noWrap>{asset.original_name}</Typography><Typography variant="caption" display="block" color="text.secondary">{humanize(asset.category)} · {humanize(asset.processing_provider)} · v{asset.version} {asset.is_active_version ? '· active' : ''}</Typography></Box>
-                  </Stack></TableCell>
-                  <TableCell><Typography variant="body2">{formatBytes(asset.size_bytes)}</Typography><Typography variant="caption" color="text.secondary">{humanize(asset.processing_provider)} · {asset.resolution || 'Resolution pending'} · {asset.duration_seconds ? `${Math.round(asset.duration_seconds / 60)} min` : 'Duration pending'}</Typography></TableCell>
-                  <TableCell><Chip size="small" label={humanize(asset.status)} color={asset.status === 'ready' ? 'success' : asset.status === 'failed' ? 'error' : 'default'} />{asset.latest_processing_job?.failure_code && <Typography variant="caption" color="error.main" display="block">{asset.latest_processing_job.failure_code}</Typography>}</TableCell>
-                  <TableCell><Chip size="small" variant="outlined" label={humanize(asset.quality_status)} /></TableCell>
-                  <TableCell><Stack spacing={0.25}>{(asset.content_attachments || []).map((content) => <Typography key={`${content.type}:${content.id}`} variant="caption" noWrap>{content.title} · {humanize(content.type)}</Typography>)}{!asset.content_attachments?.length && <Typography variant="caption" color="text.secondary">Unattached</Typography>}</Stack></TableCell>
-                  <TableCell align="right"><IconButton aria-label={`Actions for ${asset.display_name || asset.original_name}`} onClick={(event) => setMenu({ anchor: event.currentTarget, asset })}><Iconify icon="eva:more-vertical-fill" /></IconButton></TableCell>
-                </TableRow>
-              ))}
-              {!assets.length && <TableRow><TableCell colSpan={7}><Typography color="text.secondary" align="center" sx={{ py: 5 }}>No assets match these filters.</Typography></TableCell></TableRow>}
+              {loading ? (
+                <TableSkeletonRows columns={7} rows={5} hasAvatar hasAction statusCol={3} />
+              ) : (
+                <>
+                  {assets.map((asset) => (
+                    <TableRow key={asset.id} hover>
+                      <TableCell padding="checkbox"><Checkbox checked={selected.includes(asset.id)} onChange={() => toggleSelected(asset.id)} inputProps={{ 'aria-label': `Select ${asset.display_name || asset.original_name}` }} /></TableCell>
+                      <TableCell><Stack direction="row" spacing={1.25} alignItems="center">
+                        {asset.thumbnail_url ? <Avatar variant="rounded" src={asset.thumbnail_url} alt="" sx={{ width: 64, height: 42, bgcolor: 'action.hover' }} /> : <Avatar variant="rounded" sx={{ width: 64, height: 42, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar>}
+                        <Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary" noWrap>{asset.original_name}</Typography><Typography variant="caption" display="block" color="text.secondary">{humanize(asset.category)} · {humanize(asset.processing_provider)} · v{asset.version} {asset.is_active_version ? '· active' : ''}</Typography></Box>
+                      </Stack></TableCell>
+                      <TableCell><Typography variant="body2">{formatBytes(asset.size_bytes)}</Typography><Typography variant="caption" color="text.secondary">{humanize(asset.processing_provider)} · {asset.resolution || 'Resolution pending'} · {asset.duration_seconds ? `${Math.round(asset.duration_seconds / 60)} min` : 'Duration pending'}</Typography></TableCell>
+                      <TableCell><StatusChip status={asset.status} label={humanize(asset.status)} />{asset.latest_processing_job?.failure_code && <Typography variant="caption" color="error.main" display="block">{asset.latest_processing_job.failure_code}</Typography>}</TableCell>
+                      <TableCell><StatusChip status={asset.quality_status} label={humanize(asset.quality_status)} /></TableCell>
+                      <TableCell><Stack spacing={0.25}>{(asset.content_attachments || []).map((content) => <Typography key={`${content.type}:${content.id}`} variant="caption" noWrap>{content.title} · {humanize(content.type)}</Typography>)}{!asset.content_attachments?.length && <Typography variant="caption" color="text.secondary">Unattached</Typography>}</Stack></TableCell>
+                      <TableCell align="right"><IconButton aria-label={`Actions for ${asset.display_name || asset.original_name}`} onClick={(event) => setMenu({ anchor: event.currentTarget, asset })}><Iconify icon="eva:more-vertical-fill" /></IconButton></TableCell>
+                    </TableRow>
+                  ))}
+                  {!assets.length && <TableRow><TableCell colSpan={7}><Typography color="text.secondary" align="center" sx={{ py: 5 }}>No assets match these filters.</Typography></TableCell></TableRow>}
+                </>
+              )}
             </TableBody>
           </Table>
-        </TableContainer><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={pageSize} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, next) => { setLoading(true); setPage(next); }} onRowsPerPageChange={(event) => { setLoading(true); setPageSize(Number(event.target.value)); setPage(0); }} /></Card>
+        </TableContainer><TablePagination component="div" count={meta.total || 0} page={page} rowsPerPage={pageSize} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, next) => { setPage(next); }} onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }} /></Card>
+      ) : loading ? (
+        <CardGridSkeleton count={6} md={4} height={260} />
       ) : (
         <Grid container spacing={2}>
           {assets.map((asset) => <Grid item xs={12} sm={6} lg={4} key={asset.id}>
@@ -316,9 +316,9 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
               {asset.thumbnail_url ? <CardMedia component="img" height="180" image={asset.thumbnail_url} alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} /> : <Stack alignItems="center" justifyContent="center" sx={{ height: 180, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" width={40} /></Stack>}
               <CardContent sx={{ flex: 1 }}><Stack spacing={1}>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Box sx={{ minWidth: 0 }}><Typography variant="subtitle1" noWrap>{asset.display_name || asset.original_name}</Typography><Typography variant="caption" color="text.secondary" noWrap>{asset.original_name}</Typography></Box><Checkbox size="small" checked={selected.includes(asset.id)} onChange={() => toggleSelected(asset.id)} inputProps={{ 'aria-label': `Select ${asset.display_name || asset.original_name}` }} /></Stack>
-                <Stack direction="row" spacing={0.75} flexWrap="wrap"><Chip size="small" label={humanize(asset.status)} /><Chip size="small" variant="outlined" label={humanize(asset.quality_status)} /></Stack>
+                <Stack direction="row" spacing={0.75} flexWrap="wrap"><StatusChip status={asset.status} label={humanize(asset.status)} /><StatusChip status={asset.quality_status} label={humanize(asset.quality_status)} /></Stack>
                 <Typography variant="body2" color="text.secondary">{humanize(asset.category)} · {humanize(asset.processing_provider)} · {formatBytes(asset.size_bytes)} · {asset.resolution || 'Resolution pending'}</Typography>
-                <Button component={Link} href={`/dashboard/media/assets/${asset.id}`} size="small" endIcon={<Iconify icon="solar:arrow-right-up-linear" />}>Open asset</Button>
+                <ActionButton action="open" component={Link} href={`/dashboard/media/assets/${asset.id}`} endIcon={<Iconify icon="solar:arrow-right-up-linear" />}>Open asset</ActionButton>
               </Stack></CardContent>
             </Card>
           </Grid>)}

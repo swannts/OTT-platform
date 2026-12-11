@@ -13,7 +13,9 @@ import {
 import Grid from '@mui/material/Unstable_Grid2';
 import { Iconify } from 'src/components/iconify';
 import { Scrollbar } from 'src/components/scrollbar';
-import { analyticsHubApi } from '../analyticsHub.api';
+import { DetailDrawerSkeleton } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchEntityAnalytics } from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -52,36 +54,19 @@ export function EntityAnalyticsDrawer({
   entityId,
   title,
 }) {
+  const dispatch = useAppDispatch();
+  const { data, loading, error } = useAppSelector((state) => state.analytics.entityAnalytics);
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
   const load = useCallback(() => {
     if (!open || !entityType || !entityId) return;
-    setLoading(true);
-    setError('');
-    analyticsHubApi
-      .entityAnalytics(entityType, entityId, { from, to })
-      .then((res) => setData(res))
-      .catch((err) => {
-        const status = err?.response?.status;
-        if (status === 403) {
-          setError('You do not have permission to view analytics for this item.');
-        } else {
-          setError(err?.response?.data?.message || err?.message || 'Unable to load entity analytics.');
-        }
-      })
-      .finally(() => setLoading(false));
-  }, [open, entityType, entityId, from, to]);
+    dispatch(fetchEntityAnalytics({ entityType, entityId, params: { from, to } }));
+  }, [dispatch, open, entityType, entityId, from, to]);
 
   useEffect(() => {
-    if (!open || !entityType || !entityId) return undefined;
-    const id = setTimeout(() => {
-      load();
-    }, 0);
-    return () => clearTimeout(id);
+    if (!open || !entityType || !entityId) return;
+    load();
   }, [open, entityType, entityId, load]);
 
   const kpis = Array.isArray(data?.kpis) ? data.kpis : [];
@@ -119,6 +104,8 @@ export function EntityAnalyticsDrawer({
 
           {error && <Alert severity="error">{error}</Alert>}
 
+          {loading && !data && <DetailDrawerSkeleton kpis={4} charts={2} />}
+
           {kpis.length > 0 && (
             <Grid container spacing={2}>
               {kpis.map((kpi) => (
@@ -148,7 +135,7 @@ export function EntityAnalyticsDrawer({
               series={chart.series || []}
               valueFormatter={
                 chart.currency === 'BDT'
-                  ? (v) => `BDT ${Number(v).toLocaleString('en-BD')}`
+                  ? (v) => `৳${Number(v).toLocaleString('en-BD')}`
                   : undefined
               }
             />

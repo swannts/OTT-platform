@@ -23,8 +23,11 @@ import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchContentLicenses } from 'src/store/slices/rbacSlice';
 
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
@@ -78,6 +81,9 @@ function firstErrorMessage(error, fallback) {
 
 export function ContentLicensingPage() {
   const { user } = useAuthContext();
+  const dispatch = useAppDispatch();
+  const { data: expiringRightsResponse } = useAppSelector((state) => state.rbac.contentLicenses);
+  const expiringRights = expiringRightsResponse?.data || [];
   const [contentType, setContentType] = useState('entertainment');
   const [contentId, setContentId] = useState('');
   const [baseline, setBaseline] = useState(null);
@@ -87,7 +93,6 @@ export function ContentLicensingPage() {
   const [message, setMessage] = useState('');
   const [contracts, setContracts] = useState([]);
   const [contractDocument, setContractDocument] = useState(null);
-  const [expiringRights, setExpiringRights] = useState([]);
   const [deactivateTarget, setDeactivateTarget] = useState(null);
   const [replaceTarget, setReplaceTarget] = useState(null);
 
@@ -125,12 +130,8 @@ export function ContentLicensingPage() {
     : false;
 
   useEffect(() => {
-    let active = true;
-    rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 })
-      .then((result) => { if (active) setExpiringRights(result.data || []); })
-      .catch(() => { if (active) setExpiringRights([]); });
-    return () => { active = false; };
-  }, []);
+    dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 }));
+  }, [dispatch]);
 
   const resetLoadedWindow = () => {
     windowMethods.reset({ starts_at: '', ends_at: '', allowed_country_codes: '' });
@@ -262,7 +263,10 @@ export function ContentLicensingPage() {
       contractMethods.reset({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
       setContractDocument(null);
       if (selectedDocument) await rbacApi.uploadContentRightsDocument(created.data.id, selectedDocument);
-      const result = await rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 });
+      const [result] = await Promise.all([
+        rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+        dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 })),
+      ]);
       setContracts(result.data || []);
       setMessage('Acquisition contract recorded. Territory/date conflicts are checked before saving.');
     } catch (contractError) {
@@ -282,12 +286,11 @@ export function ContentLicensingPage() {
         status: formData.status,
         reason: (formData.reason || '').trim() || null,
       });
-      const [rights, expiring] = await Promise.all([
+      const [rights] = await Promise.all([
         rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
-        rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
+        dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 })),
       ]);
       setContracts(rights.data || []);
-      setExpiringRights(expiring.data || []);
       setDeactivateTarget(null);
       setMessage('Rights contract deactivated.');
     } catch (actionError) {
@@ -313,12 +316,11 @@ export function ContentLicensingPage() {
         territory_codes: normalizeCountryCodes(formData.territory_codes),
         notes: (formData.notes || '').trim() || null,
       });
-      const [rights, expiring] = await Promise.all([
+      const [rights] = await Promise.all([
         rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
-        rbacApi.contentRightsContracts({ expiring_days: 90, per_page: 100 }),
+        dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 })),
       ]);
       setContracts(rights.data || []);
-      setExpiringRights(expiring.data || []);
       setReplaceTarget(null);
       setMessage('Rights contract replaced.');
     } catch (actionError) {
@@ -557,16 +559,16 @@ export function ContentLicensingPage() {
                 <Box>
                   <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
                     <Typography fontWeight={600}>{contract.licensor} · {contract.contract_reference}</Typography>
-                    <Chip size="small" color={contract.status === 'active' ? 'success' : 'default'} label={contract.status || 'active'} />
+                    <StatusChip status={contract.status || 'active'} />
                   </Stack>
                   <Typography variant="body2" color="text.secondary">{contract.rights_start_date || 'Open start'} – {contract.rights_end_date || 'No expiry'} · {contract.territory_codes.join(', ')}</Typography>
                   <Typography variant="caption" color="text.secondary">{contract.document_attached ? 'Contract document attached' : 'No document attached'}</Typography>
                 </Box>
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                  {contract.document_attached && <Button size="small" onClick={() => window.open(`/api/admin/content-rights/contracts/${contract.id}/document`, '_blank', 'noopener,noreferrer')}>Open contract</Button>}
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                  {contract.document_attached && <ActionButton action="open" onClick={() => window.open(`/api/admin/content-rights/contracts/${contract.id}/document`, '_blank', 'noopener,noreferrer')}>Open contract</ActionButton>}
                   {canSchedule && contract.status === 'active' && (
                     <>
-                      <Button size="small" variant="outlined" disabled={Boolean(busyAction)} onClick={() => {
+                      <ActionButton action="update" disabled={Boolean(busyAction)} onClick={() => {
                         setReplaceTarget(contract);
                         replaceMethods.reset({
                           licensor: contract.licensor || '',
@@ -576,11 +578,11 @@ export function ContentLicensingPage() {
                           territory_codes: (contract.territory_codes || []).join(', '),
                           notes: contract.notes || '',
                         });
-                      }}>Replace</Button>
-                      <Button size="small" color="error" disabled={Boolean(busyAction)} onClick={() => {
+                      }}>Replace</ActionButton>
+                      <ActionButton action="disable" disabled={Boolean(busyAction)} onClick={() => {
                         setDeactivateTarget(contract);
                         deactivateMethods.reset({ status: 'inactive', reason: '' });
-                      }}>Deactivate</Button>
+                      }}>Deactivate</ActionButton>
                     </>
                   )}
                 </Stack>

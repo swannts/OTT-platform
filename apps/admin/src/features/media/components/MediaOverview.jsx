@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import Link from 'next/link';
 
 import Alert from '@mui/material/Alert';
@@ -9,11 +9,12 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Grid from '@mui/material/Grid';
 import LinearProgress from '@mui/material/LinearProgress';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
-import { mediaApi } from '../media.api';
+import { KpiRowSkeleton, ChartCardSkeleton } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchMediaOverview, selectMedia } from 'src/store/slices/mediaSlice';
 
 const metrics = [
   ['Total assets', 'total_assets'], ['Ready', 'ready_assets'], ['Uploaded', 'uploaded_assets'], ['Queued', 'queued_assets'],
@@ -31,29 +32,25 @@ function formatBytes(bytes) {
 }
 
 export function MediaOverview() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const refresh = useCallback(async () => {
-    try {
-      const response = await mediaApi.overview();
-      setData(response.data);
-      setError('');
-    } catch (cause) {
-      setError(cause.response?.data?.message || 'Media operations data could not be loaded.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const dispatch = useAppDispatch();
+  const { data: overviewPayload, loading, error, lastFetchedAt } = useAppSelector((state) => selectMedia(state).overview);
+  const data = overviewPayload?.data ?? null;
 
   useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => { if (active) return refresh(); });
-    return () => { active = false; };
-  }, [refresh]);
+    dispatch(fetchMediaOverview());
+  }, [dispatch]);
 
-  if (loading) return <Grid container spacing={2}>{metrics.map(([label]) => <Grid item xs={6} md={3} key={label}><Skeleton height={112} variant="rounded" /></Grid>)}</Grid>;
+  if (loading || (!data && !error && !lastFetchedAt)) {
+    return (
+      <Stack spacing={2.5}>
+        <KpiRowSkeleton count={8} />
+        <Grid container spacing={2}>
+          <Grid item xs={12} md={5}><ChartCardSkeleton height={220} /></Grid>
+          <Grid item xs={12} md={7}><ChartCardSkeleton height={220} /></Grid>
+        </Grid>
+      </Stack>
+    );
+  }
 
   return (
     <Stack spacing={2.5}>

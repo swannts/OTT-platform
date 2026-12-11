@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -28,6 +27,10 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchCmsBlogs, selectCms } from 'src/store/slices/cmsSlice';
 import { cmsBlogsApi } from './cmsBlogs.api';
 
 const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', seo_title: '', seo_title_bn: '', seo_description: '', seo_description_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'NOOR Editorial', author_avatar: '', reading_time: 5, is_featured: false, publish_status: true, reason: '' };
@@ -72,25 +75,29 @@ const toForm = (record) => ({
 });
 
 export function CmsBlogsPage() {
+  const dispatch = useAppDispatch();
+  const { data: blogsPayload, loading: blogsLoading, error: blogsError } = useAppSelector((state) => selectCms(state).blogs);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.CMS_BLOGS_VIEW) || hasPermission(user, PERMISSIONS.CMS_BLOGS_MANAGE) || hasPermission(user, PERMISSIONS.CMS_BLOGS_APPROVE);
   const canManage = hasPermission(user, PERMISSIONS.CMS_BLOGS_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.CMS_BLOGS_APPROVE);
-  const [blogs, setBlogs] = useState([]);
   const [revisions, setRevisions] = useState([]);
-  const [blogTotal, setBlogTotal] = useState(0);
   const [revisionTotal, setRevisionTotal] = useState(0);
   const [blogPage, setBlogPage] = useState(0);
   const [revisionPage, setRevisionPage] = useState(0);
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [blogSlug, setBlogSlug] = useState(null);
   const [revisionId, setRevisionId] = useState(null);
   const [review, setReview] = useState(null);
+  const blogs = blogsPayload?.data || [];
+  const blogTotal = blogsPayload?.total || 0;
+  const loading = blogsLoading || revisionsLoading;
+  const error = actionError || blogsError;
 
   const searchMethods = useForm({ defaultValues: { search: '' } });
   const editorMethods = useForm({ resolver: zodResolver(BlogDraftSchema), defaultValues: emptyForm });
@@ -98,17 +105,16 @@ export function CmsBlogsPage() {
 
   const load = useCallback(async () => {
     if (!canView) return;
-    setLoading(true); setError('');
+    setRevisionsLoading(true); setError('');
     try {
-      const [blogResult, revisionResult] = await Promise.all([
-        cmsBlogsApi.blogs({ page: blogPage + 1, per_page: 10, search: appliedSearch || undefined }),
+      const [, revisionResult] = await Promise.all([
+        dispatch(fetchCmsBlogs({ page: blogPage + 1, per_page: 10, search: appliedSearch || undefined })),
         cmsBlogsApi.revisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined }),
       ]);
-      setBlogs(blogResult.data || []); setBlogTotal(blogResult.total || 0);
       setRevisions(revisionResult.data || []); setRevisionTotal(revisionResult.total || 0);
     } catch (cause) { setError(errorText(cause)); }
-    finally { setLoading(false); }
-  }, [appliedSearch, blogPage, canView, revisionPage]);
+    finally { setRevisionsLoading(false); }
+  }, [appliedSearch, blogPage, canView, dispatch, revisionPage]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -180,12 +186,12 @@ export function CmsBlogsPage() {
                 </Stack>
               </Form>
             </Stack>
-            {loading ? <Typography color="text.secondary">Loading articles…</Typography> : blogs.length === 0 ? <Alert severity="info">No articles match this search.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Article</TableCell><TableCell>Category</TableCell><TableCell>Author</TableCell><TableCell>State</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{blogs.map((blog) => <TableRow key={blog.slug} hover><TableCell><Typography variant="subtitle2">{blog.title}</Typography>{blog.title_bn && <Typography variant="caption" color="text.secondary" display="block">{blog.title_bn}</Typography>}<Typography variant="caption" color="text.secondary">/{blog.slug}</Typography></TableCell><TableCell>{blog.category}</TableCell><TableCell>{blog.author_name}</TableCell><TableCell><Chip size="small" label={blog.status ? 'Published' : 'Inactive'} color={blog.status ? 'success' : 'default'} /></TableCell><TableCell>{blog.updated_at ? new Date(blog.updated_at).toLocaleString() : '—'}</TableCell><TableCell align="right">{canManage && <Button size="small" onClick={() => openBlog(blog)}>Propose edit</Button>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {!loading && blogs.length === 0 ? <Alert severity="info">No articles match this search.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Article</TableCell><TableCell>Category</TableCell><TableCell>Author</TableCell><TableCell>State</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction statusCol={3} /> : blogs.map((blog) => <TableRow key={blog.slug} hover><TableCell><Typography variant="subtitle2">{blog.title}</Typography>{blog.title_bn && <Typography variant="caption" color="text.secondary" display="block">{blog.title_bn}</Typography>}<Typography variant="caption" color="text.secondary">/{blog.slug}</Typography></TableCell><TableCell>{blog.category}</TableCell><TableCell>{blog.author_name}</TableCell><TableCell><StatusChip status={blog.status ? 'published' : 'inactive'} /></TableCell><TableCell>{blog.updated_at ? new Date(blog.updated_at).toLocaleString() : '—'}</TableCell><TableCell align="right">{canManage && <ActionButton action="edit" onClick={() => openBlog(blog)}>Propose edit</ActionButton>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
             <TablePagination component="div" count={blogTotal} page={blogPage} onPageChange={(_, page) => setBlogPage(page)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
           <Card sx={{ p: 2.5 }}>
             <Typography variant="h6" sx={{ mb: 2 }}>Editorial revisions</Typography>
-            {revisions.length === 0 ? <Alert severity="info">No blog revisions found.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Article</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / feedback</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{revisions.map((revision) => <TableRow key={revision.id} hover><TableCell>{revision.title}<Typography variant="caption" color="text.secondary" display="block">/{revision.blog_slug || revision.slug}</Typography></TableCell><TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'published' ? 'success' : revision.status === 'rejected' ? 'error' : 'default'} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right">{canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => openRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision)}>Submit</Button></>}{canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</Button><Button size="small" color="success" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</Button></>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {!loading && revisions.length === 0 ? <Alert severity="info">No blog revisions found.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Article</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / feedback</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction statusCol={2} /> : revisions.map((revision) => <TableRow key={revision.id} hover><TableCell>{revision.title}<Typography variant="caption" color="text.secondary" display="block">/{revision.blog_slug || revision.slug}</Typography></TableCell><TableCell>{revision.operation}</TableCell><TableCell><StatusChip status={revision.status} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">{canManage && ['draft', 'rejected'].includes(revision.status) && <><ActionButton action="edit" onClick={() => openRevision(revision)}>Edit</ActionButton><ActionButton action="submit" onClick={() => submitRevision(revision)}>Submit</ActionButton></>}{canApprove && revision.status === 'pending_approval' && <><ActionButton action="reject" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</ActionButton><ActionButton action="approve" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</ActionButton></>}</Stack></TableCell></TableRow>)}</TableBody></Table></TableContainer>}
             <TablePagination component="div" count={revisionTotal} page={revisionPage} onPageChange={(_, page) => setRevisionPage(page)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
         </>}

@@ -15,6 +15,10 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { CardGridSkeleton } from 'src/components/skeletons';
+import { ActionButton } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchCustomDashboards, fetchMetricDefinitions } from 'src/store/slices/analyticsSlice';
 import { analyticsHubApi } from './analyticsHub.api';
 import {
   AnalyticsDateFilterBar,
@@ -27,12 +31,24 @@ import {
 } from './components/AnalyticsWidgets';
 
 export function CustomDashboardsPage() {
+  const dispatch = useAppDispatch();
+  const {
+    data: dashboardsData,
+    loading: dashboardsLoading,
+    error: dashboardsError,
+  } = useAppSelector((state) => state.analytics.customDashboards);
+  const {
+    data: metricsData,
+    loading: metricsLoading,
+    error: metricsError,
+  } = useAppSelector((state) => state.analytics.metricDefinitions);
+  const dashboards = dashboardsData || [];
+  const metrics = metricsData || [];
+
   const [from, setFrom] = useState(() => getDhakaDate(-29));
   const [to, setTo] = useState(() => getDhakaDate(0));
-  const [dashboards, setDashboards] = useState([]);
-  const [metrics, setMetrics] = useState([]);
   const [widgetResults, setWidgetResults] = useState({});
-  const [loading, setLoading] = useState(false);
+  const [widgetsLoading, setWidgetsLoading] = useState(false);
 
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
@@ -42,20 +58,21 @@ export function CustomDashboardsPage() {
   const [chartType, setChartType] = useState('area');
   const [widgetSize, setWidgetSize] = useState('md');
   const [draftWidgets, setDraftWidgets] = useState([{ metric_key: 'qualified_view', chart_type: 'area', size: 'md' }]);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const loading = dashboardsLoading || metricsLoading || widgetsLoading;
+  const error = actionError || dashboardsError || metricsError;
+
   const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
+    setActionError('');
+    setWidgetsLoading(true);
     try {
-      const [d, m] = await Promise.all([
-        analyticsHubApi.dashboards(),
-        analyticsHubApi.metricDefinitions(),
+      const [d] = await Promise.all([
+        dispatch(fetchCustomDashboards()).unwrap(),
+        dispatch(fetchMetricDefinitions()).unwrap(),
       ]);
       const list = d || [];
-      setDashboards(list);
-      setMetrics(m || []);
 
       const uniqueMetricKeys = [...new Set(
         list.flatMap((dash) => {
@@ -76,11 +93,13 @@ export function CustomDashboardsPage() {
       );
       setWidgetResults(Object.fromEntries(entries));
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load custom dashboards.');
+      if (typeof err !== 'string') {
+        setActionError(err?.response?.data?.message || err?.message || 'Unable to load custom dashboards.');
+      }
     } finally {
-      setLoading(false);
+      setWidgetsLoading(false);
     }
-  }, [from, to]);
+  }, [dispatch, from, to]);
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -90,7 +109,7 @@ export function CustomDashboardsPage() {
   const handleCreate = async (e) => {
     e.preventDefault();
     if (name.trim().length < 2 || draftWidgets.length === 0) return;
-    setError('');
+    setActionError('');
     try {
       const payload = {
         name: name.trim(),
@@ -111,7 +130,7 @@ export function CustomDashboardsPage() {
       setDraftWidgets([{ metric_key: metricKey, chart_type: chartType, size: widgetSize }]);
       await load();
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to save dashboard.');
+      setActionError(err?.response?.data?.message || err?.message || 'Unable to save dashboard.');
     }
   };
 
@@ -185,7 +204,7 @@ export function CustomDashboardsPage() {
         } else if (res.unit === '%') {
           formatted = `${res.value}%`;
         } else if (res.currency === 'BDT') {
-          formatted = `BDT ${Number(res.value).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+          formatted = `৳${Number(res.value).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         } else {
           formatted = `${res.value} ${res.unit && res.unit !== '1' ? res.unit : ''}`.trim();
         }
@@ -321,9 +340,8 @@ export function CustomDashboardsPage() {
                       </Stack>
                     </Box>
                     <Stack direction="row" spacing={1} flexWrap="wrap">
-                      <Button
-                        size="small"
-                        variant="outlined"
+                      <ActionButton
+                        action="edit"
                         onClick={() => {
                           setEditingId(d.id);
                           setName(d.name || '');
@@ -336,10 +354,9 @@ export function CustomDashboardsPage() {
                         }}
                       >
                         Edit
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
+                      </ActionButton>
+                      <ActionButton
+                        action="export"
                         onClick={() => {
                           const rows = widgets.map((w) => {
                             const r = widgetResults[w.metric_key] || {};
@@ -349,10 +366,9 @@ export function CustomDashboardsPage() {
                         }}
                       >
                         Export CSV
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
+                      </ActionButton>
+                      <ActionButton
+                        action="duplicate"
                         onClick={async () => {
                           await analyticsHubApi.storeDashboard({
                             name: `${d.name} (Copy)`,
@@ -365,17 +381,16 @@ export function CustomDashboardsPage() {
                         }}
                       >
                         Duplicate
-                      </Button>
-                      <Button
-                        size="small"
-                        color="error"
+                      </ActionButton>
+                      <ActionButton
+                        action="delete"
                         onClick={async () => {
                           await analyticsHubApi.deleteDashboard(d.id);
                           await load();
                         }}
                       >
                         Delete
-                      </Button>
+                      </ActionButton>
                     </Stack>
                   </Stack>
                   <Grid container spacing={2}>
@@ -392,7 +407,10 @@ export function CustomDashboardsPage() {
               </Card>
             );
           })}
-          {dashboards.length === 0 && (
+          {loading && dashboards.length === 0 && (
+            <CardGridSkeleton count={2} md={6} height={240} />
+          )}
+          {!loading && dashboards.length === 0 && (
             <Alert severity="info">No custom dashboards saved yet.</Alert>
           )}
         </Stack>

@@ -8,7 +8,6 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -23,11 +22,15 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchBudgets, selectFinance } from 'src/store/slices/financeSlice';
 import { budgetsApi } from './budgets.api';
 
 const categories = [['content_acquisition', 'Content acquisition'], ['infrastructure', 'Infrastructure'], ['marketing', 'Marketing'], ['operations', 'Operations']];
@@ -47,12 +50,14 @@ const ReviewSchema = zod.object({
 });
 
 export function BudgetsPage() {
+  const dispatch = useAppDispatch();
+  const { data: budgetsPayload, loading, error: fetchError } = useAppSelector((state) => selectFinance(state).budgets);
+  const rows = budgetsPayload?.data || [];
+  const total = budgetsPayload?.total || 0;
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.FINANCE_BUDGETS_VIEW);
   const canManage = hasPermission(user, PERMISSIONS.FINANCE_BUDGETS_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.FINANCE_BUDGETS_APPROVE);
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
   const [period, setPeriod] = useState(month());
   const [category, setCategory] = useState('');
   const [currency, setCurrency] = useState('');
@@ -61,9 +66,9 @@ export function BudgetsPage() {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
   const filterMethods = useForm({ defaultValues: { period: month(), category: '', currency: '' } });
   const createMethods = useForm({
@@ -75,20 +80,15 @@ export function BudgetsPage() {
     defaultValues: { reason: '' },
   });
 
-  const refresh = useCallback(async () => {
-    if (!canView) return;
-    setLoading(true); setError('');
-    try {
-      const result = await budgetsApi.list({ period: period || undefined, category: category || undefined, currency: currency || undefined, page: page + 1, per_page: rowsPerPage });
-      setRows(result.data || []); setTotal(result.total || 0);
-    } catch (cause) { setError(errorText(cause)); }
-    finally { setLoading(false); }
-  }, [canView, category, currency, page, period, rowsPerPage]);
+  const refresh = useCallback(() => {
+    if (!canView) return Promise.resolve();
+    return dispatch(fetchBudgets({ period: period || undefined, category: category || undefined, currency: currency || undefined, page: page + 1, per_page: rowsPerPage }));
+  }, [canView, category, currency, dispatch, page, period, rowsPerPage]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
   const submit = createMethods.handleSubmit(async (data) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       await budgetsApi.create({
         period: data.period,
@@ -99,17 +99,17 @@ export function BudgetsPage() {
         idempotency_key: window.crypto.randomUUID(),
       });
       setOpen(false); setNotice('Budget revision submitted for independent approval.'); await refresh();
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
     finally { setBusy(false); }
   });
 
   const review = reviewMethods.handleSubmit(async (data) => {
     if (!target) return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       await budgetsApi.review(target.id, { decision: target.decision, reason: data.reason.trim() }); setTarget(null);
       setNotice(target.decision === 'approve' ? 'Budget revision approved and made current.' : 'Budget revision rejected.'); await refresh();
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
     finally { setBusy(false); }
   });
 
@@ -134,16 +134,20 @@ export function BudgetsPage() {
           </Form>
         </Stack>
         <Table size="small" sx={{ minWidth: 950 }}><TableHead><TableRow>{['Period / category', 'Currency', 'Revision', 'Allocation (minor)', 'Approved claims (minor)', 'Pending claims (minor)', 'Status', 'Submitted by', 'Actions'].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
-          {rows.map((row) => <TableRow key={row.id} hover>
-            <TableCell>{row.period}<Typography display="block" variant="caption" color="text.secondary">{row.category.replaceAll('_', ' ')}</Typography></TableCell>
-            <TableCell>{row.currency}</TableCell><TableCell>v{row.revision}</TableCell><TableCell>{row.amount_minor}</TableCell>
-            <TableCell>{row.approved_claims_minor}</TableCell><TableCell>{row.pending_claims_minor}</TableCell>
-            <TableCell><Chip size="small" label={row.status.replaceAll('_', ' ')} color={row.status === 'approved' ? 'success' : row.status === 'pending_approval' ? 'warning' : row.status === 'rejected' ? 'error' : 'default'} />{row.decision_reason && <Typography display="block" variant="caption">{row.decision_reason}</Typography>}</TableCell>
-            <TableCell>{row.submitter_name || `Staff ${row.submitted_by}`}</TableCell>
-            <TableCell>{canApprove && row.status === 'pending_approval' && Number(row.submitted_by) !== Number(user?.id) && <Stack direction="row"><Button size="small" color="error" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'reject', label: `${row.period} · ${row.category}` }); }}>Reject</Button><Button size="small" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'approve', label: `${row.period} · ${row.category}` }); }}>Approve</Button></Stack>}</TableCell>
-          </TableRow>)}
-          {!loading && rows.length === 0 && <TableRow><TableCell colSpan={9} align="center">No budget revisions match these filters.</TableCell></TableRow>}
-          {loading && <TableRow><TableCell colSpan={9} align="center">Loading budget revisions…</TableCell></TableRow>}
+          {loading ? (
+            <TableSkeletonRows columns={9} rows={5} hasAction statusCol={6} />
+          ) : rows.length === 0 ? (
+            <TableRow><TableCell colSpan={9} align="center">No budget revisions match these filters.</TableCell></TableRow>
+          ) : (
+            rows.map((row) => <TableRow key={row.id} hover>
+              <TableCell>{row.period}<Typography display="block" variant="caption" color="text.secondary">{row.category.replaceAll('_', ' ')}</Typography></TableCell>
+              <TableCell>{row.currency}</TableCell><TableCell>v{row.revision}</TableCell><TableCell>{row.amount_minor}</TableCell>
+              <TableCell>{row.approved_claims_minor}</TableCell><TableCell>{row.pending_claims_minor}</TableCell>
+              <TableCell><StatusChip status={row.status} />{row.decision_reason && <Typography display="block" variant="caption">{row.decision_reason}</Typography>}</TableCell>
+              <TableCell>{row.submitter_name || `Staff ${row.submitted_by}`}</TableCell>
+              <TableCell>{canApprove && row.status === 'pending_approval' && Number(row.submitted_by) !== Number(user?.id) && <Stack direction="row" spacing={0.5}><ActionButton action="reject" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'reject', label: `${row.period} · ${row.category}` }); }}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'approve', label: `${row.period} · ${row.category}` }); }}>Approve</ActionButton></Stack>}</TableCell>
+            </TableRow>)
+          )}
         </TableBody></Table>
         <TablePagination component="div" count={total} page={page} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50]} />
       </CardContent></Card>

@@ -1,7 +1,7 @@
 'use client';
 
 import { z as zod } from 'zod';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
@@ -27,9 +27,18 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  clearSliceErrors,
+  fetchRoles,
+  fetchStaff,
+  selectRbac,
+} from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { RbacPageHeader } from './RbacPageHeader';
@@ -46,18 +55,24 @@ const StaffRolesSchema = zod.object({
 });
 
 export function StaffManagementPage() {
+  const dispatch = useAppDispatch();
+  const {
+    data: staffResult,
+    loading: staffLoading,
+    error: staffError,
+  } = useAppSelector((state) => selectRbac(state).staff);
+  const {
+    data: rolesResult,
+    loading: rolesLoading,
+    error: rolesError,
+  } = useAppSelector((state) => selectRbac(state).roles);
   const { user } = useAuthContext();
-  const [staff, setStaff] = useState([]);
-  const [roles, setRoles] = useState([]);
   const [page, setPage] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [roleEditor, setRoleEditor] = useState(null);
   const [permissionViewer, setPermissionViewer] = useState(null);
-  const [permissionList, setPermissionList] = useState([]);
 
   const filterMethods = useForm({ defaultValues: { search: '' } });
   const inviteMethods = useForm({
@@ -77,35 +92,27 @@ export function StaffManagementPage() {
   const canUpdateRoles = hasPermission(user, PERMISSIONS.ADMIN_STAFF_ROLES_UPDATE);
   const canUpdateStatus = hasPermission(user, PERMISSIONS.ADMIN_STAFF_STATUS_UPDATE);
   const canRevokeSessions = hasPermission(user, PERMISSIONS.ADMIN_STAFF_SESSIONS_REVOKE);
+  const canViewRoles = hasPermission(user, PERMISSIONS.ADMIN_ROLES_VIEW);
 
-  const load = useCallback(async () => {
-    return Promise.all([
-      rbacApi.listStaff({ search, page: page + 1, per_page: 25 }),
-      hasPermission(user, PERMISSIONS.ADMIN_ROLES_VIEW)
-        ? rbacApi.listRoles({ per_page: 100, active: true })
-        : Promise.resolve({ data: [] }),
-    ]);
-  }, [page, search, user]);
+  const staff = staffResult?.data || [];
+  const total = staffResult?.meta?.total || 0;
+  const roles = useMemo(
+    () => (canViewRoles ? (rolesResult?.data || []).filter((role) => role.is_active) : []),
+    [canViewRoles, rolesResult]
+  );
+  const loading = staffLoading || (canViewRoles && rolesLoading);
+  const error = actionError || staffError || (canViewRoles ? rolesError : '');
+
+  const load = useCallback(() => {
+    const tasks = [dispatch(fetchStaff({ search, page: page + 1, per_page: 25 }))];
+    if (canViewRoles) {
+      tasks.push(dispatch(fetchRoles({ per_page: 100, active: true })));
+    }
+    return Promise.all(tasks);
+  }, [canViewRoles, dispatch, page, search]);
 
   useEffect(() => {
-    let active = true;
-    load()
-      .then(([staffResponse, roleResponse]) => {
-        if (!active) return;
-        setStaff(staffResponse.data || []);
-        setTotal(staffResponse.meta?.total || 0);
-        setRoles((roleResponse.data || []).filter((role) => role.is_active));
-        setError('');
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError.message || 'Staff could not be loaded.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    load();
   }, [load]);
 
   const openRoleEditor = (person) => {
@@ -129,14 +136,14 @@ export function StaffManagementPage() {
       inviteMethods.setError('current_password', { message: 'Re-enter your password to grant Super Admin.' });
       return;
     }
-    setError('');
+    setActionError('');
     try {
       await rbacApi.inviteStaff(data);
       setInviteOpen(false);
       inviteMethods.reset({ email: '', role_names: [], current_password: '' });
       setNotice('Invitation sent. It expires after 48 hours.');
     } catch (inviteError) {
-      setError(inviteError.message || 'The invitation could not be sent.');
+      setActionError(inviteError.message || 'The invitation could not be sent.');
     }
   });
 
@@ -148,8 +155,7 @@ export function StaffManagementPage() {
       roleEditorMethods.setError('current_password', { message: 'Re-enter your password for Super Admin access changes.' });
       return;
     }
-    setLoading(true);
-    setError('');
+    setActionError('');
     try {
       await rbacApi.updateStaffRoles(roleEditor.id, {
         role_names: data.role_names,
@@ -157,31 +163,20 @@ export function StaffManagementPage() {
       });
       setRoleEditor(null);
       setNotice('Staff roles updated.');
-      const [staffResponse, roleResponse] = await load();
-      setStaff(staffResponse.data || []);
-      setTotal(staffResponse.meta?.total || 0);
-      setRoles((roleResponse.data || []).filter((role) => role.is_active));
-      setLoading(false);
+      await load();
     } catch (roleError) {
-      setError(roleError.message || 'Staff roles could not be updated.');
-      setLoading(false);
+      setActionError(roleError.message || 'Staff roles could not be updated.');
     }
   });
 
   const updateStatus = async (person) => {
-    setLoading(true);
-    setError('');
+    setActionError('');
     try {
       await rbacApi.updateStaffStatus(person.id, { active: !person.active });
       setNotice(person.active ? 'Staff account deactivated.' : 'Staff account activated.');
-      const [staffResponse, roleResponse] = await load();
-      setStaff(staffResponse.data || []);
-      setTotal(staffResponse.meta?.total || 0);
-      setRoles((roleResponse.data || []).filter((role) => role.is_active));
-      setLoading(false);
+      await load();
     } catch (statusError) {
-      setError(statusError.message || 'Staff status could not be changed.');
-      setLoading(false);
+      setActionError(statusError.message || 'Staff status could not be changed.');
     }
   };
 
@@ -191,7 +186,7 @@ export function StaffManagementPage() {
       await rbacApi.revokeStaffSessions(person.id);
       setNotice('Staff sessions revoked.');
     } catch (sessionError) {
-      setError(sessionError.message || 'Sessions could not be revoked.');
+      setActionError(sessionError.message || 'Sessions could not be revoked.');
     }
   };
 
@@ -200,7 +195,7 @@ export function StaffManagementPage() {
       const response = await rbacApi.getStaffPermissions(person.id);
       setPermissionViewer({ person, permissions: response.data || [] });
     } catch (permissionError) {
-      setError(permissionError.message || 'Effective permissions could not be loaded.');
+      setActionError(permissionError.message || 'Effective permissions could not be loaded.');
     }
   };
 
@@ -231,7 +226,13 @@ export function StaffManagementPage() {
       />
       <Stack spacing={2}>
         {error && (
-          <Alert severity="error" onClose={() => setError('')}>
+          <Alert
+            severity="error"
+            onClose={() => {
+              setActionError('');
+              dispatch(clearSliceErrors());
+            }}
+          >
             {error}
           </Alert>
         )}
@@ -249,8 +250,6 @@ export function StaffManagementPage() {
                 label="Search staff"
                 fullWidth={false}
                 onChange={(event) => {
-                  setLoading(true);
-                  setError('');
                   filterMethods.setValue('search', event.target.value);
                   setPage(0);
                 }}
@@ -268,7 +267,8 @@ export function StaffManagementPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {staff.map((person) => (
+                {loading && <TableSkeletonRows columns={4} rows={5} hasAvatar={false} hasAction statusCol={2} />}
+                {!loading && staff.map((person) => (
                   <TableRow key={person.id} hover>
                     <TableCell>
                       <Box sx={{ fontWeight: 600 }}>{person.name}</Box>
@@ -284,38 +284,35 @@ export function StaffManagementPage() {
                       </Stack>
                     </TableCell>
                     <TableCell>
-                      <Chip
-                        size="small"
-                        label={person.active ? 'Active' : 'Inactive'}
-                        color={person.active ? 'success' : 'default'}
-                      />
+                      <StatusChip status={person.active ? 'active' : 'inactive'} />
                     </TableCell>
                     <TableCell align="right">
-                      <IconButton
-                        aria-label={`View effective permissions for ${person.name}`}
-                        onClick={() => showPermissions(person)}
-                      >
-                        <Iconify icon="solar:shield-keyhole-outline" />
-                      </IconButton>
-                      {canUpdateRoles && (
-                        <Button size="small" onClick={() => openRoleEditor(person)}>
-                          Roles
-                        </Button>
-                      )}
-                      {canUpdateStatus && (
-                        <Button
-                          size="small"
-                          color={person.active ? 'warning' : 'success'}
-                          onClick={() => updateStatus(person)}
+                      <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
+                        <IconButton
+                          aria-label={`View effective permissions for ${person.name}`}
+                          onClick={() => showPermissions(person)}
                         >
-                          {person.active ? 'Deactivate' : 'Activate'}
-                        </Button>
-                      )}
-                      {canRevokeSessions && (
-                        <Button size="small" color="error" onClick={() => revokeSessions(person)}>
-                          Revoke sessions
-                        </Button>
-                      )}
+                          <Iconify icon="solar:shield-keyhole-outline" />
+                        </IconButton>
+                        {canUpdateRoles && (
+                          <ActionButton action="manage" onClick={() => openRoleEditor(person)}>
+                            Roles
+                          </ActionButton>
+                        )}
+                        {canUpdateStatus && (
+                          <ActionButton
+                            action={person.active ? 'disable' : 'activate'}
+                            onClick={() => updateStatus(person)}
+                          >
+                            {person.active ? 'Deactivate' : 'Activate'}
+                          </ActionButton>
+                        )}
+                        {canRevokeSessions && (
+                          <ActionButton action="revoke" onClick={() => revokeSessions(person)}>
+                            Revoke sessions
+                          </ActionButton>
+                        )}
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -323,13 +320,6 @@ export function StaffManagementPage() {
                   <TableRow>
                     <TableCell colSpan={4} align="center">
                       No staff accounts found.
-                    </TableCell>
-                  </TableRow>
-                )}
-                {loading && (
-                  <TableRow>
-                    <TableCell colSpan={4} align="center">
-                      Loading staff…
                     </TableCell>
                   </TableRow>
                 )}
@@ -341,8 +331,6 @@ export function StaffManagementPage() {
             count={total}
             page={page}
             onPageChange={(_, nextPage) => {
-              setLoading(true);
-              setError('');
               setPage(nextPage);
             }}
             rowsPerPage={25}

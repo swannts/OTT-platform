@@ -5,10 +5,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -24,10 +24,14 @@ import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
+import { KpiRowSkeleton, TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchExpenseClaims, selectFinance } from 'src/store/slices/financeSlice';
 import { expenseClaimsApi } from './expenseClaims.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 
@@ -77,23 +81,29 @@ function Metric({ title, value }) {
 }
 
 export function ExpenseClaimsPage() {
+  const dispatch = useAppDispatch();
+  const { data: claimsPage, loading, error: fetchError } = useAppSelector((state) => selectFinance(state).expenseClaims);
+  const claims = claimsPage?.data || [];
+  const meta = {
+    total: claimsPage?.total || 0,
+    current_page: claimsPage?.current_page || 1,
+    last_page: claimsPage?.last_page || 1,
+  };
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_VIEW);
   const canManage = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_APPROVE);
   const canAccess = hasPermission(user, PERMISSIONS.FINANCE_EXPENSES_VIEW);
   const [summary, setSummary] = useState(null);
-  const [claims, setClaims] = useState([]);
-  const [meta, setMeta] = useState({ total: 0, current_page: 1, last_page: 1 });
   const [filters, setFilters] = useState({ search: '', category: '', status: '' });
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const [createOpen, setCreateOpen] = useState(false);
   const [decisionTarget, setDecisionTarget] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
   const filterMethods = useForm({ defaultValues: { search: '', category: '', status: '' } });
   const createMethods = useForm({ resolver: zodResolver(ClaimSchema), defaultValues: emptyClaimForm });
@@ -101,27 +111,19 @@ export function ExpenseClaimsPage() {
 
   const refresh = useCallback(async () => {
     if (!canView) return;
-    setLoading(true);
-    setError('');
-    try {
-      const [nextSummary, nextPage] = await Promise.all([
-        expenseClaimsApi.summary(),
-        expenseClaimsApi.list({ ...filters, page: page + 1, per_page: rowsPerPage }),
-      ]);
-      setSummary(nextSummary);
-      setClaims(nextPage.data || []);
-      setMeta({ total: nextPage.total || 0, current_page: nextPage.current_page || 1, last_page: nextPage.last_page || 1 });
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, [canView, filters, page, rowsPerPage]);
+    setActionError('');
+    await Promise.all([
+      dispatch(fetchExpenseClaims({ ...filters, page: page + 1, per_page: rowsPerPage })),
+      expenseClaimsApi.summary()
+        .then((nextSummary) => setSummary(nextSummary))
+        .catch((cause) => setActionError(errorText(cause))),
+    ]);
+  }, [canView, dispatch, filters, page, rowsPerPage]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
   const submitClaim = createMethods.handleSubmit(async (data) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       const result = await expenseClaimsApi.create({
         supplier_name: data.supplier_name.trim(),
@@ -138,20 +140,20 @@ export function ExpenseClaimsPage() {
       setCreateOpen(false);
       setNotice(result.idempotent_replay ? 'The earlier expense claim submission was recovered.' : 'Expense claim submitted for independent approval.');
       await refresh();
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
     finally { setBusy(false); }
   });
 
   const reviewClaim = decisionMethods.handleSubmit(async (data) => {
     if (!decisionTarget) return;
     const reason = data.reason.trim();
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       await expenseClaimsApi.review(decisionTarget.id, { decision: decisionTarget.decision, reason });
       setDecisionTarget(null);
       setNotice(decisionTarget.decision === 'approve' ? 'Expense claim approved. No payment was executed.' : 'Expense claim rejected.');
       await refresh();
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { setActionError(errorText(cause)); }
     finally { setBusy(false); }
   });
 
@@ -165,11 +167,15 @@ export function ExpenseClaimsPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}
         <Alert severity="info">These records track claims and approval decisions only. Approval does not prove a payment was made, post a general-ledger entry, or create a provider settlement record. Amounts are entered in minor units to avoid floating-point currency conversion.</Alert>
-        {canView && <Grid container spacing={2}>
-          <Grid item xs={12} sm={6} md={3}><Metric title="Pending approval" value={summary?.pending_approval} /></Grid>
-          <Grid item xs={12} sm={6} md={3}><Metric title="Rejected claims" value={summary?.rejected} /></Grid>
-          {(summary?.approved_claims || []).map((item) => <Grid key={item.currency} item xs={12} sm={6} md={3}><Metric title={`Approved claims · ${item.currency} minor units`} value={item.approved_claims_minor} /></Grid>)}
-        </Grid>}
+        {canView && (loading && !summary ? (
+          <KpiRowSkeleton count={4} />
+        ) : (
+          <Grid container spacing={2}>
+            <Grid item xs={12} sm={6} md={3}><Metric title="Pending approval" value={summary?.pending_approval} /></Grid>
+            <Grid item xs={12} sm={6} md={3}><Metric title="Rejected claims" value={summary?.rejected} /></Grid>
+            {(summary?.approved_claims || []).map((item) => <Grid key={item.currency} item xs={12} sm={6} md={3}><Metric title={`Approved claims · ${item.currency} minor units`} value={item.approved_claims_minor} /></Grid>)}
+          </Grid>
+        ))}
         {canManage && <Stack direction="row" justifyContent="flex-end"><Button variant="contained" onClick={() => { createMethods.reset(emptyClaimForm); setCreateOpen(true); }}>Submit expense claim</Button></Stack>}
         {canView && <Card><CardContent>
           <Form methods={filterMethods}>
@@ -181,17 +187,21 @@ export function ExpenseClaimsPage() {
             </Stack>
           </Form>
           <Table size="small" sx={{ minWidth: 1000 }}><TableHead><TableRow>{['Supplier / invoice', 'Category', 'Description', 'Amount (minor units)', 'Incurred', 'Status', 'Submitted by', 'Review', 'Actions'].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
-            {claims.map((claim) => <TableRow key={claim.id} hover>
-              <TableCell>{claim.supplier_name}<Typography display="block" variant="caption" color="text.secondary">{claim.supplier_invoice_number}</Typography></TableCell>
-              <TableCell>{claim.category.replaceAll('_', ' ')}</TableCell><TableCell sx={{ maxWidth: 260 }}>{claim.description}<Typography display="block" variant="caption" color="text.secondary">Evidence: {claim.evidence_reference}</Typography></TableCell>
-              <TableCell>{claim.amount_minor} {claim.currency}</TableCell><TableCell>{dateText(claim.incurred_on)}</TableCell>
-              <TableCell><Chip size="small" color={claim.status === 'approved' ? 'success' : claim.status === 'rejected' ? 'error' : 'warning'} label={claim.status.replaceAll('_', ' ')} />{claim.decision_reason && <Typography display="block" variant="caption">{claim.decision_reason}</Typography>}</TableCell>
-              <TableCell>{[claim.submitter_first_name, claim.submitter_last_name].filter(Boolean).join(' ') || claim.submitter_email || `Staff ${claim.submitted_by}`}</TableCell>
-              <TableCell>{[claim.reviewer_first_name, claim.reviewer_last_name].filter(Boolean).join(' ') || claim.reviewer_email || '—'}</TableCell>
-              <TableCell>{canApprove && claim.status === 'pending_approval' && Number(claim.submitted_by) !== Number(user?.id) && <Stack direction="row"><Button size="small" color="error" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'reject', supplier: claim.supplier_name }); }}>Reject</Button><Button size="small" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'approve', supplier: claim.supplier_name }); }}>Approve</Button></Stack>}</TableCell>
-            </TableRow>)}
-            {!loading && claims.length === 0 && <TableRow><TableCell colSpan={9} align="center">No expense claims match these filters.</TableCell></TableRow>}
-            {loading && <TableRow><TableCell colSpan={9} align="center">Loading expense claims…</TableCell></TableRow>}
+            {loading ? (
+              <TableSkeletonRows columns={9} rows={5} hasAction statusCol={5} />
+            ) : claims.length === 0 ? (
+              <TableRow><TableCell colSpan={9} align="center">No expense claims match these filters.</TableCell></TableRow>
+            ) : (
+              claims.map((claim) => <TableRow key={claim.id} hover>
+                <TableCell>{claim.supplier_name}<Typography display="block" variant="caption" color="text.secondary">{claim.supplier_invoice_number}</Typography></TableCell>
+                <TableCell>{claim.category.replaceAll('_', ' ')}</TableCell><TableCell sx={{ maxWidth: 260 }}>{claim.description}<Typography display="block" variant="caption" color="text.secondary">Evidence: {claim.evidence_reference}</Typography></TableCell>
+                <TableCell>{claim.amount_minor} {claim.currency}</TableCell><TableCell>{dateText(claim.incurred_on)}</TableCell>
+                <TableCell><StatusChip status={claim.status} />{claim.decision_reason && <Typography display="block" variant="caption">{claim.decision_reason}</Typography>}</TableCell>
+                <TableCell>{[claim.submitter_first_name, claim.submitter_last_name].filter(Boolean).join(' ') || claim.submitter_email || `Staff ${claim.submitted_by}`}</TableCell>
+                <TableCell>{[claim.reviewer_first_name, claim.reviewer_last_name].filter(Boolean).join(' ') || claim.reviewer_email || '—'}</TableCell>
+                <TableCell>{canApprove && claim.status === 'pending_approval' && Number(claim.submitted_by) !== Number(user?.id) && <Stack direction="row" spacing={0.5}><ActionButton action="reject" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'reject', supplier: claim.supplier_name }); }}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'approve', supplier: claim.supplier_name }); }}>Approve</ActionButton></Stack>}</TableCell>
+              </TableRow>)
+            )}
           </TableBody></Table>
           <TablePagination component="div" count={meta.total} page={page} onPageChange={(_, value) => setPage(value)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50]} />
         </CardContent></Card>}

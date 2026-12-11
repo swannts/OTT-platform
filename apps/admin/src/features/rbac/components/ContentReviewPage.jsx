@@ -9,7 +9,6 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -27,9 +26,15 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchContentReviewQueue } from 'src/store/slices/rbacSlice';
+import { catalogApi } from 'src/features/catalog/catalog.api';
+import { videoCatalogApi } from 'src/features/videos/videoCatalog.api';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
@@ -74,13 +79,22 @@ const EMPTY_REVISION = {
 
 export function ContentReviewPage() {
   const { user } = useAuthContext();
+  const dispatch = useAppDispatch();
+  const {
+    data: queueResponse,
+    loading: queueLoading,
+    error: queueError,
+  } = useAppSelector((state) => state.rbac.contentReviewQueue);
+  const rows = queueResponse?.data || [];
   const [contentType, setContentType] = useState('entertainment');
-  const [rows, setRows] = useState([]);
+  const [submitSearch, setSubmitSearch] = useState('');
+  const [submitOptions, setSubmitOptions] = useState([]);
+  const [searchingCatalogItems, setSearchingCatalogItems] = useState(false);
   const [revisionType, setRevisionType] = useState('entertainment');
   const [revisionSearch, setRevisionSearch] = useState('');
   const [revisionOptions, setRevisionOptions] = useState([]);
   const [searchingPublishedContent, setSearchingPublishedContent] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [rejectTarget, setRejectTarget] = useState(null);
@@ -89,15 +103,16 @@ export function ContentReviewPage() {
   const [assessmentHash, setAssessmentHash] = useState('');
   const [readinessTarget, setReadinessTarget] = useState(null);
   const [readinessReport, setReadinessReport] = useState(null);
+  const [readinessById, setReadinessById] = useState({});
   const [readinessLoading, setReadinessLoading] = useState(false);
 
-  const submitMethods = useForm({ defaultValues: { content_type: 'entertainment', content_id: '' } });
+  const submitMethods = useForm({ defaultValues: { content_type: 'entertainment', content_item: null } });
   const revisionMethods = useForm({ resolver: zodResolver(RevisionSchema), defaultValues: EMPTY_REVISION });
   const catalogFilterMethods = useForm({ defaultValues: { content_type: 'entertainment' } });
   const rejectMethods = useForm({ resolver: zodResolver(RejectSchema), defaultValues: { note: '' } });
   const assessmentMethods = useForm({ defaultValues: { notes: '', answers: {} } });
 
-  const watchedSubmitContentId = submitMethods.watch('content_id');
+  const watchedSubmitContentItem = submitMethods.watch('content_item');
   const watchedRejectNote = rejectMethods.watch('note');
   const watchedAssessmentAnswers = assessmentMethods.watch('answers') || {};
   const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
@@ -114,33 +129,59 @@ export function ContentReviewPage() {
   );
   const { value: activeStatus, setValue: setStatus } = useUrlTabs('/dashboard/content/review', visibleStatuses, canReview ? 'in_review' : 'approved');
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     if (!(activeStatus === 'approved' ? canViewApproved : canReview)) {
-      return null;
+      return Promise.resolve(null);
     }
-    return rbacApi.contentReviewQueue({ status: activeStatus, content_type: contentType, per_page: 50 });
-  }, [activeStatus, canReview, canViewApproved, contentType]);
+    return dispatch(fetchContentReviewQueue({ status: activeStatus, content_type: contentType, per_page: 50 }));
+  }, [activeStatus, canReview, canViewApproved, contentType, dispatch]);
 
   useEffect(() => {
-    if (!(activeStatus === 'approved' ? canViewApproved : canReview)) return undefined;
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!canSubmit) return undefined;
 
     let active = true;
-    load()
-      .then((response) => {
-        if (!active || !response) return;
-        setRows(response.data || []);
-        setError('');
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError.response?.data?.message || 'The content workflow could not be loaded.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const query = submitSearch.trim();
+    const timeout = setTimeout(() => {
+      setSearchingCatalogItems(true);
+      const params = { per_page: 25, ...(query ? { search: query } : {}) };
+      const req =
+        contentType === 'video'
+          ? videoCatalogApi.list(params)
+          : contentType === 'episode'
+            ? catalogApi.listEpisodes(params)
+            : catalogApi.listEntertainments(params);
+
+      req
+        .then((response) => {
+          if (!active) return;
+          const items = response?.data || [];
+          setSubmitOptions(
+            items.map((item) => ({
+              id: item.id,
+              name: item.name || item.title || `Item #${String(item.id).slice(0, 8)}`,
+              name_bn: item.name_bn || item.title_bn || '',
+              subtype: item.type || (contentType === 'video' ? 'video' : contentType === 'episode' ? 'episode' : 'movie'),
+              status: item.review_status || (item.status ? 'published' : 'draft'),
+            }))
+          );
+        })
+        .catch(() => {
+          if (active) setSubmitOptions([]);
+        })
+        .finally(() => {
+          if (active) setSearchingCatalogItems(false);
+        });
+    }, query ? 250 : 0);
+
     return () => {
       active = false;
+      clearTimeout(timeout);
     };
-  }, [activeStatus, canReview, canViewApproved, contentType, load]);
+  }, [canSubmit, contentType, submitSearch]);
 
   useEffect(() => {
     const query = revisionSearch.trim();
@@ -166,18 +207,17 @@ export function ContentReviewPage() {
   }, [revisionSearch, revisionType]);
 
   const run = async (operation, successMessage) => {
-    setLoading(true);
+    setBusy(true);
     setError('');
     setMessage('');
     try {
       await operation();
       setMessage(successMessage);
-      const response = await load();
-      if (response) setRows(response.data || []);
-      setLoading(false);
+      await load();
     } catch (actionError) {
       setError(actionError.response?.data?.message || 'The workflow action could not be completed.');
-      setLoading(false);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -209,22 +249,22 @@ export function ContentReviewPage() {
     if (!assessmentTarget) return;
     const target = assessmentTarget;
     await run(async () => {
-      const response = await rbacApi.saveContentSuitabilityAssessment(target.id, {
+      await rbacApi.saveContentSuitabilityAssessment(target.id, {
         criteria_hash: assessmentHash,
         notes: formData.notes,
         answers: assessmentCriteria.map((criterion) => ({ criterion_id: criterion.id, ...(formData.answers?.[criterion.id] || { level: '', notes: '' }) })),
       });
-      setRows((current) => current.map((row) => row.id === target.id ? { ...row, suitability_assessment: response.data } : row));
       setAssessmentTarget(null);
     }, 'Editorial suitability assessment saved.');
   });
 
   const submitForReview = submitMethods.handleSubmit(async (formData) => {
-    const id = (formData.content_id || '').trim();
+    const id = String(formData.content_item?.id || '').trim();
     if (!id) return;
     await run(async () => {
       await rbacApi.submitContent(id, { content_type: formData.content_type });
-      submitMethods.setValue('content_id', '');
+      submitMethods.setValue('content_item', null);
+      setSubmitSearch('');
     }, 'Content submitted for review.');
   });
 
@@ -265,7 +305,7 @@ export function ContentReviewPage() {
     try {
       const response = await rbacApi.contentPublicationReadiness(row.id);
       setReadinessReport(response.data);
-      setRows((current) => current.map((item) => item.id === row.id ? { ...item, readiness: response.data } : item));
+      setReadinessById((current) => ({ ...current, [row.id]: response.data }));
     } catch (checkError) {
       setError(checkError.response?.data?.message || 'Publication readiness could not be checked.');
       setReadinessTarget(null);
@@ -274,16 +314,25 @@ export function ContentReviewPage() {
     }
   };
 
+  const loading = queueLoading || busy;
+  const displayError = error || queueError;
+
   return (
     <DashboardContent>
       <RbacPageHeader title="Content approval" description="Submit catalog items for review, keep reviewer decisions separate from publishing, and track each revision." />
       <Stack spacing={2}>
-        {error && <Alert severity="error">{error}</Alert>}
+        {displayError && <Alert severity="error">{displayError}</Alert>}
         {message && <Alert severity="success">{message}</Alert>}
         {canSubmit && (
-          <Card sx={{ p: 2 }}>
+          <Card sx={{ p: 2.5 }}>
+            <Box sx={{ mb: 1.5 }}>
+              <Typography variant="h6">Submit catalog item for review</Typography>
+              <Typography variant="body2" color="text.secondary">
+                Choose a content type and search by title or ID instead of copying raw catalog IDs.
+              </Typography>
+            </Box>
             <Form methods={submitMethods} onSubmit={submitForReview}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
                 <Field.Select
                   name="content_type"
                   size="small"
@@ -291,15 +340,63 @@ export function ContentReviewPage() {
                   fullWidth={false}
                   onChange={(event) => {
                     submitMethods.setValue('content_type', event.target.value);
+                    submitMethods.setValue('content_item', null);
                     catalogFilterMethods.setValue('content_type', event.target.value);
                     setContentType(event.target.value);
+                    setSubmitSearch('');
                   }}
                   sx={{ minWidth: 190 }}
                 >
-                  <MenuItem value="entertainment">Movies and series</MenuItem><MenuItem value="video">Standalone videos</MenuItem><MenuItem value="episode">Episodes</MenuItem>
+                  <MenuItem value="entertainment">Movies and series</MenuItem>
+                  <MenuItem value="video">Standalone videos</MenuItem>
+                  <MenuItem value="episode">Episodes</MenuItem>
                 </Field.Select>
-                <Field.Text name="content_id" size="small" label="Catalog content ID" fullWidth={false} />
-                <Button type="submit" variant="contained" disabled={!watchedSubmitContentId?.trim()}>Submit revision</Button>
+                <Field.Autocomplete
+                  name="content_item"
+                  fullWidth
+                  size="small"
+                  label="Search and select title"
+                  placeholder="Type title, Bangla name, or ID…"
+                  options={submitOptions}
+                  inputValue={submitSearch}
+                  loading={searchingCatalogItems}
+                  isOptionEqualToValue={(option, value) => option.id === value?.id}
+                  getOptionLabel={(option) =>
+                    [option?.name, option?.name_bn].filter(Boolean).join(' · ')
+                  }
+                  noOptionsText={searchingCatalogItems ? 'Searching catalog…' : 'No matching catalog titles found'}
+                  onInputChange={(_, value, reason) => {
+                    setSubmitSearch(value);
+                    if (reason === 'input') submitMethods.setValue('content_item', null);
+                  }}
+                  renderOption={(props, option) => (
+                    <Box
+                      component="li"
+                      {...props}
+                      key={option.id}
+                      sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, width: '100%' }}
+                    >
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" fontWeight={600} noWrap>
+                          {option.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                          {[option.name_bn, option.subtype, `ID ${String(option.id).slice(0, 8)}…`].filter(Boolean).join(' · ')}
+                        </Typography>
+                      </Box>
+                      <StatusChip status={option.status} />
+                    </Box>
+                  )}
+                />
+                <Button
+                  type="submit"
+                  variant="contained"
+                  color="inherit"
+                  disabled={!watchedSubmitContentItem?.id}
+                  sx={{ height: 40, px: 2.25, flexShrink: 0 }}
+                >
+                  Submit revision
+                </Button>
               </Stack>
             </Form>
           </Card>
@@ -367,7 +464,6 @@ export function ContentReviewPage() {
               value={activeStatus}
               variant="standard"
               onChange={(_, value) => {
-                setLoading(true);
                 setError('');
                 setStatus(value);
               }}
@@ -385,7 +481,6 @@ export function ContentReviewPage() {
                   onChange={(event) => {
                     catalogFilterMethods.setValue('content_type', event.target.value);
                     submitMethods.setValue('content_type', event.target.value);
-                    setLoading(true);
                     setContentType(event.target.value);
                   }}
                   sx={{ minWidth: 190 }}
@@ -398,7 +493,8 @@ export function ContentReviewPage() {
               <Table>
                 <TableHead><TableRow><TableCell>Content</TableCell><TableCell>Type</TableCell><TableCell>Revision</TableCell><TableCell>Submitted (UTC)</TableCell><TableCell>Review details</TableCell><TableCell>Status</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {rows.map((row) => (
+                  {loading && <TableSkeletonRows columns={7} rows={5} hasAvatar={false} hasAction />}
+                  {!loading && rows.map((row) => (
                     <TableRow key={row.id} hover>
                       <TableCell><Typography variant="subtitle2">{row.content?.name || `Catalog item ${row.content_id}`}</Typography><Typography variant="caption" color="text.secondary">ID {row.content_id}</Typography></TableCell>
                       <TableCell>{row.content?.type || '—'}</TableCell>
@@ -415,20 +511,19 @@ export function ContentReviewPage() {
                           })}
                         </Stack> : <Typography variant="caption">Initial catalog submission</Typography>}
                       </TableCell>
-                      <TableCell><Chip size="small" color={row.status === 'approved' ? 'success' : 'warning'} label={row.status} /></TableCell>
+                      <TableCell><StatusChip status={row.status} /></TableCell>
                       <TableCell>
-                        <Stack direction="row" spacing={1}>
-                          {row.status === 'in_review' && canAssess && <Button size="small" onClick={() => openAssessment(row)}>Suitability</Button>}
-                          {row.status === 'in_review' && canApprove && row.suitability_assessment?.criteria_hash && <Button size="small" onClick={() => run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.')}>Approve</Button>}
-                          {['in_review', 'approved'].includes(row.status) && canReject && <Button size="small" color="error" onClick={() => { setRejectTarget(row); rejectMethods.reset({ note: '' }); }}>{row.status === 'approved' ? 'Return to editor' : 'Reject'}</Button>}
-                          {row.status === 'approved' && canPublish && <Button size="small" onClick={() => checkPublicationReadiness(row)} disabled={readinessLoading}>{readinessLoading && readinessTarget?.id === row.id ? 'Checking…' : 'Check readiness'}</Button>}
-                          {row.status === 'approved' && canPublish && row.readiness?.ready && <Button size="small" variant="contained" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</Button>}
+                        <Stack direction="row" spacing={0.5}>
+                          {row.status === 'in_review' && canAssess && <ActionButton action="review" onClick={() => openAssessment(row)}>Suitability</ActionButton>}
+                          {row.status === 'in_review' && canApprove && row.suitability_assessment?.criteria_hash && <ActionButton action="approve" onClick={() => run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.')}>Approve</ActionButton>}
+                          {['in_review', 'approved'].includes(row.status) && canReject && <ActionButton action="reject" onClick={() => { setRejectTarget(row); rejectMethods.reset({ note: '' }); }}>{row.status === 'approved' ? 'Return to editor' : 'Reject'}</ActionButton>}
+                          {row.status === 'approved' && canPublish && <ActionButton action="inspect" onClick={() => checkPublicationReadiness(row)} disabled={readinessLoading}>{readinessLoading && readinessTarget?.id === row.id ? 'Checking…' : 'Check readiness'}</ActionButton>}
+                          {row.status === 'approved' && canPublish && (row.readiness?.ready || readinessById[row.id]?.ready) && <ActionButton action="publish" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</ActionButton>}
                         </Stack>
                       </TableCell>
                     </TableRow>
                   ))}
                   {!loading && rows.length === 0 && <TableRow><TableCell colSpan={7} align="center">No submissions in this queue.</TableCell></TableRow>}
-                  {loading && <TableRow><TableCell colSpan={7} align="center">Loading submissions…</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -497,7 +592,7 @@ export function ContentReviewPage() {
             {readinessReport?.checks?.map((check) => <Card variant="outlined" key={check.key} sx={{ p: 1.5 }}>
               <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center">
                 <Typography variant="subtitle2">{check.label}</Typography>
-                <Chip size="small" color={check.passed ? 'success' : 'error'} label={check.passed ? 'Ready' : 'Blocked'} />
+                <StatusChip status={check.passed ? 'ready' : 'blocked'} />
               </Stack>
               {!check.passed && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{check.message}</Typography>}
             </Card>)}

@@ -17,7 +17,9 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { analyticsHubApi } from './analyticsHub.api';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchAudienceIntelligence } from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -26,23 +28,15 @@ import {
 } from './components/AnalyticsWidgets';
 
 export function AudienceIntelligencePage() {
+  const dispatch = useAppDispatch();
+  const { data, loading, error } = useAppSelector((state) => state.analytics.audience);
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setData(await analyticsHubApi.audience({ from, to }));
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Unable to load audience intelligence.');
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to]);
+  const load = useCallback(
+    () => dispatch(fetchAudienceIntelligence({ from, to })),
+    [dispatch, from, to]
+  );
 
   useEffect(() => {
     const id = setTimeout(() => { load(); }, 0);
@@ -183,10 +177,15 @@ export function AudienceIntelligencePage() {
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Country</TableCell><TableCell>Division</TableCell><TableCell>Viewers</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data?.geography || []).map((g, idx) => (
-                      <TableRow key={`${g.country_code}-${g.division_name}-${idx}`}><TableCell>{g.country_code}</TableCell><TableCell>{g.division_name || '—'}</TableCell><TableCell>{g.display_viewers ?? g.viewers ?? '<5'}</TableCell></TableRow>
-                    ))}
-                    {(data?.geography || []).length === 0 && <TableRow><TableCell colSpan={3} align="center">No geographic telemetry recorded.</TableCell></TableRow>}
+                    {loading ? (
+                      <TableSkeletonRows columns={3} rows={5} hasAction={false} />
+                    ) : (data?.geography || []).length === 0 ? (
+                      <TableRow><TableCell colSpan={3} align="center">No geographic telemetry recorded.</TableCell></TableRow>
+                    ) : (
+                      (data?.geography || []).map((g, idx) => (
+                        <TableRow key={`${g.country_code}-${g.division_name}-${idx}`}><TableCell>{g.country_code}</TableCell><TableCell>{g.division_name || '—'}</TableCell><TableCell>{g.display_viewers ?? g.viewers ?? '<5'}</TableCell></TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -200,10 +199,15 @@ export function AudienceIntelligencePage() {
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Query</TableCell><TableCell>Searches</TableCell><TableCell>Zero Results</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data?.top_searches || []).map((s) => (
-                      <TableRow key={s.search_query}><TableCell>{s.search_query}</TableCell><TableCell>{s.searches}</TableCell><TableCell>{s.zero_results}</TableCell></TableRow>
-                    ))}
-                    {(data?.top_searches || []).length === 0 && <TableRow><TableCell colSpan={3} align="center">No search events recorded.</TableCell></TableRow>}
+                    {loading ? (
+                      <TableSkeletonRows columns={3} rows={5} hasAction={false} />
+                    ) : (data?.top_searches || []).length === 0 ? (
+                      <TableRow><TableCell colSpan={3} align="center">No search events recorded.</TableCell></TableRow>
+                    ) : (
+                      (data?.top_searches || []).map((s) => (
+                        <TableRow key={s.search_query}><TableCell>{s.search_query}</TableCell><TableCell>{s.searches}</TableCell><TableCell>{s.zero_results}</TableCell></TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>

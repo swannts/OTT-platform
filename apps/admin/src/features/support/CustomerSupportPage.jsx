@@ -34,9 +34,13 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchSupportOverview, fetchSupportTickets, selectCustomers } from 'src/store/slices/customersSlice';
 import { supportApi } from './support.api';
 import { Iconify } from 'src/components/iconify';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
 
 const errorText = (error) => error?.response?.data?.message || 'The support request could not be completed.';
 const dateText = (value) => (value ? new Date(value).toLocaleString() : '—');
@@ -97,6 +101,12 @@ function Metric({ label, value }) {
 }
 
 export function CustomerSupportPage() {
+  const dispatch = useAppDispatch();
+  const { supportOverview, supportTickets } = useAppSelector(selectCustomers);
+  const overview = supportOverview.data;
+  const tickets = supportTickets.data?.data || [];
+  const ticketMeta = useMemo(() => paginationMeta(supportTickets.data), [supportTickets.data]);
+  const ticketLoading = supportTickets.loading;
   const { user } = useAuthContext();
   const canTickets = hasPermission(user, PERMISSIONS.SUPPORT_TICKETS_MANAGE);
   const canManageSla = hasPermission(user, PERMISSIONS.SUPPORT_SLA_MANAGE);
@@ -113,12 +123,8 @@ export function CustomerSupportPage() {
     [canAccounts, canTickets],
   );
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/support', visibleSupportTabs, visibleSupportTabs[0]);
-  const [overview, setOverview] = useState(null);
-  const [tickets, setTickets] = useState([]);
-  const [ticketMeta, setTicketMeta] = useState({ total: 0, current_page: 1, last_page: 1 });
   const [ticketPage, setTicketPage] = useState(0);
   const [ticketRowsPerPage, setTicketRowsPerPage] = useState(25);
-  const [ticketLoading, setTicketLoading] = useState(true);
   const [ticketFilters, setTicketFilters] = useState(defaultTicketFilters);
   const [assignees, setAssignees] = useState([]);
   const [slaPolicies, setSlaPolicies] = useState([]);
@@ -161,7 +167,7 @@ export function CustomerSupportPage() {
     const result = { customers: [] };
     const tasks = [];
     if (canTickets) {
-      tasks.push(supportApi.overview().then((value) => { result.overview = value; }));
+      tasks.push(dispatch(fetchSupportOverview()));
       tasks.push(supportApi.assignees().then((value) => { result.assignees = value; }));
       if (canManageSla) tasks.push(supportApi.slaPolicies().then((value) => { result.slaPolicies = value; }));
       if (canViewTemplates) tasks.push(supportApi.responseTemplates().then((value) => { result.responseTemplates = value; }));
@@ -171,15 +177,14 @@ export function CustomerSupportPage() {
     }
     await Promise.all(tasks);
     return result;
-  }, [canAccounts, canManageSla, canTickets, canViewTemplates, search]);
+  }, [canAccounts, canManageSla, canTickets, canViewTemplates, dispatch, search]);
 
   const fetchTickets = useCallback(() => {
     const filters = Object.fromEntries(Object.entries(ticketFilters).filter(([, value]) => value !== ''));
-    return supportApi.tickets({ ...filters, page: ticketPage + 1, per_page: ticketRowsPerPage });
-  }, [ticketFilters, ticketPage, ticketRowsPerPage]);
+    return dispatch(fetchSupportTickets({ ...filters, page: ticketPage + 1, per_page: ticketRowsPerPage }));
+  }, [dispatch, ticketFilters, ticketPage, ticketRowsPerPage]);
 
   const applySupport = useCallback((result) => {
-    setOverview(result.overview || null);
     setAssignees(result.assignees || []);
     setSlaPolicies(result.slaPolicies || []);
     setResponseTemplates(result.responseTemplates || []);
@@ -188,21 +193,14 @@ export function CustomerSupportPage() {
 
   const refresh = useCallback(async () => {
     setError('');
-    if (canTickets) setTicketLoading(true);
     try {
-      const [supportResult, ticketResult] = await Promise.all([
+      const [supportResult] = await Promise.all([
         loadSupport(),
         canTickets ? fetchTickets() : Promise.resolve(null),
       ]);
       applySupport(supportResult);
-      if (ticketResult) {
-        setTickets(ticketResult.data || []);
-        setTicketMeta(paginationMeta(ticketResult));
-      }
     } catch (cause) {
       setError(errorText(cause));
-    } finally {
-      setTicketLoading(false);
     }
   }, [applySupport, canTickets, fetchTickets, loadSupport]);
 
@@ -226,32 +224,16 @@ export function CustomerSupportPage() {
   }, [applySupport, canAccess, loadSupport]);
 
   useEffect(() => {
-    if (!canTickets) return undefined;
-    let active = true;
-    fetchTickets()
-      .then((result) => {
-        if (!active) return;
-        setTickets(result.data || []);
-        setTicketMeta(paginationMeta(result));
-        setError('');
-      })
-      .catch((cause) => {
-        if (active) setError(errorText(cause));
-      })
-      .finally(() => {
-        if (active) setTicketLoading(false);
-      });
-    return () => { active = false; };
+    if (!canTickets) return;
+    fetchTickets();
   }, [canTickets, fetchTickets]);
 
   const updateTicketFilter = (key, value) => {
-    setTicketLoading(true);
     setTicketPage(0);
     setTicketFilters((current) => ({ ...current, [key]: value }));
   };
 
   const searchTickets = ticketFilterMethods.handleSubmit((data) => {
-    setTicketLoading(true);
     setTicketPage(0);
     setTicketFilters((current) => ({ ...current, search: (data.search || '').trim() }));
   });
@@ -377,7 +359,7 @@ export function CustomerSupportPage() {
     <DashboardContent>
       <RbacPageHeader title="Customer support" description="Investigate accounts, coordinate internal support tickets, and review authorized device and playback diagnostics." />
       <SectionAnalyticsSummary domain="support" defaultOpen={false} />
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {(error || supportOverview.error || supportTickets.error) && <Alert severity="error" sx={{ mb: 2 }}>{error || supportOverview.error || supportTickets.error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
       {canTickets && <Grid container spacing={2} sx={{ mb: 2 }}>
         <Grid item xs={6} md={3}><Metric label="Open tickets" value={overview?.open_tickets} /></Grid>
@@ -402,7 +384,7 @@ export function CustomerSupportPage() {
             <Button variant="contained" onClick={() => openTemplateDialog()}>Add response</Button>
           </Stack>
           <TableContainer><Table size="small"><TableHead><TableRow>{['Title', 'Category', 'Status', ''].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
-            {responseTemplates.map((template) => <TableRow key={template.id}><TableCell>{template.title}<Typography variant="caption" display="block" color="text.secondary">{template.title_bn}</Typography></TableCell><TableCell>{template.category || 'All categories'}</TableCell><TableCell><Chip size="small" label={template.is_active ? 'Active' : 'Inactive'} color={template.is_active ? 'success' : 'default'} /></TableCell><TableCell><Button size="small" onClick={() => openTemplateDialog(template)}>Edit</Button></TableCell></TableRow>)}
+            {responseTemplates.map((template) => <TableRow key={template.id}><TableCell>{template.title}<Typography variant="caption" display="block" color="text.secondary">{template.title_bn}</Typography></TableCell><TableCell>{template.category || 'All categories'}</TableCell><TableCell><StatusChip status={template.is_active ? 'active' : 'inactive'} /></TableCell><TableCell><ActionButton action="edit" onClick={() => openTemplateDialog(template)}>Edit</ActionButton></TableCell></TableRow>)}
             {!responseTemplates.length && <TableRow><TableCell colSpan={4}>No saved responses yet.</TableCell></TableRow>}
           </TableBody></Table></TableContainer>
         </CardContent></Card>}
@@ -423,7 +405,7 @@ export function CustomerSupportPage() {
             </Stack>
           </Form>
           <TableContainer><Table size="small"><TableHead><TableRow>{['Category', 'Priority', 'First response', 'Resolution', 'Status', ''].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>
-            {slaPolicies.map((policy) => <TableRow key={policy.id}><TableCell>{policy.category}</TableCell><TableCell>{policy.priority}</TableCell><TableCell>{policy.first_response_minutes} min</TableCell><TableCell>{policy.resolution_minutes} min</TableCell><TableCell><Chip size="small" color={policy.is_active ? 'success' : 'default'} label={policy.is_active ? 'Active' : 'Inactive'} /></TableCell><TableCell><Button size="small" onClick={() => editSlaPolicy(policy)}>Edit</Button></TableCell></TableRow>)}
+            {slaPolicies.map((policy) => <TableRow key={policy.id}><TableCell>{policy.category}</TableCell><TableCell>{policy.priority}</TableCell><TableCell>{policy.first_response_minutes} min</TableCell><TableCell>{policy.resolution_minutes} min</TableCell><TableCell><StatusChip status={policy.is_active ? 'active' : 'inactive'} /></TableCell><TableCell><ActionButton action="edit" onClick={() => editSlaPolicy(policy)}>Edit</ActionButton></TableCell></TableRow>)}
             {slaPolicies.length === 0 && <TableRow><TableCell colSpan={6}>No policies configured. Tickets will be marked as not configured.</TableCell></TableRow>}
           </TableBody></Table></TableContainer>
         </CardContent></Card>}
@@ -466,7 +448,7 @@ export function CustomerSupportPage() {
               <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center">
                 <Field.Select name="escalated" size="small" label="Escalation" fullWidth={false} onChange={(event) => { ticketFilterMethods.setValue('escalated', event.target.value); updateTicketFilter('escalated', event.target.value); }} sx={{ minWidth: { xs: 150, sm: 190 } }}><MenuItem value="">All tickets</MenuItem><MenuItem value="1">Escalated only</MenuItem><MenuItem value="0">Not escalated</MenuItem></Field.Select>
                 <Stack direction="row" spacing={1}>
-                  <Button type="button" size="small" onClick={() => { ticketFilterMethods.reset(defaultTicketFilters); setTicketLoading(true); setTicketPage(0); setTicketFilters(defaultTicketFilters); }}>Reset filters</Button>
+                  <Button type="button" size="small" onClick={() => { ticketFilterMethods.reset(defaultTicketFilters); setTicketPage(0); setTicketFilters(defaultTicketFilters); }}>Reset filters</Button>
                   <Button type="submit" variant="contained" size="small" startIcon={<Iconify icon="solar:magnifer-linear" />}>Search tickets</Button>
                 </Stack>
               </Stack>
@@ -474,17 +456,23 @@ export function CustomerSupportPage() {
           </Form>
           <TableContainer>
             <Table size="small" sx={{ minWidth: 1000 }}><TableHead><TableRow>{['Ticket', 'Customer', 'Subject', 'Priority', 'Status', 'Escalation', 'SLA', 'Created'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead>
-              <TableBody>{tickets.map((ticket) => <TableRow key={ticket.id} hover onClick={() => openTicket(ticket.id)} sx={{ cursor: 'pointer' }}>
-                <TableCell>#{ticket.id}</TableCell><TableCell>#{ticket.customer_id}</TableCell><TableCell>{ticket.subject}</TableCell><TableCell><Chip size="small" color={ticket.priority === 'urgent' ? 'error' : ticket.priority === 'high' ? 'warning' : 'default'} label={ticket.priority} /></TableCell><TableCell><Chip size="small" variant="outlined" color={ticket.status === 'escalated' ? 'error' : ticket.status === 'resolved' ? 'success' : ticket.status === 'waiting_customer' ? 'warning' : 'default'} label={ticket.status.replaceAll('_', ' ')} /></TableCell><TableCell>{ticket.escalation_target?.replaceAll('_', ' ') || '—'}</TableCell><TableCell><Stack spacing={0.25}><Chip size="small" color={ticket.sla?.response === 'overdue' || ticket.sla?.response === 'breached' || ticket.sla?.resolution === 'overdue' || ticket.sla?.resolution === 'breached' ? 'error' : 'default'} label={`Response: ${ticket.sla?.response?.replaceAll('_', ' ') || '—'}`} /><Typography variant="caption" color="text.secondary">Resolve: {ticket.sla?.resolution?.replaceAll('_', ' ') || '—'}</Typography></Stack></TableCell><TableCell>{dateText(ticket.created_at)}</TableCell>
-              </TableRow>)}
-                {!ticketLoading && tickets.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}><Typography variant="subtitle2">No tickets match these filters</Typography><Typography variant="body2" color="text.secondary">Try a different search or reset your filters.</Typography></TableCell></TableRow>}
-                {ticketLoading && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}><Typography variant="body2" color="text.secondary">Loading tickets…</Typography></TableCell></TableRow>}
+              <TableBody>
+                {ticketLoading ? (
+                  <TableSkeletonRows columns={8} rows={5} hasAvatar={false} hasAction={false} statusCol={4} />
+                ) : (
+                  <>
+                    {tickets.map((ticket) => <TableRow key={ticket.id} hover onClick={() => openTicket(ticket.id)} sx={{ cursor: 'pointer' }}>
+                      <TableCell>#{ticket.id}</TableCell><TableCell>#{ticket.customer_id}</TableCell><TableCell>{ticket.subject}</TableCell><TableCell><StatusChip status={ticket.priority} /></TableCell><TableCell><StatusChip status={ticket.status} /></TableCell><TableCell>{ticket.escalation_target?.replaceAll('_', ' ') || '—'}</TableCell><TableCell><Stack spacing={0.25}><StatusChip status={ticket.sla?.response === 'overdue' || ticket.sla?.response === 'breached' || ticket.sla?.resolution === 'overdue' || ticket.sla?.resolution === 'breached' ? 'breached' : ticket.sla?.response} label={`Response: ${ticket.sla?.response?.replaceAll('_', ' ') || '—'}`} /><Typography variant="caption" color="text.secondary">Resolve: {ticket.sla?.resolution?.replaceAll('_', ' ') || '—'}</Typography></Stack></TableCell><TableCell>{dateText(ticket.created_at)}</TableCell>
+                    </TableRow>)}
+                    {tickets.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}><Typography variant="subtitle2">No tickets match these filters</Typography><Typography variant="body2" color="text.secondary">Try a different search or reset your filters.</Typography></TableCell></TableRow>}
+                  </>
+                )}
               </TableBody>
             </Table>
           </TableContainer>
-          <TablePagination component="div" count={ticketMeta.total} page={ticketPage} onPageChange={(_, page) => { setTicketLoading(true); setTicketPage(page); }} rowsPerPage={ticketRowsPerPage} onRowsPerPageChange={(event) => { setTicketLoading(true); setTicketRowsPerPage(Number(event.target.value)); setTicketPage(0); }} rowsPerPageOptions={[10, 25, 50]} />
+          <TablePagination component="div" count={ticketMeta.total} page={ticketPage} onPageChange={(_, page) => { setTicketPage(page); }} rowsPerPage={ticketRowsPerPage} onRowsPerPageChange={(event) => { setTicketRowsPerPage(Number(event.target.value)); setTicketPage(0); }} rowsPerPageOptions={[10, 25, 50]} />
         </CardContent></Card>
-        {selectedTicket && <Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="h6">Ticket #{selectedTicket.id}: {selectedTicket.subject}</Typography><Chip label={selectedTicket.status} /></Stack>
+        {selectedTicket && <Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="h6">Ticket #{selectedTicket.id}: {selectedTicket.subject}</Typography><StatusChip status={selectedTicket.status} /></Stack>
           <Typography variant="body2" sx={{ my: 1, whiteSpace: 'pre-wrap' }}>{selectedTicket.description}</Typography>
           <Alert severity={selectedTicket.sla?.response === 'overdue' || selectedTicket.sla?.response === 'breached' || selectedTicket.sla?.resolution === 'overdue' || selectedTicket.sla?.resolution === 'breached' ? 'warning' : 'info'} sx={{ mb: 2 }}>
             SLA uses elapsed calendar time. First response: {selectedTicket.sla?.response?.replaceAll('_', ' ') || '—'} (due {dateText(selectedTicket.first_response_due_at)}); resolution: {selectedTicket.sla?.resolution?.replaceAll('_', ' ') || '—'} (due {dateText(selectedTicket.resolution_due_at)}).
@@ -612,13 +600,13 @@ export function CustomerSupportPage() {
           </Stack>
         </Form>
         <Card><CardContent><Typography variant="h6">Customer matches</Typography><Table size="small"><TableHead><TableRow>{['ID', 'Name', 'Email', 'Status', 'Joined', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>
-          {customers.map((item) => <TableRow key={item.id}><TableCell>{item.id}</TableCell><TableCell>{item.name || '—'}</TableCell><TableCell>{item.email}</TableCell><TableCell>{item.banned ? 'Banned' : item.status ? 'Active' : 'Disabled'}</TableCell><TableCell>{dateText(item.created_at)}</TableCell><TableCell><Button size="small" onClick={() => openCustomer(item.id)}>View</Button></TableCell></TableRow>)}
+          {customers.map((item) => <TableRow key={item.id}><TableCell>{item.id}</TableCell><TableCell>{item.name || '—'}</TableCell><TableCell>{item.email}</TableCell><TableCell>{item.banned ? 'Banned' : item.status ? 'Active' : 'Disabled'}</TableCell><TableCell>{dateText(item.created_at)}</TableCell><TableCell><ActionButton action="view" onClick={() => openCustomer(item.id)}>View</ActionButton></TableCell></TableRow>)}
         </TableBody></Table></CardContent></Card>
         {customer && <Card><CardContent><Typography variant="h6">Customer 360° — {customer.customer.name} (#{customer.customer.id})</Typography><Typography color="text.secondary">{customer.customer.email} · {customer.customer.banned ? 'Banned' : customer.customer.status ? 'Active' : 'Disabled'} · Joined {dateText(customer.customer.created_at)}</Typography>
           {customer.subscriptions && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Subscription history (read-only)</Typography><Table size="small"><TableHead><TableRow>{['Plan', 'Status', 'Start', 'End', 'Amount', 'Level'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{customer.subscriptions.map((s) => <TableRow key={s.id}><TableCell>{s.name}</TableCell><TableCell>{s.status}</TableCell><TableCell>{dateText(s.start_date)}</TableCell><TableCell>{dateText(s.end_date)}</TableCell><TableCell>{s.amount}</TableCell><TableCell>{s.level}</TableCell></TableRow>)}</TableBody></Table></>}
           {canPayments && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Payment investigation (masked references)</Typography><Table size="small"><TableHead><TableRow>{['Source', 'Gateway', 'Reference', 'Purchase', 'Amount', 'Status', 'Date'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{payments.map((p) => <TableRow key={`${p.source}-${p.id}`}><TableCell>{p.source}</TableCell><TableCell>{p.gateway}</TableCell><TableCell>{p.reference || '—'}</TableCell><TableCell>{p.purchase_type} #{p.purchase_id}</TableCell><TableCell>{(p.amount_minor / 100).toFixed(2)} {p.currency}</TableCell><TableCell>{p.status}</TableCell><TableCell>{dateText(p.created_at)}</TableCell></TableRow>)}</TableBody></Table></>}
-          {canDevices && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Registered devices and sessions</Typography><Table size="small"><TableHead><TableRow>{['Device', 'Platform', 'Profile', 'Session', 'Last activity', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{devices.map((d) => <TableRow key={d.id}><TableCell>{d.device_name || `Device #${d.id}`}</TableCell><TableCell>{d.platform}</TableCell><TableCell>{d.active_profile || '—'}</TableCell><TableCell>{d.session_active ? 'Active' : 'Inactive'}</TableCell><TableCell>{dateText(d.last_activity)}</TableCell><TableCell>{canRevoke && d.session_active && <Button color="error" size="small" disabled={busy} onClick={() => { if (window.confirm('Revoke this customer device session?')) run(() => supportApi.revoke(customer.customer.id, d.id).then(() => openCustomer(customer.customer.id)), 'Device session revoked.'); }}>Revoke</Button>}</TableCell></TableRow>)}</TableBody></Table></>}
-          {canPlayback && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Playback diagnostics</Typography><Table size="small"><TableHead><TableRow>{['Event', 'Session', 'Content', 'Occurred'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.events || []).map((event) => <TableRow key={event.id}><TableCell>{event.event_code}</TableCell><TableCell>{event.session_reference || '—'}</TableCell><TableCell>{event.content_type} #{event.content_id}</TableCell><TableCell>{dateText(event.occurred_at)}</TableCell></TableRow>)}</TableBody></Table><Typography variant="subtitle2" sx={{ mt: 1 }}>Recent playback sessions</Typography><Table size="small"><TableHead><TableRow>{['Session', 'Content', 'Last heartbeat', 'Status', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.sessions || []).map((session) => <TableRow key={session.id}><TableCell>{session.session_reference}</TableCell><TableCell>{session.content_type} #{session.content_id}</TableCell><TableCell>{dateText(session.last_heartbeat_at)}</TableCell><TableCell>{session.ended_at ? 'Ended' : 'Active'}</TableCell><TableCell>{canRevoke && !session.ended_at && <Button color="error" size="small" disabled={busy} onClick={() => { if (window.confirm('End this playback session for the customer?')) run(() => supportApi.revokePlaybackSession(customer.customer.id, session.id).then(() => openCustomer(customer.customer.id)), 'Playback session revoked.'); }}>Revoke</Button>}</TableCell></TableRow>)}</TableBody></Table></>}
+          {canDevices && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Registered devices and sessions</Typography><Table size="small"><TableHead><TableRow>{['Device', 'Platform', 'Profile', 'Session', 'Last activity', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{devices.map((d) => <TableRow key={d.id}><TableCell>{d.device_name || `Device #${d.id}`}</TableCell><TableCell>{d.platform}</TableCell><TableCell>{d.active_profile || '—'}</TableCell><TableCell>{d.session_active ? 'Active' : 'Inactive'}</TableCell><TableCell>{dateText(d.last_activity)}</TableCell><TableCell>{canRevoke && d.session_active && <ActionButton action="revoke" disabled={busy} onClick={() => { if (window.confirm('Revoke this customer device session?')) run(() => supportApi.revoke(customer.customer.id, d.id).then(() => openCustomer(customer.customer.id)), 'Device session revoked.'); }}>Revoke</ActionButton>}</TableCell></TableRow>)}</TableBody></Table></>}
+          {canPlayback && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Playback diagnostics</Typography><Table size="small"><TableHead><TableRow>{['Event', 'Session', 'Content', 'Occurred'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.events || []).map((event) => <TableRow key={event.id}><TableCell>{event.event_code}</TableCell><TableCell>{event.session_reference || '—'}</TableCell><TableCell>{event.content_type} #{event.content_id}</TableCell><TableCell>{dateText(event.occurred_at)}</TableCell></TableRow>)}</TableBody></Table><Typography variant="subtitle2" sx={{ mt: 1 }}>Recent playback sessions</Typography><Table size="small"><TableHead><TableRow>{['Session', 'Content', 'Last heartbeat', 'Status', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.sessions || []).map((session) => <TableRow key={session.id}><TableCell>{session.session_reference}</TableCell><TableCell>{session.content_type} #{session.content_id}</TableCell><TableCell>{dateText(session.last_heartbeat_at)}</TableCell><TableCell>{session.ended_at ? 'Ended' : 'Active'}</TableCell><TableCell>{canRevoke && !session.ended_at && <ActionButton action="revoke" disabled={busy} onClick={() => { if (window.confirm('End this playback session for the customer?')) run(() => supportApi.revokePlaybackSession(customer.customer.id, session.id).then(() => openCustomer(customer.customer.id)), 'Playback session revoked.'); }}>Revoke</ActionButton>}</TableCell></TableRow>)}</TableBody></Table></>}
         </CardContent></Card>}
       </Stack>}
     </DashboardContent>

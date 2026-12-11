@@ -15,6 +15,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import MenuItem from '@mui/material/MenuItem';
+import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -25,10 +26,14 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasAnyPermission, hasPermission } from '../permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchApprovalInbox, selectRbac } from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { AccessDeniedView } from './AccessDeniedView';
 import { RbacPageHeader } from './RbacPageHeader';
@@ -55,13 +60,13 @@ const AssignmentSchema = zod.object({
 });
 
 export function AdminApprovalInboxPage() {
+  const dispatch = useAppDispatch();
+  const { data: inboxResult, loading, error } = useAppSelector((state) => selectRbac(state).approvalInbox);
   const { user } = useAuthContext();
+  const canView = hasAnyPermission(user, APPROVAL_PERMISSIONS);
   const [domain, setDomain] = useState('all');
   const [assignmentFilter, setAssignmentFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const [result, setResult] = useState({ data: [], meta: { total: 0, last_page: 1, counts_by_domain: {} } });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [assignmentItem, setAssignmentItem] = useState(null);
   const [reviewers, setReviewers] = useState([]);
@@ -79,23 +84,25 @@ export function AdminApprovalInboxPage() {
     defaultValues: { reviewer_id: '' },
   });
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setResult(await rbacApi.approvalInbox({ ...(domain !== 'all' ? { domain } : {}), assignment: assignmentFilter, page, per_page: 25 }));
-    } catch (cause) {
-      setError(cause.response?.data?.message || 'The approval queue could not be loaded.');
-    } finally {
-      setLoading(false);
-    }
-  }, [assignmentFilter, domain, page]);
+  const load = useCallback(() => {
+    if (!canView) return Promise.resolve();
+    return dispatch(
+      fetchApprovalInbox({
+        ...(domain !== 'all' ? { domain } : {}),
+        assignment: assignmentFilter,
+        page,
+        per_page: 25,
+      })
+    );
+  }, [assignmentFilter, canView, dispatch, domain, page]);
 
   useEffect(() => { load(); }, [load]);
 
-  if (!hasAnyPermission(user, APPROVAL_PERMISSIONS)) return <AccessDeniedView />;
+  if (!canView) return <AccessDeniedView />;
 
-  const { data, meta } = result;
+  const result = inboxResult || { data: [], meta: { total: 0, last_page: 1, counts_by_domain: {} } };
+  const data = result.data || [];
+  const meta = result.meta || { total: 0, last_page: 1, counts_by_domain: {} };
 
   const openAssignment = async (item) => {
     setAssignmentItem(item);
@@ -207,18 +214,18 @@ export function AdminApprovalInboxPage() {
           <Table>
             <TableHead><TableRow><TableCell>Request</TableCell><TableCell>Department</TableCell><TableCell>Submitted</TableCell><TableCell>Reviewer</TableCell><TableCell>Status</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>
-              {data.map((item) => (
+              {loading && <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction />}
+              {!loading && data.map((item) => (
                 <TableRow key={item.id} hover>
                   <TableCell><Typography variant="subtitle2">{item.title}</Typography><Typography variant="caption" color="text.secondary">{item.summary || item.type}</Typography></TableCell>
                   <TableCell>{DOMAIN_NAMES[item.domain] || item.domain}</TableCell>
                   <TableCell>{item.submitted_at ? new Date(`${item.submitted_at.replace(' ', 'T')}Z`).toLocaleString() : '—'}</TableCell>
                   <TableCell>{item.assignment?.name || <Typography variant="caption" color="text.secondary">Unassigned</Typography>}</TableCell>
-                  <TableCell><Chip size="small" label={item.status.replaceAll('_', ' ')} /></TableCell>
-                  <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={1}><Button size="small" disabled={historyLoading} onClick={() => openAssignmentHistory(item)}>History</Button><Button size="small" onClick={() => openAssignment(item)}>{item.assignment ? 'Reassign' : 'Assign'}</Button><Button size="small" component={Link} href={item.href}>Open workflow</Button></Stack></TableCell>
+                  <TableCell><StatusChip status={item.status} /></TableCell>
+                  <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><ActionButton action="history" disabled={historyLoading} onClick={() => openAssignmentHistory(item)}>History</ActionButton><ActionButton action="reassign" onClick={() => openAssignment(item)}>{item.assignment ? 'Reassign' : 'Assign'}</ActionButton><ActionButton action="open" component={Link} href={item.href}>Open workflow</ActionButton></Stack></TableCell>
                 </TableRow>
               ))}
               {!loading && data.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>{error ? 'Queue unavailable.' : 'No pending approvals in the selected scope.'}</Typography></TableCell></TableRow>}
-              {loading && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>Loading approvals…</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>
@@ -258,7 +265,12 @@ export function AdminApprovalInboxPage() {
           <Stack spacing={1.5} sx={{ pt: 1 }}>
             <Typography variant="body2" color="text.secondary">{historyItem?.title} · {DOMAIN_NAMES[historyItem?.domain] || historyItem?.domain}</Typography>
             {historyError && <Alert severity="error">{historyError}</Alert>}
-            {historyLoading && <Typography color="text.secondary">Loading assignment history…</Typography>}
+            {historyLoading && Array.from({ length: 3 }).map((_, index) => (
+              <Box key={`history-sk-${index}`} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5, py: 0.5 }}>
+                <Skeleton variant="text" width="60%" height={20} />
+                <Skeleton variant="text" width="40%" height={14} />
+              </Box>
+            ))}
             {!historyLoading && !historyError && historyEvents.length === 0 && <Typography color="text.secondary">No reviewer assignment changes have been recorded.</Typography>}
             {historyEvents.map((event) => (
               <Box key={event.id} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5, py: 0.5 }}>

@@ -11,7 +11,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   MenuItem,
   Stack,
   Tab,
@@ -25,13 +24,24 @@ import {
   Typography,
 } from '@mui/material';
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchRoyaltiesOverview, selectFinance } from 'src/store/slices/financeSlice';
 import { royaltiesApi } from './royalties.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 function formatMinor(minor, currency = 'BDT') {
-  return `${(Number(minor || 0) / 100).toFixed(2)} ${currency}`;
+  const amount = Number(minor || 0) / 100;
+  const formatted = Math.abs(amount).toLocaleString('en-BD', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (String(currency || 'BDT').toUpperCase() === 'BDT') {
+    return amount < 0 ? `-৳${formatted}` : `৳${formatted}`;
+  }
+  return `${amount < 0 ? '-' : ''}${formatted} ${currency}`;
 }
 
 function GenerateStatementForm({ rule, onGenerate }) {
@@ -42,7 +52,7 @@ function GenerateStatementForm({ rule, onGenerate }) {
     <Form methods={methods} onSubmit={handleSubmit}>
       <Stack direction="row" spacing={1} alignItems="center">
         <Field.Text name="period" size="small" type="month" label="Statement period" fullWidth={false} InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
-        <Button type="submit" size="small">{rule.status === 'superseded' ? 'Generate historical' : 'Generate statement'}</Button>
+        <ActionButton type="submit" action="generate">{rule.status === 'superseded' ? 'Generate historical' : 'Generate statement'}</ActionButton>
       </Stack>
     </Form>
   );
@@ -60,13 +70,16 @@ const RuleSchema = zod.object({
 });
 
 export function RoyaltiesPage() {
+  const dispatch = useAppDispatch();
+  const { data: royaltiesData, error: fetchError } = useAppSelector((state) => selectFinance(state).royalties);
+  const rules = royaltiesData?.rules?.data || [];
+  const statements = royaltiesData?.statements?.data || [];
+  const disputes = royaltiesData?.disputes?.data || [];
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/finance/royalties', ROYALTY_TABS, 'rules');
-  const [rules, setRules] = useState([]);
-  const [statements, setStatements] = useState([]);
-  const [disputes, setDisputes] = useState([]);
   const [analyticsPartner, setAnalyticsPartner] = useState(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
   const ruleMethods = useForm({
     resolver: zodResolver(RuleSchema),
@@ -81,26 +94,12 @@ export function RoyaltiesPage() {
   });
   const watchedPartnerId = ruleMethods.watch('partner_id');
 
-  const loadAll = useCallback(async () => {
-    setError('');
-    try {
-      const [r, s, d] = await Promise.all([
-        royaltiesApi.rules({ page: 1 }),
-        royaltiesApi.statements({ page: 1 }),
-        royaltiesApi.disputes({ page: 1 }),
-      ]);
-      setRules(r?.data || []);
-      setStatements(s?.data || []);
-      setDisputes(d?.data || []);
-    } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load royalty workspace.');
-    }
-  }, []);
+  const loadAll = useCallback(() => dispatch(fetchRoyaltiesOverview({ page: 1 })), [dispatch]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
   const handleCreateRule = ruleMethods.handleSubmit(async (data) => {
-    setError('');
+    setActionError('');
     try {
       await royaltiesApi.storeRule({
         ...data,
@@ -113,7 +112,7 @@ export function RoyaltiesPage() {
       setNotice('Contractual royalty rule draft created.');
       await loadAll();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to create royalty rule.');
+      setActionError(e?.response?.data?.message || e?.message || 'Failed to create royalty rule.');
     }
   });
 
@@ -179,20 +178,20 @@ export function RoyaltiesPage() {
                           <TableCell>{r.licensing_model}</TableCell>
                           <TableCell>{r.percentage_bps !== null ? `${(r.percentage_bps / 100).toFixed(2)}%` : '—'}</TableCell>
                           <TableCell>{r.effective_from} – {r.effective_to || 'open'}</TableCell>
-                          <TableCell><Chip size="small" label={r.status} /></TableCell>
+                          <TableCell><StatusChip status={r.status} /></TableCell>
                           <TableCell>
-                            {r.status === 'draft' && <Button size="small" onClick={async () => { await royaltiesApi.approveRule(r.id); await loadAll(); }}>Approve</Button>}
+                            {r.status === 'draft' && <ActionButton action="approve" onClick={async () => { await royaltiesApi.approveRule(r.id); await loadAll(); }}>Approve</ActionButton>}
                             {['approved', 'superseded'].includes(r.status) && (
                               <GenerateStatementForm
                                 rule={r}
                                 onGenerate={async (rule, selectedPeriod) => {
-                                  setError('');
+                                  setActionError('');
                                   try {
                                     await royaltiesApi.generateStatement({ rule_id: rule.id, period: selectedPeriod || new Date().toISOString().slice(0, 7) });
                                     setNotice(rule.status === 'superseded' ? 'Historical royalty statement generated.' : 'Royalty statement generated.');
                                     await loadAll();
                                   } catch (e) {
-                                    setError(e?.response?.data?.message || e?.message || 'Unable to generate the statement for this period.');
+                                    setActionError(e?.response?.data?.message || e?.message || 'Unable to generate the statement for this period.');
                                   }
                                 }}
                               />
@@ -224,12 +223,12 @@ export function RoyaltiesPage() {
                         <TableCell>{formatMinor(s.calculated_royalty_minor, s.currency)}</TableCell>
                         <TableCell>{formatMinor(s.adjustments_minor, s.currency)}</TableCell>
                         <TableCell>{formatMinor(s.net_payable_minor, s.currency)}</TableCell>
-                        <TableCell><Chip size="small" label={s.status} /></TableCell>
+                        <TableCell><StatusChip status={s.status} /></TableCell>
                         <TableCell>
                           <Stack direction="row" spacing={0.5}>
-                            <Button size="small" onClick={() => setAnalyticsPartner({ id: s.partner_id, title: s.partner_name || s.partner_id })}>Analytics</Button>
-                            {s.status === 'pending_approval' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</Button>}
-                            {s.status === 'approved' && <Button size="small" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</Button>}
+                            <ActionButton action="analytics" onClick={() => setAnalyticsPartner({ id: s.partner_id, title: s.partner_name || s.partner_id })}>Analytics</ActionButton>
+                            {s.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</ActionButton>}
+                            {s.status === 'approved' && <ActionButton action="settle" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</ActionButton>}
                           </Stack>
                         </TableCell>
                       </TableRow>
@@ -253,14 +252,13 @@ export function RoyaltiesPage() {
                       <TableRow key={d.id}>
                         <TableCell>{d.partner_id}</TableCell>
                         <TableCell>{d.summary}</TableCell>
-                        <TableCell><Chip size="small" label={d.status} color={d.status === 'resolved' ? 'success' : d.status === 'rejected' ? 'error' : 'warning'} /></TableCell>
+                        <TableCell><StatusChip status={d.status} /></TableCell>
                         <TableCell>{d.created_at}</TableCell>
                         <TableCell>
                           {d.status === 'open' && (
                             <Stack direction="row" spacing={1}>
-                              <Button
-                                size="small"
-                                variant="contained"
+                              <ActionButton
+                                action="resolve"
                                 onClick={async () => {
                                   const note = window.prompt('Resolution note (min 5 chars):', 'Dispute resolved and reconciled');
                                   if (!note || note.trim().length < 5) return;
@@ -269,15 +267,14 @@ export function RoyaltiesPage() {
                                     setNotice('Dispute resolved.');
                                     await loadAll();
                                   } catch (err) {
-                                    setError(err?.response?.data?.message || err?.message || 'Failed to resolve dispute.');
+                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to resolve dispute.');
                                   }
                                 }}
                               >
                                 Resolve
-                              </Button>
-                              <Button
-                                size="small"
-                                color="error"
+                              </ActionButton>
+                              <ActionButton
+                                action="reject"
                                 onClick={async () => {
                                   const note = window.prompt('Rejection note (min 5 chars):', 'Dispute rejected after audit');
                                   if (!note || note.trim().length < 5) return;
@@ -286,12 +283,12 @@ export function RoyaltiesPage() {
                                     setNotice('Dispute rejected.');
                                     await loadAll();
                                   } catch (err) {
-                                    setError(err?.response?.data?.message || err?.message || 'Failed to reject dispute.');
+                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to reject dispute.');
                                   }
                                 }}
                               >
                                 Reject
-                              </Button>
+                              </ActionButton>
                             </Stack>
                           )}
                         </TableCell>
@@ -323,7 +320,7 @@ export function RoyaltiesPage() {
                         const summary = await royaltiesApi.partnerFinancialSummary(pid.trim());
                         setNotice(`Partner ${summary.partner?.name || pid}: ${summary.statements?.length || 0} statements, ${summary.commissions?.length || 0} commission rules, ${summary.disputes?.length || 0} disputes.`);
                       } catch (err) {
-                        setError(err?.response?.data?.message || err?.message || 'Failed to load partner financial summary.');
+                        setActionError(err?.response?.data?.message || err?.message || 'Failed to load partner financial summary.');
                       }
                     }}
                   >
@@ -345,7 +342,7 @@ export function RoyaltiesPage() {
                         });
                         setNotice(`Draft partner commission ${created.id} created.`);
                       } catch (err) {
-                        setError(err?.response?.data?.message || err?.message || 'Failed to create partner commission.');
+                        setActionError(err?.response?.data?.message || err?.message || 'Failed to create partner commission.');
                       }
                     }}
                   >
@@ -360,7 +357,7 @@ export function RoyaltiesPage() {
                         await royaltiesApi.approvePartnerCommission(cid.trim());
                         setNotice(`Partner commission ${cid} approved.`);
                       } catch (err) {
-                        setError(err?.response?.data?.message || err?.message || 'Failed to approve partner commission.');
+                        setActionError(err?.response?.data?.message || err?.message || 'Failed to approve partner commission.');
                       }
                     }}
                   >
@@ -375,7 +372,7 @@ export function RoyaltiesPage() {
                         const comm = await royaltiesApi.getAcquisitionCommercials(oid.trim());
                         setNotice(`Opportunity ${oid}: ${comm.versions?.length || 0} contract versions, ${comm.obligations?.length || 0} obligations.`);
                       } catch (err) {
-                        setError(err?.response?.data?.message || err?.message || 'Failed to load acquisition commercials.');
+                        setActionError(err?.response?.data?.message || err?.message || 'Failed to load acquisition commercials.');
                       }
                     }}
                   >

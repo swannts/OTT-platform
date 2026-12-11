@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -28,6 +27,10 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchCmsFaqs, selectCms } from 'src/store/slices/cmsSlice';
 import { cmsFaqsApi } from './cmsFaqs.api';
 
 const emptyForm = { question: '', question_bn: '', answer: '', answer_bn: '', publish_status: true, reason: '' };
@@ -49,19 +52,19 @@ const getError = (error) => error.response?.data?.message || 'The FAQ workflow c
 const timestamp = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : '—';
 
 export function CmsFaqsPage() {
+  const dispatch = useAppDispatch();
+  const { data: faqsPayload, loading: faqsLoading, error: faqsError } = useAppSelector((state) => selectCms(state).faqs);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.CMS_FAQS_VIEW) || hasPermission(user, PERMISSIONS.CMS_FAQS_MANAGE) || hasPermission(user, PERMISSIONS.CMS_FAQS_APPROVE);
   const canManage = hasPermission(user, PERMISSIONS.CMS_FAQS_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.CMS_FAQS_APPROVE);
-  const [faqs, setFaqs] = useState([]);
   const [revisions, setRevisions] = useState([]);
   const [faqPage, setFaqPage] = useState(0);
   const [revisionPage, setRevisionPage] = useState(0);
-  const [faqTotal, setFaqTotal] = useState(0);
   const [revisionTotal, setRevisionTotal] = useState(0);
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [faqPublicId, setFaqPublicId] = useState(null);
@@ -69,6 +72,10 @@ export function CmsFaqsPage() {
   const [review, setReview] = useState(null);
   const [restoreTarget, setRestoreTarget] = useState(null);
   const [restoring, setRestoring] = useState(false);
+  const faqs = faqsPayload?.data || [];
+  const faqTotal = faqsPayload?.total || 0;
+  const loading = faqsLoading || revisionsLoading;
+  const error = actionError || faqsError;
 
   const searchMethods = useForm({ defaultValues: { search: '' } });
   const editorMethods = useForm({ resolver: zodResolver(FaqDraftSchema), defaultValues: emptyForm });
@@ -77,17 +84,16 @@ export function CmsFaqsPage() {
 
   const load = useCallback(async () => {
     if (!canView) return;
-    setLoading(true); setError('');
+    setRevisionsLoading(true); setError('');
     try {
-      const [faqResult, revisionResult] = await Promise.all([
-        cmsFaqsApi.faqs({ page: faqPage + 1, per_page: 10, search: appliedSearch || undefined }),
+      const [, revisionResult] = await Promise.all([
+        dispatch(fetchCmsFaqs({ page: faqPage + 1, per_page: 10, search: appliedSearch || undefined })),
         cmsFaqsApi.revisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined }),
       ]);
-      setFaqs(faqResult.data || []); setFaqTotal(faqResult.total || 0);
       setRevisions(revisionResult.data || []); setRevisionTotal(revisionResult.total || 0);
     } catch (cause) { setError(getError(cause)); }
-    finally { setLoading(false); }
-  }, [appliedSearch, canView, faqPage, revisionPage]);
+    finally { setRevisionsLoading(false); }
+  }, [appliedSearch, canView, dispatch, faqPage, revisionPage]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -170,12 +176,12 @@ export function CmsFaqsPage() {
                 </Stack>
               </Form>
             </Stack>
-            {loading ? <Typography color="text.secondary">Loading FAQ records…</Typography> : faqs.length === 0 ? <Alert severity="info">No FAQ records match this search.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Question · English</TableCell><TableCell>Question · Bangla</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{faqs.map((faq) => <TableRow key={faq.public_id}><TableCell>{faq.question}</TableCell><TableCell>{faq.question_bn || '—'}</TableCell><TableCell><Chip size="small" label={faq.status ? 'Active' : 'Inactive'} color={faq.status ? 'success' : 'default'} /></TableCell><TableCell>{timestamp(faq.updated_at)}</TableCell><TableCell align="right">{canManage && <Button size="small" onClick={() => openFaq(faq)}>Propose edit</Button>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {!loading && faqs.length === 0 ? <Alert severity="info">No FAQ records match this search.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Question · English</TableCell><TableCell>Question · Bangla</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction statusCol={2} /> : faqs.map((faq) => <TableRow key={faq.public_id}><TableCell>{faq.question}</TableCell><TableCell>{faq.question_bn || '—'}</TableCell><TableCell><StatusChip status={faq.status ? 'active' : 'inactive'} /></TableCell><TableCell>{timestamp(faq.updated_at)}</TableCell><TableCell align="right">{canManage && <ActionButton action="edit" onClick={() => openFaq(faq)}>Propose edit</ActionButton>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
             <TablePagination component="div" count={faqTotal} page={faqPage} onPageChange={(_, value) => setFaqPage(value)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
           <Card sx={{ p: 2.5 }}>
             <Typography variant="h6" sx={{ mb: 2 }}>Editorial revisions</Typography>
-            {revisions.length === 0 ? <Alert severity="info">No FAQ revisions are waiting in the editorial history.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Question</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / review note</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{revisions.map((revision) => <TableRow key={revision.id}><TableCell>{revision.question}</TableCell><TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'published' ? 'success' : revision.status === 'rejected' ? 'error' : 'default'} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right">{canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => openRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision)}>Submit</Button></>}{canManage && revision.status === 'published' && revision.faq_public_id && <Button size="small" onClick={() => { setRestoreTarget(revision); restoreMethods.reset({ reason: '' }); }}>Restore as draft</Button>}{canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</Button><Button size="small" color="success" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</Button></>}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
+            {!loading && revisions.length === 0 ? <Alert severity="info">No FAQ revisions are waiting in the editorial history.</Alert> : <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Question</TableCell><TableCell>Change</TableCell><TableCell>Status</TableCell><TableCell>Submitted by</TableCell><TableCell>Reason / review note</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction statusCol={2} /> : revisions.map((revision) => <TableRow key={revision.id}><TableCell>{revision.question}</TableCell><TableCell>{revision.operation}</TableCell><TableCell><StatusChip status={revision.status} /></TableCell><TableCell>{revision.submitter || 'Draft'}</TableCell><TableCell>{revision.review_note || revision.change_reason}</TableCell><TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">{canManage && ['draft', 'rejected'].includes(revision.status) && <><ActionButton action="edit" onClick={() => openRevision(revision)}>Edit</ActionButton><ActionButton action="submit" onClick={() => submitRevision(revision)}>Submit</ActionButton></>}{canManage && revision.status === 'published' && revision.faq_public_id && <ActionButton action="restore" onClick={() => { setRestoreTarget(revision); restoreMethods.reset({ reason: '' }); }}>Restore as draft</ActionButton>}{canApprove && revision.status === 'pending_approval' && <><ActionButton action="reject" onClick={() => { setReview({ id: revision.id, decision: 'reject' }); reviewMethods.reset({ note: '' }); }}>Reject</ActionButton><ActionButton action="approve" onClick={() => { setReview({ id: revision.id, decision: 'approve' }); reviewMethods.reset({ note: '' }); }}>Approve</ActionButton></>}</Stack></TableCell></TableRow>)}</TableBody></Table></TableContainer>}
             <TablePagination component="div" count={revisionTotal} page={revisionPage} onPageChange={(_, value) => setRevisionPage(value)} rowsPerPage={10} rowsPerPageOptions={[10]} />
           </Card>
         </>}

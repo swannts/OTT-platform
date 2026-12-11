@@ -9,13 +9,11 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -32,6 +30,10 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchCmsPages, selectCms } from 'src/store/slices/cmsSlice';
 import { cmsPagesApi } from './cmsPages.api';
 
 const emptyDraft = { slug: '', name: '', name_bn: '', description: '', description_bn: '', reason: '' };
@@ -51,20 +53,20 @@ const getError = (cause) => cause?.response?.data?.message || 'The CMS request c
 const CMS_PAGE_TABS = ['published', 'revisions'];
 
 export function CmsPagesPage() {
+  const dispatch = useAppDispatch();
+  const { data: pagesPayload, loading: pagesLoading, error: pagesError } = useAppSelector((state) => selectCms(state).pages);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.CMS_PAGES_VIEW);
   const canManage = hasPermission(user, PERMISSIONS.CMS_PAGES_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.CMS_PAGES_APPROVE);
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/cms/pages', CMS_PAGE_TABS, 'published');
-  const [pages, setPages] = useState([]);
   const [revisions, setRevisions] = useState([]);
-  const [pageMeta, setPageMeta] = useState({ page: 1, last_page: 1, total: 0 });
   const [revisionMeta, setRevisionMeta] = useState({ page: 1, last_page: 1, total: 0 });
   const [pageIndex, setPageIndex] = useState(0);
   const [revisionIndex, setRevisionIndex] = useState(0);
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [pageSlug, setPageSlug] = useState(null);
@@ -72,6 +74,14 @@ export function CmsPagesPage() {
   const [revisionId, setRevisionId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [rejecting, setRejecting] = useState(null);
+  const pages = pagesPayload?.data || [];
+  const pageMeta = {
+    page: pagesPayload?.current_page || 1,
+    last_page: pagesPayload?.last_page || 1,
+    total: pagesPayload?.total || 0,
+  };
+  const loading = pagesLoading || revisionsLoading;
+  const error = actionError || pagesError;
 
   const searchMethods = useForm({ defaultValues: { search: '' } });
   const editorMethods = useForm({ resolver: zodResolver(PageDraftSchema), defaultValues: emptyDraft });
@@ -79,23 +89,21 @@ export function CmsPagesPage() {
 
   const load = useCallback(async () => {
     if (!canView) return;
-    setLoading(true);
+    setRevisionsLoading(true);
     setError('');
     try {
-      const [pageResult, revisionResult] = await Promise.all([
-        cmsPagesApi.pages({ page: pageIndex + 1, per_page: 10, search: appliedSearch || undefined }),
+      const [, revisionResult] = await Promise.all([
+        dispatch(fetchCmsPages({ page: pageIndex + 1, per_page: 10, search: appliedSearch || undefined })),
         cmsPagesApi.revisions({ page: revisionIndex + 1, per_page: 10, search: appliedSearch || undefined }),
       ]);
-      setPages(pageResult.data || []);
       setRevisions(revisionResult.data || []);
-      setPageMeta({ page: pageResult.current_page || 1, last_page: pageResult.last_page || 1, total: pageResult.total || 0 });
       setRevisionMeta({ page: revisionResult.current_page || 1, last_page: revisionResult.last_page || 1, total: revisionResult.total || 0 });
     } catch (cause) {
       setError(getError(cause));
     } finally {
-      setLoading(false);
+      setRevisionsLoading(false);
     }
-  }, [appliedSearch, canView, pageIndex, revisionIndex]);
+  }, [appliedSearch, canView, dispatch, pageIndex, revisionIndex]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -208,17 +216,23 @@ export function CmsPagesPage() {
             <Tab value="published" label={`Published pages (${pageMeta.total})`} />
             <Tab value="revisions" label={`Revisions (${revisionMeta.total})`} />
           </Tabs>
-          {loading ? <Stack spacing={1}>{[1, 2, 3, 4].map((value) => <Skeleton key={value} height={52} />)}</Stack> : tab === 'published' ? (
+          {tab === 'published' ? (
             <TableContainer>
               <Table size="small">
                 <TableHead><TableRow><TableCell>Page</TableCell><TableCell>Slug</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {pages.map((page) => <TableRow key={page.slug} hover>
-                    <TableCell><Typography variant="subtitle2">{page.name}</Typography><Typography variant="caption" color="text.secondary">{page.name_bn || 'Bangla title not set'}</Typography></TableCell>
-                    <TableCell>{page.slug}</TableCell><TableCell><Chip size="small" color={page.status ? 'success' : 'default'} label={page.status ? 'Published' : 'Inactive'} /></TableCell><TableCell>{page.updated_at ? new Date(page.updated_at).toLocaleString() : '—'}</TableCell>
-                    <TableCell align="right">{canManage && page.status && <Button size="small" onClick={() => openNew(page)}>Create revision</Button>}</TableCell>
-                  </TableRow>)}
-                  {!pages.length && <TableRow><TableCell colSpan={5} align="center">No pages found.</TableCell></TableRow>}
+                  {loading ? (
+                    <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction statusCol={2} />
+                  ) : (
+                    <>
+                      {pages.map((page) => <TableRow key={page.slug} hover>
+                        <TableCell><Typography variant="subtitle2">{page.name}</Typography><Typography variant="caption" color="text.secondary">{page.name_bn || 'Bangla title not set'}</Typography></TableCell>
+                        <TableCell>{page.slug}</TableCell><TableCell><StatusChip status={page.status ? 'published' : 'inactive'} /></TableCell><TableCell>{page.updated_at ? new Date(page.updated_at).toLocaleString() : '—'}</TableCell>
+                        <TableCell align="right">{canManage && page.status && <ActionButton action="edit" onClick={() => openNew(page)}>Create revision</ActionButton>}</TableCell>
+                      </TableRow>)}
+                      {!pages.length && <TableRow><TableCell colSpan={5} align="center">No pages found.</TableCell></TableRow>}
+                    </>
+                  )}
                 </TableBody>
               </Table>
               <TablePagination component="div" count={pageMeta.total} page={pageIndex} rowsPerPage={10} onPageChange={(_, value) => setPageIndex(value)} rowsPerPageOptions={[10]} />
@@ -228,15 +242,21 @@ export function CmsPagesPage() {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Revision</TableCell><TableCell>Operation</TableCell><TableCell>Status</TableCell><TableCell>Reason</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {revisions.map((revision) => <TableRow key={revision.id} hover>
-                    <TableCell><Typography variant="subtitle2">{revision.name}</Typography><Typography variant="caption" color="text.secondary">/{revision.slug}</Typography></TableCell>
-                    <TableCell>{revision.operation}</TableCell><TableCell><Chip size="small" label={revision.status.replaceAll('_', ' ')} color={revision.status === 'pending_approval' ? 'warning' : revision.status === 'approved' ? 'success' : 'default'} /></TableCell><TableCell>{revision.change_reason}</TableCell>
-                    <TableCell align="right"><Stack direction="row" spacing={1} justifyContent="flex-end">
-                      {canManage && ['draft', 'rejected'].includes(revision.status) && <><Button size="small" onClick={() => editRevision(revision)}>Edit</Button><Button size="small" onClick={() => submitRevision(revision.id)}>Submit</Button></>}
-                      {canApprove && revision.status === 'pending_approval' && <><Button size="small" color="error" onClick={() => { setRejecting(revision); rejectMethods.reset({ review_note: '' }); }}>Reject</Button><Button size="small" variant="contained" onClick={() => approveRevision(revision.id)}>Approve & publish</Button></>}
-                    </Stack></TableCell>
-                  </TableRow>)}
-                  {!revisions.length && <TableRow><TableCell colSpan={5} align="center">No revisions found.</TableCell></TableRow>}
+                  {loading ? (
+                    <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction statusCol={2} />
+                  ) : (
+                    <>
+                      {revisions.map((revision) => <TableRow key={revision.id} hover>
+                        <TableCell><Typography variant="subtitle2">{revision.name}</Typography><Typography variant="caption" color="text.secondary">/{revision.slug}</Typography></TableCell>
+                        <TableCell>{revision.operation}</TableCell><TableCell><StatusChip status={revision.status} /></TableCell><TableCell>{revision.change_reason}</TableCell>
+                        <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                          {canManage && ['draft', 'rejected'].includes(revision.status) && <><ActionButton action="edit" onClick={() => editRevision(revision)}>Edit</ActionButton><ActionButton action="submit" onClick={() => submitRevision(revision.id)}>Submit</ActionButton></>}
+                          {canApprove && revision.status === 'pending_approval' && <><ActionButton action="reject" onClick={() => { setRejecting(revision); rejectMethods.reset({ review_note: '' }); }}>Reject</ActionButton><ActionButton action="approve" onClick={() => approveRevision(revision.id)}>Approve & publish</ActionButton></>}
+                        </Stack></TableCell>
+                      </TableRow>)}
+                      {!revisions.length && <TableRow><TableCell colSpan={5} align="center">No revisions found.</TableCell></TableRow>}
+                    </>
+                  )}
                 </TableBody>
               </Table>
               <TablePagination component="div" count={revisionMeta.total} page={revisionIndex} rowsPerPage={10} onPageChange={(_, value) => setRevisionIndex(value)} rowsPerPageOptions={[10]} />

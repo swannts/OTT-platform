@@ -27,21 +27,23 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { StatusChip, ActionButton, getStatusColor } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearSliceErrors, fetchPartners, selectRbac } from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 
 const TYPES = ['content', 'production', 'distributor', 'advertising', 'affiliate', 'corporate', 'institutional', 'promotional', 'other'];
-const STATUS_COLORS = { draft: 'default', in_review: 'warning', active: 'success', rejected: 'error' };
 const blankContact = () => ({ name: '', role_title: '', email: '', phone: '', is_primary: true });
 const blankPartner = () => ({ legal_name: '', display_name: '', partner_type: 'content', country_code: '', website_url: '', overview: '', notes: '', contacts: [blankContact()], reason: '' });
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
-const partnerStatusColor = (status) => STATUS_COLORS[status] || 'default';
 const firstError = (error) => Object.values(error.response?.data?.errors || {}).flat()[0] || error.response?.data?.message || 'The partner operation could not be completed.';
 
 const PartnerContactSchema = zod.object({
@@ -75,20 +77,22 @@ const ReviewPartnerSchema = zod.object({
 });
 
 export function PartnerDirectoryPage() {
+  const dispatch = useAppDispatch();
+  const { data: partnersResult, loading, error: fetchError } = useAppSelector((state) => selectRbac(state).partners);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_VIEW) || hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_MANAGE) || hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_APPROVE);
   const canManage = hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.PARTNERS_DIRECTORY_APPROVE);
-  const [rows, setRows] = useState([]);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
+  const rows = partnersResult?.data || [];
+  const meta = partnersResult?.meta || { current_page: 1, last_page: 1, total: 0 };
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [partnerType, setPartnerType] = useState('');
   const [page, setPage] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
   const [editor, setEditor] = useState(null);
   const [detail, setDetail] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null);
@@ -106,32 +110,33 @@ export function PartnerDirectoryPage() {
   const watchedSubmitReason = submitMethods.watch('reason');
   const watchedDecisionReason = reviewMethods.watch('reason');
 
-  const load = useCallback(async () => {
-    if (!canView) return;
-    setLoading(true);
-    try {
-      const result = await rbacApi.listPartners({ page: page + 1, per_page: 25, ...(search.trim().length >= 2 ? { search: search.trim() } : {}), ...(status ? { status } : {}), ...(partnerType ? { partner_type: partnerType } : {}) });
-      setRows(result.data || []);
-      setMeta(result.meta || { current_page: 1, last_page: 1, total: 0 });
-      setError('');
-    } catch (cause) { setError(firstError(cause)); }
-    finally { setLoading(false); }
-  }, [canView, page, partnerType, search, status]);
+  const load = useCallback(() => {
+    if (!canView) return Promise.resolve();
+    return dispatch(
+      fetchPartners({
+        page: page + 1,
+        per_page: 25,
+        ...(search.trim().length >= 2 ? { search: search.trim() } : {}),
+        ...(status ? { status } : {}),
+        ...(partnerType ? { partner_type: partnerType } : {}),
+      })
+    );
+  }, [canView, dispatch, page, partnerType, search, status]);
 
   useEffect(() => { load(); }, [load]);
 
   const run = async (operation, success) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setActionError(''); setNotice('');
     try {
       await operation();
       setEditor(null); setDetail(null); setReviewTarget(null); setSubmitTarget(null); setNotice(success); await load();
-    } catch (cause) { setError(firstError(cause)); }
+    } catch (cause) { setActionError(firstError(cause)); }
     finally { setBusy(false); }
   };
 
-  const openCreate = () => { editorMethods.reset(blankPartner()); setEditor('new'); setError(''); };
+  const openCreate = () => { editorMethods.reset(blankPartner()); setEditor('new'); setActionError(''); };
   const openEdit = async (row) => {
-    setBusy(true); setError('');
+    setBusy(true); setActionError('');
     try {
       const result = await rbacApi.getPartner(row.id);
       const partner = result.data;
@@ -154,14 +159,14 @@ export function PartnerDirectoryPage() {
         reason: '',
       });
       setEditor(partner);
-    } catch (cause) { setError(firstError(cause)); }
+    } catch (cause) { setActionError(firstError(cause)); }
     finally { setBusy(false); }
   };
 
   const openDetails = async (row) => {
-    setBusy(true); setError('');
+    setBusy(true); setActionError('');
     try { setDetail((await rbacApi.getPartner(row.id)).data); }
-    catch (cause) { setError(firstError(cause)); }
+    catch (cause) { setActionError(firstError(cause)); }
     finally { setBusy(false); }
   };
 
@@ -207,7 +212,7 @@ export function PartnerDirectoryPage() {
       <RbacPageHeader title="Partner directory" description="Maintain commercial partner contacts and route onboarding through independent review." action={canManage ? <Button variant="contained" onClick={openCreate}>Add partner</Button> : null} />
       <SectionAnalyticsSummary domain="partners" defaultOpen={false} />
       <Alert severity="info">Approval activates a directory record only. Contracts, commissions, revenue shares, statements, and settlements are managed separately and are not created here.</Alert>
-      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {error && <Alert severity="error" onClose={() => { setActionError(''); dispatch(clearSliceErrors()); }}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       <Card sx={{ p: 2 }}>
         <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
@@ -256,17 +261,17 @@ export function PartnerDirectoryPage() {
       <TableContainer component={Card}><Table size="small">
         <TableHead><TableRow><TableCell>Partner</TableCell><TableCell>Type</TableCell><TableCell>Country</TableCell><TableCell>Contacts</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
         <TableBody>
-          {loading && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>Loading partners…</TableCell></TableRow>}
+          {loading && <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction />}
           {!loading && rows.map((partner) => <TableRow hover key={partner.id}>
             <TableCell><Typography variant="subtitle2">{partner.display_name || partner.legal_name}</Typography><Typography variant="caption" color="text.secondary">{partner.legal_name}</Typography></TableCell>
             <TableCell>{humanize(partner.partner_type)}</TableCell><TableCell>{partner.country_code || '—'}</TableCell><TableCell>{partner.contact_count ?? 0}</TableCell>
-            <TableCell><Chip size="small" variant="filled" color={partnerStatusColor(partner.status)} label={humanize(partner.status)} /></TableCell>
+            <TableCell><StatusChip status={partner.status} /></TableCell>
             <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
-              <Button size="small" onClick={() => setAnalyticsTarget(partner)}>Analytics</Button>
-              <Button size="small" onClick={() => openDetails(partner)}>Details</Button>
-              {canManage && partner.status !== 'in_review' && <Button size="small" onClick={() => openEdit(partner)}>Edit</Button>}
-              {canManage && ['draft', 'rejected'].includes(partner.status) && <Button size="small" variant="outlined" color={partnerStatusColor('in_review')} onClick={() => { setSubmitTarget(partner); submitMethods.reset({ reason: '' }); }}>Submit</Button>}
-              {canApprove && partner.status === 'in_review' && <Button size="small" variant="outlined" color={partnerStatusColor(partner.status)} onClick={() => { setReviewTarget(partner); reviewMethods.reset({ decision: 'active', reason: '' }); }}>Review</Button>}
+              <ActionButton action="analytics" onClick={() => setAnalyticsTarget(partner)}>Analytics</ActionButton>
+              <ActionButton action="details" onClick={() => openDetails(partner)}>Details</ActionButton>
+              {canManage && partner.status !== 'in_review' && <ActionButton action="edit" onClick={() => openEdit(partner)}>Edit</ActionButton>}
+              {canManage && ['draft', 'rejected'].includes(partner.status) && <ActionButton action="submit" onClick={() => { setSubmitTarget(partner); submitMethods.reset({ reason: '' }); }}>Submit</ActionButton>}
+              {canApprove && partner.status === 'in_review' && <ActionButton action="review" onClick={() => { setReviewTarget(partner); reviewMethods.reset({ decision: 'active', reason: '' }); }}>Review</ActionButton>}
             </Stack></TableCell>
           </TableRow>)}
           {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No partner records match these filters.</Typography></TableCell></TableRow>}
@@ -277,7 +282,7 @@ export function PartnerDirectoryPage() {
     <Dialog open={Boolean(detail)} onClose={() => !busy && setDetail(null)} fullWidth maxWidth="md">
       <DialogTitle>{detail?.display_name || detail?.legal_name || 'Partner details'}</DialogTitle>
       {detail && <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.partner_type)} /><Chip variant="filled" color={partnerStatusColor(detail.status)} label={humanize(detail.status)} />{detail.country_code && <Chip label={detail.country_code} />}</Stack>
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap"><Chip label={humanize(detail.partner_type)} /><StatusChip status={detail.status} />{detail.country_code && <Chip label={detail.country_code} />}</Stack>
         <Typography variant="body2"><strong>Legal name:</strong> {detail.legal_name}</Typography>
         {detail.website_url && <Typography variant="body2"><strong>Website:</strong> {detail.website_url}</Typography>}
         {detail.overview && <Typography variant="body2">{detail.overview}</Typography>}
@@ -341,7 +346,7 @@ export function PartnerDirectoryPage() {
           <Typography>{submitTarget?.display_name || submitTarget?.legal_name}</Typography>
           <Field.Text name="reason" required multiline minRows={3} label="Submission reason" inputProps={{ minLength: 8, maxLength: 1000 }} />
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setSubmitTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={partnerStatusColor('in_review')} disabled={busy || (watchedSubmitReason || '').trim().length < 8}>Submit for review</Button></DialogActions>
+        <DialogActions><Button onClick={() => setSubmitTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={getStatusColor('in_review')} disabled={busy || (watchedSubmitReason || '').trim().length < 8}>Submit for review</Button></DialogActions>
       </Form>
     </Dialog>
 
@@ -353,7 +358,7 @@ export function PartnerDirectoryPage() {
           <Field.Select name="decision" label="Decision"><MenuItem value="active">Approve directory onboarding</MenuItem><MenuItem value="rejected">Return as rejected</MenuItem></Field.Select>
           <Field.Text name="reason" required multiline minRows={3} label="Decision reason" inputProps={{ minLength: 8, maxLength: 1000 }} />
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setReviewTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={partnerStatusColor(reviewMethods.watch('decision') === 'active' ? 'active' : 'rejected')} disabled={busy || (watchedDecisionReason || '').trim().length < 8}>Record decision</Button></DialogActions>
+        <DialogActions><Button onClick={() => setReviewTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" color={getStatusColor(reviewMethods.watch('decision') === 'active' ? 'active' : 'rejected')} disabled={busy || (watchedDecisionReason || '').trim().length < 8}>Record decision</Button></DialogActions>
       </Form>
     </Dialog>
 

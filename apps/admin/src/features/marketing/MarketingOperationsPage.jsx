@@ -33,6 +33,7 @@ import Typography from '@mui/material/Typography';
 import Slider from '@mui/material/Slider';
 
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
@@ -40,6 +41,13 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  fetchMarketingBanners,
+  fetchMarketingCampaigns,
+  fetchMarketingOverview,
+  selectMarketing,
+} from 'src/store/slices/marketingSlice';
 import { marketingApi } from './marketing.api';
 import { toast } from 'src/components/snackbar';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
@@ -248,17 +256,20 @@ function Metric({ label, value }) {
 }
 
 export function MarketingOperationsPage() {
+  const dispatch = useAppDispatch();
   const { user } = useAuthContext();
+  const {
+    overview: overviewState,
+    campaigns: campaignsState,
+    banners: bannersState,
+  } = useAppSelector(selectMarketing);
   const canManageBannersForTabs = hasPermission(user, PERMISSIONS.MARKETING_BANNERS_MANAGE);
   const visibleMarketingTabs = useMemo(
     () => ['calendar', 'builder', 'segments', ...(canManageBannersForTabs ? ['banners', 'layout'] : [])],
     [canManageBannersForTabs],
   );
   const { value: tab, setValue: setTab, onChange: handleTabChange } = useUrlTabs('/dashboard/marketing', visibleMarketingTabs, 'calendar');
-  const [dashboard, setDashboard] = useState(null);
-  const [campaigns, setCampaigns] = useState([]);
   const [segments, setSegments] = useState(null);
-  const [banners, setBanners] = useState([]);
   const [bannerContentTypes, setBannerContentTypes] = useState([]);
   const [homepage, setHomepage] = useState(DEFAULT_HOMEPAGE);
   const [homepageRevisions, setHomepageRevisions] = useState([]);
@@ -281,7 +292,7 @@ export function MarketingOperationsPage() {
   const [backgroundPreview, setBackgroundPreview] = useState('');
   const [uploadingArtwork, setUploadingArtwork] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
   const [scheduleTarget, setScheduleTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
@@ -320,6 +331,12 @@ export function MarketingOperationsPage() {
   const canManage = hasPermission(user, PERMISSIONS.MARKETING_CAMPAIGNS_MANAGE);
   const canApprove = hasPermission(user, PERMISSIONS.MARKETING_CAMPAIGNS_APPROVE);
   const canManageBanners = hasPermission(user, PERMISSIONS.MARKETING_BANNERS_MANAGE);
+  const dashboard = overviewState.data;
+  const campaigns = Array.isArray(campaignsState.data) ? campaignsState.data : campaignsState.data?.data || [];
+  const banners = canManageBanners
+    ? (Array.isArray(bannersState.data) ? bannersState.data : bannersState.data?.data || [])
+    : [];
+  const error = localError || overviewState.error || campaignsState.error || (canManageBanners ? bannersState.error : '');
   const filteredBanners = banners.filter((banner) => {
     const query = bannerSearch.trim().toLowerCase();
     return (!query || `${banner.title || ''} ${banner.type_name || ''} ${banner.type_name_bn || ''}`.toLowerCase().includes(query))
@@ -337,17 +354,24 @@ export function MarketingOperationsPage() {
   });
 
   const loadMarketing = useCallback(async () => {
-    const requests = [marketingApi.dashboard(), marketingApi.campaigns(), marketingApi.segments()];
-    if (canManageBanners) requests.push(marketingApi.banners(), marketingApi.homepage(), marketingApi.bannerContentTypes());
-    const [nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage, nextBannerContentTypes] = await Promise.all(requests);
-    return { nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage, nextBannerContentTypes };
-  }, [canManageBanners]);
+    const requests = [
+      dispatch(fetchMarketingOverview()).unwrap(),
+      dispatch(fetchMarketingCampaigns()).unwrap(),
+      marketingApi.segments(),
+    ];
+    if (canManageBanners) {
+      requests.push(
+        dispatch(fetchMarketingBanners()).unwrap(),
+        marketingApi.homepage(),
+        marketingApi.bannerContentTypes(),
+      );
+    }
+    const [, , nextSegments, , nextHomepage, nextBannerContentTypes] = await Promise.all(requests);
+    return { nextSegments, nextHomepage, nextBannerContentTypes };
+  }, [canManageBanners, dispatch]);
 
-  const applyMarketing = useCallback(({ nextDashboard, nextCampaigns, nextSegments, nextBanners, nextHomepage, nextBannerContentTypes }) => {
-    setDashboard(nextDashboard);
-    setCampaigns(Array.isArray(nextCampaigns) ? nextCampaigns : nextCampaigns?.data || []);
+  const applyMarketing = useCallback(({ nextSegments, nextHomepage, nextBannerContentTypes }) => {
     setSegments(nextSegments);
-    setBanners(Array.isArray(nextBanners) ? nextBanners : nextBanners?.data || []);
     setBannerContentTypes(Array.isArray(nextBannerContentTypes) ? nextBannerContentTypes : []);
     if (nextHomepage) {
       const editableHomepage = nextHomepage.draft_config || nextHomepage;
@@ -377,11 +401,11 @@ export function MarketingOperationsPage() {
   }, [catalogSearch, contentEditingSection, homepageMethods]);
 
   const refresh = useCallback(async () => {
-    setError('');
+    setLocalError('');
     try {
       applyMarketing(await loadMarketing());
     } catch (cause) {
-      setError(message(cause));
+      setLocalError(typeof cause === 'string' ? cause : message(cause));
     }
   }, [applyMarketing, loadMarketing]);
 
@@ -393,11 +417,11 @@ export function MarketingOperationsPage() {
       .then((result) => {
         if (active) {
           applyMarketing(result);
-          setError('');
+          setLocalError('');
         }
       })
       .catch((cause) => {
-        if (active) setError(message(cause));
+        if (active) setLocalError(typeof cause === 'string' ? cause : message(cause));
       });
     return () => {
       active = false;
@@ -410,7 +434,7 @@ export function MarketingOperationsPage() {
     const timer = window.setTimeout(() => {
       marketingApi.homepageCatalog(catalogSearch, currentContentSection?.contentType || 'movie')
         .then((result) => { if (active) setCatalogItems(result?.data || []); })
-        .catch((cause) => { if (active) setError(message(cause)); });
+        .catch((cause) => { if (active) setLocalError(message(cause)); });
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
   }, [canManageBanners, catalogSearch, contentEditingSection, currentContentSection?.contentType, tab]);
@@ -420,14 +444,14 @@ export function MarketingOperationsPage() {
     let active = true;
     marketingApi.homepageRevisions().then((result) => {
       if (active) setHomepageRevisions(result?.data || []);
-    }).catch((cause) => { if (active) setError(message(cause)); });
+    }).catch((cause) => { if (active) setLocalError(message(cause)); });
     return () => { active = false; };
   }, [canManageBanners, tab]);
 
   const perform = async (action, success, refreshAfter = true) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     try { await action(); setNotice(success); if (refreshAfter) await refresh(); return true; }
-    catch (cause) { setError(message(cause)); return false; }
+    catch (cause) { setLocalError(message(cause)); return false; }
     finally { setBusy(false); }
   };
 
@@ -458,11 +482,11 @@ export function MarketingOperationsPage() {
         : null,
       variant_b_percent: Number(formValues.variant_b_percent || 0),
     };
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setLocalError(''); setNotice('');
     try {
       const campaign = selected ? await marketingApi.updateCampaign(selected.id, data) : await marketingApi.createCampaign(data);
       setSelected(null); campaignMethods.reset(defaultCampaignForm); setNotice(selected ? 'Draft updated.' : `Draft created (#${campaign.id}).`); await refresh();
-    } catch (cause) { setError(message(cause)); }
+    } catch (cause) { setLocalError(message(cause)); }
     finally { setBusy(false); }
   });
 
@@ -482,13 +506,13 @@ export function MarketingOperationsPage() {
     data.ends_at = data.ends_at || null;
     if (data.starts_at && data.ends_at && new Date(data.ends_at) <= new Date(data.starts_at)) {
       const validationMessage = 'The end time must be later than the start time.';
-      setError(validationMessage);
+      setLocalError(validationMessage);
       toast.error(validationMessage);
       return;
     }
     const isEditing = Boolean(bannerEdit?.id);
     setBusy(true);
-    setError('');
+    setLocalError('');
     setNotice('');
     try {
       if (isEditing) await marketingApi.updateBanner(bannerEdit.id, data);
@@ -503,7 +527,7 @@ export function MarketingOperationsPage() {
       void refresh();
     } catch (cause) {
       const saveError = message(cause);
-      setError(saveError);
+      setLocalError(saveError);
       toast.error(saveError);
     } finally {
       setBusy(false);
@@ -515,7 +539,7 @@ export function MarketingOperationsPage() {
     bannerMethods.reset(defaultBannerForm);
     setPosterPreview('');
     setBackgroundPreview('');
-    setError('');
+    setLocalError('');
     setBannerDialogOpen(true);
   };
 
@@ -526,24 +550,24 @@ export function MarketingOperationsPage() {
     bannerMethods.reset(defaultBannerForm);
     setPosterPreview('');
     setBackgroundPreview('');
-    setError('');
+    setLocalError('');
   };
 
   const uploadBannerImage = async (file, target) => {
     if (!file) return null;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
-      setError('Choose a JPG, PNG, or WebP image smaller than 10 MB.');
+      setLocalError('Choose a JPG, PNG, or WebP image smaller than 10 MB.');
       return null;
     }
 
     setUploadingArtwork(target);
-    setError('');
+    setLocalError('');
     try {
       const uploaded = await marketingApi.uploadBannerArtwork(file);
       setNotice('Cropped artwork uploaded. Save the banner to publish this image.');
       return uploaded.url;
     } catch (cause) {
-      setError(message(cause));
+      setLocalError(message(cause));
       return null;
     } finally {
       setUploadingArtwork('');
@@ -568,7 +592,7 @@ export function MarketingOperationsPage() {
     setBannerDialogOpen(true);
     setPosterPreview(banner.poster_url || '');
     setBackgroundPreview(banner.file_url || '');
-    setError('');
+    setLocalError('');
   };
 
   const confirmBannerDelete = async () => {
@@ -604,11 +628,11 @@ export function MarketingOperationsPage() {
         <Box sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
           <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Homepage hero artwork</Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>This is the wide image displayed behind the banner title on the website. One image is enough.</Typography>
-          <BannerArtworkField kind="background" value={backgroundPreview} onChange={setBackgroundPreview} onUpload={uploadBannerImage} onError={(cause) => setError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} />
+          <BannerArtworkField kind="background" value={backgroundPreview} onChange={setBackgroundPreview} onUpload={uploadBannerImage} onError={(cause) => setLocalError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} />
         </Box>
         <Accordion key={bannerEdit?.id || 'new'} disableGutters variant="outlined" defaultExpanded={Boolean(bannerEdit?.poster_url)} sx={{ borderRadius: '12px !important', '&:before': { display: 'none' } }}>
           <AccordionSummary expandIcon={<Box component="span" aria-hidden="true" sx={{ fontSize: 22, lineHeight: 1 }}>⌄</Box>}><Box><Typography variant="subtitle2">Optional poster artwork</Typography><Typography variant="caption" color="text.secondary">The homepage hero uses the wide image above. Add this portrait image only when another banner surface needs a poster; it is optional.</Typography></Box></AccordionSummary>
-          <AccordionDetails><BannerArtworkField kind="poster" value={posterPreview} onChange={setPosterPreview} onUpload={uploadBannerImage} onError={(cause) => setError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} /></AccordionDetails>
+          <AccordionDetails><BannerArtworkField kind="poster" value={posterPreview} onChange={setPosterPreview} onUpload={uploadBannerImage} onError={(cause) => setLocalError(cause.message)} disabled={Boolean(uploadingArtwork) || busy} /></AccordionDetails>
         </Accordion>
         <Field.Text name="click_url" label="Click destination (https://... or /path)" helperText="Leave blank to use the linked content destination." />
         <Grid container spacing={1.5}>
@@ -771,7 +795,7 @@ export function MarketingOperationsPage() {
         </Card>
 
         {tab === 'calendar' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Campaign calendar and approvals</Typography>
-          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end">{['draft', 'rejected'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => { setSelected(campaign); campaignMethods.reset({ name: campaign.name || '', kind: campaign.kind || 'notification', channel: campaign.channel || 'email', audience_segment: campaign.audience_segment || 'email_consented', subject: campaign.subject || '', body: campaign.body || '', call_to_action: campaign.call_to_action || '', destination_url: campaign.destination_url || '', coupon_id: campaign.coupon_id || '', featured_content: campaign.featured_content?.join(', ') || '', headline: campaign.landing_page?.headline || '', description: campaign.landing_page?.description || '', hero_image: campaign.landing_page?.hero_image || '', variant_b_percent: campaign.variant_b_percent || 0, variant_b_subject: campaign.variant_b?.subject || '', variant_b_body: campaign.variant_b?.body || '', variant_b_url: campaign.variant_b?.destination_url || '' }); setTab('builder'); }}>Edit</Button>}{campaign.status === 'draft' && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</Button>}{canApprove && campaign.status === 'pending_approval' && <><Button size="small" color="error" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</Button><Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</Button></>}{campaign.status === 'approved' && <Button size="small" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</Button>}{['scheduled', 'published'].includes(campaign.status) && <Button size="small" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</Button>}{campaign.published_at && <Button size="small" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); setDrawerEntity({ id: campaign.id, title: campaign.name }); } catch (cause) { setError(message(cause)); } }}>Analytics</Button>}</Stack></TableCell></TableRow>)}</TableBody></Table>}
+          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>{['draft', 'rejected'].includes(campaign.status) && <ActionButton action="edit" disabled={busy} onClick={() => { setSelected(campaign); campaignMethods.reset({ name: campaign.name || '', kind: campaign.kind || 'notification', channel: campaign.channel || 'email', audience_segment: campaign.audience_segment || 'email_consented', subject: campaign.subject || '', body: campaign.body || '', call_to_action: campaign.call_to_action || '', destination_url: campaign.destination_url || '', coupon_id: campaign.coupon_id || '', featured_content: campaign.featured_content?.join(', ') || '', headline: campaign.landing_page?.headline || '', description: campaign.landing_page?.description || '', hero_image: campaign.landing_page?.hero_image || '', variant_b_percent: campaign.variant_b_percent || 0, variant_b_subject: campaign.variant_b?.subject || '', variant_b_body: campaign.variant_b?.body || '', variant_b_url: campaign.variant_b?.destination_url || '' }); setTab('builder'); }}>Edit</ActionButton>}{campaign.status === 'draft' && <ActionButton action="submit" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</ActionButton>}{canApprove && campaign.status === 'pending_approval' && <><ActionButton action="reject" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</ActionButton></>}{campaign.status === 'approved' && <ActionButton action="schedule" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</ActionButton>}{['scheduled', 'published'].includes(campaign.status) && <ActionButton action="disable" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</ActionButton>}{campaign.published_at && <ActionButton action="analytics" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); setDrawerEntity({ id: campaign.id, title: campaign.name }); } catch (cause) { setLocalError(message(cause)); } }}>Analytics</ActionButton>}</Stack></TableCell></TableRow>)}</TableBody></Table>}
           {analytics && <Stack sx={{ mt: 2 }} spacing={1}><Typography variant="subtitle1">Performance — {analytics.campaign.name}</Typography>{analytics.performance.map((row) => <Typography key={`${row.channel}-${row.variant}-${row.status}`} variant="body2">{row.channel} · variant {row.variant} · {row.status}: {row.count}, opens {row.opens}, clicks {row.clicks}</Typography>)}</Stack>}
         </CardContent></Card>}
 
@@ -814,9 +838,9 @@ export function MarketingOperationsPage() {
                 {banners.length === 0 ? <Alert severity="info">No banners yet. Create one to configure homepage or placement-specific artwork.</Alert> : <TableContainer sx={{ overflowX: 'auto' }}><Table size="small" sx={{ minWidth: 720 }}><TableHead><TableRow><TableCell sx={{ width: '40%' }}>Banner</TableCell><TableCell sx={{ width: '14%' }}>Placement</TableCell><TableCell sx={{ width: '12%' }}>Status</TableCell><TableCell sx={{ width: '26%' }}>Schedule</TableCell><TableCell align="right" sx={{ width: 90 }}>Action</TableCell></TableRow></TableHead><TableBody>
                   {filteredBanners.map((banner) => <TableRow key={banner.id} hover selected={bannerEdit?.id === banner.id}>
                     <TableCell sx={{ minWidth: 190 }}><Stack direction="row" spacing={1.25} alignItems="center"><Box sx={{ width: 64, height: 42, flexShrink: 0, borderRadius: 1, bgcolor: 'action.hover', backgroundImage: `linear-gradient(0deg, rgba(0,0,0,.5), transparent), url("${banner.file_url || banner.poster_url || ''}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} /><Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={600} noWrap>{banner.title}</Typography><Typography variant="caption" color="text.secondary" noWrap>{banner.type_name || 'Custom promotion'}</Typography></Box></Stack></TableCell>
-                    <TableCell>{(banner.banner_for || '—').replace('_', ' ')}</TableCell><TableCell><Chip size="small" color={isBannerEnabled(banner) ? 'success' : 'default'} variant={isBannerEnabled(banner) ? 'filled' : 'outlined'} label={isBannerEnabled(banner) ? 'Active' : 'Inactive'} /></TableCell>
+                    <TableCell>{(banner.banner_for || '—').replace('_', ' ')}</TableCell><TableCell><StatusChip status={isBannerEnabled(banner) ? 'active' : 'inactive'} /></TableCell>
                     <TableCell><Stack spacing={0.25}><Typography variant="caption" color="text.primary">{banner.starts_at ? new Date(banner.starts_at).toLocaleString() : 'Starts immediately'}</Typography><Typography variant="caption" color="text.secondary">{banner.ends_at ? `Ends ${new Date(banner.ends_at).toLocaleString()}` : 'No end date'}</Typography></Stack></TableCell>
-                    <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end"><Button size="small" onClick={() => editBanner(banner)}>Edit</Button><Button size="small" color="error" onClick={() => setBannerDelete(banner)}>Delete</Button></Stack></TableCell>
+                    <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end"><ActionButton action="edit" onClick={() => editBanner(banner)}>Edit</ActionButton><ActionButton action="delete" onClick={() => setBannerDelete(banner)}>Delete</ActionButton></Stack></TableCell>
                   </TableRow>)}
                   {filteredBanners.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5, color: 'text.secondary' }}>No banners match these filters.</TableCell></TableRow>}
                 </TableBody></Table></TableContainer>}
@@ -836,7 +860,7 @@ export function MarketingOperationsPage() {
         {tab === 'layout' && canManageBanners && <Stack spacing={2}>
           <Card><CardContent><Typography variant="h6">Saved homepage versions</Typography><Typography color="text.secondary" variant="body2" sx={{ mb: 1.5 }}>Each publish saves the previous layout. Restoring a version is audited and preserves the current layout for another rollback.</Typography>
             <Table size="small"><TableHead><TableRow><TableCell>Saved at</TableCell><TableCell>Change</TableCell><TableCell>Editor</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead><TableBody>
-              {homepageRevisions.map((revision) => <TableRow key={revision.id}><TableCell>{new Date(revision.created_at).toLocaleString()}</TableCell><TableCell><Chip size="small" label={revision.change_type.replaceAll('_', ' ')} /></TableCell><TableCell>{[revision.first_name, revision.last_name].filter(Boolean).join(' ') || 'System'}</TableCell><TableCell align="right"><Button size="small" color="warning" disabled={busy} onClick={() => rollbackHomepage(revision)}>Restore</Button></TableCell></TableRow>)}
+              {homepageRevisions.map((revision) => <TableRow key={revision.id}><TableCell>{new Date(revision.created_at).toLocaleString()}</TableCell><TableCell><Chip size="small" label={revision.change_type.replaceAll('_', ' ')} /></TableCell><TableCell>{[revision.first_name, revision.last_name].filter(Boolean).join(' ') || 'System'}</TableCell><TableCell align="right"><ActionButton action="restore" disabled={busy} onClick={() => rollbackHomepage(revision)}>Restore</ActionButton></TableCell></TableRow>)}
               {homepageRevisions.length === 0 && <TableRow><TableCell colSpan={4} align="center">No earlier published versions yet.</TableCell></TableRow>}
             </TableBody></Table>
           </CardContent></Card>

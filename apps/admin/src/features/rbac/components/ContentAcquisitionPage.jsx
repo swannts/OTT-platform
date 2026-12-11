@@ -24,9 +24,12 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
+import { StatusChip, ActionButton } from 'src/components/status';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchContentAcquisitions } from 'src/store/slices/rbacSlice';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
@@ -99,8 +102,13 @@ function opportunityPayload(form) {
 
 export function ContentAcquisitionPage() {
   const { user } = useAuthContext();
+  const dispatch = useAppDispatch();
+  const {
+    data: opportunitiesResponse,
+    error: opportunitiesError,
+  } = useAppSelector((state) => state.rbac.contentAcquisitions);
+  const opportunities = opportunitiesResponse?.data || [];
   const [licensors, setLicensors] = useState([]);
-  const [opportunities, setOpportunities] = useState([]);
   const [licensorDialog, setLicensorDialog] = useState(false);
   const [opportunityDialog, setOpportunityDialog] = useState(false);
   const [licensorTarget, setLicensorTarget] = useState(null);
@@ -135,23 +143,26 @@ export function ContentAcquisitionPage() {
 
   const load = useCallback(async () => {
     if (!canView) return null;
-    return Promise.all([
+    const [supplierResult] = await Promise.all([
       rbacApi.contentAcquisitionLicensors({ per_page: 100, search: search || undefined }),
-      rbacApi.contentAcquisitionOpportunities({ per_page: 100, search: search || undefined, stage: stageFilter || undefined }),
+      dispatch(
+        fetchContentAcquisitions({
+          per_page: 100,
+          search: search || undefined,
+          stage: stageFilter || undefined,
+        })
+      ),
     ]);
-  }, [canView, search, stageFilter]);
-
-  const applyLoad = useCallback(([supplierResult, opportunityResult]) => {
-    setLicensors(supplierResult.data || []);
-    setOpportunities(opportunityResult.data || []);
-  }, []);
+    return supplierResult;
+  }, [canView, dispatch, search, stageFilter]);
 
   useEffect(() => {
     let active = true;
-    load().then((result) => { if (active && result) applyLoad(result); })
+    load()
+      .then((supplierResult) => { if (active && supplierResult) setLicensors(supplierResult.data || []); })
       .catch((loadError) => { if (active) setError(firstError(loadError, 'Acquisition records could not be loaded.')); });
     return () => { active = false; };
-  }, [applyLoad, load]);
+  }, [load]);
 
   useEffect(() => {
     const timeout = setTimeout(() => setSearch(searchInput.trim()), 250);
@@ -162,8 +173,8 @@ export function ContentAcquisitionPage() {
     setBusy(true); setError(''); setMessage('');
     try {
       await operation();
-      const result = await load();
-      if (result) applyLoad(result);
+      const supplierResult = await load();
+      if (supplierResult) setLicensors(supplierResult.data || []);
       setMessage(success);
     } catch (actionError) {
       setError(firstError(actionError, 'The acquisition action could not be completed.'));
@@ -274,12 +285,14 @@ export function ContentAcquisitionPage() {
     return <DashboardContent><Alert severity="warning">You do not have permission to access content acquisition.</Alert></DashboardContent>;
   }
 
+  const displayError = error || opportunitiesError;
+
   return (
     <DashboardContent>
       <RbacPageHeader title="Content acquisition" description="Maintain licensor contacts and review acquisition opportunities before contract negotiation." />
       <Stack spacing={2}>
         <SectionAnalyticsSummary domain="acquisition" defaultOpen={false} />
-        {error && <Alert severity="error">{error}</Alert>}
+        {displayError && <Alert severity="error">{displayError}</Alert>}
         {message && <Alert severity="success">{message}</Alert>}
         <Alert severity="info">An approval only permits negotiation to proceed. It does not approve a budget, grant content rights, create a signed contract, or authorize payment. Record executed rights in the existing Content licensing workspace.</Alert>
 
@@ -324,11 +337,11 @@ export function ContentAcquisitionPage() {
                   <TableCell>{item.licensor_display_name || item.licensor_name}</TableCell>
                   <TableCell>{(item.territory_codes || []).join(', ') || 'Territory not proposed'}</TableCell>
                   <TableCell>{item.proposed_rights_start_date || 'Open'} – {item.proposed_rights_end_date || 'Open'}</TableCell>
-                  <TableCell><Stack spacing={0.5}><Chip size="small" label={item.stage.replaceAll('_', ' ')} color={item.stage === 'approved_to_negotiate' ? 'success' : item.stage === 'rejected' ? 'error' : item.stage === 'in_review' ? 'warning' : 'default'} />{item.decision_reason && <Typography variant="caption" color="text.secondary">{item.decision_reason}</Typography>}</Stack></TableCell>
+                  <TableCell><Stack spacing={0.5}><StatusChip status={item.stage} />{item.decision_reason && <Typography variant="caption" color="text.secondary">{item.decision_reason}</Typography>}</Stack></TableCell>
                   <TableCell><Stack direction="row" spacing={0.5}>
-                    {canManage && ['draft', 'rejected'].includes(item.stage) && <><Button size="small" onClick={() => openOpportunity(item)}>Edit</Button><Button size="small" onClick={() => submitOpportunity(item)} disabled={busy}>Submit</Button></>}
-                    {canApprove && item.stage === 'in_review' && <><Button size="small" onClick={() => { setDecisionTarget(item); decisionMethods.reset({ decision: 'approved_to_negotiate', reason: '' }); }}>Review</Button></>}
-                    {item.stage === 'approved_to_negotiate' && <Button size="small" onClick={() => openNegotiations(item)}>Negotiation history</Button>}
+                    {canManage && ['draft', 'rejected'].includes(item.stage) && <><ActionButton action="edit" onClick={() => openOpportunity(item)}>Edit</ActionButton><ActionButton action="submit" onClick={() => submitOpportunity(item)} disabled={busy}>Submit</ActionButton></>}
+                    {canApprove && item.stage === 'in_review' && <><ActionButton action="review" onClick={() => { setDecisionTarget(item); decisionMethods.reset({ decision: 'approved_to_negotiate', reason: '' }); }}>Review</ActionButton></>}
+                    {item.stage === 'approved_to_negotiate' && <ActionButton action="history" onClick={() => openNegotiations(item)}>Negotiation history</ActionButton>}
                   </Stack></TableCell>
                 </TableRow>)}
                 {!opportunities.length && <TableRow><TableCell colSpan={6} align="center">No acquisition opportunities match this search.</TableCell></TableRow>}
@@ -343,7 +356,7 @@ export function ContentAcquisitionPage() {
             {canManage && <Button variant="outlined" onClick={() => openLicensor()}>Add licensor</Button>}
           </Stack>
           <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Licensor</TableCell><TableCell>Country</TableCell><TableCell>Primary contact</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
-            <TableBody>{licensors.map((licensor) => <TableRow key={licensor.id} hover><TableCell><Typography variant="subtitle2">{licensor.display_name || licensor.legal_name}</Typography>{licensor.display_name && <Typography variant="caption" color="text.secondary">{licensor.legal_name}</Typography>}</TableCell><TableCell>{licensor.country_code || '—'}</TableCell><TableCell>{licensor.primary_contact_name || '—'}<Typography variant="caption" display="block" color="text.secondary">{licensor.primary_contact_email || licensor.primary_contact_phone || ''}</Typography></TableCell><TableCell><Chip size="small" label={licensor.status} color={licensor.status === 'active' ? 'success' : 'default'} /></TableCell><TableCell><Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setAnalyticsTarget(licensor)}>Analytics</Button>{canManage && <Button size="small" onClick={() => openLicensor(licensor)}>Edit</Button>}</Stack></TableCell></TableRow>)}
+            <TableBody>{licensors.map((licensor) => <TableRow key={licensor.id} hover><TableCell><Typography variant="subtitle2">{licensor.display_name || licensor.legal_name}</Typography>{licensor.display_name && <Typography variant="caption" color="text.secondary">{licensor.legal_name}</Typography>}</TableCell><TableCell>{licensor.country_code || '—'}</TableCell><TableCell>{licensor.primary_contact_name || '—'}<Typography variant="caption" display="block" color="text.secondary">{licensor.primary_contact_email || licensor.primary_contact_phone || ''}</Typography></TableCell><TableCell><StatusChip status={licensor.status} /></TableCell><TableCell><Stack direction="row" spacing={0.5}><ActionButton action="analytics" onClick={() => setAnalyticsTarget(licensor)}>Analytics</ActionButton>{canManage && <ActionButton action="edit" onClick={() => openLicensor(licensor)}>Edit</ActionButton>}</Stack></TableCell></TableRow>)}
               {!licensors.length && <TableRow><TableCell colSpan={5} align="center">No licensors match this search.</TableCell></TableRow>}
             </TableBody></Table></TableContainer>
         </Card>

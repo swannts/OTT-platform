@@ -1,7 +1,7 @@
 'use client';
 
 import { z as zod } from 'zod';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
@@ -17,6 +17,8 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchGeneralSettings, selectSettings } from 'src/store/slices/settingsSlice';
 import { generalSettingsApi } from './generalSettings.api';
 
 const errorMessage = (error) => error?.response?.data?.message || 'Settings could not be saved. Please try again.';
@@ -26,52 +28,43 @@ const GeneralSettingsSchema = zod.object({
 });
 
 export function GeneralSettingsPage() {
+  const dispatch = useAppDispatch();
+  const { data: settingsResponse, loading, error: fetchError } = useAppSelector((state) => selectSettings(state).generalSettings);
+  const fields = useMemo(() => settingsResponse?.data || {}, [settingsResponse]);
   const { user } = useAuthContext();
   const canManage = hasPermission(user, PERMISSIONS.SETTINGS_GENERAL_MANAGE);
-  const [fields, setFields] = useState({});
-  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || fetchError;
 
   const methods = useForm({
     resolver: zodResolver(GeneralSettingsSchema),
     defaultValues: { settings: {}, reason: '' },
   });
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await generalSettingsApi.get();
-      setFields(response.data || {});
-      methods.reset({
-        settings: Object.fromEntries(Object.entries(response.data || {}).map(([key, field]) => [key, field.value ?? ''])),
-        reason: '',
-      });
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, [methods]);
+  const load = useCallback(() => dispatch(fetchGeneralSettings()), [dispatch]);
 
   useEffect(() => { if (canManage) load(); }, [canManage, load]);
 
+  useEffect(() => {
+    if (!settingsResponse?.data) return;
+    methods.reset({
+      settings: Object.fromEntries(Object.entries(settingsResponse.data).map(([key, field]) => [key, field.value ?? ''])),
+      reason: '',
+    });
+  }, [methods, settingsResponse]);
+
   const save = methods.handleSubmit(async (data) => {
     setSaving(true);
-    setError('');
+    setActionError('');
     setNotice('');
     try {
-      const response = await generalSettingsApi.update({ settings: data.settings, reason: data.reason.trim() });
-      setFields(response.data || {});
-      methods.reset({
-        settings: Object.fromEntries(Object.entries(response.data || {}).map(([key, field]) => [key, field.value ?? ''])),
-        reason: '',
-      });
+      await generalSettingsApi.update({ settings: data.settings, reason: data.reason.trim() });
       setNotice('Settings saved. The customer website reads these public identity and contact values from its branding endpoint.');
+      await load();
     } catch (cause) {
-      setError(cause?.response?.data?.errors ? Object.values(cause.response.data.errors).flat().join(' ') : errorMessage(cause));
+      setActionError(cause?.response?.data?.errors ? Object.values(cause.response.data.errors).flat().join(' ') : errorMessage(cause));
     } finally {
       setSaving(false);
     }

@@ -30,10 +30,14 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { useAuthContext } from 'src/auth/hooks';
-import { PERMISSIONS, hasPermission } from '../permissions';
-import { rbacApi } from '../api/rbac.api';
-import { RbacPageHeader } from '../components/RbacPageHeader';
+import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
+import { rbacApi } from 'src/features/rbac/api/rbac.api';
+import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { clearOperationsErrors, fetchLiveTvOverview, selectOperations } from 'src/store/slices/operationsSlice';
 
 const emptyForm = { channel_id: '', title: '', title_bn: '', program_type: 'program', starts_at: '', ends_at: '', description: '' };
 const emptyChannelForm = {
@@ -83,6 +87,8 @@ const CancelProgramSchema = zod.object({
 });
 
 export function LiveTvOperationsPage() {
+  const dispatch = useAppDispatch();
+  const { data: overviewData, error: fetchError } = useAppSelector((state) => selectOperations(state).liveTvOverview);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.OPERATIONS_LIVETV_VIEW);
   const canSchedule = hasPermission(user, PERMISSIONS.OPERATIONS_LIVETV_SCHEDULE_MANAGE);
@@ -91,9 +97,9 @@ export function LiveTvOperationsPage() {
   const canUpdateChannel = canSchedule || hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
   const canDeleteChannel = canSchedule || hasPermission(user, PERMISSIONS.CONTENT_DELETE);
 
-  const [channels, setChannels] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [schedules, setSchedules] = useState([]);
+  const channels = overviewData?.channels?.data || [];
+  const categories = overviewData?.categories?.data || [];
+  const schedules = overviewData?.schedules?.data || [];
   const [probeResults, setProbeResults] = useState({});
   const [probingId, setProbingId] = useState('');
   const [probeHistoryChannel, setProbeHistoryChannel] = useState(null);
@@ -123,23 +129,15 @@ export function LiveTvOperationsPage() {
   const cancelProgramMethods = useForm({ resolver: zodResolver(CancelProgramSchema), defaultValues: { reason: '' } });
 
   const refresh = useCallback(async () => {
-    try {
-      const [channelResult, scheduleResult, categoryResult] = await Promise.all([
-        rbacApi.liveTvChannels(),
-        rbacApi.liveTvSchedules({ per_page: 100 }),
-        rbacApi.liveTvCategories(),
-      ]);
-      const nextChannels = channelResult.data || [];
-      setChannels(nextChannels);
-      setSchedules(scheduleResult.data || []);
-      setCategories(categoryResult.data || []);
+    setError('');
+    const action = await dispatch(fetchLiveTvOverview({ scheduleParams: { per_page: 100 } }));
+    if (fetchLiveTvOverview.fulfilled.match(action)) {
+      const nextChannels = action.payload?.channels?.data || [];
       if (!scheduleMethods.getValues('channel_id') && nextChannels[0]?.id) {
         scheduleMethods.setValue('channel_id', nextChannels[0].id);
       }
-    } catch (loadError) {
-      setError(errorMessage(loadError, 'Could not load Live TV operations.'));
     }
-  }, [scheduleMethods]);
+  }, [dispatch, scheduleMethods]);
 
   useEffect(() => { if (canView) refresh(); }, [canView, refresh]);
 
@@ -287,7 +285,7 @@ export function LiveTvOperationsPage() {
     <DashboardContent>
       <RbacPageHeader title="Live TV operations" description="Manage channels, probe stream reachability, and maintain UTC program schedules." />
       <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="livetv" /></Box>
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {(error || fetchError) && <Alert severity="error" sx={{ mb: 2 }} onClose={() => { setError(''); dispatch(clearOperationsErrors()); }}>{error || fetchError}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
       <Card sx={{ mb: 3 }}><CardContent>
@@ -317,13 +315,13 @@ export function LiveTvOperationsPage() {
                   </TableCell>
                   <TableCell>{channel.schedule_count} upcoming / live entries</TableCell>
                   <TableCell>
-                    <Chip size="small" label={channel.stream_configured ? `${channel.stream_type || 'Stream'} configured` : 'Missing stream config'} color={channel.stream_configured ? 'success' : 'warning'} variant="outlined" />
+                    <StatusChip status={channel.stream_configured ? 'active' : 'warning'} label={channel.stream_configured ? `${channel.stream_type || 'Stream'} configured` : 'Missing stream config'} />
                   </TableCell>
                   <TableCell>
                     {probe ? (
                       <Stack spacing={0.25}>
                         <Stack direction="row" spacing={0.5} alignItems="center">
-                          <Chip size="small" color={probe.reachable ? 'success' : 'error'} label={probe.reachable ? `Reachable (${probe.http_status})` : `Unreachable${probe.http_status ? ` (${probe.http_status})` : ''}`} />
+                          <StatusChip status={probe.reachable ? 'healthy' : 'error'} label={probe.reachable ? `Reachable (${probe.http_status})` : `Unreachable${probe.http_status ? ` (${probe.http_status})` : ''}`} />
                           {probe.hls_manifest_detected && <Chip size="small" variant="outlined" color="info" label="HLS" />}
                         </Stack>
                         <Typography variant="caption" color="text.secondary">
@@ -335,20 +333,20 @@ export function LiveTvOperationsPage() {
                       <Typography variant="caption" color="text.secondary">Not probed</Typography>
                     )}
                   </TableCell>
-                  <TableCell><Chip size="small" label={channel.status ? 'On air' : 'Off air'} color={channel.status ? 'success' : 'default'} /></TableCell>
+                  <TableCell><StatusChip status={channel.status ? 'live' : 'inactive'} label={channel.status ? 'On air' : 'Off air'} /></TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                      <Button size="small" variant="outlined" disabled={busy || probingId === channel.id || !channel.stream_configured} onClick={() => probeChannel(channel)}>
+                      <ActionButton action="inspect" disabled={busy || probingId === channel.id || !channel.stream_configured} onClick={() => probeChannel(channel)}>
                         {probingId === channel.id ? 'Probing…' : 'Probe Stream'}
-                      </Button>
-                      <Button size="small" onClick={() => loadProbeHistory(channel)}>History</Button>
-                      <Button size="small" onClick={() => setAnalyticsChannel(channel)}>Analytics</Button>
-                      {canUpdateChannel && <Button size="small" disabled={busy} onClick={() => openEditChannel(channel)}>Edit</Button>}
-                      {canDeleteChannel && <Button size="small" color="error" disabled={busy} onClick={() => setDeleteChannelTarget(channel)}>Delete</Button>}
+                      </ActionButton>
+                      <ActionButton action="history" onClick={() => loadProbeHistory(channel)}>History</ActionButton>
+                      <ActionButton action="analytics" onClick={() => setAnalyticsChannel(channel)}>Analytics</ActionButton>
+                      {canUpdateChannel && <ActionButton action="edit" disabled={busy} onClick={() => openEditChannel(channel)}>Edit</ActionButton>}
+                      {canDeleteChannel && <ActionButton action="delete" disabled={busy} onClick={() => setDeleteChannelTarget(channel)}>Delete</ActionButton>}
                       {canTakedown && (
-                        <Button size="small" color={channel.status ? 'error' : 'primary'} disabled={busy} onClick={() => { setStatusTarget(channel); statusMethods.reset({ reason: '' }); }}>
+                        <ActionButton action={channel.status ? 'takedown' : 'restore'} disabled={busy} onClick={() => { setStatusTarget(channel); statusMethods.reset({ reason: '' }); }}>
                           {channel.status ? 'Emergency takedown' : 'Restore channel'}
-                        </Button>
+                        </ActionButton>
                       )}
                     </Stack>
                   </TableCell>
@@ -377,7 +375,7 @@ export function LiveTvOperationsPage() {
         <Grid item xs={12} lg={canSchedule ? 8 : 12}><Card><CardContent>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}><Typography variant="h6">Electronic program guide</Typography><Button onClick={refresh}>Refresh</Button></Stack>
           <Table size="small"><TableHead><TableRow><TableCell>Program</TableCell><TableCell>Channel</TableCell><TableCell>Type</TableCell><TableCell>UTC window</TableCell><TableCell>Status</TableCell>{canSchedule && <TableCell align="right">Actions</TableCell>}</TableRow></TableHead>
-            <TableBody>{schedules.map((item) => <TableRow key={item.id}><TableCell>{item.title}</TableCell><TableCell>{item.channel_name}</TableCell><TableCell>{item.program_type}</TableCell><TableCell>{dateTimeValue(item.starts_at)} – {dateTimeValue(item.ends_at)}</TableCell><TableCell><Chip size="small" label={item.status} /></TableCell>{canSchedule && <TableCell align="right">{item.status === 'scheduled' && <Button size="small" disabled={busy} onClick={() => transitionProgram(item, 'live')}>Mark live</Button>}{['scheduled', 'live'].includes(item.status) && <Button size="small" color="error" disabled={busy} onClick={() => { setCancelProgramTarget(item); cancelProgramMethods.reset({ reason: '' }); }}>Cancel</Button>}{item.status === 'live' && <Button size="small" disabled={busy} onClick={() => transitionProgram(item, 'completed')}>Complete</Button>}</TableCell>}</TableRow>)}
+            <TableBody>{schedules.map((item) => <TableRow key={item.id}><TableCell>{item.title}</TableCell><TableCell>{item.channel_name}</TableCell><TableCell>{item.program_type}</TableCell><TableCell>{dateTimeValue(item.starts_at)} – {dateTimeValue(item.ends_at)}</TableCell><TableCell><StatusChip status={item.status} /></TableCell>{canSchedule && <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">{item.status === 'scheduled' && <ActionButton action="activate" disabled={busy} onClick={() => transitionProgram(item, 'live')}>Mark live</ActionButton>}{['scheduled', 'live'].includes(item.status) && <ActionButton action="cancel" disabled={busy} onClick={() => { setCancelProgramTarget(item); cancelProgramMethods.reset({ reason: '' }); }}>Cancel</ActionButton>}{item.status === 'live' && <ActionButton action="complete" disabled={busy} onClick={() => transitionProgram(item, 'completed')}>Complete</ActionButton>}</Stack></TableCell>}</TableRow>)}
               {schedules.length === 0 && <TableRow><TableCell colSpan={canSchedule ? 6 : 5} align="center">No EPG entries have been scheduled.</TableCell></TableRow>}</TableBody>
           </Table>
         </CardContent></Card></Grid>
@@ -391,10 +389,10 @@ export function LiveTvOperationsPage() {
           <Table size="small">
             <TableHead><TableRow><TableCell>Checked</TableCell><TableCell>Result</TableCell><TableCell>HTTP</TableCell><TableCell>Latency</TableCell><TableCell>Manifest</TableCell><TableCell>Operator</TableCell></TableRow></TableHead>
             <TableBody>
-              {probeHistoryLoading ? <TableRow><TableCell colSpan={6}>Loading probe history…</TableCell></TableRow> : probeHistory.map((event) => (
+              {probeHistoryLoading ? <TableSkeletonRows columns={6} rows={5} hasAvatar={false} hasAction={false} statusCol={1} /> : probeHistory.map((event) => (
                 <TableRow key={event.id}>
                   <TableCell>{event.checked_at ? new Date(event.checked_at).toLocaleString() : '—'}</TableCell>
-                  <TableCell><Chip size="small" label={event.result.reachable === true ? 'Reachable' : event.result.reachable === false ? (event.result.reason || 'Unreachable').replaceAll('_', ' ') : 'Probe unavailable'} color={event.result.reachable === true ? 'success' : 'error'} /></TableCell>
+                  <TableCell><StatusChip status={event.result.reachable === true ? 'healthy' : 'error'} label={event.result.reachable === true ? 'Reachable' : event.result.reachable === false ? (event.result.reason || 'Unreachable').replaceAll('_', ' ') : 'Probe unavailable'} /></TableCell>
                   <TableCell>{event.result.http_status ?? '—'}</TableCell>
                   <TableCell>{event.result.latency_ms == null ? '—' : `${event.result.latency_ms} ms`}</TableCell>
                   <TableCell>{event.result.hls_manifest_detected == null ? '—' : event.result.hls_manifest_detected ? 'HLS detected' : 'Not detected'}</TableCell>

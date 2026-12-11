@@ -1,7 +1,7 @@
 'use client';
 
 import { z as zod } from 'zod';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -22,8 +22,11 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Unstable_Grid2';
 import { Form, Field } from 'src/components/hook-form';
+import { Iconify } from 'src/components/iconify';
 import { DashboardContent } from 'src/layouts/dashboard';
-import { executiveApi } from './executive.api';
+import { StatusChip } from 'src/components/status';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import { fetchExecutiveOverview, saveExecutiveTarget } from 'src/store/slices/analyticsSlice';
 import { AnalyticsKpiCard, AnalyticsSeriesChart, formatBdtMinor } from './components/AnalyticsWidgets';
 
 const TargetSchema = zod.object({
@@ -33,12 +36,39 @@ const TargetSchema = zod.object({
 });
 
 function formatBdt(minor) {
-  return `${(Number(minor || 0) / 100).toFixed(2)} BDT`;
+  return formatBdtMinor(minor ?? 0);
+}
+
+const DEPARTMENT_COLORS = {
+  finance: 'success',
+  content: 'info',
+  marketing: 'warning',
+  operations: 'secondary',
+  engineering: 'primary',
+};
+
+function formatMetricTitle(metricKey) {
+  if (!metricKey) return '—';
+  return String(metricKey)
+    .replace(/_minor$/i, '')
+    .split('_')
+    .map((word) => (word.toLowerCase() === 'bdt' ? 'BDT' : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(' ');
+}
+
+function formatTargetValue(target) {
+  const num = Number(target?.target_value ?? 0);
+  if (String(target?.metric_key || '').endsWith('_minor')) {
+    return formatBdtMinor(num);
+  }
+  const formatted = num.toLocaleString('en-BD');
+  if (target?.currency === 'BDT') return `৳${formatted}`;
+  return target?.currency && target.currency !== 'COUNT' ? `${target.currency} ${formatted}` : formatted;
 }
 
 export function ExecutiveBiPage() {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
+  const dispatch = useAppDispatch();
+  const { data, error } = useAppSelector((state) => state.analytics.executive);
 
   const periodMethods = useForm({
     defaultValues: { period: new Date().toISOString().slice(0, 7) },
@@ -51,25 +81,20 @@ export function ExecutiveBiPage() {
   });
   const targetValue = targetMethods.watch('target_value');
 
-  const load = useCallback(async () => {
-    setError('');
-    try {
-      setData(await executiveApi.overview({ period }));
-    } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load executive BI.');
-    }
-  }, [period]);
+  const load = useCallback(() => dispatch(fetchExecutiveOverview({ period })), [dispatch, period]);
 
   useEffect(() => { load(); }, [load]);
 
   const handleSaveTarget = targetMethods.handleSubmit(async (formData) => {
-    await executiveApi.saveTarget({
-      period,
-      department: formData.department,
-      metric_key: formData.metric_key,
-      target_value: Number(formData.target_value),
-      currency: 'BDT',
-    });
+    await dispatch(
+      saveExecutiveTarget({
+        period,
+        department: formData.department,
+        metric_key: formData.metric_key,
+        target_value: Number(formData.target_value),
+        currency: 'BDT',
+      })
+    ).unwrap();
     targetMethods.reset({
       department: formData.department,
       metric_key: formData.metric_key,
@@ -223,24 +248,150 @@ export function ExecutiveBiPage() {
         </Box>
 
         <Card>
-          <CardContent>
-            <Typography variant="h6" sx={{ mb: 2 }}>Business Targets ({period})</Typography>
-            <Form methods={targetMethods} onSubmit={handleSaveTarget}>
-              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
-                <Field.Text name="department" size="small" label="Department" fullWidth={false} />
-                <Field.Text name="metric_key" size="small" label="Metric Key" fullWidth={false} />
-                <Field.Text name="target_value" size="small" label="Target Value" type="number" fullWidth={false} />
-                <Button type="submit" variant="contained" disabled={!targetValue}>Save Target</Button>
-              </Stack>
-            </Form>
-            <TableContainer>
+          <CardContent sx={{ p: 3 }}>
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              justifyContent="space-between"
+              alignItems={{ sm: 'center' }}
+              spacing={1}
+              sx={{ mb: 2.5 }}
+            >
+              <Box>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography variant="h6">Business Targets</Typography>
+                  <Chip size="small" variant="soft" color="primary" label={period} sx={{ fontWeight: 600 }} />
+                  <Chip
+                    size="small"
+                    variant="soft"
+                    color="default"
+                    label={`${(data?.targets || []).length} ${(data?.targets || []).length === 1 ? 'target' : 'targets'}`}
+                    sx={{ fontWeight: 600 }}
+                  />
+                </Stack>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                  Monthly departmental KPIs and financial goals for the selected reporting period.
+                </Typography>
+              </Box>
+            </Stack>
+
+            <Box
+              sx={{
+                p: 2,
+                mb: 2.5,
+                borderRadius: 1.5,
+                bgcolor: 'background.neutral',
+                border: (theme) => `1px solid ${theme.vars.palette.divider}`,
+              }}
+            >
+              <Form methods={targetMethods} onSubmit={handleSaveTarget}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
+                  <Field.Text
+                    name="department"
+                    size="small"
+                    label="Department"
+                    fullWidth={false}
+                    sx={{ minWidth: { md: 160 }, bgcolor: 'background.paper', borderRadius: 1 }}
+                  />
+                  <Field.Text
+                    name="metric_key"
+                    size="small"
+                    label="Metric Key"
+                    fullWidth={false}
+                    sx={{ minWidth: { md: 220 }, flex: { md: 1 }, bgcolor: 'background.paper', borderRadius: 1 }}
+                  />
+                  <Field.Text
+                    name="target_value"
+                    size="small"
+                    label="Target Value"
+                    type="number"
+                    fullWidth={false}
+                    sx={{ minWidth: { md: 160 }, bgcolor: 'background.paper', borderRadius: 1 }}
+                  />
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    color="inherit"
+                    disabled={!targetValue}
+                    startIcon={<Iconify icon="solar:target-linear" width={16} />}
+                    sx={{ height: 40, px: 2, flexShrink: 0 }}
+                  >
+                    Save Target
+                  </Button>
+                </Stack>
+              </Form>
+            </Box>
+
+            <TableContainer
+              sx={{
+                borderRadius: 1.5,
+                border: (theme) => `1px solid ${theme.vars.palette.divider}`,
+                overflow: 'hidden',
+              }}
+            >
               <Table size="small">
-                <TableHead><TableRow><TableCell>Department</TableCell><TableCell>Metric</TableCell><TableCell>Target</TableCell><TableCell>Currency</TableCell></TableRow></TableHead>
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ fontWeight: 600, py: 1.5 }}>Department</TableCell>
+                    <TableCell sx={{ fontWeight: 600, py: 1.5 }}>Metric</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, py: 1.5 }}>Target Value</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, py: 1.5 }}>Unit</TableCell>
+                  </TableRow>
+                </TableHead>
                 <TableBody>
-                  {(data?.targets || []).map((t) => (
-                    <TableRow key={t.id}><TableCell>{t.department}</TableCell><TableCell>{t.metric_key}</TableCell><TableCell>{t.target_value}</TableCell><TableCell>{t.currency || '—'}</TableCell></TableRow>
-                  ))}
-                  {(data?.targets || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No targets set for {period}.</TableCell></TableRow>}
+                  {(data?.targets || []).map((t) => {
+                    const deptKey = String(t.department || '').toLowerCase();
+                    const unit = t.currency || 'COUNT';
+                    const isCurrency = unit !== 'COUNT' && unit !== '—';
+                    return (
+                      <TableRow key={t.id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
+                        <TableCell sx={{ py: 1.5 }}>
+                          <Chip
+                            size="small"
+                            variant="soft"
+                            color={DEPARTMENT_COLORS[deptKey] || 'default'}
+                            label={deptKey ? deptKey.charAt(0).toUpperCase() + deptKey.slice(1) : 'General'}
+                            sx={{ fontWeight: 600 }}
+                          />
+                        </TableCell>
+                        <TableCell sx={{ py: 1.5 }}>
+                          <Typography variant="subtitle2">{formatMetricTitle(t.metric_key)}</Typography>
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ fontFamily: 'monospace', display: 'block' }}
+                          >
+                            {t.metric_key}
+                          </Typography>
+                        </TableCell>
+                        <TableCell align="right" sx={{ py: 1.5 }}>
+                          <Typography
+                            variant="subtitle2"
+                            sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}
+                          >
+                            {formatTargetValue(t)}
+                          </Typography>
+                        </TableCell>
+                        <TableCell align="right" sx={{ py: 1.5 }}>
+                          <Chip
+                            size="small"
+                            variant="soft"
+                            color={isCurrency ? 'success' : 'default'}
+                            label={unit === 'BDT' ? '৳' : unit}
+                            sx={{ fontWeight: 600, minWidth: 64 }}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {(data?.targets || []).length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4} align="center" sx={{ py: 5 }}>
+                        <Typography variant="body2" color="text.secondary">
+                          No business targets set for {period}. Use the form above to add one.
+                        </Typography>
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -315,7 +466,7 @@ export function ExecutiveBiPage() {
                 <TableHead><TableRow><TableCell>Key</TableCell><TableCell>Classification</TableCell><TableCell>Source</TableCell></TableRow></TableHead>
                 <TableBody>
                   {(data?.metric_registry || []).map((m) => (
-                    <TableRow key={m.key}><TableCell>{m.key}</TableCell><TableCell><Chip size="small" label={m.classification} /></TableCell><TableCell>{m.source}</TableCell></TableRow>
+                    <TableRow key={m.key}><TableCell>{m.key}</TableCell><TableCell><StatusChip status={m.classification === 'measured' ? 'verified' : 'warning'} label={m.classification} /></TableCell><TableCell>{m.source}</TableCell></TableRow>
                   ))}
                 </TableBody>
               </Table>

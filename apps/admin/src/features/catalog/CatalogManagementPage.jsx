@@ -14,14 +14,12 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import MenuItem from '@mui/material/MenuItem';
-import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -43,6 +41,19 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { StatusChip, ActionButton } from 'src/components/status';
+import { TableSkeletonRows } from 'src/components/skeletons';
+import { useAppDispatch, useAppSelector } from 'src/store/hooks';
+import {
+  clearCatalogErrors,
+  fetchCastCrew,
+  fetchEntertainments,
+  fetchEpisodes,
+  fetchGenres,
+  fetchImportRuns,
+  fetchSeasons,
+  selectCatalog,
+} from 'src/store/slices/catalogSlice';
 import { catalogApi } from './catalog.api';
 
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -263,6 +274,15 @@ const IMPORT_ENTITIES = [
 ];
 
 export function CatalogManagementPage() {
+  const dispatch = useAppDispatch();
+  const {
+    entertainments: entState,
+    seasons: seasonState,
+    episodes: episodeState,
+    genres: genreState,
+    castCrew: castState,
+    importRuns: importState,
+  } = useAppSelector(selectCatalog);
   const { user } = useAuthContext();
   const canView = hasPermission(user, PERMISSIONS.CONTENT_VIEW);
   const canCreate = hasPermission(user, PERMISSIONS.CONTENT_CREATE);
@@ -273,7 +293,7 @@ export function CatalogManagementPage() {
 
   const CATALOG_TABS = ['movies-shows', 'seasons-episodes', 'genres', 'cast-crew', 'bulk-import'];
   const { value: tab, onChange: handleTabChange } = useUrlTabs('/dashboard/catalog', CATALOG_TABS, 'movies-shows');
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [plans, setPlans] = useState([]);
   const [mediaAssets, setMediaAssets] = useState([]);
@@ -282,56 +302,56 @@ export function CatalogManagementPage() {
 
   // Movies & TV Shows state
   const [entApplied, setEntApplied] = useState({});
-  const [entRows, setEntRows] = useState([]);
-  const [entMeta, setEntMeta] = useState({ total: 0 });
   const [entPage, setEntPage] = useState(0);
   const [entPageSize, setEntPageSize] = useState(25);
-  const [entLoading, setEntLoading] = useState(false);
   const [entDialogOpen, setEntDialogOpen] = useState(false);
   const [editingEnt, setEditingEnt] = useState(null);
   const [entSaving, setEntSaving] = useState(false);
   const [entDuplicates, setEntDuplicates] = useState([]);
   const [entDuplicateError, setEntDuplicateError] = useState('');
+  const entRows = entState.data?.data || [];
+  const entMeta = entState.data?.meta || { total: 0 };
+  const entLoading = entState.loading;
 
   // Seasons & Episodes state
   const [showOptions, setShowOptions] = useState([]);
   const [seasonFilterShow, setSeasonFilterShow] = useState('');
-  const [seasonRows, setSeasonRows] = useState([]);
-  const [seasonLoading, setSeasonLoading] = useState(false);
   const [seasonDialogOpen, setSeasonDialogOpen] = useState(false);
   const [editingSeason, setEditingSeason] = useState(null);
   const [seasonSaving, setSeasonSaving] = useState(false);
+  const seasonRows = seasonState.data?.data || [];
+  const seasonLoading = seasonState.loading;
 
   const [episodeFilterShow, setEpisodeFilterShow] = useState('');
   const [episodeFilterSeason, setEpisodeFilterSeason] = useState('');
-  const [episodeRows, setEpisodeRows] = useState([]);
-  const [episodeMeta, setEpisodeMeta] = useState({ total: 0 });
   const [episodePage, setEpisodePage] = useState(0);
-  const [episodeLoading, setEpisodeLoading] = useState(false);
   const [episodeDialogOpen, setEpisodeDialogOpen] = useState(false);
   const [editingEpisode, setEditingEpisode] = useState(null);
   const [episodeSaving, setEpisodeSaving] = useState(false);
   const [analyticsEntity, setAnalyticsEntity] = useState(null);
+  const episodeRows = episodeState.data?.data || [];
+  const episodeMeta = episodeState.data?.meta || { total: 0 };
+  const episodeLoading = episodeState.loading;
 
   // Genres state
   const [genreAppliedSearch, setGenreAppliedSearch] = useState('');
-  const [genreRows, setGenreRows] = useState([]);
-  const [genreMeta, setGenreMeta] = useState({ total: 0 });
   const [genrePage, setGenrePage] = useState(0);
-  const [genreLoading, setGenreLoading] = useState(false);
   const [genreDialogOpen, setGenreDialogOpen] = useState(false);
   const [editingGenre, setEditingGenre] = useState(null);
   const [genreSaving, setGenreSaving] = useState(false);
+  const genreRows = genreState.data?.data || [];
+  const genreMeta = genreState.data?.meta || { total: 0 };
+  const genreLoading = genreState.loading;
 
   // Cast & Crew state
   const [castApplied, setCastApplied] = useState({});
-  const [castRows, setCastRows] = useState([]);
-  const [castMeta, setCastMeta] = useState({ total: 0 });
   const [castPage, setCastPage] = useState(0);
-  const [castLoading, setCastLoading] = useState(false);
   const [castDialogOpen, setCastDialogOpen] = useState(false);
   const [editingCast, setEditingCast] = useState(null);
   const [castSaving, setCastSaving] = useState(false);
+  const castRows = castState.data?.data || [];
+  const castMeta = castState.data?.meta || { total: 0 };
+  const castLoading = castState.loading;
 
   // Shared delete confirmation state
   const [deleteState, setDeleteState] = useState(null);
@@ -341,11 +361,20 @@ export function CatalogManagementPage() {
   const [importFile, setImportFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
-  const [importRuns, setImportRuns] = useState([]);
   const [importPage, setImportPage] = useState(0);
-  const [importMeta, setImportMeta] = useState({ total: 0 });
   const [retryImportRun, setRetryImportRun] = useState(null);
   const [retryingImport, setRetryingImport] = useState(false);
+  const importRuns = importState.data?.data || [];
+  const importMeta = importState.data?.meta || { total: 0 };
+
+  const fetchError =
+    entState.error ||
+    seasonState.error ||
+    episodeState.error ||
+    genreState.error ||
+    castState.error ||
+    importState.error;
+  const error = actionError || fetchError;
 
   const entFilterMethods = useForm({ defaultValues: { search: '', type: '', status: '' } });
   const seasonFilterMethods = useForm({ defaultValues: { entertainment_id: '' } });
@@ -413,13 +442,12 @@ export function CatalogManagementPage() {
   }, [canAttachMedia, canView]);
 
   const loadImportRuns = useCallback(async (page = importPage) => {
-    const response = await catalogApi.listImports({ page: page + 1, per_page: 20 });
-    setImportMeta(response.meta || { total: 0 });
-    return response.data || [];
-  }, [importPage]);
+    const response = await dispatch(fetchImportRuns({ page: page + 1, per_page: 20 })).unwrap();
+    return response?.data || [];
+  }, [dispatch, importPage]);
 
   useEffect(() => {
-    if (tab !== 4) return undefined;
+    if (tab !== 'bulk-import') return undefined;
 
     let active = true;
     let timer;
@@ -427,12 +455,11 @@ export function CatalogManagementPage() {
       try {
         const runs = await loadImportRuns();
         if (!active) return;
-        setImportRuns(runs);
         if (runs.some((run) => ['queued', 'processing', 'retrying'].includes(run.status))) {
           timer = setTimeout(refresh, 5000);
         }
-      } catch (cause) {
-        if (active) setError(firstError(cause, 'Could not load import history.'));
+      } catch {
+        // Error state is stored in catalogSlice.importRuns.error
       }
     };
 
@@ -472,89 +499,40 @@ export function CatalogManagementPage() {
     return () => { active = false; clearTimeout(timer); };
   }, [entDialogOpen, watchedEntName, watchedEntNameBn, editingEnt]);
 
-  const loadEntertainments = useCallback(async () => {
-    if (!canView) return;
-    setEntLoading(true);
-    try {
-      const params = { ...entApplied, page: entPage + 1, per_page: entPageSize };
-      const res = await catalogApi.listEntertainments(params);
-      setEntRows(res.data || []);
-      setEntMeta(res.meta || { total: 0 });
-      setError('');
-    } catch (cause) {
-      setError(firstError(cause, 'Could not load movies and TV shows.'));
-    } finally {
-      setEntLoading(false);
-    }
-  }, [canView, entApplied, entPage, entPageSize]);
+  const loadEntertainments = useCallback(() => {
+    if (!canView) return undefined;
+    const params = { ...entApplied, page: entPage + 1, per_page: entPageSize };
+    return dispatch(fetchEntertainments(params));
+  }, [canView, dispatch, entApplied, entPage, entPageSize]);
 
-  const loadSeasons = useCallback(async () => {
-    if (!canView) return;
-    setSeasonLoading(true);
-    try {
-      const params = { per_page: 100, ...(seasonFilterShow ? { entertainment_id: seasonFilterShow } : {}) };
-      const res = await catalogApi.listSeasons(params);
-      setSeasonRows(res.data || []);
-      setError('');
-    } catch (cause) {
-      setError(firstError(cause, 'Could not load seasons.'));
-    } finally {
-      setSeasonLoading(false);
-    }
-  }, [canView, seasonFilterShow]);
+  const loadSeasons = useCallback(() => {
+    if (!canView) return undefined;
+    const params = { per_page: 100, ...(seasonFilterShow ? { entertainment_id: seasonFilterShow } : {}) };
+    return dispatch(fetchSeasons(params));
+  }, [canView, dispatch, seasonFilterShow]);
 
-  const loadEpisodes = useCallback(async () => {
-    if (!canView) return;
-    setEpisodeLoading(true);
-    try {
-      const params = {
-        page: episodePage + 1,
-        per_page: 25,
-        ...(episodeFilterShow ? { entertainment_id: episodeFilterShow } : {}),
-        ...(episodeFilterSeason ? { season_id: episodeFilterSeason } : {}),
-      };
-      const res = await catalogApi.listEpisodes(params);
-      setEpisodeRows(res.data || []);
-      setEpisodeMeta(res.meta || { total: 0 });
-      setError('');
-    } catch (cause) {
-      setError(firstError(cause, 'Could not load episodes.'));
-    } finally {
-      setEpisodeLoading(false);
-    }
-  }, [canView, episodeFilterSeason, episodeFilterShow, episodePage]);
+  const loadEpisodes = useCallback(() => {
+    if (!canView) return undefined;
+    const params = {
+      page: episodePage + 1,
+      per_page: 25,
+      ...(episodeFilterShow ? { entertainment_id: episodeFilterShow } : {}),
+      ...(episodeFilterSeason ? { season_id: episodeFilterSeason } : {}),
+    };
+    return dispatch(fetchEpisodes(params));
+  }, [canView, dispatch, episodeFilterSeason, episodeFilterShow, episodePage]);
 
-  const loadGenres = useCallback(async () => {
-    if (!canView) return;
-    setGenreLoading(true);
-    try {
-      const params = { page: genrePage + 1, per_page: 25, ...(genreAppliedSearch ? { search: genreAppliedSearch } : {}) };
-      const res = await catalogApi.listGenres(params);
-      setGenreRows(res.data || []);
-      setGenreMeta(res.meta || { total: 0 });
-      setError('');
-    } catch (cause) {
-      setError(firstError(cause, 'Could not load genres.'));
-    } finally {
-      setGenreLoading(false);
-    }
-  }, [canView, genreAppliedSearch, genrePage]);
+  const loadGenres = useCallback(() => {
+    if (!canView) return undefined;
+    const params = { page: genrePage + 1, per_page: 25, ...(genreAppliedSearch ? { search: genreAppliedSearch } : {}) };
+    return dispatch(fetchGenres(params));
+  }, [canView, dispatch, genreAppliedSearch, genrePage]);
 
-  const loadCastCrew = useCallback(async () => {
-    if (!canView) return;
-    setCastLoading(true);
-    try {
-      const params = { page: castPage + 1, per_page: 25, ...castApplied };
-      const res = await catalogApi.listCastCrew(params);
-      setCastRows(res.data || []);
-      setCastMeta(res.meta || { total: 0 });
-      setError('');
-    } catch (cause) {
-      setError(firstError(cause, 'Could not load cast and crew.'));
-    } finally {
-      setCastLoading(false);
-    }
-  }, [canView, castApplied, castPage]);
+  const loadCastCrew = useCallback(() => {
+    if (!canView) return undefined;
+    const params = { page: castPage + 1, per_page: 25, ...castApplied };
+    return dispatch(fetchCastCrew(params));
+  }, [canView, castApplied, castPage, dispatch]);
 
   useEffect(() => {
     if (tab === 'movies-shows') loadEntertainments();
@@ -898,7 +876,7 @@ export function CatalogManagementPage() {
       const result = res.data || res;
       setImportResult(result);
       setImportPage(0);
-      setImportRuns(await loadImportRuns(0));
+      await loadImportRuns(0);
       setImportFile(null);
       setNotice(`Bulk import ${humanize(result.status)} for ${humanize(data.entity)}.`);
     } catch (cause) {
@@ -919,7 +897,7 @@ export function CatalogManagementPage() {
         : 'Import retry was queued.');
       setRetryImportRun(null);
       retryImportMethods.reset({ reason: '' });
-      setImportRuns(await loadImportRuns(importPage));
+      await loadImportRuns(importPage);
     } catch (cause) {
       setError(firstError(cause, 'Could not retry the catalog import.'));
     } finally {
@@ -944,7 +922,7 @@ export function CatalogManagementPage() {
       <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="catalog" /></Box>
 
       <Stack spacing={2.5}>
-        {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+        {error && <Alert severity="error" onClose={() => { setError(''); dispatch(clearCatalogErrors()); }}>{error}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 
         <Card>
@@ -993,75 +971,79 @@ export function CatalogManagementPage() {
               </CardContent>
             </Card>
 
-            {entLoading ? <Skeleton height={240} variant="rounded" /> : (
-              <Card>
-                <TableContainer>
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Title</TableCell>
-                        <TableCell>Type</TableCell>
-                        <TableCell>Access</TableCell>
-                        <TableCell>Release</TableCell>
-                        <TableCell>Status</TableCell>
-                        <TableCell align="right">Actions</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {entRows.map((item, index) => {
-                        const isDraft = item.status === 'draft' || item.status === false || item.status === 0;
-                        const locked = ['in_review', 'approved'].includes(item.review_status);
-                        return (
-                          <TableRow key={item.public_id || `${item.type || 'item'}-${item.id}-${index}`} hover>
-                            <TableCell>
-                              <Stack direction="row" spacing={1.25} alignItems="center">
-                                <Avatar variant="rounded" src={item.poster_url || item.thumbnail_url || undefined} sx={{ width: 40, height: 52 }} />
-                                <Box>
-                                  <Typography variant="subtitle2">{item.name}</Typography>
-                                  <Typography variant="caption" color="text.secondary">ID {item.id}{item.language ? ` · ${item.language}` : ''}</Typography>
-                                </Box>
-                              </Stack>
-                            </TableCell>
-                            <TableCell>{humanize(item.type)}</TableCell>
-                            <TableCell>{humanize(item.movie_access)}</TableCell>
-                            <TableCell>{item.release_date ? String(item.release_date).slice(0, 10) : '—'}</TableCell>
-                            <TableCell>
-                              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                                <Chip size="small" color={!isDraft ? 'success' : 'default'} label={isDraft ? 'Draft' : 'Published'} />
-                                {item.review_status && <Chip size="small" variant="outlined" label={humanize(item.review_status)} />}
-                              </Stack>
-                            </TableCell>
-                            <TableCell align="right">
-                              <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                <Button
-                                  size="small"
-                                  onClick={() => setAnalyticsEntity({ type: item.type === 'tvshow' ? 'tvshow' : 'movie', id: item.id, title: item.name })}
-                                >
-                                  Analytics
-                                </Button>
-                                {isDraft && !locked && canUpdate && <Button size="small" onClick={() => openEditEnt(item)}>Edit</Button>}
-                                {isDraft && !locked && canSubmit && <Button size="small" variant="outlined" onClick={() => submitForReview('entertainment', item)}>Submit</Button>}
-                                {isDraft && !locked && canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'entertainment', item })}>Delete</Button>}
-                              </Stack>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                      {!entRows.length && <TableRow><TableCell colSpan={6} align="center">No movies or TV shows found.</TableCell></TableRow>}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                <TablePagination
-                  component="div"
-                  count={entMeta.total || 0}
-                  page={entPage}
-                  rowsPerPage={entPageSize}
-                  rowsPerPageOptions={[10, 25, 50]}
-                  onPageChange={(_, value) => setEntPage(value)}
-                  onRowsPerPageChange={(e) => { setEntPageSize(Number(e.target.value)); setEntPage(0); }}
-                />
-              </Card>
-            )}
+            <Card>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Title</TableCell>
+                      <TableCell>Type</TableCell>
+                      <TableCell>Access</TableCell>
+                      <TableCell>Release</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {entLoading ? (
+                      <TableSkeletonRows columns={6} rows={5} hasAvatar hasAction statusCol={4} />
+                    ) : (
+                      <>
+                        {entRows.map((item, index) => {
+                          const isDraft = item.status === 'draft' || item.status === false || item.status === 0;
+                          const locked = ['in_review', 'approved'].includes(item.review_status);
+                          return (
+                            <TableRow key={item.public_id || `${item.type || 'item'}-${item.id}-${index}`} hover>
+                              <TableCell>
+                                <Stack direction="row" spacing={1.25} alignItems="center">
+                                  <Avatar variant="rounded" src={item.poster_url || item.thumbnail_url || undefined} sx={{ width: 40, height: 52 }} />
+                                  <Box>
+                                    <Typography variant="subtitle2">{item.name}</Typography>
+                                    <Typography variant="caption" color="text.secondary">ID {item.id}{item.language ? ` · ${item.language}` : ''}</Typography>
+                                  </Box>
+                                </Stack>
+                              </TableCell>
+                              <TableCell>{humanize(item.type)}</TableCell>
+                              <TableCell>{humanize(item.movie_access)}</TableCell>
+                              <TableCell>{item.release_date ? String(item.release_date).slice(0, 10) : '—'}</TableCell>
+                              <TableCell>
+                                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                                  <StatusChip status={isDraft ? 'draft' : 'published'} />
+                                  {item.review_status && <StatusChip status={item.review_status} label={humanize(item.review_status)} />}
+                                </Stack>
+                              </TableCell>
+                              <TableCell align="right">
+                                <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                  <ActionButton
+                                    action="analytics"
+                                    onClick={() => setAnalyticsEntity({ type: item.type === 'tvshow' ? 'tvshow' : 'movie', id: item.id, title: item.name })}
+                                  >
+                                    Analytics
+                                  </ActionButton>
+                                  {isDraft && !locked && canUpdate && <ActionButton action="edit" onClick={() => openEditEnt(item)}>Edit</ActionButton>}
+                                  {isDraft && !locked && canSubmit && <ActionButton action="submit" onClick={() => submitForReview('entertainment', item)}>Submit</ActionButton>}
+                                  {isDraft && !locked && canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'entertainment', item })}>Delete</ActionButton>}
+                                </Stack>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                        {!entRows.length && <TableRow><TableCell colSpan={6} align="center">No movies or TV shows found.</TableCell></TableRow>}
+                      </>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+              <TablePagination
+                component="div"
+                count={entMeta.total || 0}
+                page={entPage}
+                rowsPerPage={entPageSize}
+                rowsPerPageOptions={[10, 25, 50]}
+                onPageChange={(_, value) => setEntPage(value)}
+                onRowsPerPageChange={(e) => { setEntPageSize(Number(e.target.value)); setEntPage(0); }}
+              />
+            </Card>
           </Stack>
         )}
 
@@ -1081,39 +1063,43 @@ export function CatalogManagementPage() {
                     </Stack>
                   </Form>
                 </Stack>
-                {seasonLoading ? <Skeleton height={160} variant="rounded" /> : (
-                  <TableContainer>
-                    <Table size="small">
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Season</TableCell>
-                          <TableCell>TV Show</TableCell>
-                          <TableCell>Number</TableCell>
-                          <TableCell>Status</TableCell>
-                          <TableCell align="right">Actions</TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {seasonRows.map((season, index) => (
-                          <TableRow key={season.public_id || `season-${season.id}-${index}`} hover>
-                            <TableCell><Typography variant="subtitle2">{season.name}</Typography><Typography variant="caption" color="text.secondary">ID {season.id}</Typography></TableCell>
-                            <TableCell>{season.entertainment?.name || season.entertainment_id}</TableCell>
-                            <TableCell>{season.season_number ?? '—'}</TableCell>
-                            <TableCell><Chip size="small" color={season.status ? 'success' : 'default'} label={season.status ? 'Published' : 'Draft'} /></TableCell>
-                            <TableCell align="right">
-                              <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                <Button size="small" onClick={() => setAnalyticsEntity({ type: 'season', id: season.id, title: season.name })}>Analytics</Button>
-                                {canUpdate && <Button size="small" onClick={() => openEditSeason(season)}>Edit</Button>}
-                                {canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'season', item: season })}>Delete</Button>}
-                              </Stack>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                        {!seasonRows.length && <TableRow><TableCell colSpan={5} align="center">No seasons found.</TableCell></TableRow>}
-                      </TableBody>
-                    </Table>
-                  </TableContainer>
-                )}
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Season</TableCell>
+                        <TableCell>TV Show</TableCell>
+                        <TableCell>Number</TableCell>
+                        <TableCell>Status</TableCell>
+                        <TableCell align="right">Actions</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {seasonLoading ? (
+                        <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction statusCol={3} />
+                      ) : (
+                        <>
+                          {seasonRows.map((season, index) => (
+                            <TableRow key={season.public_id || `season-${season.id}-${index}`} hover>
+                              <TableCell><Typography variant="subtitle2">{season.name}</Typography><Typography variant="caption" color="text.secondary">ID {season.id}</Typography></TableCell>
+                              <TableCell>{season.entertainment?.name || season.entertainment_id}</TableCell>
+                              <TableCell>{season.season_number ?? '—'}</TableCell>
+                              <TableCell><StatusChip status={season.status ? 'published' : 'draft'} /></TableCell>
+                              <TableCell align="right">
+                                <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                  <ActionButton action="analytics" onClick={() => setAnalyticsEntity({ type: 'season', id: season.id, title: season.name })}>Analytics</ActionButton>
+                                  {canUpdate && <ActionButton action="edit" onClick={() => openEditSeason(season)}>Edit</ActionButton>}
+                                  {canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'season', item: season })}>Delete</ActionButton>}
+                                </Stack>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                          {!seasonRows.length && <TableRow><TableCell colSpan={5} align="center">No seasons found.</TableCell></TableRow>}
+                        </>
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
                 <TablePagination
                   component="div"
                   count={importMeta.total || 0}
@@ -1143,20 +1129,22 @@ export function CatalogManagementPage() {
                     </Stack>
                   </Form>
                 </Stack>
-                {episodeLoading ? <Skeleton height={180} variant="rounded" /> : (
-                  <>
-                    <TableContainer>
-                      <Table size="small">
-                        <TableHead>
-                          <TableRow>
-                            <TableCell>Episode</TableCell>
-                            <TableCell>Season</TableCell>
-                            <TableCell>Access</TableCell>
-                            <TableCell>Status</TableCell>
-                            <TableCell align="right">Actions</TableCell>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Episode</TableCell>
+                        <TableCell>Season</TableCell>
+                        <TableCell>Access</TableCell>
+                        <TableCell>Status</TableCell>
+                        <TableCell align="right">Actions</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {episodeLoading ? (
+                        <TableSkeletonRows columns={5} rows={5} hasAvatar={false} hasAction statusCol={3} />
+                      ) : (
+                        <>
                           {episodeRows.map((ep, index) => {
                             const isDraft = ep.status === 'draft' || ep.status === false || ep.status === 0;
                             const locked = ['in_review', 'approved'].includes(ep.review_status);
@@ -1170,40 +1158,40 @@ export function CatalogManagementPage() {
                                 <TableCell>{humanize(ep.access)}</TableCell>
                                 <TableCell>
                                   <Stack direction="row" spacing={0.5}>
-                                    <Chip size="small" color={!isDraft ? 'success' : 'default'} label={isDraft ? 'Draft' : 'Published'} />
-                                    {ep.review_status && <Chip size="small" variant="outlined" label={humanize(ep.review_status)} />}
+                                    <StatusChip status={isDraft ? 'draft' : 'published'} />
+                                    {ep.review_status && <StatusChip status={ep.review_status} label={humanize(ep.review_status)} />}
                                   </Stack>
                                 </TableCell>
                                 <TableCell align="right">
                                   <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                    <Button
-                                      size="small"
+                                    <ActionButton
+                                      action="analytics"
                                       onClick={() => setAnalyticsEntity({ type: 'episode', id: ep.id, title: ep.name })}
                                     >
                                       Analytics
-                                    </Button>
-                                    {isDraft && !locked && canUpdate && <Button size="small" onClick={() => openEditEpisode(ep)}>Edit</Button>}
-                                    {isDraft && !locked && canSubmit && <Button size="small" variant="outlined" onClick={() => submitForReview('episode', ep)}>Submit</Button>}
-                                    {isDraft && !locked && canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'episode', item: ep })}>Delete</Button>}
+                                    </ActionButton>
+                                    {isDraft && !locked && canUpdate && <ActionButton action="edit" onClick={() => openEditEpisode(ep)}>Edit</ActionButton>}
+                                    {isDraft && !locked && canSubmit && <ActionButton action="submit" onClick={() => submitForReview('episode', ep)}>Submit</ActionButton>}
+                                    {isDraft && !locked && canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'episode', item: ep })}>Delete</ActionButton>}
                                   </Stack>
                                 </TableCell>
                               </TableRow>
                             );
                           })}
                           {!episodeRows.length && <TableRow><TableCell colSpan={5} align="center">No episodes found.</TableCell></TableRow>}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                    <TablePagination
-                      component="div"
-                      count={episodeMeta.total || 0}
-                      page={episodePage}
-                      rowsPerPage={25}
-                      rowsPerPageOptions={[25]}
-                      onPageChange={(_, value) => setEpisodePage(value)}
-                    />
-                  </>
-                )}
+                        </>
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                <TablePagination
+                  component="div"
+                  count={episodeMeta.total || 0}
+                  page={episodePage}
+                  rowsPerPage={25}
+                  rowsPerPageOptions={[25]}
+                  onPageChange={(_, value) => setEpisodePage(value)}
+                />
               </CardContent>
             </Card>
           </Stack>
@@ -1223,46 +1211,50 @@ export function CatalogManagementPage() {
               </CardContent>
             </Card>
 
-            {genreLoading ? <Skeleton height={200} variant="rounded" /> : (
-              <Card>
-                <TableContainer>
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Name</TableCell>
-                        <TableCell>Slug</TableCell>
-                        <TableCell>Status</TableCell>
-                        <TableCell align="right">Actions</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {genreRows.map((genre) => (
-                        <TableRow key={genre.id} hover>
-                          <TableCell><Typography variant="subtitle2">{genre.name}</Typography>{genre.name_bn && <Typography variant="caption" color="text.secondary">{genre.name_bn}</Typography>}</TableCell>
-                          <TableCell>{genre.slug}</TableCell>
-                          <TableCell><Chip size="small" color={genre.status ? 'success' : 'default'} label={genre.status ? 'Active' : 'Inactive'} /></TableCell>
-                          <TableCell align="right">
-                            <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                              {canUpdate && <Button size="small" onClick={() => openEditGenre(genre)}>Edit</Button>}
-                              {canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'genre', item: genre })}>Delete</Button>}
-                            </Stack>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {!genreRows.length && <TableRow><TableCell colSpan={4} align="center">No genres found.</TableCell></TableRow>}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                <TablePagination
-                  component="div"
-                  count={genreMeta.total || 0}
-                  page={genrePage}
-                  rowsPerPage={25}
-                  rowsPerPageOptions={[25]}
-                  onPageChange={(_, value) => setGenrePage(value)}
-                />
-              </Card>
-            )}
+            <Card>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Name</TableCell>
+                      <TableCell>Slug</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {genreLoading ? (
+                      <TableSkeletonRows columns={4} rows={5} hasAvatar={false} hasAction statusCol={2} />
+                    ) : (
+                      <>
+                        {genreRows.map((genre) => (
+                          <TableRow key={genre.id} hover>
+                            <TableCell><Typography variant="subtitle2">{genre.name}</Typography>{genre.name_bn && <Typography variant="caption" color="text.secondary">{genre.name_bn}</Typography>}</TableCell>
+                            <TableCell>{genre.slug}</TableCell>
+                            <TableCell><StatusChip status={genre.status ? 'active' : 'inactive'} /></TableCell>
+                            <TableCell align="right">
+                              <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                {canUpdate && <ActionButton action="edit" onClick={() => openEditGenre(genre)}>Edit</ActionButton>}
+                                {canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'genre', item: genre })}>Delete</ActionButton>}
+                              </Stack>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                        {!genreRows.length && <TableRow><TableCell colSpan={4} align="center">No genres found.</TableCell></TableRow>}
+                      </>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+              <TablePagination
+                component="div"
+                count={genreMeta.total || 0}
+                page={genrePage}
+                rowsPerPage={25}
+                rowsPerPageOptions={[25]}
+                onPageChange={(_, value) => setGenrePage(value)}
+              />
+            </Card>
           </Stack>
         )}
 
@@ -1285,56 +1277,60 @@ export function CatalogManagementPage() {
               </CardContent>
             </Card>
 
-            {castLoading ? <Skeleton height={200} variant="rounded" /> : (
-              <Card>
-                <TableContainer>
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Name</TableCell>
-                        <TableCell>Role</TableCell>
-                        <TableCell>Designation</TableCell>
-                        <TableCell>Status</TableCell>
-                        <TableCell align="right">Actions</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {castRows.map((member) => (
-                        <TableRow key={member.id} hover>
-                          <TableCell>
-                            <Stack direction="row" spacing={1.25} alignItems="center">
-                              <Avatar src={member.file_url || undefined} sx={{ width: 34, height: 34 }} />
-                              <Box>
-                                <Typography variant="subtitle2">{member.name}</Typography>
-                                {member.place_of_birth && <Typography variant="caption" color="text.secondary">{member.place_of_birth}</Typography>}
-                              </Box>
-                            </Stack>
-                          </TableCell>
-                          <TableCell>{humanize(member.type)}</TableCell>
-                          <TableCell>{member.designation || '—'}</TableCell>
-                          <TableCell><Chip size="small" color={member.status ? 'success' : 'default'} label={member.status ? 'Active' : 'Inactive'} /></TableCell>
-                          <TableCell align="right">
-                            <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                              {canUpdate && <Button size="small" onClick={() => openEditCast(member)}>Edit</Button>}
-                              {canDelete && <Button size="small" color="error" onClick={() => setDeleteState({ kind: 'cast_crew', item: member })}>Delete</Button>}
-                            </Stack>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {!castRows.length && <TableRow><TableCell colSpan={5} align="center">No cast or crew members found.</TableCell></TableRow>}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                <TablePagination
-                  component="div"
-                  count={castMeta.total || 0}
-                  page={castPage}
-                  rowsPerPage={25}
-                  rowsPerPageOptions={[25]}
-                  onPageChange={(_, value) => setCastPage(value)}
-                />
-              </Card>
-            )}
+            <Card>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Name</TableCell>
+                      <TableCell>Role</TableCell>
+                      <TableCell>Designation</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {castLoading ? (
+                      <TableSkeletonRows columns={5} rows={5} hasAvatar hasAction statusCol={3} />
+                    ) : (
+                      <>
+                        {castRows.map((member) => (
+                          <TableRow key={member.id} hover>
+                            <TableCell>
+                              <Stack direction="row" spacing={1.25} alignItems="center">
+                                <Avatar src={member.file_url || undefined} sx={{ width: 34, height: 34 }} />
+                                <Box>
+                                  <Typography variant="subtitle2">{member.name}</Typography>
+                                  {member.place_of_birth && <Typography variant="caption" color="text.secondary">{member.place_of_birth}</Typography>}
+                                </Box>
+                              </Stack>
+                            </TableCell>
+                            <TableCell>{humanize(member.type)}</TableCell>
+                            <TableCell>{member.designation || '—'}</TableCell>
+                            <TableCell><StatusChip status={member.status ? 'active' : 'inactive'} /></TableCell>
+                            <TableCell align="right">
+                              <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                                {canUpdate && <ActionButton action="edit" onClick={() => openEditCast(member)}>Edit</ActionButton>}
+                                {canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'cast_crew', item: member })}>Delete</ActionButton>}
+                              </Stack>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                        {!castRows.length && <TableRow><TableCell colSpan={5} align="center">No cast or crew members found.</TableCell></TableRow>}
+                      </>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+              <TablePagination
+                component="div"
+                count={castMeta.total || 0}
+                page={castPage}
+                rowsPerPage={25}
+                rowsPerPageOptions={[25]}
+                onPageChange={(_, value) => setCastPage(value)}
+              />
+            </Card>
           </Stack>
         )}
 
@@ -1392,7 +1388,7 @@ export function CatalogManagementPage() {
                         <TableRow key={run.id}>
                           <TableCell>{run.file_name}</TableCell>
                           <TableCell>{humanize(run.entity_type)}</TableCell>
-                          <TableCell><Chip size="small" label={humanize(run.status)} color={run.status === 'finished' ? 'success' : run.status === 'failed' ? 'error' : ['retrying', 'dispatch_unknown'].includes(run.status) ? 'warning' : 'default'} /></TableCell>
+                          <TableCell><StatusChip status={run.status === 'finished' ? 'completed' : run.status === 'dispatch_unknown' ? 'warning' : run.status} label={humanize(run.status)} /></TableCell>
                           <TableCell>{run.attempts} / 3</TableCell>
                           <TableCell>{run.manual_retry_count || 0}</TableCell>
                           <TableCell>{run.total_rows == null ? '—' : `${run.successful_rows ?? 0} / ${run.total_rows} succeeded · ${run.failed_rows ?? 0} failed`}</TableCell>
@@ -1400,7 +1396,7 @@ export function CatalogManagementPage() {
                           <TableCell>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.finished_at ? new Date(run.finished_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.error_code || '—'}</TableCell>
-                          <TableCell>{canCreate && ['failed', 'dispatch_unknown'].includes(run.status) && <Button size="small" disabled={retryingImport} onClick={() => { setRetryImportRun(run); retryImportMethods.reset({ reason: '' }); }}>{run.status === 'failed' ? 'Retry import' : 'Retry dispatch'}</Button>}</TableCell>
+                          <TableCell>{canCreate && ['failed', 'dispatch_unknown'].includes(run.status) && <ActionButton action="retry" disabled={retryingImport} onClick={() => { setRetryImportRun(run); retryImportMethods.reset({ reason: '' }); }}>{run.status === 'failed' ? 'Retry import' : 'Retry dispatch'}</ActionButton>}</TableCell>
                         </TableRow>
                       ))}</TableBody>
                     </Table>
