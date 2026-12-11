@@ -108,6 +108,7 @@ export interface DrmConfig {
 export interface PlaybackSession {
   session_id: string;
   expires_at: string;
+  media_version?: string;
   media_url?: string;
   drm?: DrmConfig;
 }
@@ -156,6 +157,7 @@ export interface ContentDetails {
   tracks?: SubtitleTrack[];
   subtitle_info?: SubtitleTrack[];
   playback_session?: PlaybackSession;
+  media_version?: string;
   drm?: DrmConfig;
   seasons?: SeasonItem[];
   watched_time?: string | number;

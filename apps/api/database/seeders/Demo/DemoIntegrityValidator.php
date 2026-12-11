@@ -324,6 +324,28 @@ final class DemoIntegrityValidator
             }
         }
 
+        // 14. Customer daily analytics integrity when populated
+        $checks++;
+        if (DB::getSchemaBuilder()->hasTable('analytics_customer_daily')) {
+            $badCustomerDaily = DB::table('analytics_customer_daily as acd')
+                ->leftJoin('users as u', 'u.id', '=', 'acd.user_id')
+                ->where(function ($q): void {
+                    $q->where('acd.active_watch_seconds', '<', 0)
+                        ->orWhere(fn ($u) => $u->whereNotNull('acd.user_id')->whereNull('u.id'));
+                })
+                ->limit(20)
+                ->get(['acd.id', 'acd.user_id', 'acd.active_watch_seconds']);
+            foreach ($badCustomerDaily as $bcd) {
+                $violations[] = [
+                    'table' => 'analytics_customer_daily',
+                    'entity_id' => $bcd->id,
+                    'invariant' => 'customer_daily_user_and_watch_valid',
+                    'expected' => 'active_watch_seconds >= 0 and existing users.id when user_id is present',
+                    'actual' => "user_id={$bcd->user_id}, active_watch_seconds={$bcd->active_watch_seconds}",
+                ];
+            }
+        }
+
         return [
             'dataset_id' => $datasetId,
             'passed' => $violations === [],

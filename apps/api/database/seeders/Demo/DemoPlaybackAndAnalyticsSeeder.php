@@ -311,7 +311,9 @@ final class DemoPlaybackAndAnalyticsSeeder
                 }
             }
 
-            $sessionRows[] = [
+            $hasSessionViewerKey = Schema::hasColumn('playback_sessions', 'viewer_key');
+            $hasSessionMediaVer = Schema::hasColumn('playback_sessions', 'media_version');
+            $sessionRow = [
                 'session_id' => $sessionId,
                 'user_id' => $uid,
                 'device_token_id' => $deviceMap[$uid] ?? null,
@@ -324,6 +326,13 @@ final class DemoPlaybackAndAnalyticsSeeder
                 'created_at' => $startUtc->toDateTimeString(),
                 'updated_at' => $lastEventUtc->toDateTimeString(),
             ];
+            if ($hasSessionViewerKey) {
+                $sessionRow['viewer_key'] = $viewerKey;
+            }
+            if ($hasSessionMediaVer) {
+                $sessionRow['media_version'] = 'v1';
+            }
+            $sessionRows[] = $sessionRow;
             $ctx->track('playback_sessions', $sessionId, $scenario);
 
             if ($s % 5 === 0) {

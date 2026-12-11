@@ -21,6 +21,7 @@ export interface VideoPlayerProps {
   subtitles?: SubtitleTrack[];
   tracks?: SubtitleTrack[];
   playbackSessionId?: string;
+  mediaVersion?: string;
   drm?: DrmConfig;
   hasAccess?: boolean;
   access?: string;
@@ -40,6 +41,7 @@ export default function VideoPlayer({
   subtitles = [],
   tracks = [],
   playbackSessionId,
+  mediaVersion = 'v1',
   drm,
   hasAccess = true,
   access,
@@ -105,6 +107,7 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(currentTimeRef.current || 0),
       metadata: { error_code: errorCode },
     });
@@ -126,12 +129,13 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(currentTimeRef.current || 0),
       buffer_ms: durationMs,
       metadata: { playback_speed: playbackRateRef.current },
     });
     trackVisitorEvent('playback_started', { path: `/watch/${contentType}/${contentId}`, contentType, contentId, playbackSessionId });
-  }, [contentId, contentType, playbackSessionId]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId]);
 
   const reportPauseStateChange = useCallback((isPaused: boolean, position: number) => {
     isPausedRef.current = isPaused;
@@ -142,10 +146,11 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(position || 0),
       metadata: { playback_speed: playbackRateRef.current },
     });
-  }, [contentId, contentType, playbackSessionId]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId]);
 
   const reportSeekCompleted = useCallback((targetTime: number) => {
     if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
@@ -155,10 +160,11 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(targetTime || 0),
       metadata: { playback_speed: playbackRateRef.current },
     });
-  }, [contentId, contentType, playbackSessionId]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId]);
 
   const reportBufferingEnd = useCallback(() => {
     if (!playbackSessionId || bufferingStartedAtRef.current === null) return;
@@ -170,10 +176,11 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(currentTimeRef.current || 0),
       buffer_ms: bufferMs,
     });
-  }, [contentId, contentType, playbackSessionId]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId]);
 
   const reportPlaybackRateChange = useCallback((rate: number) => {
     playbackRateRef.current = rate > 0 ? rate : 1;
@@ -187,11 +194,12 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(position || currentTimeRef.current || 0),
       metadata: { playback_speed: playbackRateRef.current },
     });
     void flushAnalyticsQueue();
-  }, [contentId, contentType, playbackSessionId]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId]);
 
   const reportProgress = useCallback((time: number, duration: number) => {
     currentTimeRef.current = time;
@@ -216,7 +224,8 @@ export default function VideoPlayer({
         event_type: 'playback_completed',
         playback_session_id: playbackSessionId,
         content_type: contentType,
-        content_id: Number(contentId) || null,
+        content_id: String(contentId),
+        media_version: mediaVersion,
         position_seconds: Math.floor(time),
       });
       trackVisitorEvent('playback_completed', {
@@ -227,7 +236,7 @@ export default function VideoPlayer({
         progressPercent: 90,
       });
     }
-  }, [contentId, contentType, isLive, playbackSessionId]);
+  }, [contentId, contentType, isLive, mediaVersion, playbackSessionId]);
 
   const reportRebuffer = useCallback(() => {
     if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
@@ -242,9 +251,10 @@ export default function VideoPlayer({
       playback_session_id: playbackSessionId,
       content_type: contentType,
       content_id: String(contentId),
+      media_version: mediaVersion,
       position_seconds: Math.floor(currentTimeRef.current || 0),
     });
-  }, [contentId, contentType, playbackSessionId]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId]);
 
   useEffect(() => {
     if (!playbackSessionId) return;
@@ -265,7 +275,8 @@ export default function VideoPlayer({
         event_type: 'playback_heartbeat',
         playback_session_id: playbackSessionId,
         content_type: contentType,
-        content_id: Number(contentId) || null,
+        content_id: String(contentId),
+        media_version: mediaVersion,
         position_seconds: Math.floor(currentTimeRef.current || 0),
         watched_seconds: 15,
         metadata: { playback_speed: playbackRateRef.current },
@@ -279,13 +290,14 @@ export default function VideoPlayer({
         event_type: 'playback_ended',
         playback_session_id: playbackSessionId,
         content_type: contentType,
-        content_id: Number(contentId) || null,
+        content_id: String(contentId),
+        media_version: mediaVersion,
         position_seconds: Math.floor(currentTimeRef.current || 0),
       });
       void flushAnalyticsQueue();
       void api.endPlaybackSession(playbackSessionId).catch(() => undefined);
     };
-  }, [playbackSessionId, urlType, videoUrl]);
+  }, [contentId, contentType, mediaVersion, playbackSessionId, urlType, videoUrl]);
 
   useEffect(() => {
     selectedQualityUrlRef.current = selectedQualityUrl;
@@ -309,6 +321,7 @@ export default function VideoPlayer({
           playback_session_id: playbackSessionId,
           content_type: contentType,
           content_id: String(contentId),
+          media_version: mediaVersion,
           position_seconds: Math.floor(currentTimeRef.current || 0),
           resolution: qualityLabel,
         });

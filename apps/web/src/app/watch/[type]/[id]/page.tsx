@@ -61,6 +61,7 @@ export default function WatchPage() {
             video_default_quality: playback.video_qualities[0],
             subtitles: playback.subtitles && playback.subtitles.length > 0 ? playback.subtitles : data.subtitles,
             playback_session: playback.playback_session,
+            media_version: playback.media_version ?? playback.playback_session?.media_version,
             drm: playback.drm,
             has_content_access: playback.video_qualities.length > 0,
           });
@@ -121,6 +122,7 @@ export default function WatchPage() {
             qualities={content.video_qualities || []}
             subtitles={content.subtitles || content.tracks || content.subtitle_info || []}
             playbackSessionId={content.playback_session?.session_id}
+            mediaVersion={content.media_version ?? content.playback_session?.media_version}
             drm={content.drm}
             hasAccess={content.has_content_access === true}
             access={content.access || content.movie_access}

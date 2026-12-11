@@ -48,6 +48,15 @@ class PlaybackSessionService
                 ->lockForUpdate()
                 ->first();
 
+            // Do not silently reuse an active session bound to a different media version.
+            if ($active && $hasVersionCol && ! empty($active->media_version) && (string) $active->media_version !== $resolvedMediaVersion) {
+                DB::table('playback_sessions')->where('id', $active->id)->update([
+                    'ended_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $active = null;
+            }
+
             if (! $active) {
                 $limit = $this->concurrentStreamLimit($user);
                 $activeCount = DB::table('playback_sessions')

@@ -200,16 +200,25 @@ final class DemoCleanupCommand extends Command
                 foreach (array_chunk($pbIds, 500) as $chunk) {
                     DB::table('analytics_events')->whereIn('playback_session_id', $chunk)->delete();
                     DB::table('analytics_session_rollups')->whereIn('playback_session_id', $chunk)->delete();
-                    DB::table('analytics_retention_reach')->whereIn('content_id', function ($q) use ($chunk): void {
-                        $q->select('content_id')->from('playback_sessions')->whereIn('session_id', $chunk);
-                    })->delete();
+                    if (Schema::hasTable('analytics_retention_viewer_reach')) {
+                        DB::table('analytics_retention_viewer_reach')->whereIn('content_id', function ($q) use ($chunk): void {
+                            $q->select('content_id')->from('playback_sessions')->whereIn('session_id', $chunk);
+                        })->delete();
+                    }
+                }
+            }
+            if (($custIds = $ownedIds('users')) !== [] && Schema::hasTable('analytics_customer_daily')) {
+                foreach (array_chunk($custIds, 500) as $chunk) {
+                    DB::table('analytics_customer_daily')->whereIn('user_id', $chunk)->delete();
                 }
             }
             if (($entIds = $ownedIds('entertainments')) !== []) {
                 foreach (array_chunk($entIds, 500) as $chunk) {
                     DB::table('analytics_content_daily')->whereIn('content_id', $chunk)->delete();
-                    DB::table('analytics_retention_buckets')->whereIn('content_id', $chunk)->delete();
-                    DB::table('analytics_retention_reach')->whereIn('content_id', $chunk)->delete();
+                    DB::table('analytics_daily_viewer_uniques')->whereIn('content_id', $chunk)->delete();
+                    DB::table('analytics_content_retention')->whereIn('content_id', $chunk)->delete();
+                    DB::table('analytics_content_retention_daily')->whereIn('content_id', $chunk)->delete();
+                    DB::table('analytics_retention_viewer_reach')->whereIn('content_id', $chunk)->delete();
                 }
             }
             if (($chIds = $ownedIds('live_tv_channel')) !== []) {

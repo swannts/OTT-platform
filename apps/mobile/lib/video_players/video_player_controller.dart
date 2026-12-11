@@ -58,6 +58,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
   RxString subtitleText = ''.obs;
   bool isFromDownloads = false;
   String? _playbackSessionId;
+  String? _mediaVersion;
   DrmConfig? _drmConfig;
   DrmConfig? get drmConfig => _drmConfig;
   Timer? _playbackHeartbeat;
@@ -292,6 +293,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
         .map(VideoData.fromQualityJson)
         .toList(growable: false);
     _playbackSessionId = authorization.sessionId;
+    _mediaVersion = authorization.mediaVersion;
     _drmConfig = authorization.drm;
     AnalyticsTelemetryService.instance.track(
       category: 'playback',
@@ -301,7 +303,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       contentType: contentType,
       contentId: contentId,
       profileId: profileId,
-      mediaVersion: 'v1',
+      mediaVersion: authorization.mediaVersion,
       playbackSpeed: 1.0,
       positionSeconds: playerManager.currentPosition.value.inSeconds,
     );
@@ -325,7 +327,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       contentType: videoModel.details.type.toLowerCase(),
       contentId: videoModel.playbackContentId,
       profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
-      mediaVersion: 'v1',
+      mediaVersion: _mediaVersion ?? 'v1',
       playbackSpeed: 1.0,
       positionSeconds: positionSeconds ?? playerManager.currentPosition.value.inSeconds,
       bufferMs: bufferMs,
@@ -347,7 +349,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           contentType: videoModel.details.type.toLowerCase(),
           contentId: videoModel.playbackContentId,
           profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
-          mediaVersion: 'v1',
+          mediaVersion: _mediaVersion ?? 'v1',
           playbackSpeed: 1.0,
           positionSeconds: playerManager.currentPosition.value.inSeconds,
           watchedSeconds: 15,
@@ -397,7 +399,9 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     _playbackHeartbeat?.cancel();
     _playbackHeartbeat = null;
     final sessionId = _playbackSessionId;
+    final mediaVer = _mediaVersion ?? 'v1';
     _playbackSessionId = null;
+    _mediaVersion = null;
     if (sessionId == null) return;
     AnalyticsTelemetryService.instance.track(
       category: 'playback',
@@ -407,6 +411,7 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
       contentType: videoModel.details.type.toLowerCase(),
       contentId: videoModel.playbackContentId,
       profileId: selectedAccountProfile.value.id > 0 ? selectedAccountProfile.value.id : null,
+      mediaVersion: mediaVer,
       positionSeconds: playerManager.currentPosition.value.inSeconds,
     );
     await AnalyticsTelemetryService.instance.flush();

@@ -53,6 +53,7 @@ class DrmConfig {
 class PlaybackAuthorization {
   final String sessionId;
   final String expiresAt;
+  final String mediaVersion;
   final String? mediaUrl;
   final List<Map<String, dynamic>> videoQualities;
   final DrmConfig? drm;
@@ -60,6 +61,7 @@ class PlaybackAuthorization {
   const PlaybackAuthorization({
     required this.sessionId,
     required this.expiresAt,
+    this.mediaVersion = 'v1',
     required this.videoQualities,
     this.mediaUrl,
     this.drm,
@@ -86,11 +88,14 @@ class PlaybackAuthorization {
     final rawDrm = json['drm'] is Map
         ? Map<String, dynamic>.from(json['drm'] as Map)
         : null;
+    final rawVersion = json['media_version'] ?? session['media_version'];
+    final resolvedVersion = rawVersion is String && rawVersion.isNotEmpty ? rawVersion : 'v1';
     return PlaybackAuthorization(
       sessionId: sessionId,
       expiresAt: session['expires_at'] is String
           ? session['expires_at'] as String
           : '',
+      mediaVersion: resolvedVersion,
       mediaUrl: session['media_url'] is String
           ? session['media_url'] as String
           : null,
