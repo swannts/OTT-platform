@@ -10,7 +10,7 @@ describe('Full-stack: Pricing, Checkout, Coupons, PPV & Payment Verification', (
   });
 
   it('loads real backend pricing, applies and removes valid coupon, rejects invalid coupon, and enforces SSLCOMMERZ-only gateway state', () => {
-    cy.loginRealCustomer(Cypress.env('freeEmail') as string);
+    cy.loginRealCustomer(Cypress.expose('freeEmail') as string);
     cy.intercept('POST', '**/v3/subscription/calculate-price*').as('calcPrice');
     cy.intercept('GET', '**/v3/payment-methods*').as('payMethods');
 
@@ -32,28 +32,37 @@ describe('Full-stack: Pricing, Checkout, Coupons, PPV & Payment Verification', (
     cy.contains('button', 'Razorpay').should('not.exist');
 
     // Invalid coupon rejected cleanly
+    cy.intercept('POST', '**/v3/subscription/calculate-price*').as('applyInvalidCoupon');
     cy.get('input[placeholder*="NOOR20"]').type(ACCEPTANCE_FIXTURES.coupons.invalid);
     cy.contains('button', 'Apply').click();
-    cy.wait('@calcPrice').its('response.statusCode').should('be.oneOf', [400, 404, 422]);
+    cy.wait('@applyInvalidCoupon').then(({ response }) => {
+      const rejected =
+        [400, 404, 422].includes(response?.statusCode || 0) ||
+        response?.body?.status === false;
+      expect(rejected).to.eq(true);
+    });
 
     // Valid coupon applied and removed
+    cy.intercept('POST', '**/v3/subscription/calculate-price*').as('applyValidCoupon');
     cy.get('input[placeholder*="NOOR20"]').clear().type(ACCEPTANCE_FIXTURES.coupons.valid);
     cy.contains('button', 'Apply').click();
-    cy.wait('@calcPrice').its('response.statusCode').should('eq', 200);
+    cy.wait('@applyValidCoupon').its('response.statusCode').should('eq', 200);
     cy.contains(ACCEPTANCE_FIXTURES.coupons.valid).should('be.visible');
+
+    cy.intercept('POST', '**/v3/subscription/calculate-price*').as('removeCoupon');
     cy.contains('button', 'Remove').click();
-    cy.wait('@calcPrice').its('response.statusCode').should('eq', 200);
+    cy.wait('@removeCoupon').its('response.statusCode').should('eq', 200);
   });
 
   it('shows PPV rental offer details on /rent/movie/[id] for an authenticated customer', () => {
-    cy.loginRealCustomer(Cypress.env('subscriberEmail') as string);
+    cy.loginRealCustomer(Cypress.expose('subscriberEmail') as string);
     cy.visit(`/rent/movie/${ACCEPTANCE_FIXTURES.movies.ppv.id}`);
     cy.get('body').should('be.visible');
     cy.contains(/৳|BDT|Rent|Pay-Per-View|SSLCOMMERZ|Unavailable/i, { timeout: 15000 }).should('be.visible');
   });
 
   it('rejects unverified URL flags and invalid transaction references on /payment-success', () => {
-    cy.loginRealCustomer(Cypress.env('churnedEmail') as string);
+    cy.loginRealCustomer(Cypress.expose('churnedEmail') as string);
 
     // Unverified free=1 must NOT confirm subscription for churned user
     cy.visit('/payment-success?free=1');

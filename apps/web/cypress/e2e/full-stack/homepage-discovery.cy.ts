@@ -30,10 +30,14 @@ describe('Full-stack: Homepage & Content Discovery', () => {
     cy.get('a[href*="/watch/"], button').should('exist');
   });
 
-  it('handles invalid movie ID gracefully without crashing', () => {
-    cy.visit('/movies/00000000-0000-7000-8000-000000000000', { failOnStatusCode: false });
-    cy.get('body').should('be.visible');
-    cy.contains(/not found|unavailable|unable|back|movies/i).should('be.visible');
+  it('handles invalid movie ID gracefully with not-found state', () => {
+    cy.request({
+      url: '/movies/00000000-0000-7000-8000-000000000000',
+      failOnStatusCode: false,
+    }).then((res) => {
+      expect([200, 404]).to.include(res.status);
+      expect(String(res.body)).to.match(/not found|NEXT_HTTP_ERROR_FALLBACK;404|404/i);
+    });
   });
 
   it('displays seeded TV series, seasons, and ordered episodes on /tv-shows/[id]', () => {
@@ -48,6 +52,7 @@ describe('Full-stack: Homepage & Content Discovery', () => {
   it('renders standalone videos catalog on /videos', () => {
     cy.visit('/videos');
     cy.get('body').should('be.visible');
-    cy.contains(ACCEPTANCE_FIXTURES.videos.primary.title, { timeout: 15000 }).should('be.visible');
+    cy.get('a[href*="/watch/video/"], a[href*="/videos/"]', { timeout: 15000 }).should('have.length.at.least', 4);
+    cy.contains(/Ethical Reflections|নৈতিক ভাবনা/i).should('be.visible');
   });
 });

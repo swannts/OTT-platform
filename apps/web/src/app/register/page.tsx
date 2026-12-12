@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { User, Mail, Lock, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { User, Mail, Phone, Lock, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import Logo from '@/components/layout/Logo';
 import { useLocaleText } from '@/providers';
 import { trackVisitorEvent } from '@/lib/visitor-analytics';
@@ -16,6 +16,7 @@ export default function RegisterPage() {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +27,7 @@ export default function RegisterPage() {
     setError(null);
     setIsSubmitting(true);
     try {
-      await register({ name, email, password });
+      await register({ name, email, mobile, password });
       trackVisitorEvent('registration_completed', { path: '/register' });
       router.replace('/');
     } catch (err: unknown) {
@@ -99,6 +100,23 @@ export default function RegisterPage() {
                 className="w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-[#080d14] border border-white/10 focus:border-[#E5B869]/70 focus:ring-1 focus:ring-[#E5B869]/40 rounded-xl px-4 py-3 pl-10 text-white text-sm placeholder-gray-500 transition-all duration-200 outline-none"
               />
               <Mail className="w-4 h-4 text-gray-400 group-focus-within:text-[#E5B869] absolute left-3.5 top-3.5 pointer-events-none transition-colors" />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-gray-300 block mb-1.5">
+              {tr("Mobile Number")}</label>
+            <div className="relative group">
+              <input
+                type="tel"
+                name="mobile"
+                required
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value)}
+                placeholder="+8801712345678"
+                className="w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-[#080d14] border border-white/10 focus:border-[#E5B869]/70 focus:ring-1 focus:ring-[#E5B869]/40 rounded-xl px-4 py-3 pl-10 text-white text-sm placeholder-gray-500 transition-all duration-200 outline-none"
+              />
+              <Phone className="w-4 h-4 text-gray-400 group-focus-within:text-[#E5B869] absolute left-3.5 top-3.5 pointer-events-none transition-colors" />
             </div>
           </div>
 

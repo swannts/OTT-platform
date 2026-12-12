@@ -19,17 +19,45 @@ function SearchPageContent() {
   const [query, setQuery] = useState(q);
   const [results, setResults] = useState<MediaItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuery(q);
+  }, [q]);
 
   useEffect(() => {
     async function performSearch() {
       if (!q.trim()) {
         setResults([]);
+        setSearchError(null);
         return;
       }
       setIsLoading(true);
+      setSearchError(null);
       try {
-        const data = await api.search(q);
-        const list = Array.isArray(data) ? data : (data?.data && Array.isArray(data.data) ? data.data : []);
+        const raw = (await api.search(q)) as unknown as Record<string, unknown>;
+        const normalizeBucket = (bucket: unknown, fallbackType: string): MediaItem[] =>
+          Array.isArray(bucket)
+            ? (bucket as MediaItem[]).map((item) => ({
+                ...item,
+                type: item.type || fallbackType,
+              }))
+            : [];
+
+        const list: MediaItem[] = Array.isArray(raw)
+          ? (raw as MediaItem[])
+          : Array.isArray(raw?.data)
+            ? (raw.data as MediaItem[])
+            : [
+                ...normalizeBucket(raw?.movieList, 'movie'),
+                ...normalizeBucket(raw?.tvshowList, 'tvshow'),
+                ...normalizeBucket(raw?.videoList, 'video'),
+                ...normalizeBucket(raw?.episodeList, 'episode'),
+                ...normalizeBucket(raw?.movies, 'movie'),
+                ...normalizeBucket(raw?.tvshows, 'tvshow'),
+                ...normalizeBucket(raw?.videos, 'video'),
+              ];
+
         setResults(list);
         trackAnalyticsEvent({
           event_category: 'search',
@@ -37,8 +65,9 @@ function SearchPageContent() {
           search_query: q.trim(),
           search_results_count: list.length,
         });
-      } catch {
+      } catch (err: unknown) {
         setResults([]);
+        setSearchError(err instanceof Error ? err.message : 'Unable to complete search right now.');
       } finally {
         setIsLoading(false);
       }
@@ -74,20 +103,29 @@ function SearchPageContent() {
           {q ? `Search results for "${q}"` : 'Type in the search bar above'}
         </h2>
 
-        <MediaGrid
-          items={results}
-          isLoading={isLoading}
-          aspectRatio="backdrop"
-          emptyState={
-            q ? (
-              <EmptyState
-                icon={<Search className="w-10 h-10 text-gray-500" />}
-                title={`No results found for "${q}"`}
-                description="Try searching with different keywords, themes, or historical topics."
-              />
-            ) : null
-          }
-        />
+        {searchError ? (
+          <div
+            data-testid="search-error"
+            className="p-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-300 text-sm text-center max-w-xl mx-auto"
+          >
+            {searchError}
+          </div>
+        ) : (
+          <MediaGrid
+            items={results}
+            isLoading={isLoading}
+            aspectRatio="backdrop"
+            emptyState={
+              q ? (
+                <EmptyState
+                  icon={<Search className="w-10 h-10 text-gray-500" />}
+                  title={`No results found for "${q}"`}
+                  description="Try searching with different keywords, themes, or historical topics."
+                />
+              ) : null
+            }
+          />
+        )}
       </div>
     </div>
   );

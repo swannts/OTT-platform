@@ -95,17 +95,17 @@ Cypress.Commands.add('logoutUser', () => {
 });
 
 Cypress.Commands.add('loginRealCustomer', (email?: string, password?: string) => {
-  const resolvedEmail = email || (Cypress.env('subscriberEmail') as string);
-  const resolvedPassword = password || (Cypress.env('customerPassword') as string);
+  const resolvedEmail = email || (Cypress.expose('subscriberEmail') as string);
+  const resolvedPassword = password || (Cypress.expose('customerPassword') as string);
 
   cy.session(
     ['real-customer', resolvedEmail],
     () => {
       cy.request({
         method: 'POST',
-        url: '/api/auth/session',
+        url: '/api/backend/login',
+        failOnStatusCode: false,
         body: {
-          action: 'login',
           email: resolvedEmail,
           password: resolvedPassword,
           device_id: 'cypress-acceptance-browser',
@@ -113,6 +113,34 @@ Cypress.Commands.add('loginRealCustomer', (email?: string, password?: string) =>
           platform: 'web',
         },
       }).then((res) => {
+        if (res.status === 406 && res.body?.device_management_token) {
+          cy.setCookie('noor_session', res.body.device_management_token as string, {
+            httpOnly: true,
+            sameSite: 'lax',
+          });
+          cy.request({
+            method: 'GET',
+            url: '/api/backend/logout-all',
+            failOnStatusCode: false,
+          }).then(() => {
+            cy.clearCookie('noor_session');
+            cy.request({
+              method: 'POST',
+              url: '/api/backend/login',
+              body: {
+                email: resolvedEmail,
+                password: resolvedPassword,
+                device_id: 'cypress-acceptance-browser',
+                device_name: 'Cypress Chromium',
+                platform: 'web',
+              },
+            }).then((retryRes) => {
+              expect(retryRes.status).to.eq(200);
+              expect(retryRes.body?.status).to.eq(true);
+            });
+          });
+          return;
+        }
         expect(res.status).to.eq(200);
         expect(res.body?.status).to.eq(true);
       });
@@ -130,6 +158,11 @@ Cypress.Commands.add('loginRealCustomer', (email?: string, password?: string) =>
 });
 
 Cypress.Commands.add('logoutRealCustomer', () => {
+  cy.request({
+    method: 'GET',
+    url: '/api/backend/logout',
+    failOnStatusCode: false,
+  });
   cy.request({
     method: 'DELETE',
     url: '/api/auth/session',

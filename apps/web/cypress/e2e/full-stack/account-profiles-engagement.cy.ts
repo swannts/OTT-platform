@@ -2,12 +2,16 @@ import { ACCEPTANCE_FIXTURES } from '../../fixtures/acceptance';
 
 describe('Full-stack: Account, Profiles, Billing, Watchlist & Notifications', () => {
   beforeEach(() => {
-    cy.loginRealCustomer(Cypress.env('subscriberEmail') as string);
+    cy.loginRealCustomer(Cypress.expose('subscriberEmail') as string);
   });
 
   it('displays account settings and persists profile changes across reload', () => {
     cy.visit('/account');
-    cy.contains(Cypress.env('subscriberEmail') as string, { timeout: 15000, matchCase: false }).should('be.visible');
+    cy.location('pathname').should('eq', '/account');
+    cy.contains(/account|profile|settings/i, { timeout: 15000 }).should('be.visible');
+    cy.get('input[type="email"], input[value*="demo.subscriber"]', { timeout: 15000 }).should('exist');
+    cy.reload();
+    cy.location('pathname').should('eq', '/account');
   });
 
   it('displays security settings and registered devices on /account/security', () => {

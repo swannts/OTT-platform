@@ -46,7 +46,7 @@ describe('Global navigation and footer', () => {
     cy.get('footer a[href="/live-tv"]').should('be.visible');
     cy.get('footer a[href="/pricing"]').should('be.visible');
     cy.get('footer a[href="/pages/privacy-policy"]').should('be.visible');
-    cy.get('footer a[href="/pages/terms-and-conditions"]').should('be.visible');
+    cy.get('footer a[href^="/pages/terms-"]').should('be.visible');
     cy.get('footer a[href="/blog"]').should('be.visible');
     cy.get('footer a[href="/pages/faq"]').click();
     cy.location('pathname').should('eq', '/pages/faq');

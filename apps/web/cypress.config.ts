@@ -9,7 +9,7 @@ const config = {
     defaultCommandTimeout: 12000,
     requestTimeout: 15000,
     responseTimeout: 20000,
-    env: {
+    expose: {
       customerPassword: process.env.CYPRESS_CUSTOMER_PASSWORD || 'demopass',
       subscriberEmail: process.env.CYPRESS_SUBSCRIBER_EMAIL || 'demo.subscriber@example.test',
       familyEmail: process.env.CYPRESS_FAMILY_EMAIL || 'demo.family@example.test',

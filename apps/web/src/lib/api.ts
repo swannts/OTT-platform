@@ -257,10 +257,21 @@ class ApiClient {
     return res;
   }
 
-  async register(data: { name: string; email: string; password?: string }): Promise<AuthResponse & { api_token?: string; token?: string; data?: { api_token?: string; token?: string } }> {
+  async register(data: { name: string; email: string; mobile?: string; password?: string }): Promise<AuthResponse & { api_token?: string; token?: string; data?: { api_token?: string; token?: string } }> {
+    const trimmedName = (data.name || '').trim();
+    const parts = trimmedName.split(/\s+/).filter(Boolean);
+    const first_name = parts[0] || 'Member';
+    const last_name = parts.slice(1).join(' ') || first_name;
+    const payload = {
+      ...data,
+      first_name,
+      last_name,
+      mobile: (data.mobile || '').trim(),
+      confirm_password: data.password,
+    };
     const res = await this.request<AuthResponse & { api_token?: string; token?: string; data?: { api_token?: string; token?: string } }>('/register', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
     const dataObj = res?.data as { api_token?: string; token?: string } | undefined;
     const token = res?.api_token || res?.token || dataObj?.api_token || dataObj?.token;
@@ -638,13 +649,40 @@ class ApiClient {
     if (typeof window === 'undefined') {
       throw new Error('Playback authorization is available only in the browser.');
     }
-    const profileId = window.localStorage.getItem('noor_profile_id');
+    let profileId = window.localStorage.getItem('noor_profile_id');
     if (!profileId) {
-      throw new Error('Select a viewing profile before playback.');
+      try {
+        const profilesRes = await this.request<unknown>('/user-profile-list');
+        const profilesList: Array<{ id?: number | string; is_active?: boolean; is_child_profile?: boolean | number }> =
+          Array.isArray(profilesRes)
+            ? profilesRes
+            : Array.isArray((profilesRes as { data?: unknown[] })?.data)
+              ? ((profilesRes as { data: Array<{ id?: number | string; is_active?: boolean; is_child_profile?: boolean | number }> }).data)
+              : [];
+        const activeProfile =
+          profilesList.find((p) => Boolean(p?.is_active)) ||
+          profilesList.find((p) => !p?.is_child_profile) ||
+          profilesList[0];
+        if (activeProfile?.id) {
+          profileId = String(activeProfile.id);
+          try {
+            await this.selectProfile(profileId);
+          } catch {
+            // PIN-protected or device-restricted profile; backend playback authorization will enforce
+          }
+          window.localStorage.setItem('noor_profile_id', profileId);
+        }
+      } catch {
+        // Guest or unauthenticated customer; defer access check to backend playback authorization
+      }
+    }
+    const payload: Record<string, unknown> = { id, type };
+    if (profileId) {
+      payload.profile_id = profileId;
     }
     const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession; media_version?: string; subtitles?: SubtitleTrack[]; tracks?: SubtitleTrack[]; subtitle_info?: SubtitleTrack[]; drm?: DrmConfig }>('/v3/playback/details', {
       method: 'POST',
-      body: JSON.stringify({ id, type, profile_id: profileId }),
+      body: JSON.stringify(payload),
     });
     const rawSubtitles = result.subtitles || result.tracks || result.subtitle_info;
     return {

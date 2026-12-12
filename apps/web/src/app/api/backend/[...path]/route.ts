@@ -62,7 +62,13 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const target = new URL(`${normalizedBase}/${encodedPath}${request.nextUrl.search}`);
   const isPublicVisitorAnalytics = isPublicVisitorAnalyticsPath(path);
   const origin = request.headers.get('origin');
-  if (!isPublicVisitorAnalytics && origin && origin !== request.nextUrl.origin) {
+  const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  const allowedOrigins = new Set<string>([request.nextUrl.origin]);
+  if (forwardedHost) {
+    const proto = request.headers.get('x-forwarded-proto') || request.nextUrl.protocol.replace(':', '');
+    allowedOrigins.add(`${proto}://${forwardedHost}`);
+  }
+  if (!isPublicVisitorAnalytics && origin && !allowedOrigins.has(origin)) {
     return NextResponse.json({ message: 'Origin is not allowed.' }, { status: 403 });
   }
   const fetchSite = request.headers.get('sec-fetch-site');
@@ -123,6 +129,25 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
         maxAge: TOKEN_COOKIE_TTL,
       });
     }
+    return response;
+  }
+
+  const upstreamContentType = upstream.headers.get('content-type') || 'application/json';
+  const isPlaybackRewriteTarget =
+    path.includes('playback') &&
+    Boolean(process.env.INTERNAL_API_URL) &&
+    (upstreamContentType.includes('json') ||
+      upstreamContentType.includes('mpegurl') ||
+      upstreamContentType.includes('text/plain'));
+
+  if (isPlaybackRewriteTarget) {
+    const internalBase = normalizedBase;
+    const escapedInternalBase = internalBase.replaceAll('/', '\\/');
+    const text = (await upstream.text())
+      .replaceAll(internalBase, '/api/backend')
+      .replaceAll(escapedInternalBase, '\\/api\\/backend');
+    const response = new NextResponse(text, { status: upstream.status, headers: responseHeaders });
+    if (upstream.status === 401 || routeName === 'logout') clearSession(response, request.nextUrl.protocol === 'https:');
     return response;
   }
 

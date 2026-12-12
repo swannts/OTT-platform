@@ -58,6 +58,7 @@ describe('Customer authentication', () => {
 
     cy.get('input[placeholder="Jane Doe"]').type('Test Viewer');
     cy.get('input[type="email"]').type('viewer@example.test');
+    cy.get('input[name="mobile"]').type('+8801711000099');
     cy.get('input[type="password"]').first().type('SafePassword!23');
     cy.get('button[type="submit"]').click();
     cy.wait('@register');

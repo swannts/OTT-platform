@@ -9,7 +9,7 @@ interface AuthContextType {
   subscription: SubscriptionStatus | null;
   isLoading: boolean;
   login: (credentials: { email?: string; username?: string; password?: string }) => Promise<void>;
-  register: (data: { name: string; email: string; password?: string }) => Promise<void>;
+  register: (data: { name: string; email: string; mobile?: string; password?: string }) => Promise<void>;
   logout: () => Promise<void>;
   refreshSubscription: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -82,34 +82,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? document.cookie.match(/(?:^|;\s*)noor_token=([^;]+)/)?.[1]
             : null);
 
-        if (token) {
-          if (storedUser) {
-            try {
-              setUser(normalizeUser(JSON.parse(storedUser)));
-            } catch {
-              // Ignore JSON parse errors
-            }
-          }
-          // Fetch live user profile and subscription status
+        if (token && storedUser) {
           try {
-            const profile = await api.getProfile();
-            if (profile) {
-              const norm = normalizeUser(profile);
-              setUser(norm);
-              if (norm) {
-                localStorage.setItem('user', JSON.stringify(norm));
-              }
-            }
-          } catch (err: unknown) {
-            // If token is invalid or expired (401), remove token and reset user state
-            const errMsg = err instanceof Error ? err.message : String(err);
-            if (errMsg.includes('401') || errMsg.includes('Unauthenticated') || errMsg.includes('Unauthorized')) {
-              api.removeToken();
-              setUser(null);
-              setSubscription(null);
-            }
+            setUser(normalizeUser(JSON.parse(storedUser)));
+          } catch {
+            // Ignore JSON parse errors
           }
-          await refreshSubscription();
+        }
+        // Always probe live profile so HttpOnly noor_session cookies hydrate cleanly
+        try {
+          const profile = await api.getProfile();
+          if (profile) {
+            const norm = normalizeUser(profile);
+            setUser(norm);
+            if (norm) {
+              localStorage.setItem('user', JSON.stringify(norm));
+            }
+            await refreshSubscription();
+          }
+        } catch (err: unknown) {
+          // If session is absent or expired (401), clear stale client state quietly
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (errMsg.includes('401') || errMsg.includes('Unauthenticated') || errMsg.includes('Unauthorized')) {
+            api.removeToken();
+            setUser(null);
+            setSubscription(null);
+          }
         }
       } catch {
         // Storage access error
@@ -138,7 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const register = async (data: { name: string; email: string; password?: string }) => {
+  const register = async (data: { name: string; email: string; mobile?: string; password?: string }) => {
     setIsLoading(true);
     try {
       const authData = await api.register(data);

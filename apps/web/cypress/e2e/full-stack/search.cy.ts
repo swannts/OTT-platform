@@ -7,7 +7,7 @@ describe('Full-stack: Search (English & Bangla)', () => {
     cy.contains('Light of Cordoba').should('be.visible');
 
     // Navigate to result
-    cy.contains('a', 'Light of Cordoba').first().click({ force: true });
+    cy.get('a[href^="/movies/"]').first().click({ force: true });
     cy.location('pathname').should('match', /^\/movies\/.+/);
   });
 

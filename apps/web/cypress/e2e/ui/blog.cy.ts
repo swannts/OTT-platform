@@ -1,5 +1,11 @@
 describe('Journal and blog', () => {
-  beforeEach(() => cy.visit('/blog'));
+  beforeEach(() => {
+    cy.intercept('GET', '**/api/backend/blog-list*', {
+      statusCode: 200,
+      body: { status: true, data: [] },
+    }).as('emptyBlogs');
+    cy.visit('/blog');
+  });
 
   it('renders the journal page and a clear empty state when the API has no articles', () => {
     cy.contains('h1', 'Stories, History & Sacred Cinema').should('be.visible');
