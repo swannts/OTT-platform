@@ -34,7 +34,9 @@ export default function CheckoutPage() {
   const [couponError, setCouponError] = useState<string | null>(null);
   const [pricingPlanId, setPricingPlanId] = useState<string | null>(null);
   const [isPricingLoading, setIsPricingLoading] = useState(true);
+  const [isGatewaysLoading, setIsGatewaysLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [trialEligibility, setTrialEligibility] = useState<TrialEligibility | null>(null);
   const [useTrial, setUseTrial] = useState(true);
   const isLoading = isValidPlanId && (isPricingLoading || pricingPlanId !== planId);
@@ -46,42 +48,47 @@ export default function CheckoutPage() {
     return appConfig?.currency?.currency_symbol || code;
   }, [calculation, appConfig]);
 
-  // Load SSLCOMMERZ gateway and app configuration
+  // Load SSLCOMMERZ gateway availability and app configuration
   useEffect(() => {
+    let active = true;
     async function loadConfigAndGateways() {
+      setIsGatewaysLoading(true);
       try {
-        const [, config] = await Promise.all([
+        const [methods, config] = await Promise.all([
           api.getPaymentMethods().catch(() => ({} as PaymentMethodsData)),
           api.getAppConfiguration().catch(() => ({} as AppConfiguration)),
         ]);
 
+        if (!active) return;
         if (config) setAppConfig(config);
 
-        const available: GatewayOption[] = [
-          {
-            id: 'sslcommerz',
-            name: 'SSLCOMMERZ',
-            description: 'bKash, Nagad, Rocket, Visa, Mastercard & NetBanking (BDT)',
-            icon: Shield,
-          },
-        ];
+        const sslEnabled = methods?.sslcommerz?.enabled === true;
+        const available: GatewayOption[] = sslEnabled
+          ? [
+              {
+                id: 'sslcommerz',
+                name: 'SSLCOMMERZ',
+                description: 'bKash, Nagad, Rocket, Visa, Mastercard & NetBanking (BDT)',
+                icon: Shield,
+              },
+            ]
+          : [];
 
         setActiveGateways(available);
-        setSelectedGateway('sslcommerz');
+        setSelectedGateway(sslEnabled ? 'sslcommerz' : '');
       } catch {
-        setActiveGateways([
-          {
-            id: 'sslcommerz',
-            name: 'SSLCOMMERZ',
-            description: 'bKash, Nagad, Rocket, Visa, Mastercard & NetBanking (BDT)',
-            icon: Shield,
-          },
-        ]);
-        setSelectedGateway('sslcommerz');
+        if (!active) return;
+        setActiveGateways([]);
+        setSelectedGateway('');
+      } finally {
+        if (active) setIsGatewaysLoading(false);
       }
     }
 
-    loadConfigAndGateways();
+    void loadConfigAndGateways();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const acceptPriceCalculation = useCallback((calc: PriceCalculation) => {
@@ -157,6 +164,10 @@ export default function CheckoutPage() {
   }, [planId, isValidPlanId, user]);
 
   const isTrialActive = Boolean(trialEligibility?.eligible && useTrial);
+  const isFreePlan = Number(calculation?.total_amount ?? 0) <= 0;
+  const isGatewayAvailable = activeGateways.some((gw) => gw.id === 'sslcommerz');
+  const requiresPaidGateway = !isTrialActive && !isFreePlan;
+  const isCheckoutBlocked = requiresPaidGateway && (!isGatewayAvailable || !selectedGateway);
 
   const handleApplyCoupon = (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,11 +188,17 @@ export default function CheckoutPage() {
       return;
     }
 
+    if (isCheckoutBlocked) {
+      setCheckoutError('SSLCOMMERZ payment gateway is currently unavailable. Please try again later.');
+      return;
+    }
+
+    setCheckoutError(null);
     setIsProcessing(true);
     try {
       const res = await api.processSubscriptionPayment({
         plan_id: planId,
-        payment_method: isTrialActive ? 'trial' : 'sslcommerz',
+        payment_method: isTrialActive ? 'trial' : isFreePlan ? 'free' : 'sslcommerz',
         coupon_code: appliedCoupon || undefined,
         redirect_url: `${window.location.origin}/payment-success`,
         use_trial: isTrialActive,
@@ -195,9 +212,11 @@ export default function CheckoutPage() {
         router.push('/payment-success?free=1');
       } else if (res.redirect_url) {
         window.location.href = res.redirect_url;
+      } else {
+        setCheckoutError('Payment initiation did not return a checkout redirect URL.');
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : t('payment_failed', 'Payment initiation failed. Please try again.'));
+      setCheckoutError(err instanceof Error ? err.message : t('payment_failed', 'Payment initiation failed. Please try again.'));
     } finally {
       setIsProcessing(false);
     }
@@ -280,8 +299,7 @@ export default function CheckoutPage() {
                         type="button"
                         onClick={() => {
                           setUseTrial((prev) => !prev);
-                          setTrialEnrollment(null);
-                          setTrialCardError(null);
+                          setCheckoutError(null);
                         }}
                         className="text-xs font-semibold text-[#E5B869] hover:underline cursor-pointer"
                       >
@@ -332,41 +350,62 @@ export default function CheckoutPage() {
                 {t('select_payment_method', 'Select Payment Method')}
               </h4>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {activeGateways.map((gw) => {
-                  const Icon = gw.icon;
-                  const isSelected = selectedGateway === gw.id;
-                  return (
-                    <button
-                      key={gw.id}
-                      type="button"
-                      onClick={() => setSelectedGateway(gw.id)}
-                      className={`p-4 rounded-xl border flex items-start space-x-3 text-left transition-all cursor-pointer relative ${
-                        isSelected
-                          ? 'border-[#E5B869] bg-[#E5B869]/15 shadow-md shadow-[#E5B869]/10'
-                          : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07] hover:border-white/20'
-                      }`}
-                    >
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+              {isGatewaysLoading ? (
+                <p className="text-xs text-gray-400">Checking payment gateway availability...</p>
+              ) : activeGateways.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {activeGateways.map((gw) => {
+                    const Icon = gw.icon;
+                    const isSelected = selectedGateway === gw.id;
+                    return (
+                      <button
+                        key={gw.id}
+                        type="button"
+                        data-testid={`gateway-${gw.id}`}
+                        onClick={() => setSelectedGateway(gw.id)}
+                        className={`p-4 rounded-xl border flex items-start space-x-3 text-left transition-all cursor-pointer relative ${
                           isSelected
-                            ? 'bg-[#E5B869] text-black'
-                            : 'bg-white/5 text-gray-300'
+                            ? 'border-[#E5B869] bg-[#E5B869]/15 shadow-md shadow-[#E5B869]/10'
+                            : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07] hover:border-white/20'
                         }`}
                       >
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between">
-                          <p className="font-semibold text-xs text-white truncate">{gw.name}</p>
-                          {isSelected && <CheckCircle2 className="w-4 h-4 text-[#E5B869]" />}
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                            isSelected
+                              ? 'bg-[#E5B869] text-black'
+                              : 'bg-white/5 text-gray-300'
+                          }`}
+                        >
+                          <Icon className="w-5 h-5" />
                         </div>
-                        <p className="text-[11px] text-gray-400 mt-0.5 line-clamp-1">{gw.description}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between">
+                            <p className="font-semibold text-xs text-white truncate">{gw.name}</p>
+                            {isSelected && <CheckCircle2 className="w-4 h-4 text-[#E5B869]" />}
+                          </div>
+                          <p className="text-[11px] text-gray-400 mt-0.5 line-clamp-1">{gw.description}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  data-testid="payment-gateway-unavailable"
+                  className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-start space-x-2.5 text-xs text-amber-200"
+                >
+                  <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Payment gateway currently unavailable</p>
+                    <p className="text-gray-300 mt-0.5">
+                      SSLCOMMERZ checkout is not enabled right now.{' '}
+                      {isTrialActive || isFreePlan
+                        ? 'You can still complete your eligible free or trial enrollment.'
+                        : 'Paid checkout cannot be submitted until the gateway is configured.'}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -473,11 +512,21 @@ export default function CheckoutPage() {
             )}
           </div>
 
+          {checkoutError && (
+            <div
+              data-testid="checkout-error"
+              className="p-3 rounded-xl border border-red-500/30 bg-red-500/10 text-xs text-red-300 font-medium"
+            >
+              {checkoutError}
+            </div>
+          )}
+
           <button
             type="button"
+            data-testid="checkout-submit-btn"
             onClick={handleCheckout}
-            disabled={isProcessing || isLoading}
-            className="w-full bg-[#E5B869] hover:bg-[#f3cf8a] disabled:opacity-50 text-black font-extrabold py-3.5 rounded-xl shadow-lg shadow-[#E5B869]/25 flex items-center justify-center space-x-2 text-sm transition-all cursor-pointer hover:scale-[1.01] active:scale-95 mt-4"
+            disabled={isProcessing || isLoading || isGatewaysLoading || isCheckoutBlocked}
+            className="w-full bg-[#E5B869] hover:bg-[#f3cf8a] disabled:opacity-50 disabled:cursor-not-allowed text-black font-extrabold py-3.5 rounded-xl shadow-lg shadow-[#E5B869]/25 flex items-center justify-center space-x-2 text-sm transition-all cursor-pointer hover:scale-[1.01] active:scale-95 mt-4"
           >
             {isProcessing ? (
               <span>{t('connecting_gateway', 'Connecting to SSLCOMMERZ...')}</span>
@@ -487,6 +536,14 @@ export default function CheckoutPage() {
                 <span>{`Start ${trialEligibility?.trial_days}-Day Free Trial`}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
+            ) : isFreePlan ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Activate Free Plan</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            ) : !isGatewayAvailable ? (
+              <span>Payment Gateway Unavailable</span>
             ) : (
               <>
                 <Lock className="w-4 h-4" />

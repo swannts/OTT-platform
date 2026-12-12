@@ -17,7 +17,7 @@ interface ProfileSectionProps {
     mobile?: string;
     gender?: string;
     date_of_birth?: string;
-    email_verified_at?: string;
+    email_verified_at?: string | null;
   };
   subscription?: SubscriptionStatus | null;
   onUpdate: (data: UpdateProfileInput & { avatar?: string; avatarFile?: File | null }) => Promise<{ success: boolean; error?: string }>;

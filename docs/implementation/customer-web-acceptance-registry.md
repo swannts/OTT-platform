@@ -1,0 +1,52 @@
+# Customer Web Acceptance Registry (`apps/web`)
+
+- **Repository:** `swannts/OTT-platform`
+- **Branch:** `feat/admin-management-completion`
+- **Market / Locale / Currency / Timezone:** Bangladesh · English & Bangla · BDT (`৳`) · `Asia/Dhaka`
+- **Payment Policy:** SSLCOMMERZ only for new paid purchases; approved no-card trials; manual prepaid renewal; mobile/TV consumption-only.
+- **Test Framework:** Cypress (`apps/web/cypress.config.ts`) — split into `cypress/e2e/ui/` (mocked UI specs) and `cypress/e2e/full-stack/` (real full-stack acceptance specs against local Docker stack: Next.js `127.0.0.1:3000` + Laravel API + MySQL + Redis + Meilisearch).
+- **Last Updated:** 2026-12-11 (Initial Assessment Baseline — In Progress)
+
+---
+
+## Route & Functionality Coverage Matrix
+
+| # | Route | Feature | Expected Customer Action | Backend API Endpoint(s) | Implementation Status | Cypress Spec | Verification Status | External Dependency |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `/` | Homepage & Discovery | View hero carousel, featured movies/series, Live TV, trending, recent, genre rails, continue watching, watchlist | `GET /v2/dashboard-detail`, `GET /v2/dashboard-detail-data`, `GET /home-slider-list` | Implemented | `full-stack/homepage-discovery.cy.ts` + `ui/home.cy.ts` | Pending | None |
+| 2 | `/login` | Authentication (Login/Logout) | Sign in with real credentials, invalid error handling, session cookie persistence across reload, redirect, logout | `POST /api/auth/session` → `POST /login`, `DELETE /api/auth/session` → `GET /logout` | Implemented | `full-stack/authentication.cy.ts` + `ui/auth.cy.ts` | Pending | None |
+| 3 | `/register` | Customer Registration | Register new account with validation, duplicate email rejection, post-registration auth | `POST /register` | Implemented | `full-stack/authentication.cy.ts` + `ui/auth.cy.ts` | Pending | Live SMTP for external email delivery (local log/capture in test) |
+| 4 | `/movies` | Movie Catalog | Browse movies, filter by genre/language, sort, paginate, navigate to detail | `GET /v3/movie-list`, `GET /v2/genre-list` | Implemented | `full-stack/movie-catalog.cy.ts` + `ui/catalog_media.cy.ts` | Pending | None |
+| 5 | `/movies/[id]` | Movie Details | View poster, synopsis, cast/crew, related titles, watchlist toggle, subscription/PPV badge, Play CTA, invalid ID handling | `GET /v3/movie-details`, `POST /save-watchlist`, `POST /save-rating` | Implemented | `full-stack/movie-catalog.cy.ts` | Pending | None |
+| 6 | `/tv-shows` | TV Series Catalog | Browse series, filter, paginate, navigate to series detail | `GET /v3/tvshow-list` | Implemented | `full-stack/series-episodes.cy.ts` | Pending | None |
+| 7 | `/tv-shows/[id]` | TV Series & Episodes | View series metadata, select seasons, list ordered episodes, navigate to episode playback | `GET /v3/tvshow-details`, `GET /v3/episode-list` | Implemented | `full-stack/series-episodes.cy.ts` | Pending | None |
+| 8 | `/videos` | Standalone Videos / Lectures / Clips | Browse standalone videos & clips, navigate to playback | `GET /v3/video-list` | Implemented | `full-stack/videos.cy.ts` | Pending | None |
+| 9 | `/cast/[id]` | Cast & Crew Details | View cast bio, filmography, navigate to related titles | `GET /castcrew-details` | Implemented | `full-stack/videos.cy.ts` | Pending | None |
+| 10 | `/search` | Global & Dedicated Search | Search EN & BN titles via navbar and `/search?q=`, filter, empty/error states, navigate to result | `GET /get-search` / `GET /v3/search-list` (Meilisearch + Laravel) | Implemented | `full-stack/search.cy.ts` + `ui/search.cy.ts` | Pending | None |
+| 11 | `/pricing` | Subscription Plans | View seeded BDT plans, features, device/profile limits, trial eligibility, select plan | `GET /plan-list`, `GET /v3/user/subscription` | Implemented | `full-stack/pricing-checkout.cy.ts` + `ui/checkout_pricing.cy.ts` | Pending | None |
+| 12 | `/checkout/[planId]` | Subscription Checkout & Trials | Backend price preview, coupon apply/remove, tax calculation, no-card trial enrollment, SSLCOMMERZ-only checkout, unavailable gateway state | `GET /v3/payment-methods`, `POST /v3/checkout/preview`, `POST /v3/checkout/init`, `POST /v3/trial/enroll`, `POST /v3/coupon/apply` | Defect confirmed (TS errors `setTrialEnrollment`/`setTrialCardError`; hardcoded SSLCOMMERZ availability) | `full-stack/pricing-checkout.cy.ts`, `full-stack/subscription-trial.cy.ts`, `full-stack/subscription-payment.cy.ts` | Pending fix | Live SSLCOMMERZ merchant certification (local fake gateway in test) |
+| 13 | `/payment-success` | Payment Confirmation | Verify actual transaction/entitlement via API; handle subscription, trial, free, PPV, pending, failed, cancelled, risk-held, invalid/unauthorized | `GET /v3/payments/{tx}/status`, `GET /v3/user/subscription`, `GET /v3/ppv/entitlements` | Defect confirmed (trusts URL `free=1`/`trial=1` without backend verification; generic VIP copy for PPV) | `full-stack/subscription-payment.cy.ts`, `full-stack/ppv-rental.cy.ts` | Pending fix | Live SSLCOMMERZ IPN |
+| 14 | `/rent/[type]/[id]` | PPV / Rental Checkout | View PPV offer, duration, BDT price, coupon, SSLCOMMERZ checkout, entitlement activation | `GET /v3/ppv/offer/{type}/{id}`, `POST /v3/ppv/checkout` | Defect confirmed (TS error missing `@/lib/format-currency`) | `full-stack/ppv-rental.cy.ts` | Pending fix | Live SSLCOMMERZ |
+| 15 | `/watch/[type]/[id]` | Video Playback, Auth, Resume & Telemetry | Authorized playback (free/paid/trial/PPV), access denial (expired/suspended/child/device limit), controls, progress persistence, telemetry events | `POST /v3/playback/authorize`, `POST /v3/playback/heartbeat`, `POST /save-continuewatch`, `POST /v3/analytics/events` | Defect confirmed (TS errors in `watch/[type]/[id]/page.tsx` & `VidstackPlayer.tsx`) | `full-stack/playback-authorization.cy.ts`, `full-stack/playback-controls.cy.ts`, `full-stack/continue-watching.cy.ts` | Pending fix | Commercial Widevine/FairPlay DRM license server |
+| 16 | `/live-tv` | Live TV | Channel listing, categories, EPG guide, stream playback, channel switching, offline/error handling, access control | `GET /v3/livetv-dashboard`, `POST /v3/playback/authorize` | Implemented | `full-stack/live-tv.cy.ts` + `ui/live_tv.cy.ts` | Pending | External live broadcast ingest |
+| 17 | `/profiles` | Household Profiles & Parental Controls | List/create/edit/switch/delete profiles, avatar, child profile, PIN setup & verification, profile limits | `GET /user-profile-list`, `POST /save-userprofile`, `POST /delete-userprofile`, `POST /verify-pin` | Implemented | `full-stack/profiles-parental-controls.cy.ts` | Pending | None |
+| 18 | `/account` | Account Settings, Preferences, Support & Privacy | Edit profile info, playback preferences, view/create support tickets, privacy data export & deletion requests | `GET /v3/profile-details`, `POST /update-profile`, `GET /account-setting`, `GET/POST /v3/support/tickets`, `GET/POST /v3/privacy/requests` | Defect confirmed (TS error `email_verified_at` in `account/page.tsx` & `useAccountData.ts`) | `full-stack/account-settings.cy.ts`, `full-stack/support-privacy.cy.ts` | Pending fix | None |
+| 19 | `/account/security` | Security & Devices | Change password, manage PIN, view registered devices, revoke other devices/sessions | `POST /change-password`, `GET /account-setting`, `POST /logout-device` | Implemented | `full-stack/account-security-devices.cy.ts` | Pending | None |
+| 20 | `/account/billing` | Subscription & Billing History | View active plan, trial/expiry dates, manual prepaid renewal, subscription & PPV billing history in BDT | `GET /v3/user/subscription`, `GET /v3/user/billing-history` | Defect confirmed (TS error `plan` on `SubscriptionStatus` in `BillingSection.tsx`) | `full-stack/billing.cy.ts`, `full-stack/subscription-renewal.cy.ts` | Pending fix | None |
+| 21 | `/watchlist` | Watchlist | Add/remove movies & series, persist after reload, profile scope, guest redirect | `GET /v3/watch-list`, `POST /save-watchlist`, `POST /delete-watchlist` | Implemented | `full-stack/watchlist-engagement.cy.ts` | Pending | None |
+| 22 | `/notifications` | Notifications | Badge count, list, mark read, mark all read, dismiss, deep link handling | `GET /notification-list`, `POST /notification-read` | Implemented | `full-stack/notifications.cy.ts` | Pending | None |
+| 23 | `/blog`, `/blog/[slug]` | Blog | List seeded articles, categories, search, article details, unpublished restriction | `GET /blog-list`, `GET /blog-details` | Implemented | `full-stack/blog-cms.cy.ts` + `ui/blog.cy.ts` | Pending | None |
+| 24 | `/pages/[slug]` | CMS & Legal Pages | FAQ, Terms, Privacy Policy, Contact, unknown slug handling | `GET /page-list`, `GET /faq-list` | Implemented | `full-stack/blog-cms.cy.ts` + `ui/static_pages.cy.ts` | Pending | None |
+| 25 | All routes | EN/BN Localization & Responsive | Language switcher (EN/BN), persistence, bilingual metadata, desktop (1440×900), tablet (768×1024), mobile (390×844) | `noor_locale` cookie + `localStorage` | Implemented (`e2e.ts` currently forces `en`) | `full-stack/localization.cy.ts`, `full-stack/responsive-navigation.cy.ts` | Pending | None |
+
+---
+
+## Defects Identified During Initial Assessment
+1. **TS + Runtime defect (`checkout/[planId]/page.tsx`):** Undeclared `setTrialEnrollment(null)` and `setTrialCardError(null)` calls; `getPaymentMethods()` response discarded and SSLCOMMERZ availability hardcoded.
+2. **Payment confirmation integrity defect (`payment-success/page.tsx`):** Trusts URL query parameters (`free=1`, `trial=1`) without backend fulfillment verification; generic VIP copy displayed for PPV purchases.
+3. **TS defect (`rent/[type]/[id]/page.tsx`):** Imports missing module `@/lib/format-currency`.
+4. **TS defects (`account/page.tsx`, `useAccountData.ts`):** `email_verified_at: string | null | undefined` incompatible with narrowed `string | undefined`.
+5. **TS defect (`BillingSection.tsx`):** Accesses `plan` on `SubscriptionStatus` without typing it.
+6. **TS defects (`watch/[type]/[id]/page.tsx`, `VidstackPlayer.tsx`):** `movie_access` missing on `ContentDetails`; `string | number` passed to `string | undefined` prop.
+7. **Outdated Cypress test (`cypress/e2e/checkout_pricing.cy.ts`):** Still asserts legacy PayPal/Stripe gateway tabs.
+8. **Cypress config/support (`cypress.config.ts`, `cypress/support/e2e.ts`):** `chromeWebSecurity: false` enabled globally; `e2e.ts` unconditionally forces `noor_locale = 'en'` on every page load, blocking Bangla tests.

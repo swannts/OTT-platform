@@ -33,7 +33,7 @@ export interface AccountSettingData {
     mobile?: string;
     gender?: string;
     date_of_birth?: string;
-    email_verified_at?: string;
+    email_verified_at?: string | null;
   };
   your_device?: DeviceSession | null;
   other_device?: DeviceSession[];

@@ -865,7 +865,7 @@ export default function VidstackPlayer({
           )}
           {normalizedSubtitles.map((track) => (
             <Track
-              key={track.id}
+              key={String(track.id)}
               src={track.src}
               kind={track.kind}
               label={track.label}

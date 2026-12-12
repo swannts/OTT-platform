@@ -142,6 +142,7 @@ export interface ContentDetails {
   language?: string;
   content_rating?: string;
   access: string;
+  movie_access?: string;
   has_content_access: boolean;
   is_watchlist?: boolean;
   required_plan_level?: number;
@@ -316,11 +317,19 @@ export interface SubscriptionStatus {
   has_active_subscription: boolean;
   days_left?: number;
   is_expired?: boolean;
+  is_trial?: boolean;
+  plan?: {
+    id?: string | number;
+    public_id?: string;
+    name?: string;
+    identifier?: string;
+  } | null;
   subscription?: {
-    id: number;
-    plan_id: number;
+    id: string | number;
+    plan_id: string | number;
     name: string;
     status: string;
+    is_trial?: boolean;
     start_date: string;
     end_date: string;
     amount: number;
@@ -537,6 +546,15 @@ export type {
 } from '@/features/blog/types/blog.types';
 
 export interface PaymentMethodsData {
+  sslcommerz?: {
+    enabled?: boolean;
+    sandbox?: boolean;
+    currency?: string;
+  };
+  default_gateway?: string;
+  currency?: string;
+  country?: string;
+  timezone?: string;
   razor_pay?: { razorpay_publickey?: string };
   stripe_pay?: { stripe_publickey?: string };
   paystack_pay?: { paystack_publickey?: string };

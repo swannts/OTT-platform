@@ -5,9 +5,19 @@
 /* eslint-disable @typescript-eslint/no-namespace */
 declare namespace Cypress {
   interface Chainable {
-    getBySel(selector: string, options?: Partial<Cypress.Loggable & Cypress.Timeoutable & Cypress.Withinable & Cypress.Shadow>): Chainable<JQuery<HTMLElement>>;
-    loginAsUser(customUser?: Partial<{ id: number; name: string; email: string; avatar: string; first_name?: string; last_name?: string }>, path?: string): Chainable<void>;
+    getBySel(
+      selector: string,
+      options?: Partial<Cypress.Loggable & Cypress.Timeoutable & Cypress.Withinable & Cypress.Shadow>
+    ): Chainable<JQuery<HTMLElement>>;
+    /** Mocked login helper for isolated UI specs under cypress/e2e/ui/ ONLY. */
+    loginAsUser(
+      customUser?: Partial<{ id: number; name: string; email: string; avatar: string; first_name?: string; last_name?: string }>,
+      path?: string
+    ): Chainable<void>;
     logoutUser(): Chainable<void>;
+    /** Real backend authentication helper for full-stack specs under cypress/e2e/full-stack/. */
+    loginRealCustomer(email?: string, password?: string): Chainable<void>;
+    logoutRealCustomer(): Chainable<void>;
   }
 }
 
@@ -29,10 +39,7 @@ Cypress.Commands.add('loginAsUser', (customUser = {}, path = '/') => {
 
   cy.intercept('GET', '**/api/backend/v3/profile-details*', {
     statusCode: 200,
-    body: {
-      status: true,
-      data: user,
-    },
+    body: { status: true, data: user },
   });
 
   cy.intercept('GET', '**/api/backend/v3/user/subscription*', {
@@ -59,9 +66,7 @@ Cypress.Commands.add('loginAsUser', (customUser = {}, path = '/') => {
     statusCode: 200,
     body: {
       status: true,
-      data: [
-        { id: 1, name: 'Test Viewer', is_child_profile: 0, is_active: 1 },
-      ],
+      data: [{ id: 1, name: 'Test Viewer', is_child_profile: 0, is_active: 1 }],
     },
   });
 
@@ -83,8 +88,52 @@ Cypress.Commands.add('logoutUser', () => {
   cy.clearCookies();
   cy.visit('/', {
     onBeforeLoad(win) {
-    win.localStorage.removeItem('token');
-    win.localStorage.removeItem('user');
+      win.localStorage.removeItem('token');
+      win.localStorage.removeItem('user');
     },
   });
+});
+
+Cypress.Commands.add('loginRealCustomer', (email?: string, password?: string) => {
+  const resolvedEmail = email || (Cypress.env('subscriberEmail') as string);
+  const resolvedPassword = password || (Cypress.env('customerPassword') as string);
+
+  cy.session(
+    ['real-customer', resolvedEmail],
+    () => {
+      cy.request({
+        method: 'POST',
+        url: '/api/auth/session',
+        body: {
+          action: 'login',
+          email: resolvedEmail,
+          password: resolvedPassword,
+          device_id: 'cypress-acceptance-browser',
+          device_name: 'Cypress Chromium',
+          platform: 'web',
+        },
+      }).then((res) => {
+        expect(res.status).to.eq(200);
+        expect(res.body?.status).to.eq(true);
+      });
+    },
+    {
+      validate() {
+        cy.request({
+          method: 'GET',
+          url: '/api/backend/v3/profile-details',
+          failOnStatusCode: false,
+        }).its('status').should('eq', 200);
+      },
+    }
+  );
+});
+
+Cypress.Commands.add('logoutRealCustomer', () => {
+  cy.request({
+    method: 'DELETE',
+    url: '/api/auth/session',
+    failOnStatusCode: false,
+  });
+  cy.clearCookies();
 });
