@@ -5,9 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:swann_ott/generated/assets.dart';
 
 class Constants {
-  static const DEFAULT_EMAIL = 'john@gmail.com';
-  static const DEFAULT_PASS = '12345678';
-
   static const episodePerPage = 10;
   static const int mobilePerPage = 15;
   static const int tabletPerPage = 22;
@@ -16,8 +13,6 @@ class Constants {
   static const DECIMAL_POINT = 2;
   static const double shimmerTextSize = 12;
   static const double labelTextSize = 18;
-  static const String defaultNumber = '1234567890';
-  static const String defaultVerificationOTP = '123456';
   static const double commonDialogBoxRadius = 32;
 
   static List<String> rtlLanguage = [
@@ -87,8 +82,6 @@ class SharedPreferenceConst {
 
   static const IS_APP_CONFIGURATION_SYNCED_ONCE = 'IS_APP_CONFIGURATION_SYNCED_ONCE';
   static const LAST_APP_CONFIGURATION_CALL_TIME = 'APP_CONFIGURATION_CALL_TIME';
-
-  static const IS_DEMO_USER = 'IS_DEMO_USER';
 
   static const DASHBOARD_DETAIL_LAST_CALL_TIME = 'DASHBOARD_DETAIL_CALL_TIME';
   static const PAGE_LAST_CALL_TIME = 'PAGE_LAST_CALL_TIME';

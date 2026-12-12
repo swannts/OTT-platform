@@ -84,7 +84,7 @@ class PlaybackAuthorizationAction
         if ($mediaAsset?->processing_provider === 'bunny') {
             try {
                 $bunnyProvider = app(\App\Services\Media\BunnyStreamProvider::class);
-                $ttl = (int) config('media_providers.bunny.playback_token_ttl', 300);
+                $ttl = (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('playback_token_ttl');
                 if ($maximumQuality !== null) {
                     $bunnyProvider->authorizeFilteredMasterPlaylist($mediaAsset, $maximumQuality, $ttl);
                 } else {

@@ -140,7 +140,7 @@ class PlaybackMediaController extends Controller
         abort_unless($asset->processing_provider === 'bunny', 404);
 
         $maxHeight = $maximumQuality ?? 2160;
-        $ttl = (int) config('media_providers.bunny.playback_token_ttl', 300);
+        $ttl = (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('playback_token_ttl');
 
         try {
             $manifest = $bunny->authorizeFilteredMasterPlaylist($asset, $maxHeight, $ttl);

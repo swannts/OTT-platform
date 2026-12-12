@@ -5,7 +5,6 @@ import 'package:swann_ott/configs.dart';
 import 'package:the_apple_sign_in/the_apple_sign_in.dart';
 
 import '../../../main.dart';
-import '../../../utils/constants.dart';
 import '../../subscription/model/subscription_plan_model.dart';
 import '../model/login_response.dart';
 
@@ -36,12 +35,6 @@ class GoogleSignInAuthService {
       final User currentUser = FirebaseAuth.instance.currentUser!;
       assert(user.uid == currentUser.uid);
 
-      try {
-        final AuthCredential emailAuthCredential = EmailAuthProvider.credential(email: user.email!, password: Constants.DEFAULT_PASS);
-        await user.linkWithCredential(emailAuthCredential);
-      } catch (e) {
-        log('Error linking credential: $e');
-      }
       log('CURRENTUSER: $currentUser');
 
       await googleSignIn.signOut();

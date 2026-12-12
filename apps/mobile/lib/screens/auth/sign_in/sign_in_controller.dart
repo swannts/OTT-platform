@@ -61,16 +61,11 @@ class SignInController extends BaseController {
   TextEditingController emailCont = TextEditingController();
   TextEditingController passwordCont = TextEditingController();
 
-  Worker? _appConfigWorker;
-
   FocusNode emailFocus = FocusNode();
   FocusNode passwordFocus = FocusNode();
 
   @override
   void onInit() {
-    _appConfigWorker = ever(appConfigs, (_) async {
-      await _applyDemoCredentialState();
-    });
     init();
     super.onInit();
   }
@@ -78,7 +73,6 @@ class SignInController extends BaseController {
   Future<void> init() async {
     getBtnEnable();
     getInitialData();
-    await _applyDemoCredentialState();
   }
 
   Future<void> getInitialData() async {
@@ -101,21 +95,6 @@ class SignInController extends BaseController {
     } else {
       isBtnEnable(false);
     }
-  }
-
-  Future<void> _applyDemoCredentialState() async {
-    final bool shouldShowDemoCredentials = appConfigs.value.enableDemoLogin && await isIqonicProduct;
-
-    if (shouldShowDemoCredentials) {
-      emailCont.text = Constants.DEFAULT_EMAIL;
-      passwordCont.text = Constants.DEFAULT_PASS;
-      phoneCont.text = Constants.defaultNumber;
-    } else {
-      if (emailCont.text == Constants.DEFAULT_EMAIL) emailCont.clear();
-      if (passwordCont.text == Constants.DEFAULT_PASS) passwordCont.clear();
-      if (phoneCont.text == Constants.defaultNumber) phoneCont.clear();
-    }
-    getBtnEnable();
   }
 
   void getVerifyBtnEnable() {
@@ -492,7 +471,6 @@ class SignInController extends BaseController {
 
   @override
   void onClose() {
-    _appConfigWorker?.dispose();
     phoneCont.dispose();
     countryCodeCont.dispose();
     verifyCont.dispose();

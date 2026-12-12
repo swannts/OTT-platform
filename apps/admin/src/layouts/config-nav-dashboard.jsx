@@ -443,6 +443,12 @@ export const navData = [
         permission: PERMISSIONS.SETTINGS_GENERAL_MANAGE,
       },
       {
+        title: 'Integrations',
+        path: '/dashboard/settings/integrations',
+        icon: ICONS.platformSettings,
+        permission: PERMISSIONS.SETTINGS_INTEGRATIONS_MANAGE,
+      },
+      {
         title: 'Platform & Ops Config',
         path: '/dashboard/settings/platform',
         icon: ICONS.platformSettings,

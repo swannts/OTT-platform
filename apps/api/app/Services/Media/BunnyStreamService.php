@@ -11,9 +11,10 @@ class BunnyStreamService
 
     public function ingestAndGetM3u8(string $sourceUrl, string $title): ?string
     {
-        $apiKey = env('BUNNY_STREAM_API_KEY');
-        $libraryId = env('BUNNY_VIDEO_KEY');
-        $cdnHost = env('BUNNY_CDN_HOSTNAME');
+        $integrationSettings = app(\App\Services\Integrations\IntegrationSettingsService::class);
+        $apiKey = $integrationSettings->bunny('api_key');
+        $libraryId = $integrationSettings->bunny('library_id');
+        $cdnHost = $integrationSettings->bunny('cdn_hostname');
         if (! $apiKey || ! $libraryId || ! $cdnHost) {
             return null;
         }
@@ -61,8 +62,9 @@ class BunnyStreamService
 
     public function deleteVideo(string $identifier, bool $isGuid = false): bool
     {
-        $apiKey = env('BUNNY_STREAM_API_KEY');
-        $libraryId = env('BUNNY_VIDEO_KEY');
+        $integrationSettings = app(\App\Services\Integrations\IntegrationSettingsService::class);
+        $apiKey = $integrationSettings->bunny('api_key');
+        $libraryId = $integrationSettings->bunny('library_id');
 
         if (! $apiKey || ! $libraryId) {
             Log::warning('Bunny Stream credentials not configured');

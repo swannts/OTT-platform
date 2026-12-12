@@ -229,7 +229,7 @@ class PurgeArchivedMedia extends Command
     private function deleteExternalArtifacts(MediaAsset $asset, BunnyStreamProvider $bunny): ?string
     {
         if ($asset->processing_provider === 'bunny' && $asset->provider_video_id) {
-            if (! config('media_providers.bunny.enabled')) {
+            if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('enabled')) {
                 return 'Bunny Stream provider is disabled; cannot delete remote video.';
             }
 

@@ -14,7 +14,7 @@ final class ReconcileBunnyMedia extends Command
 
     public function handle(BunnyMediaSynchronizationService $synchronizer): int
     {
-        if (! config('media_providers.bunny.enabled')) return self::SUCCESS;
+        if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('enabled')) return self::SUCCESS;
         $limit = min(100, max(1, (int) $this->option('limit')));
         $assets = MediaAsset::query()->where('processing_provider', 'bunny')
             ->where('upload_status', 'uploaded')->whereIn('status', ['uploaded', 'processing'])

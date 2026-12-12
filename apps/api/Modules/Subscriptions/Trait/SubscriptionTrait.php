@@ -62,8 +62,8 @@ trait SubscriptionTrait
         try {
             $user = User::where('id', $user_id)->first();
 
-            $subject = 'Your Trail Subscribe Plan will expire in 2 Days';
-            $message = "Lorem Ipsum is simply dummy text of the printing and typesetting industry. Lorem Ipsum has been the industry's standard dummy text ever since the 1500s, when an unknown printer took a galley of type and scrambled it to make a type specimen book.";
+            $subject = 'Your free trial expires in 2 days';
+            $message = 'Your free trial ends in 2 days. Review the available plans to keep your access uninterrupted.';
 
             \Mail::send('subscription.subscription_email',
                 [

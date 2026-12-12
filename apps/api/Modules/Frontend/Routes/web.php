@@ -7,6 +7,7 @@ use Modules\Frontend\Http\Controllers\PaymentController;
 use Modules\Frontend\Http\Controllers\Auth\AuthController;
 use Modules\Frontend\Http\Controllers\Auth\OTPController;
 use App\Http\Controllers\LanguageController;
+use App\Http\Controllers\Auth\SocialLoginController;
 use Modules\Frontend\Http\Controllers\TvShowController;
 use Modules\Frontend\Http\Controllers\CastCrewController;
 use Modules\Frontend\Http\Controllers\VideoController;
@@ -50,6 +51,10 @@ Route::post('/auth/check-mobile-exists', [OTPController::class, 'checkMobileExis
 // Login with Google
 Route::get('/auth/google', [AuthController::class, 'redirectToGoogle'])->name('auth.google');
 Route::get('/auth/google/callback', [AuthController::class, 'handleGoogleCallback'])->name('auth.google.callback');
+
+// Login with Facebook
+Route::get('/auth/facebook', [SocialLoginController::class, 'redirectToProvider'])->defaults('provider', 'facebook')->name('auth.facebook');
+Route::get('/auth/facebook/callback', [SocialLoginController::class, 'handleProviderCallback'])->defaults('provider', 'facebook')->name('auth.facebook.callback');
 
 
 

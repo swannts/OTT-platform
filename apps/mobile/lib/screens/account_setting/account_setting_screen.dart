@@ -106,26 +106,20 @@ class AccountSettingScreen extends StatelessWidget {
                         }),
                         if(!isInReview) CurrentSubscriptionDetailsBannerComponent(),
                         Text(locale.value.accountControl, style: commonSecondaryTextStyle()),
-                        SnapHelperWidget<bool>(
-                          future: getBoolFromLocal(SharedPreferenceConst.IS_DEMO_USER),
-                          onSuccess: (data) {
-                            if (loginUserData.value.loginType.isEmpty || data)
-                              return SettingItemWidget(
-                                splashColor: appScreenBackgroundDark,
-                                highlightColor: appScreenBackgroundDark,
-                                hoverColor: appScreenBackgroundDark,
-                                padding: EdgeInsets.zero,
-                                leading: IconWidget(imgPath: Assets.iconsPassword),
-                                titleTextStyle: commonPrimaryTextStyle(),
-                                title: locale.value.changePassword,
-                                subTitleTextStyle: commonSecondaryTextStyle(),
-                                onTap: () {
-                                  Get.to(() => ChangePasswordScreen());
-                                },
-                              );
-                            return SizedBox.shrink();
-                          },
-                        ),
+                        if (loginUserData.value.loginType.isEmpty)
+                          SettingItemWidget(
+                            splashColor: appScreenBackgroundDark,
+                            highlightColor: appScreenBackgroundDark,
+                            hoverColor: appScreenBackgroundDark,
+                            padding: EdgeInsets.zero,
+                            leading: IconWidget(imgPath: Assets.iconsPassword),
+                            titleTextStyle: commonPrimaryTextStyle(),
+                            title: locale.value.changePassword,
+                            subTitleTextStyle: commonSecondaryTextStyle(),
+                            onTap: () {
+                              Get.to(() => ChangePasswordScreen());
+                            },
+                          ),
                         ExpansionTile(
                           controlAffinity: ListTileControlAffinity.trailing,
                           visualDensity: VisualDensity.compact,

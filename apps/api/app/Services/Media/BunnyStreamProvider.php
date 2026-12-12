@@ -37,9 +37,9 @@ final class BunnyStreamProvider implements MediaProvider
     public function probeConnection(): array
     {
         $checkedAt = now('UTC')->toIso8601String();
-        $enabled = (bool) config('media_providers.bunny.enabled');
-        $libraryId = trim((string) config('media_providers.bunny.library_id'));
-        $apiKey = trim((string) config('media_providers.bunny.api_key'));
+        $enabled = (bool) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('enabled');
+        $libraryId = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('library_id'));
+        $apiKey = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('api_key'));
 
         if (! $enabled || $libraryId === '' || $apiKey === '') {
             return [
@@ -97,7 +97,7 @@ final class BunnyStreamProvider implements MediaProvider
         $apiKey = $this->required('api_key');
         $videoId = (string) $asset->provider_video_id;
         if ($videoId === '') throw new RuntimeException('The media asset has no Bunny video identifier.');
-        $expires = time() + min(86400, max(300, (int) config('media_providers.bunny.upload_expiry_seconds', 86400)));
+        $expires = time() + min(86400, max(300, (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('upload_expiry_seconds')));
         return [
             'endpoint' => config('media_providers.bunny.tus_endpoint'),
             'headers' => [
@@ -105,7 +105,7 @@ final class BunnyStreamProvider implements MediaProvider
                 'AuthorizationExpire' => (string) $expires,
                 'LibraryId' => $libraryId,
                 'VideoId' => $videoId,
-                'EnabledResolutions' => implode(',', array_values(array_filter(array_map('trim', explode(',', (string) config('media_providers.bunny.resolutions')))))),
+                'EnabledResolutions' => implode(',', array_values(array_filter(array_map('trim', explode(',', (string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('resolutions')))))),
             ],
             'metadata' => [
                 'filetype' => $asset->mime_type,
@@ -123,8 +123,8 @@ final class BunnyStreamProvider implements MediaProvider
 
     public function authorizePlayback(MediaAsset $asset, int $ttlSeconds): array
     {
-        $host = trim((string) config('media_providers.bunny.cdn_hostname'));
-        $key = trim((string) config('media_providers.bunny.token_auth_key'));
+        $host = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('cdn_hostname'));
+        $key = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('token_auth_key'));
         if ($host === '' || $key === '' || ! $asset->provider_video_id) throw new RuntimeException('Bunny CDN token authentication is not configured.');
         $host = preg_replace('#^https?://#i', '', $host);
         $guid = rawurlencode((string) $asset->provider_video_id);
@@ -137,8 +137,8 @@ final class BunnyStreamProvider implements MediaProvider
      */
     public function authorizeFilteredMasterPlaylist(MediaAsset $asset, int $maxHeight, int $ttlSeconds): string
     {
-        $host = trim((string) config('media_providers.bunny.cdn_hostname'));
-        $key = trim((string) config('media_providers.bunny.token_auth_key'));
+        $host = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('cdn_hostname'));
+        $key = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('token_auth_key'));
         if ($host === '' || $key === '' || ! $asset->provider_video_id) {
             throw new RuntimeException('Bunny CDN token authentication is not configured.');
         }
@@ -215,8 +215,8 @@ final class BunnyStreamProvider implements MediaProvider
 
     public function authorizeFile(MediaAsset $asset, string $file, int $ttlSeconds): array
     {
-        $host = trim((string) config('media_providers.bunny.cdn_hostname'));
-        $key = trim((string) config('media_providers.bunny.token_auth_key'));
+        $host = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('cdn_hostname'));
+        $key = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('token_auth_key'));
         if ($host === '' || $key === '' || ! $asset->provider_video_id) throw new RuntimeException('Bunny CDN token authentication is not configured.');
         abort_unless(preg_match('/^[A-Za-z0-9._-]+$/', $file) === 1, 422, 'Invalid Bunny media file.');
         $host = preg_replace('#^https?://#i', '', $host);
@@ -310,7 +310,7 @@ final class BunnyStreamProvider implements MediaProvider
 
     private function request(): PendingRequest
     {
-        if (! config('media_providers.bunny.enabled')) throw new RuntimeException('Bunny Stream is disabled.');
+        if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('enabled')) throw new RuntimeException('Bunny Stream is disabled.');
         return Http::baseUrl(rtrim((string) config('media_providers.bunny.api_base_url'), '/').'/'.rawurlencode($this->required('library_id')))
             ->withHeaders(['AccessKey' => $this->required('api_key')])
             ->acceptJson()->asJson()->connectTimeout(5)->timeout(20)->retry(2, 250)->throw();
@@ -318,7 +318,7 @@ final class BunnyStreamProvider implements MediaProvider
 
     private function required(string $key): string
     {
-        $value = trim((string) config("media_providers.bunny.{$key}"));
+        $value = trim((string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny($key));
         if ($value === '') throw new RuntimeException("Bunny Stream configuration is missing: {$key}.");
         return $value;
     }

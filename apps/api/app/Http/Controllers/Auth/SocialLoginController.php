@@ -36,6 +36,8 @@ class SocialLoginController extends Controller
      */
     public function redirectToProvider($provider)
     {
+        abort_unless(in_array($provider, ['facebook', 'google'], true), 404);
+        abort_unless(app(\App\Services\Integrations\IntegrationSettingsService::class)->applySocialProvider($provider), 503, ucfirst($provider).' sign-in is not currently available.');
         return Socialite::driver($provider)->redirect();
     }
 
@@ -46,6 +48,10 @@ class SocialLoginController extends Controller
      */
     public function handleProviderCallback($provider)
     {
+        abort_unless(in_array($provider, ['facebook', 'google'], true), 404);
+        if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->applySocialProvider($provider)) {
+            return redirect('/login')->with('error', ucfirst($provider).' sign-in is not currently available.');
+        }
         try {
             $user = Socialite::driver($provider)->user();
 

@@ -453,7 +453,7 @@ class AdminMediaUploadService implements AdminMediaUploadServiceInterface
             'upload_status' => 'pending',
             'processing_provider' => 'bunny',
             'delivery_provider' => 'bunny',
-            'provider_library_id' => (string) config('media_providers.bunny.library_id'),
+            'provider_library_id' => (string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('library_id'),
         ]);
 
         $remote = null;
@@ -478,7 +478,7 @@ class AdminMediaUploadService implements AdminMediaUploadServiceInterface
                 'chunk_count' => 1,
                 'replaces_asset_id' => $replacesAssetId,
                 'status' => 'uploading',
-                'expires_at' => now()->addSeconds((int) config('media_providers.bunny.upload_expiry_seconds', 86400)),
+                'expires_at' => now()->addSeconds((int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('upload_expiry_seconds')),
             ]);
             $asset->processingJobs()->create([
                 'type' => 'transcode',

@@ -29,7 +29,7 @@ class Currency extends BaseModel
     protected function getFeatureImageAttribute()
     {
         $media = $this->getFirstMediaUrl('feature_image');
-        return isset($media) && ! empty($media) ? $media : 'https://dummyimage.com/600x300/cfcfcf/000000.png';
+        return isset($media) && ! empty($media) ? $media : null;
     }
     protected static function newFactory()
     {

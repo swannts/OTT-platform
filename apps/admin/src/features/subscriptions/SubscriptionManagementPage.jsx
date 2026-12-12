@@ -627,51 +627,83 @@ export function SubscriptionManagementPage() {
           </Alert>}
         </CardContent></Card>}
       </Stack>
-      <Dialog open={Boolean(editing)} onClose={() => !busy && setEditing(null)} fullWidth maxWidth="md">
+      <Dialog
+        open={Boolean(editing)}
+        onClose={() => !busy && setEditing(null)}
+        fullWidth
+        maxWidth="md"
+        sx={{
+          '& .MuiDialog-paper': { maxHeight: 'calc(100% - 32px)' },
+          '& .MuiDialogContent-root .MuiInputBase-input, & .MuiDialogContent-root .MuiSelect-select': {
+            color: 'text.primary',
+            WebkitTextFillColor: 'currentColor',
+          },
+          '& .MuiDialogContent-root .MuiInputLabel-root': { color: 'text.secondary' },
+          '& .MuiDialogContent-root .MuiOutlinedInput-notchedOutline': { borderColor: 'divider' },
+        }}
+      >
         <Form methods={planMethods} onSubmit={save}>
-          <DialogTitle>{editing?.id ? 'Edit plan' : 'Create plan'}</DialogTitle>
-          <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-            <Field.Text name="name" label="Plan name (English) *" inputProps={{ maxLength: 120 }} />
-            <Field.Text name="name_translations.bn" label="Plan name (বাংলা)" inputProps={{ maxLength: 120 }} />
-            <Field.Text name="price" label="Base price *" type="number" inputProps={{ min: 0, step: '0.01' }} />
-            <Stack spacing={1}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                <Typography variant="subtitle2">Regional price overrides</Typography>
-                <Button size="small" onClick={() => appendRegionalPrice({ country_code: '', currency_code: pricingOptions.currencies[0]?.code || '', amount: '' })}>Add country price</Button>
-              </Stack>
-              <Typography variant="caption" color="text.secondary">With no overrides, checkout uses the base price and primary currency. Once overrides exist, checkout requires a trusted edge country and an exact country price.</Typography>
-              {regionalPriceFields.map((fieldItem, index) => {
-                const currentRow = watchedRegionalPrices[index] || {};
-                return (
-                  <Stack key={fieldItem.id} direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
-                    <Field.Select name={`regional_prices.${index}.country_code`} label="Country">
-                      {pricingOptions.countries.filter((country) => country.code === currentRow.country_code || !watchedRegionalPrices.some((row, rowIndex) => rowIndex !== index && row.country_code === country.code)).map((country) => <MenuItem key={country.code} value={country.code}>{country.name} ({country.code})</MenuItem>)}
-                    </Field.Select>
-                    <Field.Select name={`regional_prices.${index}.currency_code`} label="Currency">
-                      {pricingOptions.currencies.map((currency) => <MenuItem key={currency.code} value={currency.code}>{currency.name} ({currency.code})</MenuItem>)}
-                    </Field.Select>
-                    <Field.Text name={`regional_prices.${index}.amount`} label="Amount" type="number" inputProps={{ min: 0, step: pricingOptions.currencies.find((currency) => currency.code === currentRow.currency_code)?.decimal_places === 0 ? '1' : '0.01' }} />
-                    <Button color="error" onClick={() => removeRegionalPrice(index)}>Remove</Button>
+          <DialogTitle sx={{ pb: 1}}>{editing?.id ? 'Edit plan' : 'Create subscription plan'}</DialogTitle>
+          <DialogContent dividers sx={{ py: 2.5 }}>
+            <Stack spacing={3}>
+              <Box>
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Plan details</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={12} sm={6}><Field.Text name="name" label="Plan name (English) *" inputProps={{ maxLength: 120 }} /></Grid>
+                  <Grid item xs={12} sm={6}><Field.Text name="name_translations.bn" label="Plan name (বাংলা)" inputProps={{ maxLength: 120 }} /></Grid>
+                  <Grid item xs={12} sm={6}><Field.Text name="price" label="Base price *" type="number" inputProps={{ min: 0, step: '0.01' }} /></Grid>
+                  <Grid item xs={12} sm={6}><Field.Text name="level" label="Entitlement level *" type="number" inputProps={{ min: 0 }} /></Grid>
+                </Grid>
+              </Box>
+
+              <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 1.5 }}>
+                <Stack spacing={1.5}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={1}>
+                    <Typography variant="subtitle2">Regional price overrides</Typography>
+                    <Button size="small" onClick={() => appendRegionalPrice({ country_code: '', currency_code: pricingOptions.currencies[0]?.code || '', amount: '' })}>Add country price</Button>
                   </Stack>
-                );
-              })}
+                  <Typography variant="body2" color="text.secondary">With no overrides, checkout uses the base price and primary currency. Once overrides exist, checkout requires a trusted edge country and an exact country price.</Typography>
+                  {regionalPriceFields.map((fieldItem, index) => {
+                    const currentRow = watchedRegionalPrices[index] || {};
+                    return (
+                      <Stack key={fieldItem.id} direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
+                        <Field.Select name={`regional_prices.${index}.country_code`} label="Country">
+                          {pricingOptions.countries.filter((country) => country.code === currentRow.country_code || !watchedRegionalPrices.some((row, rowIndex) => rowIndex !== index && row.country_code === country.code)).map((country) => <MenuItem key={country.code} value={country.code}>{country.name} ({country.code})</MenuItem>)}
+                        </Field.Select>
+                        <Field.Select name={`regional_prices.${index}.currency_code`} label="Currency">
+                          {pricingOptions.currencies.map((currency) => <MenuItem key={currency.code} value={currency.code}>{currency.name} ({currency.code})</MenuItem>)}
+                        </Field.Select>
+                        <Field.Text name={`regional_prices.${index}.amount`} label="Amount" type="number" inputProps={{ min: 0, step: pricingOptions.currencies.find((currency) => currency.code === currentRow.currency_code)?.decimal_places === 0 ? '1' : '0.01' }} />
+                        <Button color="error" onClick={() => removeRegionalPrice(index)}>Remove</Button>
+                      </Stack>
+                    );
+                  })}
+                </Stack>
+              </Box>
+
+              <Box>
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Billing and trial</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={12} sm={4}><Field.Text name="duration_value" label="Duration count *" type="number" inputProps={{ min: 1, max: 120 }} /></Grid>
+                  <Grid item xs={12} sm={4}><Field.Select name="duration" label="Billing period">{['day', 'week', 'month', 'year'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select></Grid>
+                  {canManageTrials && <Grid item xs={12} sm={4}><Field.Text name="trial_days" label="Free trial days" type="number" inputProps={{ min: 0, max: 90 }} /></Grid>}
+                </Grid>
+              </Box>
+
+              <Box>
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Entitlement limits</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={12} sm={4}><Field.Text name="device_limit" label="Registered devices" type="number" inputProps={{ min: 1, max: 100 }} /></Grid>
+                  <Grid item xs={12} sm={4}><Field.Text name="profile_limit" label="Profiles" type="number" inputProps={{ min: 1, max: 50 }} /></Grid>
+                  <Grid item xs={12} sm={4}><Field.Text name="simultaneous_streams" label="Concurrent streams" type="number" inputProps={{ min: 1, max: 10 }} /></Grid>
+                  <Grid item xs={12}><Field.Select name="max_video_quality" label="Maximum playback quality"><MenuItem value="">Unrestricted</MenuItem>{[480, 720, 1080, 1440, 2160].map((quality) => <MenuItem key={quality} value={String(quality)}>{quality}p</MenuItem>)}</Field.Select></Grid>
+                </Grid>
+              </Box>
+
+              <Field.Text name="description" label="Description" multiline minRows={3} />
+              {!editing?.id && <Field.Select name="status" label="Status"><MenuItem value="true">Active</MenuItem><MenuItem value="false">Draft</MenuItem></Field.Select>}
             </Stack>
-            <Field.Text name="level" label="Entitlement level *" type="number" inputProps={{ min: 0 }} />
-            <Stack direction="row" spacing={2}>
-              <Field.Text name="duration_value" label="Duration count *" type="number" fullWidth={false} inputProps={{ min: 1, max: 120 }} />
-              <Field.Select name="duration" label="Billing period">{['day', 'week', 'month', 'year'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
-            </Stack>
-            {canManageTrials && <Field.Text name="trial_days" label="Free trial days (first subscription only)" type="number" inputProps={{ min: 0, max: 90 }} />}
-            <Typography variant="subtitle2">Entitlement limits</Typography>
-            <Stack direction="row" spacing={2}>
-              <Field.Text name="device_limit" label="Registered devices" type="number" fullWidth={false} inputProps={{ min: 1, max: 100 }} />
-              <Field.Text name="profile_limit" label="Profiles" type="number" fullWidth={false} inputProps={{ min: 1, max: 50 }} />
-              <Field.Text name="simultaneous_streams" label="Concurrent streams" type="number" fullWidth={false} inputProps={{ min: 1, max: 10 }} />
-            </Stack>
-            <Field.Select name="max_video_quality" label="Maximum playback quality"><MenuItem value="">Unrestricted</MenuItem>{[480, 720, 1080, 1440, 2160].map((quality) => <MenuItem key={quality} value={String(quality)}>{quality}p</MenuItem>)}</Field.Select>
-            <Field.Text name="description" label="Description" multiline minRows={3} />
-            {!editing?.id && <Field.Select name="status" label="Status"><MenuItem value="true">Active</MenuItem><MenuItem value="false">Draft</MenuItem></Field.Select>}
-          </Stack></DialogContent>
+          </DialogContent>
           <DialogActions><Button onClick={() => setEditing(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></DialogActions>
         </Form>
       </Dialog>

@@ -10,7 +10,6 @@ import '../screens/auth/model/login_response.dart';
 import '../screens/auth/model/notification_model.dart';
 import '../utils/api_end_points.dart';
 import '../utils/common_functions.dart';
-import '../utils/constants.dart';
 import 'network_utils.dart';
 
 class AuthServiceApis {
@@ -19,9 +18,6 @@ class AuthServiceApis {
   }
 
   static Future<void> loginUser({required Map<String, dynamic> request, bool isSocialLogin = false}) async {
-    if (await isIqonicProduct && (request[ApiRequestKeys.mobile] == Constants.defaultNumber || request[ApiRequestKeys.email] == Constants.DEFAULT_EMAIL)) {
-      setBoolToLocal(SharedPreferenceConst.IS_DEMO_USER, true);
-    }
     setBoolToLocal(SharedPreferenceConst.IS_SOCIAL_LOGIN_IN, isSocialLogin);
 
     UserResponse userData = UserResponse.fromJson(

@@ -855,7 +855,6 @@ void removeValuesFromLocalStorage() {
   removeValue(SharedPreferenceConst.IS_LOGGED_IN);
   removeValue(SharedPreferenceConst.IS_SUPPORTED_DEVICE);
   removeValue(SharedPreferenceConst.IS_SOCIAL_LOGIN_IN);
-  removeValue(SharedPreferenceConst.IS_DEMO_USER);
   removeValue(SharedPreferenceConst.IS_SUBSCRIPTION_PURCHASE_RESTORE_REQUIRED);
   removeValue(SharedPreferenceConst.IS_APP_CONFIGURATION_SYNCED_ONCE);
 

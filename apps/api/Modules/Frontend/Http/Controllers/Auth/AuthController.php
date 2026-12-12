@@ -134,14 +134,16 @@ class AuthController extends Controller
      // Redirect to Google
      public function redirectToGoogle()
      {
-
+         abort_unless(app(\App\Services\Integrations\IntegrationSettingsService::class)->applySocialProvider('google'), 503, 'Google sign-in is not currently available.');
          return Socialite::driver('google')->redirect();
      }
 
      // Handle Google Callback
      public function handleGoogleCallback(Request $request)
      {
-
+         if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->applySocialProvider('google')) {
+             return Redirect::to('/login')->with('error', 'Google sign-in is not currently available.');
+         }
          try {
              $googleUser = Socialite::driver('google')->stateless()->user();
 

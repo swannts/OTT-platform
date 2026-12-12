@@ -111,7 +111,7 @@ final class AdminMediaSupport
     {
         if (! $asset->provider_video_id || $asset->status !== 'ready') return null;
         try {
-            return app(BunnyStreamProvider::class)->authorizeFile($asset, 'thumbnail.jpg', (int) config('media_providers.bunny.preview_token_ttl', 300))['url'];
+            return app(BunnyStreamProvider::class)->authorizeFile($asset, 'thumbnail.jpg', (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('preview_token_ttl'))['url'];
         } catch (\Throwable) {
             return null;
         }

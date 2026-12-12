@@ -79,7 +79,7 @@ class PlaybackSessionController extends Controller
             if ($asset?->processing_provider === 'bunny') {
                 try {
                     $authorization = app(\App\Services\Media\BunnyStreamProvider::class)->authorizePlayback(
-                        $asset, (int) config('media_providers.bunny.playback_token_ttl', 300)
+                        $asset, (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('playback_token_ttl')
                     );
                     $response['media_url'] = $authorization['manifest_url'];
                     $response['media_url_expires_at'] = $authorization['expires_at'];

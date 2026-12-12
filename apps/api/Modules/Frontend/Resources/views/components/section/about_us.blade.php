@@ -57,27 +57,3 @@
             </div>
     </div>
 </div>
-
-<div id="card_passionate_people">
-    <div class="section-spacing-bottom">
-        <div class="container">
-            <div>
-                <h4 class="fw-medium text-center mb-4">The Passionate People Powering swann</h4>
-            </div>
-            <div class="row gy-4 row-cols-1 row-cols-sm-1 row-cols-md-2 row-cols-lg-4">
-                <div class="col">
-                    @include('frontend::components.card.card_passionate_people',['card_passionate_people' => 'The Passionate People Powering swann'])
-                </div>
-                <div class="col">
-                    @include('frontend::components.card.card_passionate_people',['card_passionate_people' => 'The Passionate People Powering swann'])
-                </div>
-                <div class="col">
-                    @include('frontend::components.card.card_passionate_people',['card_passionate_people' => 'The Passionate People Powering swann'])
-                </div>
-                <div class="col">
-                    @include('frontend::components.card.card_passionate_people',['card_passionate_people' => 'The Passionate People Powering swann'])
-                </div>
-            </div>
-        </div>
-    </div>
-</div>

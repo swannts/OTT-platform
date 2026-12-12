@@ -5,6 +5,7 @@
 @endsection
 
 @section('content')
+    @php($socialLoginSettings = app(\App\Services\Integrations\IntegrationSettingsService::class)->overview())
     <div id="login">
 
         <div class="vh-100"
@@ -76,14 +77,18 @@
                                     </p>
                                 </div>
 
-                                @if (setting('is_otp_login') == 1 || setting('is_google_login') == 1)
+                                @if (setting('is_otp_login') == 1 || $socialLoginSettings['google']['enabled'] || $socialLoginSettings['facebook']['enabled'])
                                     <div class="border-style">
                                         <span>Or</span>
                                     </div>
-                                @endif
+                                    @endif
+                                    @if (setting('demo_login') == 1)
+                                        <a href="{{ route('admin-login') }}" class="d-block mt-5 btn btn-link">
+                                            {{ __('installer_messages.final.admin_panel') }}</a>
+                                    @endif
                                 <div class="full-button text-center">
                                     <div class="d-flex align-items-center gap-3">
-                                        @if (setting('is_google_login') == 1)
+                                        @if ($socialLoginSettings['google']['enabled'])
                                             <a href="{{ route('auth.google') }}" class="d-block w-100">
                                                 <span id="google-login" class="btn btn-dark w-100">
                                                     <svg class="me-2" width="16" height="16" viewBox="0 0 16 16"
@@ -103,6 +108,11 @@
                                                     </svg>
                                                     {{ __('frontend.continue_with_google') }}
                                                 </span>
+                                            </a>
+                                        @endif
+                                        @if ($socialLoginSettings['facebook']['enabled'])
+                                            <a href="{{ route('auth.facebook') }}" class="d-block w-100">
+                                                <span id="facebook-login" class="btn btn-dark w-100">Continue with Facebook</span>
                                             </a>
                                         @endif
                                         @if (setting('is_otp_login') == 1)
@@ -145,28 +155,6 @@
                                         @endif
                                     </div>
 
-                                    @if (setting('demo_login') == 1)
-                                        <div> <h6 class="text-center border-top py-3 mt-3">Demo Accounts</h6>
-                                            <div class="d-flex justify-content-between align-items-center">
-                                                <div>
-                                                    <p class="mb-0" id="user_email">john@gmail.com</p>
-                                                    <p class="mb-0" id="user_password">12345678</p>
-                                                </div>
-                                                <div>
-                                                    <a href="javascript:void(0)" data-bs-toggle="tooltip" data-bs-title="Click To Copy"
-                                                        onclick="setLoginCredentials('user')">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                                                            stroke-width="1.5" stroke="currentColor" width="18" height="18">
-                                                            <path stroke-linecap="round" stroke-linejoin="round"
-                                                                d="M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184" />
-                                                        </svg>
-                                                    </a>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <a href="{{ route('admin-login') }}" class="d-block mt-5 btn btn-link">
-                                            {{ __('installer_messages.final.admin_panel') }}</a>
-                                    @endif
                                 </div>
                             </form>
                         </div>

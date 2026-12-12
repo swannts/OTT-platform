@@ -195,6 +195,7 @@ export function requiredPermissionForPath(pathname) {
     '/dashboard/support': PERMISSIONS.SUPPORT_TICKETS_MANAGE,
     '/dashboard/operations/automation': PERMISSIONS.OPERATIONS_AUTOMATION_VIEW,
     '/dashboard/settings/general': PERMISSIONS.SETTINGS_GENERAL_MANAGE,
+    '/dashboard/settings/integrations': PERMISSIONS.SETTINGS_INTEGRATIONS_MANAGE,
     '/dashboard/cms/pages': PERMISSIONS.CMS_PAGES_VIEW,
     '/dashboard/cms/faqs': PERMISSIONS.CMS_FAQS_VIEW,
     '/dashboard/cms/blogs': PERMISSIONS.CMS_BLOGS_VIEW,

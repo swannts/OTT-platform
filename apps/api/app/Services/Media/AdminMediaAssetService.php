@@ -416,7 +416,7 @@ class AdminMediaAssetService implements AdminMediaAssetServiceInterface
 
     private function fetchBunnyStatistics(): ?array
     {
-        if (! config('media_providers.bunny.enabled')) {
+        if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('enabled')) {
             return null;
         }
 

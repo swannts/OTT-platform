@@ -97,10 +97,25 @@ class AdminMediaProcessingService implements AdminMediaProcessingServiceInterfac
 
     public function providerStatus(): array
     {
-        $settings = config('media_providers.bunny');
+        $integrationSettings = app(\App\Services\Integrations\IntegrationSettingsService::class);
+        $settings = [
+            'enabled' => $integrationSettings->bunny('enabled'),
+            'library_id' => $integrationSettings->bunny('library_id'),
+            'cdn_hostname' => $integrationSettings->bunny('cdn_hostname'),
+            'api_key' => $integrationSettings->bunny('api_key'),
+            'read_only_api_key' => $integrationSettings->bunny('read_only_api_key'),
+            'webhook_secret' => $integrationSettings->bunny('webhook_secret'),
+            'token_auth_key' => $integrationSettings->bunny('token_auth_key'),
+            'resolutions' => $integrationSettings->bunny('resolutions'),
+            'upload_expiry_seconds' => $integrationSettings->bunny('upload_expiry_seconds'),
+            'playback_token_ttl' => $integrationSettings->bunny('playback_token_ttl'),
+            'preview_token_ttl' => $integrationSettings->bunny('preview_token_ttl'),
+            'keep_original' => $integrationSettings->bunny('keep_original'),
+            'drm_enabled' => config('media_providers.bunny.drm_enabled', false),
+        ];
 
         return [
-            'default_provider' => config('media_providers.default', 'local'),
+            'default_provider' => $integrationSettings->defaultProvider(),
             'bunny_enabled' => (bool) $settings['enabled'],
             'configured' => (bool) ($settings['enabled'] && $settings['library_id'] && $settings['api_key'] && $settings['cdn_hostname'] && $settings['token_auth_key'] && ($settings['webhook_secret'] || $settings['read_only_api_key'])),
             'library_id' => filled($settings['library_id']) ? (string) $settings['library_id'] : null,
@@ -121,7 +136,7 @@ class AdminMediaProcessingService implements AdminMediaProcessingServiceInterfac
             'last_webhook_at' => Schema::hasTable('media_provider_webhook_events')
                 ? $this->repository->lastWebhookAt('bunny')
                 : null,
-            'status_source' => 'environment configuration; provider connectivity not checked',
+            'status_source' => 'admin or environment configuration; provider connectivity not checked',
         ];
     }
 
@@ -312,7 +327,7 @@ class AdminMediaProcessingService implements AdminMediaProcessingServiceInterfac
 
     private function fetchBunnyStatistics(): ?array
     {
-        if (! config('media_providers.bunny.enabled')) {
+        if (! app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('enabled')) {
             return null;
         }
 

@@ -57,7 +57,6 @@
                                                 <div class="input-group mb-0 flex-nowrap">
                                                     <span class="input-group-text"><i class="ph ph-phone"></i></span>
                                                     <input type="tel" id="mobile"
-                                                        @if (setting('demo_login') == 1) value="1234567890" @endif
                                                         class="form-control" pattern="[0-9]{10}"
                                                         placeholder="{{ __('frontend.enter_mobile') }}" required
                                                         oninput="this.value = this.value.replace(/[^0-9]/g, '')">

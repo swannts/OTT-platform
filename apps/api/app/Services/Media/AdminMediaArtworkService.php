@@ -35,8 +35,8 @@ class AdminMediaArtworkService implements AdminMediaArtworkServiceInterface
         if ($asset->processing_provider === 'bunny') {
             abort_unless(in_array($asset->status, ['processing', 'ready'], true), 409, 'No provider preview is available.');
             try {
-                $authorization = app(BunnyStreamProvider::class)->authorizePlayback($asset, (int) config('media_providers.bunny.preview_token_ttl', 300));
-                $thumbnail = app(BunnyStreamProvider::class)->authorizeFile($asset, 'thumbnail.jpg', (int) config('media_providers.bunny.preview_token_ttl', 300));
+                $authorization = app(BunnyStreamProvider::class)->authorizePlayback($asset, (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('preview_token_ttl'));
+                $thumbnail = app(BunnyStreamProvider::class)->authorizeFile($asset, 'thumbnail.jpg', (int) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('preview_token_ttl'));
             } catch (\Throwable $exception) {
                 Log::warning('Bunny administrator preview authorization failed.', ['media_asset_id' => $asset->id, 'exception' => $exception::class]);
 

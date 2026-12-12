@@ -505,6 +505,8 @@ Route::prefix('admin')->group(function () {
         Route::get('finance/reports', [\App\Http\Controllers\API\AdminFinanceController::class, 'report'])->middleware('explicit.permission:finance.reconciliation.view');
         Route::get('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceGatewayController::class, 'sslcommerzSettings'])->middleware('explicit.permission:finance.payments.view');
         Route::put('finance/sslcommerz/settings', [\App\Http\Controllers\API\AdminFinanceGatewayController::class, 'updateSslcommerzSettings'])->middleware('explicit.permission:settings.integrations.manage');
+        Route::get('settings/integrations', [\App\Http\Controllers\API\AdminIntegrationSettingsController::class, 'show'])->middleware('explicit.permission:settings.integrations.manage');
+        Route::put('settings/integrations', [\App\Http\Controllers\API\AdminIntegrationSettingsController::class, 'update'])->middleware('explicit.permission:settings.integrations.manage');
         Route::get('finance/refunds/{refund}/status', [\App\Http\Controllers\API\AdminFinanceRefundController::class, 'refundStatus'])->whereNumber('refund')->middleware('explicit.permission:finance.payments.view');
         Route::get('marketing/overview', [\App\Http\Controllers\API\AdminOperationsController::class, 'marketing'])->middleware('explicit.permission:marketing.campaigns.manage');
         Route::get('marketing/dashboard', [\App\Http\Controllers\API\AdminMarketingController::class, 'overview'])->middleware('explicit.permission:marketing.campaigns.manage');

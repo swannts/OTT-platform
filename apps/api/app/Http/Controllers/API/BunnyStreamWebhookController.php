@@ -16,7 +16,8 @@ final class BunnyStreamWebhookController extends Controller
     public function __invoke(BunnyStreamWebhookRequest $request, BunnyMediaSynchronizationService $sync): JsonResponse
     {
         $raw = $request->getContent();
-        $secret = (string) (config('media_providers.bunny.webhook_secret') ?: config('media_providers.bunny.read_only_api_key'));
+        $settings = app(\App\Services\Integrations\IntegrationSettingsService::class);
+        $secret = (string) ($settings->bunny('webhook_secret') ?: $settings->bunny('read_only_api_key'));
         abort_if($secret === '', 503, 'Bunny webhook verification is not configured.');
         abort_unless(
             $request->header('X-BunnyStream-Signature-Version') === 'v1'
@@ -33,7 +34,7 @@ final class BunnyStreamWebhookController extends Controller
         abort_unless(
             is_array($event)
             && ($event['IsLiveStreamWebhook'] ?? null) === false
-            && (string) ($event['VideoLibraryId'] ?? '') === (string) config('media_providers.bunny.library_id')
+            && (string) ($event['VideoLibraryId'] ?? '') === (string) app(\App\Services\Integrations\IntegrationSettingsService::class)->bunny('library_id')
             && filled($event['VideoGuid'] ?? null)
             && filled($event['EventId'] ?? null)
             && is_numeric($event['Status'] ?? null),

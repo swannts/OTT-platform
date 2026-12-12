@@ -43,9 +43,9 @@ return [
                 'data' => 'bussiness', // data type, string, int, boolean
                 'name' => 'helpline_number', // unique name for field
                 'label' => 'Contact Number', // you know what label it is
-                'rules' => 'required|min:2', // validation rule of laravel
+                'rules' => 'nullable|string|max:40', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' => '1234567890', // default value if you want
+                'value' => '', // Configure this value for the installation.
                 'datatype' => 'bussiness',
             ],
 
@@ -54,9 +54,9 @@ return [
                 'data' => 'bussiness', // data type, string, int, boolean
                 'name' => 'inquriy_email', // unique name for field
                 'label' => 'Email', // you know what label it is
-                'rules' => 'required|min:2', // validation rule of laravel
+                'rules' => 'nullable|email|max:254', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' => 'support@example.com', // default value if you want
+                'value' => '', // Configure this value for the installation.
                 'datatype' => 'bussiness',
             ],
             [
@@ -66,7 +66,7 @@ return [
                 'label' => 'Short Description', // you know what label it is
                 'rules' => 'required|min:2', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' => 'Dummy Text ', // default value if you want
+                'value' => 'Sacred Islamic Cinema & Mindful Streaming', // Product description.
                 'datatype' => 'bussiness',
             ],
             [
@@ -76,7 +76,7 @@ return [
                 'label' => 'Facebook URL', // you know what label it is
                 'rules' => 'nullable|url|max:191', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' =>  'https://www.facebook.com/iqonicdesign', // default value if you want
+                'value' => '', // Configure this value for the installation.
                 'datatype' => 'bussiness',
             ],
             [
@@ -86,7 +86,7 @@ return [
                 'label' => 'X (Twitter) URL', // you know what label it is
                 'rules' => 'nullable|url|max:191', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' => 'https://twitter.com/iqonicdesign', // default value if you want
+                'value' => '', // Configure this value for the installation.
                 'datatype' => 'bussiness',
             ], [
                 'type' => 'text', // input fields type
@@ -95,7 +95,7 @@ return [
                 'label' => 'Instagram URL', // you know what label it is
                 'rules' => 'nullable|url|max:191', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' => 'https://www.instagram.com/iqonicdesign', // default value if you want
+                'value' => '', // Configure this value for the installation.
                 'datatype' => 'bussiness',
             ], [
                 'type' => 'text', // input fields type
@@ -104,7 +104,7 @@ return [
                 'label' => 'YouTube URL', // you know what label it is
                 'rules' => 'nullable|url|max:191', // validation rule of laravel  max:191   url
                 'class' => '', // any class for input
-                'value' => 'https://www.youtube.com/c/IqonicDesign', // default value if you want
+                'value' => '', // Configure this value for the installation.
                 'datatype' => 'bussiness',
             ],
             [
@@ -1025,9 +1025,9 @@ return [
                 'data' => 'mail_config', // data type, string, int, boolean
                 'name' => 'email', // unique name for field
                 'label' => 'Email', // you know what label it is
-                'rules' => 'required|email', // validation rule of laravel
+                'rules' => 'nullable|email|max:254', // validation rule of laravel
                 'class' => '', // any class for input
-                'value' => 'info@example.com', // default value if you want
+                'value' => '', // Configure this value for the installation.
             ],
             [
                 'type' => 'text', // input fields type

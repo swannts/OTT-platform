@@ -27,7 +27,7 @@ final class MediaProviderManager
 
     public function defaultKey(): string
     {
-        return (string) config('media_providers.default', 'local');
+        return app(\App\Services\Integrations\IntegrationSettingsService::class)->defaultProvider();
     }
 
     public function for(string $key): MediaProvider
