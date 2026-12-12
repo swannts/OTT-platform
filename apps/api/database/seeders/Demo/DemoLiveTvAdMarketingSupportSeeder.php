@@ -255,6 +255,16 @@ final class DemoLiveTvAdMarketingSupportSeeder
 
         $ctx->entities['coupons'] = [['id' => $couponId, 'code' => $couponCode]];
 
+        if (Schema::hasTable('coupon_subscription_plan')) {
+            $paidPlanIds = DB::table('plan')->where('price', '>', 0)->pluck('id');
+            foreach ($paidPlanIds as $paidPlanId) {
+                DB::table('coupon_subscription_plan')->updateOrInsert(
+                    ['coupon_id' => $couponId, 'subscription_plan_id' => $paidPlanId],
+                    []
+                );
+            }
+        }
+
         $subs = $ctx->entities['subscriptions'] ?? [];
         foreach (array_slice($subs, 0, min(5, count($subs))) as $idx => $sub) {
             $tok = $ctx->deterministicUuid("coupon-res:{$sub['id']}");

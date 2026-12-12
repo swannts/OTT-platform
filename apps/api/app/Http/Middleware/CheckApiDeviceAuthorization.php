@@ -38,6 +38,17 @@ class CheckApiDeviceAuthorization
             if (!$token instanceof PersonalAccessToken) {
                 return $next($request);
             }
+
+            // Allow short-lived scoped device-management tokens issued on 406 device-limit
+            // responses to call device-logout / logout-all so customers can recover.
+            if (
+                $request->is('api/device-logout', 'api/logout-all')
+                && $token->can('device-sessions:manage')
+                && $token->name === 'device-management'
+            ) {
+                return $next($request);
+            }
+
             $deviceId = (string) $token->getKey();
             $deviceExists = Device::where('user_id', $user->id)
                 ->where('sanctum_token_id', $deviceId)

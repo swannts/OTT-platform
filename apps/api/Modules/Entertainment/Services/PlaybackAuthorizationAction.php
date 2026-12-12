@@ -5,7 +5,7 @@ namespace Modules\Entertainment\Services;
 use App\Models\MediaAsset;
 use App\Services\Media\DrmLicenseService;
 use App\Services\Media\MediaReadinessService;
-use App\Services\Playback\PlaybackDiagnosticRecorder;
+use App\Support\Playback\PlaybackDiagnosticRecorder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;

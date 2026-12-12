@@ -105,6 +105,7 @@ trait AuthTrait
             $user = User::create($arr);
         }
         $user->createOrUpdateProfileWithAvatar();
+        \Spatie\Permission\Models\Role::findOrCreate($user->user_type, 'web');
         $user->assignRole($user->user_type);
         $user->save();
         // event(new Registered($user));

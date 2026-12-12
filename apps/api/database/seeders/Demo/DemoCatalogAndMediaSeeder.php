@@ -133,6 +133,9 @@ final class DemoCatalogAndMediaSeeder
                     'description' => "{$theme[2]} (Synthetic demonstration title #{$i}).",
                     'description_bn' => "নূর ইসলামিক সিনেমার পরীক্ষামূলক ক্যাটালগ #{$i}।",
                     'movie_access' => $isPpv ? 'pay-per-view' : ($isFree ? 'free' : 'paid'),
+                    'plan_id' => (! $isPpv && ! $isFree)
+                        ? DB::table('plan')->where('level', '>=', 1)->orderBy('level')->value('id')
+                        : null,
                     'price' => $isPpv ? 149 : null,
                     'purchase_type' => $isPpv ? 'rental' : null,
                     'access_duration' => $isPpv ? 48 : null,
@@ -211,6 +214,7 @@ final class DemoCatalogAndMediaSeeder
                     'description' => "Multi-season educational series #{$s} (synthetic demo).",
                     'description_bn' => "বহু-সিজন শিক্ষামূলক সিরিজ #{$s}।",
                     'movie_access' => 'paid',
+                    'plan_id' => DB::table('plan')->where('level', '>=', 1)->orderBy('level')->value('id'),
                     'release_date' => $releaseDate,
                     'status' => 1,
                     'created_by' => $creator->getKey(),
