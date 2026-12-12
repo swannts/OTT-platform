@@ -6,28 +6,36 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
+import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
+import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
+import IconButton from '@mui/material/IconButton';
+import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
+import TableContainer from '@mui/material/TableContainer';
+import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
 import { KpiRowSkeleton, TableSkeletonRows } from 'src/components/skeletons';
-import { ActionButton } from 'src/components/status';
+import { ActionButton, StatusChip } from 'src/components/status';
+import { Iconify } from 'src/components/iconify';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { AnalyticsSeriesChart } from 'src/features/analytics/components/AnalyticsWidgets';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
@@ -53,6 +61,29 @@ const money = (amount, currency) => {
     return value < 0 ? `-৳${formatted}` : `৳${formatted}`;
   }
   return `${currency || 'UNRECORDED'} ${value < 0 ? '-' : ''}${formatted}`;
+};
+
+const paymentMethodLabel = (method) => {
+  const value = String(method || '').trim();
+  if (!value) return '';
+  const normalized = value.toLowerCase().replace(/[\s_-]+/g, '');
+  const known = {
+    bkash: 'bKash',
+    nagad: 'Nagad',
+    rocket: 'Rocket',
+    upay: 'Upay',
+    visa: 'Visa',
+    mastercard: 'Mastercard',
+    amex: 'American Express',
+    americanexpress: 'American Express',
+  };
+  return known[normalized] || value.replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
+
+const displayDate = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
 };
 
 const SslConfigSchema = zod.object({
@@ -89,9 +120,13 @@ export function FinanceOperationsPage() {
   const [search, setSearch] = useState('');
   const [gateway, setGateway] = useState('');
   const [status, setStatus] = useState('');
+  const [paymentPage, setPaymentPage] = useState(0);
+  const [paymentPerPage, setPaymentPerPage] = useState(10);
+  const [paymentActionMenu, setPaymentActionMenu] = useState({ anchorEl: null, payment: null });
   const [sslConfig, setSslConfig] = useState(null);
   const [localLoading, setLocalLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [checkingRefundId, setCheckingRefundId] = useState(null);
   const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -116,8 +151,10 @@ export function FinanceOperationsPage() {
 
   const overview = canViewPayments ? overviewState.data : null;
   const payments = canViewPayments ? (transactionsState.data?.data || []) : [];
+  const paymentTotal = canViewPayments ? Number(transactionsState.data?.total || 0) : 0;
   const refunds = canViewPayments ? (refundsState.data?.data || []) : [];
-  const loading = localLoading || overviewState.loading || transactionsState.loading || refundsState.loading;
+  const loading = localLoading || overviewState.loading || refundsState.loading;
+  const transactionsLoading = localLoading || transactionsState.loading;
   const error = localError || (canViewPayments ? (overviewState.error || transactionsState.error || refundsState.error) : '');
 
   const loadFinance = useCallback(async () => {
@@ -125,7 +162,6 @@ export function FinanceOperationsPage() {
     const tasks = [];
     if (canViewPayments) {
       tasks.push(dispatch(fetchFinanceOverview()).unwrap());
-      tasks.push(dispatch(fetchFinanceTransactions({ search: search || undefined, gateway: gateway || undefined, status: status || undefined, per_page: 50 })).unwrap());
       tasks.push(dispatch(fetchFinanceRefunds({ per_page: 50 })).unwrap());
       tasks.push(financeApi.disputes().then((value) => { result.disputes = value.data || []; }));
       tasks.push(financeApi.failedEvents().then((value) => { result.failedEvents = value; }));
@@ -138,7 +174,7 @@ export function FinanceOperationsPage() {
     }
     await Promise.all(tasks);
     return result;
-  }, [canReconcile, canViewPayments, dispatch, gateway, search, status]);
+  }, [canReconcile, canViewPayments, dispatch]);
 
   const applyFinance = useCallback((result) => {
     setDisputes(result.paymentsEnabled ? result.disputes : []);
@@ -161,13 +197,24 @@ export function FinanceOperationsPage() {
     setLocalLoading(true);
     setLocalError('');
     try {
-      applyFinance(await loadFinance());
+      const [result] = await Promise.all([
+        loadFinance(),
+        canViewPayments
+          ? dispatch(fetchFinanceTransactions({ search: search || undefined, gateway: gateway || undefined, status: status || undefined, page: paymentPage + 1, per_page: paymentPerPage })).unwrap()
+          : Promise.resolve(),
+      ]);
+      applyFinance(result);
     } catch (cause) {
       setLocalError(typeof cause === 'string' ? cause : errorText(cause));
     } finally {
       setLocalLoading(false);
     }
-  }, [applyFinance, loadFinance]);
+  }, [applyFinance, canViewPayments, dispatch, gateway, loadFinance, paymentPage, paymentPerPage, search, status]);
+
+  useEffect(() => {
+    if (!canViewPayments) return;
+    dispatch(fetchFinanceTransactions({ search: search || undefined, gateway: gateway || undefined, status: status || undefined, page: paymentPage + 1, per_page: paymentPerPage }));
+  }, [canViewPayments, dispatch, gateway, paymentPage, paymentPerPage, search, status]);
 
   useEffect(() => {
     if (!canAccess) return undefined;
@@ -307,12 +354,15 @@ export function FinanceOperationsPage() {
   });
 
   const checkRefundStatus = async (refund) => {
-    setBusy(true); setLocalError(''); setNotice('');
+    setCheckingRefundId(refund.id); setLocalError(''); setNotice('');
     try {
       const data = await financeApi.refundStatus(refund.id);
-      setNotice(`SSLCOMMERZ refund ${data.provider_refund_id}: ${data.provider_status}`);
+      await dispatch(fetchFinanceRefunds({ per_page: 50 })).unwrap();
+      const providerStatus = String(data?.provider_status || 'unknown').replaceAll('_', ' ');
+      const localStatus = String(data?.local_status || refund.status || 'unknown').replaceAll('_', ' ');
+      setNotice(`SSLCOMMERZ reports refund ${data?.provider_refund_id || refund.provider_refund_id} as ${providerStatus}. Local refund status: ${localStatus}.`);
     } catch (cause) { setLocalError(errorText(cause)); }
-    finally { setBusy(false); }
+    finally { setCheckingRefundId(null); }
   };
 
   const manuallyReconcileRefund = async (refund) => {
@@ -359,6 +409,22 @@ export function FinanceOperationsPage() {
     finally { setBusy(false); }
   };
 
+  const revenueRows = report?.payments || [];
+  const revenueCategories = [...new Set(revenueRows.map((row) => row.settlement_day).filter(Boolean))].sort();
+  const revenueGroups = new Map();
+  revenueRows.forEach((row) => {
+    const gatewayName = row.gateway || 'Unknown gateway';
+    const currencyName = row.currency || 'Unrecorded currency';
+    const key = `${gatewayName} · ${currencyName}`;
+    if (!revenueGroups.has(key)) revenueGroups.set(key, new Map());
+    const days = revenueGroups.get(key);
+    days.set(row.settlement_day, (days.get(row.settlement_day) || 0) + Number(row.gross_minor || 0));
+  });
+  const revenueSeries = [...revenueGroups.entries()].map(([name, days]) => ({
+    name,
+    data: revenueCategories.map((day) => days.get(day) || 0),
+  }));
+
   if (!canAccess) return <DashboardContent><Alert severity="error">You do not have permission to access finance operations.</Alert></DashboardContent>;
 
   return (
@@ -401,25 +467,42 @@ export function FinanceOperationsPage() {
           <Form methods={filterMethods}>
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
               <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
-              <Field.Text name="search" size="small" label="Search reference or customer" fullWidth={false} onChange={(event) => { filterMethods.setValue('search', event.target.value); setLocalError(''); setSearch(event.target.value); }} />
-              <Field.Select name="gateway" size="small" label="Gateway" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('gateway', event.target.value); setLocalError(''); setGateway(event.target.value); }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
-              <Field.Select name="status" size="small" label="Status" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('status', event.target.value); setLocalError(''); setStatus(event.target.value); }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+              <Field.Text name="search" size="small" label="Search reference or customer" fullWidth={false} onChange={(event) => { filterMethods.setValue('search', event.target.value); setLocalError(''); setPaymentPage(0); setSearch(event.target.value); }} />
+              <Field.Select name="gateway" size="small" label="Gateway" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('gateway', event.target.value); setLocalError(''); setPaymentPage(0); setGateway(event.target.value); }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+              <Field.Select name="status" size="small" label="Status" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('status', event.target.value); setLocalError(''); setPaymentPage(0); setStatus(event.target.value); }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
               {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
             </Stack>
           </Form>
-          {!loading && payments.length === 0 ? <Typography color="text.secondary">No payment records matched these filters.</Typography> : (
-            <Table size="small"><TableHead><TableRow><TableCell>Reference</TableCell><TableCell>Customer</TableCell><TableCell>Purchase</TableCell><TableCell>Gateway</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell>Source</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-              <TableBody>{loading ? <TableSkeletonRows columns={8} rows={5} hasAction statusCol={5} /> : payments.map((payment) => <TableRow key={`${payment.source}-${payment.source_id}`} hover>
-                <TableCell>{payment.provider_reference || `record-${payment.source_id}`}</TableCell><TableCell>{payment.user_name || `#${payment.user_id}`}<Typography display="block" variant="caption" color="text.secondary">{payment.user_email}</Typography></TableCell><TableCell>{payment.purchase_type}</TableCell><TableCell>{payment.gateway}</TableCell><TableCell>{money(payment.amount, payment.currency)}</TableCell><TableCell>{payment.status}</TableCell><TableCell>{payment.source.replaceAll('_', ' ')}</TableCell>
-                <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><ActionButton action="details" onClick={() => openPayment(payment)}>Details</ActionButton>{payment.verified_payment_id && canViewInvoices && <ActionButton action="open" disabled={busy} onClick={() => openInvoice(payment)}>Invoice</ActionButton>}{payment.risk_refund_action && canApproveRefund && <ActionButton action="refund" disabled={busy} onClick={() => markRiskRejectedForRefund(payment)}>Mark for refund</ActionButton>}{payment.refundable && canRequestRefund && <ActionButton action="refund" onClick={() => { refundMethods.reset({ amount: payment.amount ?? '', reason: '' }); setRefundTarget(payment); }}>Request refund</ActionButton>}{payment.verified_payment_id && canReconcile && <ActionButton action="reconcile" disabled={busy} onClick={() => reconcilePayment(payment)}>Reconcile</ActionButton>}</Stack></TableCell>
-              </TableRow>)}</TableBody>
+          <TableContainer sx={{ overflowX: 'auto' }}>
+            <Table size="small" sx={{ minWidth: 980 }}>
+              <TableHead><TableRow>
+                <TableCell sx={{ width: 220 }}>Reference</TableCell><TableCell sx={{ minWidth: 200 }}>Customer</TableCell><TableCell>Purchase</TableCell><TableCell>Gateway</TableCell><TableCell align="right">Amount</TableCell><TableCell>Status</TableCell><TableCell>Source</TableCell><TableCell align="right" sx={{ width: 64 }}>Actions</TableCell>
+              </TableRow></TableHead>
+              <TableBody>
+                {transactionsLoading ? <TableSkeletonRows columns={8} rows={5} hasAction statusCol={5} /> : payments.length === 0 ? (
+                  <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}><Typography color="text.secondary">No payment records matched these filters.</Typography></TableCell></TableRow>
+                ) : payments.map((payment) => <TableRow key={`${payment.source}-${payment.source_id}`} hover>
+                  <TableCell sx={{ maxWidth: 220, overflowWrap: 'anywhere' }}><Typography variant="body2" fontWeight={600}>{payment.provider_reference || `record-${payment.source_id}`}</Typography></TableCell>
+                  <TableCell>{payment.user_name || `#${payment.user_id}`}<Typography display="block" variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{payment.user_email || 'Email unavailable'}</Typography></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{payment.purchase_type?.replaceAll('_', ' ') || '—'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2" fontWeight={600}>{paymentMethodLabel(payment.payment_method) || 'Not reported'}</Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'capitalize' }}>{payment.gateway || '—'} gateway</Typography>
+                  </TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{money(payment.amount, payment.currency)}</TableCell>
+                  <TableCell><StatusChip status={payment.status} /></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>{payment.source?.replaceAll('_', ' ') || '—'}</TableCell>
+                  <TableCell align="right"><IconButton size="small" aria-label={`Actions for ${payment.provider_reference || `payment ${payment.source_id}`}`} disabled={busy} onClick={(event) => setPaymentActionMenu({ anchorEl: event.currentTarget, payment })}><Iconify icon="solar:menu-dots-bold" /></IconButton></TableCell>
+                </TableRow>)}
+              </TableBody>
             </Table>
-          )}
+          </TableContainer>
+          <TablePagination component="div" count={paymentTotal} page={paymentPage} rowsPerPage={paymentPerPage} rowsPerPageOptions={[10, 25, 50]} onPageChange={(_event, nextPage) => setPaymentPage(nextPage)} onRowsPerPageChange={(event) => { setPaymentPerPage(Number(event.target.value)); setPaymentPage(0); }} />
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Refund requests</Typography>
           {!loading && refunds.length === 0 ? <Typography color="text.secondary">No refund requests.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Requester</TableCell><TableCell>Amount</TableCell><TableCell>Reason</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-            <TableBody>{loading ? <TableSkeletonRows columns={6} rows={4} hasAction statusCol={4} /> : refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}{refund.failure_code === 'provider_refund_evidence_incomplete' && <Typography variant="caption" display="block" color="warning.main">Evidence needs review</Typography>}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>{canApproveRefund && refund.status === 'pending' && <><ActionButton action="reject" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</ActionButton></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && !(refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source))) && <ActionButton action={refund.status === 'processing' ? 'retry' : 'complete'} disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</ActionButton>}{canApproveRefund && refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source)) && <ActionButton action="review" disabled={busy} onClick={() => manuallyReconcileRefund(refund)}>Reconcile with evidence</ActionButton>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <ActionButton action="inspect" disabled={busy} onClick={() => checkRefundStatus(refund)}>Check status</ActionButton>}</Stack></TableCell></TableRow>)}</TableBody>
+            <TableBody>{loading ? <TableSkeletonRows columns={6} rows={4} hasAction statusCol={4} /> : refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}{refund.failure_code === 'provider_refund_evidence_incomplete' && <Typography variant="caption" display="block" color="warning.main">Evidence needs review</Typography>}</TableCell><TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>{canApproveRefund && refund.status === 'pending' && <><ActionButton action="reject" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</ActionButton></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && !(refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source))) && <ActionButton action={refund.status === 'processing' ? 'retry' : 'complete'} disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</ActionButton>}{canApproveRefund && refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source)) && <ActionButton action="review" disabled={busy} onClick={() => manuallyReconcileRefund(refund)}>Reconcile with evidence</ActionButton>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <ActionButton action="inspect" disabled={busy || checkingRefundId === refund.id} onClick={() => checkRefundStatus(refund)}>{checkingRefundId === refund.id ? 'Checking…' : 'Check status'}</ActionButton>}</Stack></TableCell></TableRow>)}</TableBody>
           </Table>}
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
@@ -438,13 +521,43 @@ export function FinanceOperationsPage() {
             </Stack>
             <Typography>Verified fulfillments missing a payment ledger: {reconciliation?.verified_fulfillments_missing_ledger ?? '—'}</Typography><Typography>Open disputes: {reconciliation?.open_disputes ?? '—'}</Typography><Typography>Provider checks compare verified amount, currency, and status. Refund matching is shown where the provider exposes refunded totals.</Typography>
           </CardContent></Card></Grid>
-          <Grid item xs={12} md={6}><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Revenue report</Typography>{!report?.payments?.length ? <Typography color="text.secondary">No verified revenue in the selected period.</Typography> : report.payments.map((row) => <Stack key={`${row.settlement_day}-${row.gateway}-${row.currency}`} direction="row" justifyContent="space-between"><Typography variant="body2">{row.settlement_day} · {row.gateway} · {row.currency}</Typography><Typography variant="body2">Gross {row.gross_minor} minor units</Typography></Stack>)}<Typography variant="caption" color="text.secondary">Amounts are grouped by payment currency; this is a ledger report, not a provider payout statement.</Typography></CardContent></Card></Grid>
+          <Grid item xs={12} md={6}>
+            <AnalyticsSeriesChart
+              title="Revenue report"
+              subheader="Daily gross collected by gateway and currency. Values are minor currency units."
+              type="area"
+              allowTypeSwitch
+              categories={revenueCategories}
+              series={revenueSeries}
+              height={280}
+              unit="minor units"
+              valueFormatter={(value) => Number(value || 0).toLocaleString()}
+              emptyText="No verified revenue in the selected period."
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+              Amounts are grouped by payment currency; this is a ledger report, not a provider payout statement.
+            </Typography>
+          </Grid>
         </Grid>}
         {canReconcile && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Recent provider reconciliation runs</Typography>
           {!loading && reconciliationHistory.length === 0 ? <Typography color="text.secondary">No provider checks have been recorded.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Provider status</TableCell><TableCell>Result</TableCell><TableCell>Amount</TableCell><TableCell>Refund comparison</TableCell><TableCell>Checked by</TableCell><TableCell>Time</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={7} rows={4} hasAction={false} statusCol={2} /> : reconciliationHistory.map((run) => <TableRow key={run.id}><TableCell>{run.gateway} · {run.provider_reference}</TableCell><TableCell>{run.provider_status || '—'}</TableCell><TableCell>{run.result}</TableCell><TableCell>{run.provider_amount_minor === null ? '—' : `${run.provider_amount_minor} ${run.provider_currency}`}</TableCell><TableCell>{run.refunds_match === null ? 'not available' : run.refunds_match ? 'matched' : `mismatch (${run.local_refunded_minor} vs ${run.provider_refunded_minor})`}</TableCell><TableCell>{[run.performer_first_name, run.performer_last_name].filter(Boolean).join(' ') || run.performer_email || '—'}</TableCell><TableCell>{new Date(run.created_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table>}
         </CardContent></Card>}
       </Stack>
+
+      <Menu
+        anchorEl={paymentActionMenu.anchorEl}
+        open={Boolean(paymentActionMenu.anchorEl)}
+        onClose={() => setPaymentActionMenu({ anchorEl: null, payment: null })}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <MenuItem onClick={() => { const payment = paymentActionMenu.payment; setPaymentActionMenu({ anchorEl: null, payment: null }); if (payment) openPayment(payment); }}>View details</MenuItem>
+        {paymentActionMenu.payment?.verified_payment_id && canViewInvoices && <MenuItem disabled={busy} onClick={() => { const payment = paymentActionMenu.payment; setPaymentActionMenu({ anchorEl: null, payment: null }); openInvoice(payment); }}>Download invoice</MenuItem>}
+        {paymentActionMenu.payment?.risk_refund_action && canApproveRefund && <MenuItem disabled={busy} onClick={() => { const payment = paymentActionMenu.payment; setPaymentActionMenu({ anchorEl: null, payment: null }); markRiskRejectedForRefund(payment); }}>Mark for refund</MenuItem>}
+        {paymentActionMenu.payment?.refundable && canRequestRefund && <MenuItem onClick={() => { const payment = paymentActionMenu.payment; setPaymentActionMenu({ anchorEl: null, payment: null }); refundMethods.reset({ amount: payment.amount ?? '', reason: '' }); setRefundTarget(payment); }}>Request refund</MenuItem>}
+        {paymentActionMenu.payment?.verified_payment_id && canReconcile && <MenuItem disabled={busy} onClick={() => { const payment = paymentActionMenu.payment; setPaymentActionMenu({ anchorEl: null, payment: null }); reconcilePayment(payment); }}>Reconcile payment</MenuItem>}
+      </Menu>
 
       <Dialog open={Boolean(refundTarget)} onClose={() => !busy && setRefundTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>Request refund</DialogTitle>
@@ -456,10 +569,58 @@ export function FinanceOperationsPage() {
         </Stack></DialogContent><DialogActions><Button onClick={() => setRefundTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Submitting…' : 'Submit for approval'}</Button></DialogActions></Form>
       </Dialog>
       <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth="md">
-        <DialogTitle>Payment details</DialogTitle><DialogContent><Stack spacing={1} sx={{ pt: 1 }}>
-          {selected?.payment && Object.entries(selected.payment).map(([key, value]) => <Stack key={key} direction="row" justifyContent="space-between" spacing={2}><Typography variant="body2" color="text.secondary">{key.replaceAll('_', ' ')}</Typography><Typography variant="body2">{typeof value === 'object' ? JSON.stringify(value) : String(value ?? '—')}</Typography></Stack>)}
-          {selected?.refunds?.length > 0 && <Typography variant="subtitle2" sx={{ mt: 2 }}>Refunds: {selected.refunds.length}</Typography>}
-        </Stack></DialogContent><DialogActions><Button onClick={() => setSelected(null)}>Close</Button></DialogActions>
+        <DialogTitle sx={{ pb: 1 }}>Payment details</DialogTitle>
+        <DialogContent>
+          {selected?.payment && (() => {
+            const payment = selected.payment;
+            const customer = payment.user || {};
+            const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(' ') || customer.full_name || selected.payment.user_name || 'Customer unavailable';
+            const method = paymentMethodLabel(payment.payment_method);
+            const purchaseType = payment.purchase_type?.replaceAll('_', ' ') || '—';
+            const Detail = ({ label, value, secondary }) => <Box sx={{ minWidth: 0 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.45 }}>{label}</Typography>
+              <Typography variant="body2" sx={{ mt: 0.35, fontWeight: 600, overflowWrap: 'anywhere' }}>{value || '—'}</Typography>
+              {secondary && <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{secondary}</Typography>}
+            </Box>;
+            return <Stack spacing={2.5} sx={{ pt: 1 }}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="h5" fontWeight={700}>{money(payment.amount, payment.currency)}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{payment.provider_reference || 'Reference unavailable'}</Typography>
+                </Box>
+                <Chip label={payment.status || 'Unknown'} color={payment.status === 'paid' ? 'success' : 'default'} size="small" sx={{ textTransform: 'capitalize', fontWeight: 600 }} />
+              </Stack>
+              <Card variant="outlined"><CardContent>
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Customer & purchase</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={12} sm={6}><Detail label="Customer" value={customerName} secondary={customer.email || selected.payment.user_email} /></Grid>
+                  <Grid item xs={6} sm={3}><Detail label="Purchase" value={purchaseType} /></Grid>
+                  <Grid item xs={6} sm={3}><Detail label="Purchase reference" value={payment.purchase_id} /></Grid>
+                </Grid>
+              </CardContent></Card>
+              <Card variant="outlined"><CardContent>
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Payment channel</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={6} sm={4}><Detail label="Payment method" value={method || 'Not reported by provider'} secondary={payment.gateway === 'sslcommerz' && !method ? 'SSLCOMMERZ did not return a channel for this transaction.' : null} /></Grid>
+                  <Grid item xs={6} sm={4}><Detail label="Gateway" value={payment.gateway?.toUpperCase() || '—'} /></Grid>
+                  <Grid item xs={6} sm={4}><Detail label="Currency" value={payment.currency} /></Grid>
+                  {payment.provider_transaction_id && <Grid item xs={12}><Detail label="Provider transaction ID" value={payment.provider_transaction_id} /></Grid>}
+                </Grid>
+              </CardContent></Card>
+              <Card variant="outlined"><CardContent>
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Record</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={6} sm={3}><Detail label="Payment ID" value={payment.id} /></Grid>
+                  <Grid item xs={6} sm={3}><Detail label="Amount (minor units)" value={payment.amount_minor} /></Grid>
+                  <Grid item xs={12} sm={3}><Detail label="Created" value={displayDate(payment.created_at)} /></Grid>
+                  <Grid item xs={12} sm={3}><Detail label="Fulfilled" value={displayDate(payment.fulfilled_at)} /></Grid>
+                </Grid>
+              </CardContent></Card>
+              {(selected.refunds?.length > 0 || selected.disputes?.length > 0) && <Typography variant="body2" color="text.secondary">{selected.refunds?.length || 0} refund record(s) · {selected.disputes?.length || 0} dispute(s)</Typography>}
+            </Stack>;
+          })()}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setSelected(null)}>Close</Button></DialogActions>
       </Dialog>
     </DashboardContent>
   );

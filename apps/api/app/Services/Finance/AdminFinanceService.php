@@ -179,6 +179,7 @@ final class AdminFinanceService implements AdminFinanceServiceInterface
             'source_id' => $row->source_id,
             'verified_payment_id' => $row->verified_payment_id ? (int) $row->verified_payment_id : null,
             'gateway' => $row->gateway,
+            'payment_method' => $row->payment_method ?? null,
             'provider_reference' => $row->provider_reference,
             'user_id' => $row->user_id ? (int) $row->user_id : null,
             'user_name' => $row->user_name,
@@ -203,6 +204,8 @@ final class AdminFinanceService implements AdminFinanceServiceInterface
         return [
             'id' => $payment->id,
             'gateway' => $payment->gateway,
+            'payment_method' => $payment->card_type,
+            'provider_transaction_id' => $payment->bank_tran_id,
             'provider_reference' => $payment->provider_reference,
             'user' => $payment->user?->only(['id', 'first_name', 'last_name', 'full_name', 'email']),
             'purchase_type' => $payment->purchase_type,
