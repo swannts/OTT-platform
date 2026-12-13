@@ -39,14 +39,25 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { Iconify } from 'src/components/iconify';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import {
+  archiveCoupon as archiveCouponThunk,
+  archiveSubscriptionPlan,
+  cancelSubscriptionAtPeriodEnd,
+  createCoupon,
+  createSubscriptionPlan,
+  createTrialPolicy,
   fetchCoupons,
+  fetchSubscriberDetail,
   fetchSubscribers,
   fetchSubscriptionPerformance,
   fetchSubscriptionPlans,
+  fetchSubscriptionPricingOptions,
   fetchTrialPolicies,
   selectSubscriptions,
+  simulateSubscriptionEntitlements,
+  updateCoupon,
+  updateSubscriptionPlan,
+  updateTrialPolicy,
 } from 'src/store/slices/subscriptionsSlice';
-import { subscriptionsApi } from './subscriptions.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
@@ -90,7 +101,7 @@ const emptyTrialPolicy = {
 const defaultSubscriberFilters = { search: '', status: '', lifecycle: '', plan_id: '', from: '', to: '' };
 const defaultSimulation = { plan_id: '', required_plan_level: 1, profile_count: 1, device_count: 1, stream_count: 1, requested_video_quality: '720' };
 
-const errorMessage = (error) => error?.response?.data?.message || 'The subscription request could not be completed.';
+const errorMessage = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The subscription request could not be completed.');
 const numberOrNull = (value) => (value === '' || value === null || value === undefined || Number(value) === 0 ? null : Number(value));
 
 const PlanSchema = zod.object({
@@ -232,7 +243,7 @@ export function SubscriptionManagementPage() {
     const [, , pricingOptionsResponse] = await Promise.all([
       dispatch(fetchSubscriptionPlans({ per_page: 100 })).unwrap(),
       dispatch(fetchSubscriptionPerformance()).unwrap(),
-      subscriptionsApi.pricingOptions(),
+      dispatch(fetchSubscriptionPricingOptions()).unwrap(),
     ]);
     if (canViewSubscribers) {
       await dispatch(fetchSubscribers({
@@ -317,8 +328,8 @@ export function SubscriptionManagementPage() {
       },
     };
     try {
-      if (editing?.id) await subscriptionsApi.updatePlan(editing.id, values);
-      else await subscriptionsApi.createPlan(values);
+      if (editing?.id) await dispatch(updateSubscriptionPlan({ id: editing.id, payload: values })).unwrap();
+      else await dispatch(createSubscriptionPlan(values)).unwrap();
       setEditing(null); setNotice(editing?.id ? 'Plan updated.' : 'Plan created.'); await refresh();
     } catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
@@ -327,7 +338,7 @@ export function SubscriptionManagementPage() {
   const archive = async (plan) => {
     if (!window.confirm(`Archive ${plan.name}? Existing subscribers keep their saved entitlement snapshot.`)) return;
     setBusy(true); setLocalError(''); setNotice('');
-    try { await subscriptionsApi.archivePlan(plan.id); setNotice(`${plan.name} archived.`); await refresh(); }
+    try { await dispatch(archiveSubscriptionPlan(plan.id)).unwrap(); setNotice(`${plan.name} archived.`); await refresh(); }
     catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
   };
@@ -335,14 +346,14 @@ export function SubscriptionManagementPage() {
   const runSimulation = simulationMethods.handleSubmit(async (data) => {
     setSimulationResult(null); setLocalError(''); setSimulating(true);
     try {
-      const response = await subscriptionsApi.simulate({
+      const response = await dispatch(simulateSubscriptionEntitlements({
         plan_id: Number(data.plan_id),
         required_plan_level: Number(data.required_plan_level),
         profile_count: Number(data.profile_count),
         device_count: Number(data.device_count),
         stream_count: Number(data.stream_count),
         requested_video_quality: Number(data.requested_video_quality),
-      });
+      })).unwrap();
       setSimulationResult(response.data);
     } catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setSimulating(false); }
@@ -363,8 +374,8 @@ export function SubscriptionManagementPage() {
       subscription_plan_ids: (data.subscription_plan_ids || []).filter(Boolean).map(Number),
     };
     try {
-      if (editingCoupon?.id) await subscriptionsApi.updateCoupon(editingCoupon.id, values);
-      else await subscriptionsApi.createCoupon(values);
+      if (editingCoupon?.id) await dispatch(updateCoupon({ id: editingCoupon.id, payload: values })).unwrap();
+      else await dispatch(createCoupon(values)).unwrap();
       setEditingCoupon(null); setNotice(editingCoupon?.id ? 'Coupon updated.' : 'Coupon created.'); await refresh();
     } catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
@@ -373,7 +384,7 @@ export function SubscriptionManagementPage() {
   const archiveCoupon = async (coupon) => {
     if (!window.confirm(`Deactivate coupon ${coupon.code}? Existing redemptions remain recorded.`)) return;
     setBusy(true); setLocalError('');
-    try { await subscriptionsApi.archiveCoupon(coupon.id); setNotice(`${coupon.code} deactivated.`); await refresh(); }
+    try { await dispatch(archiveCouponThunk(coupon.id)).unwrap(); setNotice(`${coupon.code} deactivated.`); await refresh(); }
     catch (cause) { setLocalError(errorMessage(cause)); }
     finally { setBusy(false); }
   };
@@ -381,7 +392,7 @@ export function SubscriptionManagementPage() {
   const openSubscriberDetail = async (subscriber) => {
     setSelectedSubscriber(subscriber);
     try {
-      const response = await subscriptionsApi.subscriber(subscriber.id);
+      const response = await dispatch(fetchSubscriberDetail(subscriber.id)).unwrap();
       if (response?.data) setSelectedSubscriber(response.data);
     } catch {
       // Keep list row summary if detail endpoint is unavailable
@@ -392,7 +403,7 @@ export function SubscriptionManagementPage() {
     if (!cancelTarget) return;
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      await subscriptionsApi.cancelAtPeriodEnd(cancelTarget.id);
+      await dispatch(cancelSubscriptionAtPeriodEnd(cancelTarget.id)).unwrap();
       setNotice(`Subscription #${cancelTarget.id} scheduled for cancellation at period end.`);
       setCancelTarget(null);
       await refresh();
@@ -415,8 +426,8 @@ export function SubscriptionManagementPage() {
       description: data.description || null,
     };
     try {
-      if (editingTrialPolicy.id) await subscriptionsApi.updateTrialPolicy(editingTrialPolicy.id, payload);
-      else await subscriptionsApi.createTrialPolicy(payload);
+      if (editingTrialPolicy.id) await dispatch(updateTrialPolicy({ id: editingTrialPolicy.id, payload })).unwrap();
+      else await dispatch(createTrialPolicy(payload)).unwrap();
       setEditingTrialPolicy(null);
       setNotice(editingTrialPolicy.id ? 'Trial policy updated.' : 'Trial policy created.');
       await refresh();

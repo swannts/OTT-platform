@@ -1,50 +1,49 @@
 # Media processing architecture
 
-Laravel persists each processing request in `media_processing_jobs` and
-publishes the existing `media.transcode.requested` RabbitMQ event. The Go
-worker consumes that contract; event names, routing keys, retry/DLX behavior,
-and module identity remain unchanged.
+Laravel persists each request in `media_processing_jobs` and dispatches a
+`ProcessMediaTranscode` Laravel queue job. The database row remains the source
+of truth for admin progress, retry, cancellation, and failure reporting.
 
 ## Job lifecycle
 
 Jobs record `queued`, `processing`, `completed`, `failed`, or `cancelled`
 status, attempts, maximum attempts, an ownership token, worker name, stage,
-progress, timestamps, and sanitized failure information. A worker claims a
-queued job or a stale processing lease with a conditional update. Heartbeats
-and completion updates require the same processing token, preventing a stale
-worker from overwriting a newer attempt. Cancellation changes job state in the
-API; the worker observes loss of its lease and cancels FFmpeg work. Outputs
+progress, timestamps, and sanitized failure information. A queue job claims
+the row under a transaction and records a unique processing token. Heartbeats
+and completion updates require that same token, preventing an old attempt from
+overwriting a newer one. Cancellation changes job state in the API. Outputs
 remain job-specific until processing completes.
 
-The worker probes source media, builds source-aware HLS variants and DASH,
-includes external audio/subtitle tracks, and generates a poster. It never
-upscales above the source height. The configured default rendition heights are
-360p, 720p, and 1080p; the bitrate map can include other heights, but those
-heights are not enabled unless selected in the configured ladder. Codec output
-is H.264/AAC. Reported progress is a stage estimate, not FFmpeg frame-level
-completion.
+The Laravel job probes source media, builds source-aware HLS variants and DASH,
+includes external audio/subtitle tracks, and generates a poster. It does not
+upscale above the source height. Default rendition heights are 360p, 720p, and
+1080p; progress is a stage estimate rather than FFmpeg frame-level completion.
+Generated files are stored on the asset's private or supported S3-compatible
+disk. An asset is marked ready after its outputs are stored, then awaits manual
+quality review.
 
-## Configuration
+## Configuration and operations
 
-- `WORKER_TRANSCODE_HEIGHTS`: comma-separated unique supported heights; default
+- `MEDIA_TRANSCODE_HEIGHTS`: comma-separated target heights; default
   `360,720,1080`.
-- `WORKER_TRANSCODE_BITRATES`: comma-separated `height=kbps` entries. Defaults
-  include profiles through 2160p, but only selected ladder heights are used.
-- `WORKER_H264_PRESET`: validated H.264 encoder preset; default `veryfast`.
+- `MEDIA_H264_PRESET`: FFmpeg H.264 preset; default `veryfast`.
+- `FFMPEG_BINARY` and `FFPROBE_BINARY`: executable paths; default to `ffmpeg`
+  and `ffprobe`.
+- `MEDIA_QUEUE_CONNECTION`: defaults to `database` locally and `redis` in the
+  production Compose file.
+- `HLS_ENCRYPTION_KEY_HEX` and `HLS_ENCRYPTION_KEY_URL`: optional AES-128 HLS
+  segment encryption; configure both together and keep the key in deployment
+  secrets.
+- `QUEUE_RETRY_AFTER`: media queue visibility timeout; it must exceed the
+  media worker's 21,600-second timeout; default `21660`.
 
-The worker currently reads private local files from its mounted storage path.
-It rejects asset disks other than `private`; remote object storage is not yet
-supported by this worker.
+Compose runs separate ordinary and media queue workers so long transcodes do
+not hold up regular jobs. The scheduler runs Laravel's `schedule:work`. The API
+image includes FFmpeg and ffprobe. Admin operations health aggregates queue
+backlog and failed jobs.
 
-## Operational limits
-
-The admin queue page is paginated, filters by status, shows stage/progress,
-worker, attempts, and sanitized failure detail, and polls at a 10-second
-interval only while visible active work exists. Authorized users can cancel
-active jobs. Retry remains exposed from the asset library for eligible failed
-jobs. Priority adjustment, recovery tooling for arbitrary interrupted jobs,
-date/type filters, queue wait and execution durations are not implemented.
-
-No video transcoding, Go tests, vet, builds, or runtime worker checks were run
-for this implementation. Validate worker/database schema compatibility and
-HLS/DASH output in the deferred verification session.
+Commercial DRM packaging is currently unsupported by the Laravel transcode
+job. DRM-required assets fail closed with `drm_packager_unavailable`; they are
+not published without encryption. Optional AES-128 HLS encryption does not
+replace commercial DRM. No local or production database migration is performed
+as part of this queue-runtime change.

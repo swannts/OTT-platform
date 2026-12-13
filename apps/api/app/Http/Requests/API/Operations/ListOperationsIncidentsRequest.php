@@ -17,7 +17,7 @@ final class ListOperationsIncidentsRequest extends FormRequest
         return [
             'status' => ['sometimes', Rule::in(['open', 'acknowledged', 'resolved'])],
             'severity' => ['sometimes', Rule::in(['low', 'medium', 'high', 'critical'])],
-            'service' => ['sometimes', Rule::in(['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'])],
+            'service' => ['sometimes', Rule::in(['api', 'database', 'redis', 'laravel_queue', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];
     }

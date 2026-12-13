@@ -29,15 +29,23 @@ import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityA
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
-import { supportApi } from 'src/features/support/support.api';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows, DetailDrawerSkeleton } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchCustomers, selectCustomers } from 'src/store/slices/customersSlice';
-import { customersApi } from './customers.api';
+import {
+  addCustomerNote,
+  fetchCustomerDetail,
+  fetchCustomerNotes,
+  fetchCustomers,
+  fetchSupportCustomerPlayback,
+  selectCustomers,
+  sendCustomerPasswordReset,
+  setCustomerStatus,
+  updateCustomerAccount,
+} from 'src/store/slices/customersSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
-const errorMessage = (error) => error?.response?.data?.message || 'The customer operation could not be completed.';
+const errorMessage = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The customer operation could not be completed.');
 const displayName = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ') || customer.username || 'Unnamed customer';
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString() : '—');
 const defaultFilterValues = { search: '', status: '', registered_from: '', registered_to: '', subscription_lifecycle: '', device_presence: '' };
@@ -100,9 +108,9 @@ export function CustomerManagementPage() {
     setSelected(customer); setDetail(null); setPlayback(null); setNotes([]); setActionError('');
     try {
       const [detailResult, notesResult, playbackResult] = await Promise.allSettled([
-        customersApi.get(customer.id),
-        customersApi.notes(customer.id),
-        canViewPlayback ? supportApi.playback(customer.id) : Promise.resolve(null),
+        dispatch(fetchCustomerDetail(customer.id)).unwrap(),
+        dispatch(fetchCustomerNotes(customer.id)).unwrap(),
+        canViewPlayback ? dispatch(fetchSupportCustomerPlayback(customer.id)).unwrap() : Promise.resolve(null),
       ]);
       if (detailResult.status === 'rejected') throw detailResult.reason;
       setDetail(detailResult.value);
@@ -123,7 +131,7 @@ export function CustomerManagementPage() {
     if (!selected || action?.type !== 'note') return;
     setBusy(true); setActionError(''); setNotice('');
     try {
-      const created = await customersApi.addNote(selected.id, { note: data.note.trim() });
+      const created = await dispatch(addCustomerNote({ id: selected.id, payload: { note: data.note.trim() } })).unwrap();
       setNotes((current) => [created, ...current]);
       noteMethods.reset({ note: '' });
       setNotice('Internal note added.');
@@ -140,8 +148,8 @@ export function CustomerManagementPage() {
     }
     setBusy(true); setActionError(''); setNotice('');
     try {
-      if (action.type === 'status') await customersApi.setStatus(selected.id, { status: action.status, reason: data.reason.trim() });
-      if (action.type === 'reset') await customersApi.sendPasswordReset(selected.id, { reason: data.reason.trim() });
+      if (action.type === 'status') await dispatch(setCustomerStatus({ id: selected.id, payload: { status: action.status, reason: data.reason.trim() } })).unwrap();
+      if (action.type === 'reset') await dispatch(sendCustomerPasswordReset({ id: selected.id, payload: { reason: data.reason.trim() } })).unwrap();
       if (action.type === 'edit') {
         const accountPayload = {
           first_name: data.first_name,
@@ -151,7 +159,7 @@ export function CustomerManagementPage() {
           mobile: data.mobile,
           reason: data.reason.trim(),
         };
-        const updated = await customersApi.update(selected.id, accountPayload);
+        const updated = await dispatch(updateCustomerAccount({ id: selected.id, payload: accountPayload })).unwrap();
         setDetail((current) => current ? { ...current, customer: { ...current.customer, ...updated } } : current);
       }
       await load();

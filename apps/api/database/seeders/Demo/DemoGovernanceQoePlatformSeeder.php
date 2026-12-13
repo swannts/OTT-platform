@@ -86,7 +86,7 @@ final class DemoGovernanceQoePlatformSeeder
         if (Schema::hasTable('operations_events')) {
             $opsEvents = [
                 ['HLS_SEGMENT_CACHE_WARM', 'cdn', 'info', 'Pre-warmed Dhaka POP edge cache for Friday premiere'],
-                ['WORKER_QUEUE_LAG', 'media-worker', 'warning', 'Go worker transcode queue briefly exceeded 15 jobs'],
+                ['LARAVEL_QUEUE_LAG', 'laravel_queue', 'warning', 'Media processing queue briefly exceeded 15 jobs'],
                 ['LIVETV_PROBE_RECOVERED', 'live-tv', 'info', 'Channel #1 stream probe recovered within 12s'],
                 ['ANALYTICS_ROLLUP_OK', 'analytics', 'info', 'Hourly Dhaka rollup completed without stale claims'],
             ];

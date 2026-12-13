@@ -33,7 +33,7 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearCmsErrors, fetchNotificationTemplates, selectCms } from 'src/store/slices/cmsSlice';
-import { notificationTemplatesApi } from './notificationTemplates.api';
+import { fetchNotificationTemplateDetail, updateNotificationTemplate } from 'src/store/slices/operationsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyMapping = { subject: '', template_detail: '', notification_subject: '', notification_template_detail: '', notification_message: '', notification_link: '', status: true };
@@ -116,7 +116,7 @@ export function NotificationTemplatesPage() {
     editorMethods.reset(emptyEditorValues);
     setMappingExtra(emptyMapping);
     try {
-      const response = await notificationTemplatesApi.get(template.id);
+      const response = await dispatch(fetchNotificationTemplateDetail(template.id)).unwrap();
       const data = response.data;
       setSelected(data);
       const channels = Object.fromEntries(Object.entries(data.channels || {}).map(([k, v]) => [k, Boolean(v)]));
@@ -158,14 +158,17 @@ export function NotificationTemplatesPage() {
         notification_message: data.notification_message,
         notification_link: data.notification_link,
       };
-      const response = await notificationTemplatesApi.update(selected.id, {
-        status: data.status,
-        channels: data.channels || {},
-        language: data.language,
-        user_type: data.user_type,
-        mapping: Object.fromEntries(Object.entries(mergedMapping).filter(([key]) => key !== 'id').map(([key, value]) => [key, value === '' ? null : value])),
-        reason: data.reason.trim(),
-      });
+      const response = await dispatch(updateNotificationTemplate({
+        id: selected.id,
+        payload: {
+          status: data.status,
+          channels: data.channels || {},
+          language: data.language,
+          user_type: data.user_type,
+          mapping: Object.fromEntries(Object.entries(mergedMapping).filter(([key]) => key !== 'id').map(([key, value]) => [key, value === '' ? null : value])),
+          reason: data.reason.trim(),
+        },
+      })).unwrap();
       setSelected(response.data);
       setEditorOpen(false);
       setNotice('Notification template saved. No notification was sent.');

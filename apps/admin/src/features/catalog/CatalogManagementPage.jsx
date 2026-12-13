@@ -39,34 +39,59 @@ import { Iconify } from 'src/components/iconify';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
-import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { CatalogVideoPreviewDialog } from './components/CatalogVideoPreviewDialog';
 import { ArtworkField } from 'src/components/upload/artwork-field';
-import { videoCatalogApi } from 'src/features/videos/videoCatalog.api';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import {
+  bulkImportCatalog,
+  checkContentDuplicates,
   clearCatalogErrors,
+  createCastCrew,
+  createEntertainment,
+  createEpisode,
+  createGenre,
+  createSeason,
+  deleteCastCrew,
+  deleteEntertainment,
+  deleteEpisode,
+  deleteGenre,
+  deleteSeason,
   fetchCastCrew,
+  fetchCatalogCastCrewOptions,
+  fetchCatalogGenreOptions,
+  fetchCatalogMediaAssets,
+  fetchCatalogSeasonOptions,
+  fetchCatalogShowOptions,
+  fetchCatalogSubscriptionPlans,
+  fetchEntertainmentDetail,
   fetchEntertainments,
   fetchEpisodes,
   fetchGenres,
   fetchImportRuns,
   fetchSeasons,
+  retryCatalogImport,
   selectCatalog,
+  submitCatalogContent,
+  updateCastCrew,
+  updateEntertainment,
+  updateEpisode,
+  updateGenre,
+  updateSeason,
+  uploadCatalogArtwork,
 } from 'src/store/slices/catalogSlice';
-import { catalogApi } from './catalog.api';
 
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 const isPublishedStatus = (status) => status === true || status === 1 || status === '1' || String(status).toLowerCase() === 'published';
 const isDraftStatus = (status) => status === 'draft' || status === false || status === 0 || status === '0';
 
 const firstError = (error, fallback) => {
+  if (typeof error === 'string') return error;
   const errors = error?.response?.data?.errors;
-  return (errors && Object.values(errors).flat()[0]) || error?.response?.data?.message || fallback;
+  return (errors && Object.values(errors).flat()[0]) || error?.response?.data?.message || error?.message || fallback;
 };
 
 const emptyEntertainmentForm = {
@@ -440,43 +465,43 @@ export function CatalogManagementPage() {
 
   useEffect(() => {
     if (!canView) return;
-    rbacApi.subscriptionsOverview()
+    dispatch(fetchCatalogSubscriptionPlans()).unwrap()
       .then((res) => setPlans(res?.data?.plans || []))
       .catch(() => setPlans([]));
-    catalogApi.listEntertainments({ type: 'tvshow', per_page: 100 })
+    dispatch(fetchCatalogShowOptions({ type: 'tvshow', per_page: 100 })).unwrap()
       .then((res) => setShowOptions(res?.data || []))
       .catch(() => setShowOptions([]));
     Promise.all([
-      catalogApi.listGenres({ per_page: 100 }),
-      catalogApi.listCastCrew({ per_page: 100 }),
+      dispatch(fetchCatalogGenreOptions({ per_page: 100 })).unwrap(),
+      dispatch(fetchCatalogCastCrewOptions({ per_page: 100 })).unwrap(),
     ]).then(([genres, talent]) => {
       setGenreAssignmentOptions(genres?.data || []);
       setTalentAssignmentOptions(talent?.data || []);
     }).catch(() => { setGenreAssignmentOptions([]); setTalentAssignmentOptions([]); });
-    if (canAttachMedia) catalogApi.listMediaAssets({ status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })
+    if (canAttachMedia) dispatch(fetchCatalogMediaAssets({ status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })).unwrap()
       .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category))))
       .catch(() => setMediaAssets([]));
-  }, [canAttachMedia, canView]);
+  }, [canAttachMedia, canView, dispatch]);
 
   useEffect(() => {
     if (!canView) return undefined;
     let active = true;
     setEpisodeSeasonOptions([]);
-    catalogApi.listSeasons({ per_page: 100, ...(episodeFilterShow ? { entertainment_id: episodeFilterShow } : {}) })
+    dispatch(fetchCatalogSeasonOptions({ per_page: 100, ...(episodeFilterShow ? { entertainment_id: episodeFilterShow } : {}) })).unwrap()
       .then((response) => { if (active) setEpisodeSeasonOptions(response?.data || []); })
       .catch(() => { if (active) setEpisodeSeasonOptions([]); });
     return () => { active = false; };
-  }, [canView, episodeFilterShow]);
+  }, [canView, dispatch, episodeFilterShow]);
 
   useEffect(() => {
     if (!canView) return undefined;
     let active = true;
     setEpisodeFormSeasonOptions([]);
-    catalogApi.listSeasons({ per_page: 100, ...(watchedEpisodeFormShow ? { entertainment_id: watchedEpisodeFormShow } : {}) })
+    dispatch(fetchCatalogSeasonOptions({ per_page: 100, ...(watchedEpisodeFormShow ? { entertainment_id: watchedEpisodeFormShow } : {}) })).unwrap()
       .then((response) => { if (active) setEpisodeFormSeasonOptions(response?.data || []); })
       .catch(() => { if (active) setEpisodeFormSeasonOptions([]); });
     return () => { active = false; };
-  }, [canView, watchedEpisodeFormShow]);
+  }, [canView, dispatch, watchedEpisodeFormShow]);
 
   const loadImportRuns = useCallback(async (page = importPage) => {
     const response = await dispatch(fetchImportRuns({ page: page + 1, per_page: 20 })).unwrap();
@@ -521,12 +546,12 @@ export function CatalogManagementPage() {
     setEntDuplicateError('');
     let active = true;
     const timer = setTimeout(() => {
-      rbacApi.contentDuplicates({
+      dispatch(checkContentDuplicates({
         content_type: 'entertainment',
         title: title.length >= 3 ? title : undefined,
         title_bn: titleBn.length >= 3 ? titleBn : undefined,
         exclude_id: editingEnt?.id,
-      }).then((response) => {
+      })).unwrap().then((response) => {
         if (active) { setEntDuplicates(response.data || []); setEntDuplicateError(''); }
       }).catch((cause) => {
         if (active) { setEntDuplicates([]); setEntDuplicateError(firstError(cause, 'Possible duplicate titles could not be checked.')); }
@@ -534,7 +559,7 @@ export function CatalogManagementPage() {
     }, 300);
 
     return () => { active = false; clearTimeout(timer); };
-  }, [entDialogOpen, watchedEntName, watchedEntNameBn, editingEnt]);
+  }, [dispatch, entDialogOpen, watchedEntName, watchedEntNameBn, editingEnt]);
 
   const loadEntertainments = useCallback(() => {
     if (!canView) return undefined;
@@ -589,7 +614,7 @@ export function CatalogManagementPage() {
 
   const openEditEnt = async (item) => {
     try {
-      const detail = await catalogApi.getEntertainment(item.id);
+      const detail = await dispatch(fetchEntertainmentDetail(item.id)).unwrap();
       const nextGenres = [...new Map([...genreAssignmentOptions, ...(detail.genres || [])].map((option) => [option.id, option])).values()];
       const nextTalents = [...new Map([...talentAssignmentOptions, ...(detail.talents || [])].map((option) => [option.id, option])).values()];
       setGenreAssignmentOptions(nextGenres);
@@ -616,7 +641,7 @@ export function CatalogManagementPage() {
     setNotice('');
     setEntArtworkUploading((current) => ({ ...current, [field]: true }));
     try {
-      const response = await videoCatalogApi.uploadArtwork(file);
+      const response = await dispatch(uploadCatalogArtwork(file)).unwrap();
       const url = response?.data?.url;
       if (!url) throw new Error('The artwork upload did not return an image URL.');
       entMethods.setValue(field, url, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
@@ -651,15 +676,15 @@ export function CatalogManagementPage() {
         release_date: data.release_date || null,
       };
       if (editingEnt) {
-        await catalogApi.updateEntertainment(editingEnt.id, payload);
+        await dispatch(updateEntertainment({ id: editingEnt.id, payload })).unwrap();
         setNotice('Catalog draft updated.');
       } else {
-        await catalogApi.createEntertainment(payload);
+        await dispatch(createEntertainment(payload)).unwrap();
         setNotice('Catalog draft created.');
       }
       setEntDialogOpen(false);
       await loadEntertainments();
-      catalogApi.listEntertainments({ type: 'tvshow', per_page: 100 }).then((r) => setShowOptions(r?.data || [])).catch(() => {});
+      dispatch(fetchCatalogShowOptions({ type: 'tvshow', per_page: 100 })).unwrap().then((r) => setShowOptions(r?.data || [])).catch(() => {});
     } catch (cause) {
       setError(firstError(cause, 'Could not save catalog item.'));
     } finally {
@@ -671,7 +696,7 @@ export function CatalogManagementPage() {
     setError('');
     setNotice('');
     try {
-      await rbacApi.submitContent(item.id, { content_type: contentType });
+      await dispatch(submitCatalogContent({ id: item.id, payload: { content_type: contentType } })).unwrap();
       setNotice(`"${item.name}" submitted for editorial review.`);
       if (contentType === 'entertainment') await loadEntertainments();
       else await loadEpisodes();
@@ -711,10 +736,10 @@ export function CatalogManagementPage() {
         season_number: data.season_number !== '' ? Number(data.season_number) : null,
       };
       if (editingSeason) {
-        await catalogApi.updateSeason(editingSeason.id, payload);
+        await dispatch(updateSeason({ id: editingSeason.id, payload })).unwrap();
         setNotice('Season updated.');
       } else {
-        await catalogApi.createSeason(payload);
+        await dispatch(createSeason(payload)).unwrap();
         setNotice('Season created.');
       }
       setSeasonDialogOpen(false);
@@ -785,10 +810,10 @@ export function CatalogManagementPage() {
         release_date: data.release_date || null,
       };
       if (editingEpisode) {
-        await catalogApi.updateEpisode(editingEpisode.id, payload);
+        await dispatch(updateEpisode({ id: editingEpisode.id, payload })).unwrap();
         setNotice('Episode draft updated.');
       } else {
-        await catalogApi.createEpisode(payload);
+        await dispatch(createEpisode(payload)).unwrap();
         setNotice('Episode draft created.');
       }
       setEpisodeDialogOpen(false);
@@ -827,10 +852,10 @@ export function CatalogManagementPage() {
     try {
       const payload = { ...data, slug: data.slug.trim() || undefined };
       if (editingGenre) {
-        await catalogApi.updateGenre(editingGenre.id, payload);
+        await dispatch(updateGenre({ id: editingGenre.id, payload })).unwrap();
         setNotice('Genre updated.');
       } else {
-        await catalogApi.createGenre(payload);
+        await dispatch(createGenre(payload)).unwrap();
         setNotice('Genre created.');
       }
       setGenreDialogOpen(false);
@@ -872,10 +897,10 @@ export function CatalogManagementPage() {
     try {
       const payload = { ...data, dob: data.dob || null };
       if (editingCast) {
-        await catalogApi.updateCastCrew(editingCast.id, payload);
+        await dispatch(updateCastCrew({ id: editingCast.id, payload })).unwrap();
         setNotice('Cast/crew member updated.');
       } else {
-        await catalogApi.createCastCrew(payload);
+        await dispatch(createCastCrew(payload)).unwrap();
         setNotice('Cast/crew member created.');
       }
       setCastDialogOpen(false);
@@ -896,19 +921,19 @@ export function CatalogManagementPage() {
     try {
       const { kind, item } = deleteState;
       if (kind === 'entertainment') {
-        await catalogApi.deleteEntertainment(item.id);
+        await dispatch(deleteEntertainment(item.id)).unwrap();
         await loadEntertainments();
       } else if (kind === 'season') {
-        await catalogApi.deleteSeason(item.id);
+        await dispatch(deleteSeason(item.id)).unwrap();
         await loadSeasons();
       } else if (kind === 'episode') {
-        await catalogApi.deleteEpisode(item.id);
+        await dispatch(deleteEpisode(item.id)).unwrap();
         await loadEpisodes();
       } else if (kind === 'genre') {
-        await catalogApi.deleteGenre(item.id);
+        await dispatch(deleteGenre(item.id)).unwrap();
         await loadGenres();
       } else if (kind === 'cast_crew') {
-        await catalogApi.deleteCastCrew(item.id);
+        await dispatch(deleteCastCrew(item.id)).unwrap();
         await loadCastCrew();
       }
       setNotice(`Deleted "${item.name}".`);
@@ -928,7 +953,7 @@ export function CatalogManagementPage() {
     setNotice('');
     setImportResult(null);
     try {
-      const res = await catalogApi.bulkImport(data.entity, importFile, data.cast_type);
+      const res = await dispatch(bulkImportCatalog({ entity: data.entity, file: importFile, castType: data.cast_type })).unwrap();
       const result = res.data || res;
       setImportResult(result);
       setImportPage(0);
@@ -947,7 +972,7 @@ export function CatalogManagementPage() {
     setRetryingImport(true);
     setError('');
     try {
-      const result = await catalogApi.retryImport(retryImportRun.id, data.reason.trim());
+      const result = await dispatch(retryCatalogImport({ id: retryImportRun.id, reason: data.reason.trim() })).unwrap();
       setNotice(result.status === 'dispatch_unknown'
         ? 'Queue delivery is still uncertain. Check the run history before retrying again.'
         : 'Import retry was queued.');

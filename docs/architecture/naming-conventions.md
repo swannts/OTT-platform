@@ -4,14 +4,14 @@
 
 - Repository and engineering project: `ott-platform` / **OTT Platform**.
 - Responsibility-based application directories: `apps/api`, `apps/web`,
-  `apps/admin`, `apps/mobile`, and `apps/worker`.
-- Docker Compose service names: `api`, `web`, `admin`, and `worker` for the
+  `apps/admin`, and `apps/mobile`.
+- Docker Compose service names: `api`, `web`, `admin`, `queue`, `media-queue`,
+  and `scheduler` for the
   application services; supporting infrastructure retains its established
   service names.
 - TypeScript feature files follow the existing app conventions. Keep Next.js
   reserved route filenames (`page`, `layout`, `route`, `loading`, `error`,
   `not-found`) unchanged.
-- Go packages remain short and lowercase; exported identifiers use PascalCase.
 - Dart source uses `snake_case.dart`; PHP classes use PascalCase.
 
 ## Domain names and compatibility

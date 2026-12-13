@@ -30,8 +30,18 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchCmsBlogs, selectCms } from 'src/store/slices/cmsSlice';
-import { cmsBlogsApi } from './cmsBlogs.api';
+import {
+  approveCmsBlogRevision,
+  createCmsBlogRevision,
+  fetchCmsBlogDetail,
+  fetchCmsBlogRevisionDetail,
+  fetchCmsBlogRevisions,
+  fetchCmsBlogs,
+  rejectCmsBlogRevision,
+  selectCms,
+  submitCmsBlogRevision,
+  updateCmsBlogRevision,
+} from 'src/store/slices/cmsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', seo_title: '', seo_title_bn: '', seo_description: '', seo_description_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'NOOR Editorial', author_avatar: '', reading_time: 5, is_featured: false, publish_status: true, reason: '' };
@@ -62,7 +72,7 @@ const BlogDraftSchema = zod.object({
 const ReviewSchema = zod.object({
   note: zod.string().max(1000).optional().default(''),
 });
-const errorText = (error) => error.response?.data?.message || 'The blog workflow could not be completed.';
+const errorText = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The blog workflow could not be completed.');
 const tagsText = (tags) => Array.isArray(tags) ? tags.join(', ') : '';
 const toForm = (record) => ({
   title: record.title || '', title_bn: record.title_bn || '', slug: record.slug || '',
@@ -110,7 +120,7 @@ export function CmsBlogsPage() {
     try {
       const [, revisionResult] = await Promise.all([
         dispatch(fetchCmsBlogs({ page: blogPage + 1, per_page: 10, search: appliedSearch || undefined })),
-        cmsBlogsApi.revisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined }),
+        dispatch(fetchCmsBlogRevisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined })).unwrap(),
       ]);
       setRevisions(revisionResult.data || []); setRevisionTotal(revisionResult.total || 0);
     } catch (cause) { setError(errorText(cause)); }
@@ -122,13 +132,13 @@ export function CmsBlogsPage() {
   const openCreate = () => { setBlogSlug(null); setRevisionId(null); editorMethods.reset(emptyForm); setEditorOpen(true); setError(''); };
   const openBlog = async (blog) => {
     try {
-      const record = await cmsBlogsApi.blog(blog.slug);
+      const record = await dispatch(fetchCmsBlogDetail(blog.slug)).unwrap();
       setBlogSlug(record.slug); setRevisionId(null); editorMethods.reset(toForm(record)); setEditorOpen(true); setError('');
     } catch (cause) { setError(errorText(cause)); }
   };
   const openRevision = async (revision) => {
     try {
-      const record = await cmsBlogsApi.revision(revision.id);
+      const record = await dispatch(fetchCmsBlogRevisionDetail(revision.id)).unwrap();
       setBlogSlug(record.blog_slug || null); setRevisionId(record.id); editorMethods.reset(toForm(record)); setEditorOpen(true); setError('');
     } catch (cause) { setError(errorText(cause)); }
   };
@@ -143,14 +153,14 @@ export function CmsBlogsPage() {
         tags_bn: (data.tags_bn || '').split(',').map((tag) => tag.trim()).filter(Boolean),
         reason: data.reason.trim(),
       };
-      if (revisionId) await cmsBlogsApi.updateRevision(revisionId, payload);
-      else await cmsBlogsApi.createRevision({ ...payload, operation: blogSlug ? 'update' : 'create', ...(blogSlug ? { blog_slug: blogSlug } : {}) });
+      if (revisionId) await dispatch(updateCmsBlogRevision({ id: revisionId, payload })).unwrap();
+      else await dispatch(createCmsBlogRevision({ ...payload, operation: blogSlug ? 'update' : 'create', ...(blogSlug ? { blog_slug: blogSlug } : {}) })).unwrap();
       setEditorOpen(false); setNotice('Blog draft saved. Submit it for independent publication review.'); await load();
     } catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
   });
   const submitRevision = async (revision) => {
-    try { await cmsBlogsApi.submit(revision.id); setNotice('Blog revision submitted for independent review.'); await load(); }
+    try { await dispatch(submitCmsBlogRevision(revision.id)).unwrap(); setNotice('Blog revision submitted for independent review.'); await load(); }
     catch (cause) { setError(errorText(cause)); }
   };
   const decide = reviewMethods.handleSubmit(async (data) => {
@@ -161,8 +171,8 @@ export function CmsBlogsPage() {
       return;
     }
     try {
-      if (review.decision === 'approve') await cmsBlogsApi.approve(review.id, { review_note: trimmedNote || undefined });
-      else await cmsBlogsApi.reject(review.id, { review_note: trimmedNote });
+      if (review.decision === 'approve') await dispatch(approveCmsBlogRevision({ id: review.id, payload: { review_note: trimmedNote || undefined } })).unwrap();
+      else await dispatch(rejectCmsBlogRevision({ id: review.id, payload: { review_note: trimmedNote } })).unwrap();
       setReview(null); reviewMethods.reset({ note: '' }); setNotice(review.decision === 'approve' ? 'Blog revision published.' : 'Blog revision rejected with reviewer feedback.'); await load();
     } catch (cause) { setError(errorText(cause)); }
   });

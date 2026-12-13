@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\User;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -20,39 +19,31 @@ class TechnicalOperationsTest extends TestCase
         $this->seed(RbacFoundationSeeder::class);
     }
 
-    public function test_health_endpoint_reports_real_dependencies_and_requires_permission(): void
+    public function test_health_endpoint_reports_laravel_queue_and_requires_permission(): void
     {
         $operator = User::factory()->create();
         $operator->assignRole('technical_operations_admin');
         Redis::shouldReceive('connection')->andThrow(new \RuntimeException('unavailable'));
-        config(['services.go_worker_health_url' => 'http://worker:8081/health']);
-        Http::fake([
-            'http://worker:8081/health' => Http::response(['status' => 'ok', 'checks' => ['rabbitmq' => 'ok']], 200),
-            '*rabbitmq:15672*' => Http::response([['name' => 'ott.dead-letter', 'messages' => 2, 'messages_ready' => 2, 'messages_unacknowledged' => 0, 'consumers' => 0]], 200),
-        ]);
-
         $this->actingAs($operator, 'sanctum')->getJson('/api/admin/operations/health')
             ->assertOk()->assertJsonPath('data.services.application.status', 'ok')
-            ->assertJsonPath('data.services.go_worker.status', 'ok')
-            ->assertJsonPath('data.rabbitmq_queues.0.name', 'ott.dead-letter')
-            ->assertJsonStructure(['data' => ['checked_at', 'services' => ['database', 'redis', 'rabbitmq', 'rabbitmq_management', 'go_worker'], 'queue']]);
+            ->assertJsonPath('data.services.laravel_queue.status', 'ok')
+            ->assertJsonStructure(['data' => ['checked_at', 'services' => ['database', 'redis', 'laravel_queue'], 'queue']])
+            ->assertJsonMissingPath('data.services.go_worker')
+            ->assertJsonMissingPath('data.services.rabbitmq');
 
         $operator->removeRole('technical_operations_admin');
         $operator->assignRole('customer_support');
         $this->getJson('/api/admin/operations/health')->assertForbidden();
     }
 
-    public function test_health_endpoint_treats_unconfigured_go_worker_as_optional(): void
+    public function test_health_endpoint_reports_the_configured_laravel_queue_backend(): void
     {
         $operator = User::factory()->create();
         $operator->assignRole('technical_operations_admin');
         Redis::shouldReceive('connection')->andThrow(new \RuntimeException('unavailable'));
-        config(['services.go_worker_health_url' => '']);
-        Http::fake();
-
         $this->actingAs($operator, 'sanctum')->getJson('/api/admin/operations/health')
             ->assertOk()
-            ->assertJsonPath('data.services.go_worker.status', 'not_configured');
+            ->assertJsonPath('data.services.laravel_queue.status', 'ok');
     }
 
     public function test_playback_diagnostics_are_filterable_paginated_and_do_not_expose_viewer_identifiers(): void
@@ -106,9 +97,9 @@ class TechnicalOperationsTest extends TestCase
         $incidentManager->assignRole('technical_operations_admin');
         $incident = $this->actingAs($operator, 'sanctum')->postJson('/api/admin/operations/incidents', [
             'title' => 'Queue processing delay', 'summary' => 'The worker backlog is above the normal range.',
-            'severity' => 'high', 'affected_services' => ['rabbitmq', 'go_worker'],
+            'severity' => 'high', 'affected_services' => ['laravel_queue'],
         ])->assertCreated()->assertJsonPath('data.status', 'open')
-            ->assertJsonPath('data.affected_services.0', 'rabbitmq')->json('data');
+            ->assertJsonPath('data.affected_services.0', 'laravel_queue')->json('data');
         $this->assertSame(1, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
         $this->actingAs($incidentManager, 'sanctum')->getJson('/api/admin/notifications')
             ->assertOk()->assertJsonFragment(['action_url' => '/dashboard/operations']);
@@ -135,7 +126,7 @@ class TechnicalOperationsTest extends TestCase
         $this->assertSame(5, $incidentManager->notifications()->where('type', \App\Notifications\OperationsIncidentInAppNotification::class)->count());
         $this->getJson('/api/admin/operations/incidents?status=resolved')->assertOk()->assertJsonCount(0, 'data');
         $this->getJson('/api/admin/operations/incidents?status=open')->assertOk()->assertJsonCount(1, 'data');
-        $this->getJson('/api/admin/operations/incidents?severity=high&service=go_worker')
+        $this->getJson('/api/admin/operations/incidents?severity=high&service=laravel_queue')
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $incident['id'])
             ->assertJsonPath('data.0.affected_services.1', 'go_worker');
         $this->getJson('/api/admin/operations/incidents?service=cdn')->assertOk()->assertJsonCount(0, 'data');

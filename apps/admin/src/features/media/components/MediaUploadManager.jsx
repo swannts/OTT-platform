@@ -21,7 +21,17 @@ import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { StatusChip, ActionButton } from 'src/components/status';
-import { mediaApi } from '../media.api';
+import { useAppDispatch } from 'src/store/hooks';
+import {
+  beginMediaUpload,
+  cancelMediaUpload,
+  cancelMediaUploadBatchItem,
+  completeMediaUpload,
+  createMediaUploadBatch,
+  failMediaUploadBatchItem,
+  fetchMediaUploadBatches,
+  uploadMediaChunk,
+} from 'src/store/slices/mediaSlice';
 
 const CATEGORIES = [
   ['movie', 'Movie'], ['episode', 'TV episode'], ['trailer', 'Trailer'], ['teaser', 'Teaser'],
@@ -41,10 +51,12 @@ async function hashChunk(blob) {
 }
 
 function errorMessage(error) {
-  return error.response?.data?.data?.message || error.response?.data?.message || error.message || 'Upload failed.';
+  if (typeof error === 'string') return error;
+  return error?.response?.data?.data?.message || error?.response?.data?.message || error?.message || 'Upload failed.';
 }
 
 export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
+  const dispatch = useAppDispatch();
   const [items, setItems] = useState([]);
   const [dragOver, setDragOver] = useState(false);
   const [fileDialogOpen, setFileDialogOpen] = useState(false);
@@ -68,11 +80,11 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   useEffect(() => { concurrencyRef.current = concurrency; }, [concurrency]);
   const refreshBatchHistory = useCallback(async () => {
     try {
-      const response = await mediaApi.uploadBatches({ per_page: 8, page: batchPage });
+      const response = await dispatch(fetchMediaUploadBatches({ per_page: 8, page: batchPage })).unwrap();
       setBatchHistory(response.data?.data || []);
       setBatchMeta({ current_page: response.data?.current_page || 1, last_page: response.data?.last_page || 1, total: response.data?.total || 0 });
     } catch { /* Batch history is supplementary to the active upload queue. */ }
-  }, [batchPage]);
+  }, [batchPage, dispatch]);
   useEffect(() => { refreshBatchHistory(); }, [refreshBatchHistory]);
   const refreshRows = useCallback(() => setItems(Array.from(tasks.current.values()).map((task) => ({ ...task, file: undefined }))), []);
 
@@ -92,11 +104,11 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
   const uploadTask = useCallback(async (task) => {
     const key = `noor_media_upload:${task.batchItemId || 'legacy'}:${task.file.name}:${task.file.size}:${task.file.lastModified}`;
     let sessionId = task.uploadSessionId || window.localStorage.getItem(key);
-    const begin = (id) => mediaApi.beginUpload({
+    const begin = (id) => dispatch(beginMediaUpload({
       file_name: task.file.name, size_bytes: task.file.size, display_name: task.displayName,
       category: task.category, batch_item_id: task.batchItemId,
       ...(task.replacesAssetId ? { replaces_asset_id: task.replacesAssetId } : {}), ...(id ? { session_id: id } : {}),
-    });
+    })).unwrap();
     let session;
     if (sessionId) {
       try {
@@ -105,7 +117,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
         if (task.batchItemId && task.uploadSessionId) {
           throw new Error('The saved upload session can no longer be resumed. Keep this batch for reference and register the file in a new batch.');
         }
-        await mediaApi.cancelUpload(sessionId).catch(() => {});
+        await dispatch(cancelMediaUpload(sessionId)).unwrap().catch(() => {});
         window.localStorage.removeItem(key);
         sessionId = null;
       }
@@ -164,7 +176,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       await runTus(session);
       if (task.cancelled) throw new Error('Upload cancelled.');
       updateTask(task.id, { status: 'processing_queue', progress: 100 });
-      const completion = await mediaApi.completeUpload(task.sessionId);
+      const completion = await dispatch(completeMediaUpload(task.sessionId)).unwrap();
       const result = completion.data || {};
       window.localStorage.removeItem(key);
       updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded; Bunny is processing the new version.' : 'Upload completed; Bunny is processing the video.' });
@@ -188,7 +200,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       }
     }
     if (needsRestart) {
-      await mediaApi.cancelUpload(sessionId).catch(() => {});
+      await dispatch(cancelMediaUpload(sessionId)).unwrap().catch(() => {});
       window.localStorage.removeItem(key);
       session = await begin(null);
       sessionId = session.data.id;
@@ -212,7 +224,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
         const body = new FormData();
         body.append('chunk', chunk, task.file.name);
         body.append('chunk_sha256', chunkHash);
-        await mediaApi.uploadChunk(sessionId, index, body);
+        await dispatch(uploadMediaChunk({ sessionId, index, body })).unwrap();
         task.uploadedBytes += chunk.size;
       }
       const elapsedSeconds = Math.max((Date.now() - task.startedAt) / 1000, 0.1);
@@ -228,7 +240,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     updateTask(task.id, { status: 'processing_queue', progress: 100 });
     let completion;
     try {
-      completion = await mediaApi.completeUpload(sessionId);
+      completion = await dispatch(completeMediaUpload(sessionId)).unwrap();
     } catch (error) {
       const duplicate = error.response?.data?.data;
       if (error.response?.status === 409 && duplicate?.duplicate) {
@@ -249,7 +261,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     if (result.processing_queue === 'unavailable') {
       updateTask(task.id, {
         status: 'queue_unavailable',
-        message: 'Upload stored, but media processing is unavailable. Check RabbitMQ and start the configured media worker before retrying.',
+        message: 'Upload stored, but media processing is unavailable. Check that the Laravel queue service is running before retrying.',
       });
     } else {
       updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded as a new version and processing was queued.' : 'Upload completed and processing was queued.' });
@@ -268,7 +280,7 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       uploadTask(task)
         .catch((error) => {
           if (!isCancelled(task)) {
-            mediaApi.failUploadBatchItem(task.batchId, task.batchItemId).catch(() => {});
+            dispatch(failMediaUploadBatchItem({ batchId: task.batchId, itemId: task.batchItemId })).unwrap().catch(() => {});
             updateTask(id, { status: 'failed', error: errorMessage(error) });
             refreshBatchHistory();
           }
@@ -329,12 +341,12 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     }
     if (pending.length) {
       try {
-        const created = await mediaApi.createUploadBatch(pending.map(({ file, displayName, ...item }) => ({
+        const created = await dispatch(createMediaUploadBatch(pending.map(({ file, displayName, ...item }) => ({
           file_name: file.name,
           display_name: displayName,
           size_bytes: file.size,
           ...item,
-        })));
+        })))).unwrap();
         const manifestItems = created.data?.items || [];
         if (manifestItems.length !== pending.length) throw new Error('The server did not return all registered batch items.');
         pending.forEach(({ file, displayName, category: itemCategory, replaces_asset_id }, index) => {
@@ -392,9 +404,9 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     if (task.tusUpload) await task.tusUpload.abort(true).catch(() => {});
     let cancellationError = null;
     if (task.sessionId) {
-      try { await mediaApi.cancelUpload(task.sessionId); } catch (error) { cancellationError = errorMessage(error); }
+      try { await dispatch(cancelMediaUpload(task.sessionId)).unwrap(); } catch (error) { cancellationError = errorMessage(error); }
     } else if (task.batchId && task.batchItemId) {
-      try { await mediaApi.cancelUploadBatchItem(task.batchId, task.batchItemId); } catch (error) { cancellationError = errorMessage(error); }
+      try { await dispatch(cancelMediaUploadBatchItem({ batchId: task.batchId, itemId: task.batchItemId })).unwrap(); } catch (error) { cancellationError = errorMessage(error); }
     }
     const message = cancellationError
       ? `The transfer stopped, but provider cleanup failed: ${cancellationError}`

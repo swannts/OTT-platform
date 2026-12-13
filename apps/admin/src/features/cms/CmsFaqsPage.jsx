@@ -30,8 +30,17 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchCmsFaqs, selectCms } from 'src/store/slices/cmsSlice';
-import { cmsFaqsApi } from './cmsFaqs.api';
+import {
+  approveCmsFaqRevision,
+  createCmsFaqRevision,
+  fetchCmsFaqRevisions,
+  fetchCmsFaqs,
+  rejectCmsFaqRevision,
+  restoreCmsFaqRevisionAsDraft,
+  selectCms,
+  submitCmsFaqRevision,
+  updateCmsFaqRevision,
+} from 'src/store/slices/cmsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyForm = { question: '', question_bn: '', answer: '', answer_bn: '', publish_status: true, reason: '' };
@@ -49,7 +58,7 @@ const RestoreSchema = zod.object({
 const ReviewSchema = zod.object({
   note: zod.string().max(1000).optional().default(''),
 });
-const getError = (error) => error.response?.data?.message || 'The FAQ workflow could not be completed.';
+const getError = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The FAQ workflow could not be completed.');
 const timestamp = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : '—';
 
 export function CmsFaqsPage() {
@@ -89,7 +98,7 @@ export function CmsFaqsPage() {
     try {
       const [, revisionResult] = await Promise.all([
         dispatch(fetchCmsFaqs({ page: faqPage + 1, per_page: 10, search: appliedSearch || undefined })),
-        cmsFaqsApi.revisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined }),
+        dispatch(fetchCmsFaqRevisions({ page: revisionPage + 1, per_page: 10, search: appliedSearch || undefined })).unwrap(),
       ]);
       setRevisions(revisionResult.data || []); setRevisionTotal(revisionResult.total || 0);
     } catch (cause) { setError(getError(cause)); }
@@ -118,14 +127,14 @@ export function CmsFaqsPage() {
     setError(''); setNotice('');
     const payload = { ...data, reason: data.reason.trim() };
     try {
-      if (revisionId) await cmsFaqsApi.updateRevision(revisionId, payload);
-      else await cmsFaqsApi.createRevision({ ...payload, operation: faqPublicId ? 'update' : 'create', faq_public_id: faqPublicId });
+      if (revisionId) await dispatch(updateCmsFaqRevision({ id: revisionId, payload })).unwrap();
+      else await dispatch(createCmsFaqRevision({ ...payload, operation: faqPublicId ? 'update' : 'create', faq_public_id: faqPublicId })).unwrap();
       setEditorOpen(false); setNotice('FAQ draft saved. Submit it for independent review before it appears on the customer site.'); await load();
     } catch (cause) { setError(getError(cause)); }
   });
 
   const submitRevision = async (revision) => {
-    try { await cmsFaqsApi.submit(revision.id); setNotice('FAQ revision submitted for review.'); await load(); }
+    try { await dispatch(submitCmsFaqRevision(revision.id)).unwrap(); setNotice('FAQ revision submitted for review.'); await load(); }
     catch (cause) { setError(getError(cause)); }
   };
 
@@ -133,7 +142,7 @@ export function CmsFaqsPage() {
     if (!restoreTarget) return;
     setRestoring(true); setError('');
     try {
-      await cmsFaqsApi.restoreAsDraft(restoreTarget.id, { reason: data.reason.trim() });
+      await dispatch(restoreCmsFaqRevisionAsDraft({ id: restoreTarget.id, payload: { reason: data.reason.trim() } })).unwrap();
       setRestoreTarget(null); restoreMethods.reset({ reason: '' });
       setNotice('A new FAQ draft was created from that published version. The live FAQ is unchanged until independent approval.');
       if (revisionPage === 0) await load();
@@ -150,8 +159,8 @@ export function CmsFaqsPage() {
       return;
     }
     try {
-      if (review.decision === 'approve') await cmsFaqsApi.approve(review.id, { review_note: trimmedNote || undefined });
-      else await cmsFaqsApi.reject(review.id, { review_note: trimmedNote });
+      if (review.decision === 'approve') await dispatch(approveCmsFaqRevision({ id: review.id, payload: { review_note: trimmedNote || undefined } })).unwrap();
+      else await dispatch(rejectCmsFaqRevision({ id: review.id, payload: { review_note: trimmedNote } })).unwrap();
       setReview(null); reviewMethods.reset({ note: '' }); setNotice(review.decision === 'approve' ? 'FAQ revision approved and published.' : 'FAQ revision rejected with reviewer feedback.'); await load();
     } catch (cause) { setError(getError(cause)); }
   });

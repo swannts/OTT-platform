@@ -8,7 +8,7 @@ use App\Models\MediaAsset;
 use App\Models\MediaProcessingJob;
 use App\Models\MediaUploadSession;
 use App\Models\User;
-use App\Services\EventPublisher;
+use App\Services\Media\MediaQueueDispatcher;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use App\Support\Rbac\Permissions;
@@ -21,7 +21,7 @@ class AdminMediaStorageService implements AdminMediaStorageServiceInterface
     public function __construct(
         private readonly MediaStorageRepositoryInterface $repository,
         private readonly MediaProviderManager $providers,
-        private readonly EventPublisher $events,
+        private readonly MediaQueueDispatcher $events,
         private readonly BunnyStreamProvider $bunny,
         private readonly AdminAuditLogger $audit,
     ) {

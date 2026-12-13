@@ -29,9 +29,19 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchContentAcquisitions } from 'src/store/slices/rbacSlice';
+import {
+  createContentAcquisitionLicensor,
+  createContentAcquisitionOpportunity,
+  decideContentAcquisitionOpportunity,
+  fetchContentAcquisitionLicensors,
+  fetchContentAcquisitionNegotiations,
+  fetchContentAcquisitions,
+  recordContentAcquisitionNegotiation,
+  submitContentAcquisitionOpportunity,
+  updateContentAcquisitionLicensor,
+  updateContentAcquisitionOpportunity,
+} from 'src/store/slices/rbacSlice';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from '../permissions';
-import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
@@ -87,8 +97,9 @@ const NegotiationSchema = zod.object({
 });
 
 function firstError(error, fallback) {
-  const errors = error.response?.data?.errors;
-  return (errors && Object.values(errors).flat()[0]) || error.response?.data?.message || fallback;
+  if (typeof error === 'string') return error;
+  const errors = error?.response?.data?.errors;
+  return (errors && Object.values(errors).flat()[0]) || error?.response?.data?.message || error?.message || fallback;
 }
 
 function opportunityPayload(form) {
@@ -145,7 +156,7 @@ export function ContentAcquisitionPage() {
   const load = useCallback(async () => {
     if (!canView) return null;
     const [supplierResult] = await Promise.all([
-      rbacApi.contentAcquisitionLicensors({ per_page: 100, search: search || undefined }),
+      dispatch(fetchContentAcquisitionLicensors({ per_page: 100, search: search || undefined })).unwrap(),
       dispatch(
         fetchContentAcquisitions({
           per_page: 100,
@@ -215,12 +226,12 @@ export function ContentAcquisitionPage() {
     }
     await run(async () => {
       const payload = { ...formData, country_code: (formData.country_code || '').trim().toUpperCase() || null };
-      if (licensorTarget) await rbacApi.updateContentAcquisitionLicensor(licensorTarget.id, payload);
+      if (licensorTarget) await dispatch(updateContentAcquisitionLicensor({ id: licensorTarget.id, data: payload })).unwrap();
       else {
         const createPayload = { ...payload };
         delete createPayload.status;
         delete createPayload.status_reason;
-        await rbacApi.createContentAcquisitionLicensor(createPayload);
+        await dispatch(createContentAcquisitionLicensor(createPayload)).unwrap();
       }
       setLicensorDialog(false);
     }, licensorTarget ? 'Licensor record updated.' : 'Licensor added.');
@@ -229,14 +240,14 @@ export function ContentAcquisitionPage() {
   const saveOpportunity = opportunityMethods.handleSubmit(async (formData) => {
     await run(async () => {
       const payload = opportunityPayload(formData);
-      if (opportunityTarget) await rbacApi.updateContentAcquisitionOpportunity(opportunityTarget.id, payload);
-      else await rbacApi.createContentAcquisitionOpportunity(payload);
+      if (opportunityTarget) await dispatch(updateContentAcquisitionOpportunity({ id: opportunityTarget.id, data: payload })).unwrap();
+      else await dispatch(createContentAcquisitionOpportunity(payload)).unwrap();
       setOpportunityDialog(false);
     }, opportunityTarget ? 'Acquisition opportunity saved as a draft.' : 'Acquisition opportunity created as a draft.');
   });
 
   const submitOpportunity = (opportunity) => run(
-    () => rbacApi.submitContentAcquisitionOpportunity(opportunity.id),
+    () => dispatch(submitContentAcquisitionOpportunity(opportunity.id)).unwrap(),
     'Opportunity submitted for independent review.'
   );
 
@@ -244,7 +255,7 @@ export function ContentAcquisitionPage() {
     if (!decisionTarget) return;
     const target = decisionTarget;
     await run(async () => {
-      await rbacApi.decideContentAcquisitionOpportunity(target.id, { decision: formData.decision, reason: formData.reason.trim() });
+      await dispatch(decideContentAcquisitionOpportunity({ id: target.id, data: { decision: formData.decision, reason: formData.reason.trim() } })).unwrap();
       setDecisionTarget(null);
       decisionMethods.reset({ decision: 'approved_to_negotiate', reason: '' });
     }, formData.decision === 'rejected' ? 'Opportunity rejected with an audit reason.' : 'Opportunity approved to proceed to negotiation.');
@@ -253,7 +264,7 @@ export function ContentAcquisitionPage() {
   const openNegotiations = async (opportunity) => {
     setError('');
     try {
-      const result = await rbacApi.contentAcquisitionNegotiations(opportunity.id);
+      const result = await dispatch(fetchContentAcquisitionNegotiations(opportunity.id)).unwrap();
       setNegotiationEntries(result.data || []);
       negotiationMethods.reset({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
       setNegotiationTarget(opportunity);
@@ -270,8 +281,8 @@ export function ContentAcquisitionPage() {
     }
     setBusy(true); setError(''); setMessage('');
     try {
-      await rbacApi.recordContentAcquisitionNegotiation(negotiationTarget.id, formData);
-      const result = await rbacApi.contentAcquisitionNegotiations(negotiationTarget.id);
+      await dispatch(recordContentAcquisitionNegotiation({ id: negotiationTarget.id, data: formData })).unwrap();
+      const result = await dispatch(fetchContentAcquisitionNegotiations(negotiationTarget.id)).unwrap();
       setNegotiationEntries(result.data || []);
       negotiationMethods.reset({ contact_method: 'email', summary: '', follow_up: '', create_follow_up_task: false, idempotency_key: result.idempotency_key });
       setMessage('Negotiation update recorded in the opportunity history.');

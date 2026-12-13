@@ -30,12 +30,11 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchBudgets, selectFinance } from 'src/store/slices/financeSlice';
-import { budgetsApi } from './budgets.api';
+import { createBudget, fetchBudgets, reviewBudget, selectFinance } from 'src/store/slices/financeSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const categories = [['content_acquisition', 'Content acquisition'], ['infrastructure', 'Infrastructure'], ['marketing', 'Marketing'], ['operations', 'Operations']];
-const errorText = (error) => error?.response?.data?.message || 'The budget operation could not be completed.';
+const errorText = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The budget operation could not be completed.');
 const month = () => new Date().toISOString().slice(0, 7);
 
 const BudgetSchema = zod.object({
@@ -91,14 +90,14 @@ export function BudgetsPage() {
   const submit = createMethods.handleSubmit(async (data) => {
     setBusy(true); setActionError(''); setNotice('');
     try {
-      await budgetsApi.create({
+      await dispatch(createBudget({
         period: data.period,
         category: data.category,
         currency: data.currency.toUpperCase(),
         amount_minor: String(data.amount_minor),
         submission_reason: data.submission_reason.trim(),
         idempotency_key: window.crypto.randomUUID(),
-      });
+      })).unwrap();
       setOpen(false); setNotice('Budget revision submitted for independent approval.'); await refresh();
     } catch (cause) { setActionError(errorText(cause)); }
     finally { setBusy(false); }
@@ -108,7 +107,7 @@ export function BudgetsPage() {
     if (!target) return;
     setBusy(true); setActionError(''); setNotice('');
     try {
-      await budgetsApi.review(target.id, { decision: target.decision, reason: data.reason.trim() }); setTarget(null);
+      await dispatch(reviewBudget({ id: target.id, payload: { decision: target.decision, reason: data.reason.trim() } })).unwrap(); setTarget(null);
       setNotice(target.decision === 'approve' ? 'Budget revision approved and made current.' : 'Budget revision rejected.'); await refresh();
     } catch (cause) { setActionError(errorText(cause)); }
     finally { setBusy(false); }

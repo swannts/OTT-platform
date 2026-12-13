@@ -33,8 +33,8 @@ These checks are a source/runtime baseline, not a production-readiness claim.
 
 ## Current repository structure
 
-The repository currently keeps five independently managed applications at the
-root:
+The original migration baseline kept five independently managed applications at the
+root (the Go worker was later retired in the Laravel queue migration):
 
 | Current path | Responsibility and technology | Proposed path |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ root:
 | `nextjs-web/` | Next.js 16 customer website, Redux/Axios data flow, Cypress and Playwright tests | `apps/web/` |
 | `admin-ui/` | Next.js 16 administrative portal, API BFF and RBAC UI | `apps/admin/` |
 | `flutter-app/` | Flutter mobile and TV application | `apps/mobile/` |
-| `go-worker/` | Go media/background worker using RabbitMQ and MySQL | `apps/worker/` |
+| `go-worker/` | Retired Go media/background worker using RabbitMQ and MySQL | Removed; async work now runs through Laravel queues |
 
 Root-level `docs/`, `scripts/`, environment templates, `README.md`,
 `AGENTS.md`, and `docker-compose.yml` support the applications. Each app owns

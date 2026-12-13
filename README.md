@@ -8,7 +8,7 @@ An over-the-top (OTT) video streaming platform featuring a decoupled architectur
 2. **API and platform backend** (`apps/api/`) — Laravel modular monolith, REST APIs, media, subscriptions, payments, and administrative APIs.
 3. **Admin portal** (`apps/admin/`) — Next.js administrative portal with API BFF and role-based access controls.
 4. **Mobile and TV client** (`apps/mobile/`) — Flutter applications for iOS, Android, and Smart TVs.
-5. **Background worker** (`apps/worker/`) — Go worker for media and asynchronous jobs.
+5. **Background jobs** — Laravel queue workers and scheduled commands in `apps/api/`.
 
 ---
 
@@ -18,7 +18,6 @@ An over-the-top (OTT) video streaming platform featuring a decoupled architectur
 - [`apps/api/`](apps/api/README.md) — Laravel backend API and modular monolith.
 - [`apps/admin/`](apps/admin/README.md) — Next.js admin portal.
 - [`apps/mobile/`](apps/mobile/README.md) — Flutter mobile and TV application.
-- [`apps/worker/go.mod`](apps/worker/go.mod) — Go background worker module.
 
 ---
 
@@ -43,7 +42,7 @@ Next.js is the only end-user web frontend. Laravel's public Blade page routes ar
 
 ## Quick Start with Docker (Development Mode)
 
-The root Compose file runs the local development stack: the admin portal, customer website, Laravel API, MySQL, Redis, RabbitMQ, and Meilisearch. The Go worker and Flutter app are not included.
+The root Compose file runs the local development stack: the admin portal, customer website, Laravel API, MySQL, Redis, Meilisearch, Laravel queue workers, and the Laravel scheduler. Flutter is not included.
 
 Copy `.env.example` to the repository-root `.env` if it does not exist and
 configure the local stack there. `compose.yaml` uses that file for service
@@ -70,7 +69,7 @@ needed, validates the Compose configuration, and starts the stack with
 | **MySQL Database** | `localhost:3306` | Host port, database, username, and password are configured in the root `.env` |
 | **phpMyAdmin** | [http://localhost:8081](http://localhost:8081) | Connects to the Compose MySQL service; sign in with the configured MySQL credentials |
 | **Redis Cache** | `localhost:6379` | Cache & session storage |
-| **RabbitMQ Management** | [http://localhost:15672](http://localhost:15672) | Port and credentials are configured in the root `.env` |
+| **Laravel queue** | `queue`, `media-queue` Compose services | Database by default locally; Redis can be configured for deployment |
 | **Meilisearch** | [http://localhost:7700](http://localhost:7700) | Full-text search engine |
 
 ### 3. Common Docker Commands
@@ -98,9 +97,8 @@ This repository uses the root `compose.yaml` for local development.
 
 ## Production images
 
-The repository currently does not include a production runtime Compose file.
-The build-only definition can build application images without starting
-services:
+The production runtime definition is `compose.production.yaml`; the build-only
+definition can build application images without starting services:
 
 ```bash
 docker compose --env-file .env.production.example \
@@ -118,9 +116,10 @@ running those images in production.
 ## Architecture and compatibility
 
 The platform is a modular Laravel backend with separate customer web, admin,
-mobile/TV, and worker applications. Existing API routes, persisted database
+and mobile/TV applications. Laravel handles asynchronous jobs and media
+processing through its queue system. Existing API routes, persisted database
 schemas, the 12 canonical admin roles, playback entitlements, payment
-integrations, RabbitMQ contracts, and mobile application identifiers are
+integrations, and mobile application identifiers are
 compatibility boundaries. Start with the [architecture overview](docs/architecture/overview.md)
 and [migration plan](docs/architecture/repository-migration-plan.md) before
 cross-application changes. The [migration report](docs/architecture/migration-report.md)
@@ -131,7 +130,7 @@ Key references:
 - [Monorepo structure](docs/architecture/monorepo-structure.md)
 - [Backend architecture](docs/architecture/backend-architecture.md)
 - [Frontend architecture](docs/architecture/frontend-architecture.md)
-- [Worker architecture](docs/architecture/worker-architecture.md)
+- [Laravel queue architecture](docs/architecture/queue-architecture.md)
 - [Mobile architecture](docs/architecture/mobile-architecture.md)
 - [API, database, and RBAC compatibility](docs/architecture/api-database-rbac-compatibility.md)
 - [Branding configuration](docs/architecture/branding-configuration.md)
@@ -151,9 +150,6 @@ Run checks from the relevant application directory:
 
 # Laravel API (requires its test database)
 (cd apps/api && composer validate --no-check-publish && vendor/bin/phpunit)
-
-# Go worker
-(cd apps/worker && go vet ./... && go test ./...)
 
 # Flutter mobile/TV (requires a compatible Flutter SDK)
 (cd apps/mobile && flutter analyze && flutter test)

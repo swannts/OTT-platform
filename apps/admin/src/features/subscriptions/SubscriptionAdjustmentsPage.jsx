@@ -31,8 +31,14 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchSubscriptionAdjustments, selectSubscriptions } from 'src/store/slices/subscriptionsSlice';
-import { subscriptionOpsApi } from './subscriptionOps.api';
+import {
+  fetchSubscriptionAdjustments,
+  reconcileCustomerEntitlements,
+  requestSubscriptionAdjustment,
+  reviewSubscriptionAdjustment,
+  revokeSubscriptionAdjustment,
+  selectSubscriptions,
+} from 'src/store/slices/subscriptionsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const defaultAdjustmentValues = {
@@ -80,7 +86,7 @@ export function SubscriptionAdjustmentsPage() {
   const handleSubmit = methods.handleSubmit(async (data) => {
     setActionError('');
     try {
-      await subscriptionOpsApi.requestAdjustment({
+      await dispatch(requestSubscriptionAdjustment({
         user_id: Number(data.user_id),
         subscription_id: data.subscription_id && Number(data.subscription_id) > 0 ? Number(data.subscription_id) : null,
         plan_id: data.plan_id && Number(data.plan_id) > 0 ? Number(data.plan_id) : null,
@@ -88,12 +94,12 @@ export function SubscriptionAdjustmentsPage() {
         days: Number(data.days || 1),
         reason: data.reason.trim(),
         idempotency_key: crypto.randomUUID(),
-      });
+      })).unwrap();
       setNotice('Subscription adjustment submitted for independent approval.');
       methods.reset(defaultAdjustmentValues);
       await load();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Failed to submit adjustment.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Failed to submit adjustment.');
     }
   });
 
@@ -103,17 +109,17 @@ export function SubscriptionAdjustmentsPage() {
     setActionError('');
     try {
       if (reviewItem.decision === 'revoke') {
-        await subscriptionOpsApi.revokeAdjustment(reviewItem.id, { reason: reviewNote.trim() });
+        await dispatch(revokeSubscriptionAdjustment({ id: reviewItem.id, payload: { reason: reviewNote.trim() } })).unwrap();
         setNotice('Applied subscription grant revoked and subsequent grants reflowed.');
       } else {
-        await subscriptionOpsApi.reviewAdjustment(reviewItem.id, { decision: reviewItem.decision, note: reviewNote.trim() });
+        await dispatch(reviewSubscriptionAdjustment({ id: reviewItem.id, payload: { decision: reviewItem.decision, note: reviewNote.trim() } })).unwrap();
         setNotice(`Subscription adjustment ${reviewItem.decision === 'approve' ? 'approved' : 'rejected'}.`);
       }
       setReviewItem(null);
       setReviewNote('');
       await load();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Failed to process subscription adjustment.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Failed to process subscription adjustment.');
     } finally {
       setReviewBusy(false);
     }
@@ -122,11 +128,11 @@ export function SubscriptionAdjustmentsPage() {
   const handleReconcile = async (customerId) => {
     setActionError('');
     try {
-      await subscriptionOpsApi.reconcileCustomer(customerId);
+      await dispatch(reconcileCustomerEntitlements(customerId)).unwrap();
       setNotice(`Entitlements reconciled for customer #${customerId}.`);
       await load();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Failed to reconcile customer entitlements.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Failed to reconcile customer entitlements.');
     }
   };
 

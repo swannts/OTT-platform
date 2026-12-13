@@ -18,8 +18,7 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchGeneralSettings, selectSettings } from 'src/store/slices/settingsSlice';
-import { generalSettingsApi } from './generalSettings.api';
+import { fetchGeneralSettings, selectSettings, updateGeneralSettings } from 'src/store/slices/settingsSlice';
 
 const errorMessage = (error) => error?.response?.data?.message || 'Settings could not be saved. Please try again.';
 const GeneralSettingsSchema = zod.object({
@@ -60,11 +59,11 @@ export function GeneralSettingsPage() {
     setActionError('');
     setNotice('');
     try {
-      await generalSettingsApi.update({ settings: data.settings, reason: data.reason.trim() });
+      await dispatch(updateGeneralSettings({ settings: data.settings, reason: data.reason.trim() })).unwrap();
       setNotice('Settings saved. The customer website reads these public identity and contact values from its branding endpoint.');
       await load();
     } catch (cause) {
-      setActionError(cause?.response?.data?.errors ? Object.values(cause.response.data.errors).flat().join(' ') : errorMessage(cause));
+      setActionError(typeof cause === 'string' ? cause : cause?.response?.data?.errors ? Object.values(cause.response.data.errors).flat().join(' ') : errorMessage(cause));
     } finally {
       setSaving(false);
     }

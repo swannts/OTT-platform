@@ -13,16 +13,22 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchTechnicalOpsOverview } from 'src/store/slices/operationsSlice';
+import {
+  fetchAnalyticsOverview,
+  fetchFinanceOverview,
+  fetchMarketingOverview,
+  fetchMediaOverview,
+  fetchSubscriptionsOverview,
+} from 'src/store/slices/rbacSlice';
 import { hasPermission } from '../permissions';
-import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
 const domainSections = [
-  { permission: 'media.view', title: 'Media', load: rbacApi.mediaOverview },
-  { permission: 'subscriptions.view', title: 'Subscriptions', load: rbacApi.subscriptionsOverview },
-  { permission: 'finance.payments.view', title: 'Finance', load: rbacApi.financeOverview },
-  { permission: 'marketing.campaigns.manage', title: 'Marketing', load: rbacApi.marketingOverview },
-  { permission: 'analytics.audience.view', title: 'Analytics', load: rbacApi.analyticsOverview },
+  { permission: 'media.view', title: 'Media', thunk: fetchMediaOverview },
+  { permission: 'subscriptions.view', title: 'Subscriptions', thunk: fetchSubscriptionsOverview },
+  { permission: 'finance.payments.view', title: 'Finance', thunk: fetchFinanceOverview },
+  { permission: 'marketing.campaigns.manage', title: 'Marketing', thunk: fetchMarketingOverview },
+  { permission: 'analytics.audience.view', title: 'Analytics', thunk: fetchAnalyticsOverview },
 ];
 
 export function OperationsOverviewPage() {
@@ -41,10 +47,10 @@ export function OperationsOverviewPage() {
     const available = domainSections.filter((section) => hasPermission(user, section.permission));
     Promise.all(available.map(async (section) => {
       try {
-        const response = await section.load();
+        const response = await dispatch(section.thunk()).unwrap();
         return { ...section, data: response.data, error: '' };
       } catch (error) {
-        return { ...section, data: null, error: error.response?.data?.message || 'This summary could not be loaded.' };
+        return { ...section, data: null, error: typeof error === 'string' ? error : error?.message || 'This summary could not be loaded.' };
       }
     })).then((items) => {
       if (active) { setDomainResults(items); setDomainLoading(false); }

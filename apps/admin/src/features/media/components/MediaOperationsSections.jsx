@@ -37,16 +37,29 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows, KpiRowSkeleton, CardGridSkeleton, ChartCardSkeleton } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import {
+  approveMediaReplacement,
+  cancelMediaJob,
+  cleanMediaOrphans,
   clearMediaErrors,
   fetchMediaAnalytics,
   fetchMediaArchive,
+  fetchMediaArtwork,
+  fetchMediaAssets,
+  fetchMediaOrphans,
+  fetchMediaPreview,
   fetchMediaProcessingJobs,
+  fetchMediaQuality,
   fetchMediaQualityQueue,
   fetchMediaReplacements,
   fetchMediaStorage,
+  rejectMediaReplacement,
+  restoreMediaAsset,
+  retryMediaAsset,
+  reviewMediaQuality,
   selectMedia,
+  updateMediaJobPriority,
+  uploadMediaArtwork,
 } from 'src/store/slices/mediaSlice';
-import { mediaApi } from '../media.api';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 import { Iconify } from 'src/components/iconify';
 
@@ -322,12 +335,12 @@ export function MediaProcessingQueue({ canManage, canRetry }) {
   }, [jobs, load, page, status]);
 
   const cancel = async (job) => {
-    try { setLocalError(''); await mediaApi.cancelJob(job.id); await load(); }
+    try { setLocalError(''); await dispatch(cancelMediaJob(job.id)).unwrap(); await load(); }
     catch (cause) { setLocalError(cause.response?.data?.message || 'This processing job could not be cancelled.'); }
   };
 
   const changePriority = async (job, priority) => {
-    try { setLocalError(''); await mediaApi.updateJobPriority(job.id, priority); await load(); }
+    try { setLocalError(''); await dispatch(updateMediaJobPriority({ id: job.id, priority })).unwrap(); await load(); }
     catch (cause) { setLocalError(cause.response?.data?.message || 'Job priority could not be updated.'); }
   };
 
@@ -336,9 +349,9 @@ export function MediaProcessingQueue({ canManage, canRetry }) {
     setLocalError('');
     setLocalNotice('');
     try {
-      const response = await mediaApi.retry(job.asset_id);
+      const response = await dispatch(retryMediaAsset(job.asset_id)).unwrap();
       if (response.data?.queue_available === false) {
-        setLocalError('The retry was recorded, but the processing queue did not accept it. Check RabbitMQ and the media worker, then retry again.');
+        setLocalError('The retry was recorded, but the Laravel queue did not accept it. Check the queue service and retry again.');
       } else {
         setLocalNotice('The processing retry was queued.');
       }
@@ -443,11 +456,11 @@ export function MediaQualityQueue({ onChanged }) {
     setLocalError('');
     setReviewError('');
     try {
-      const response = await mediaApi.quality(asset.id);
+      const response = await dispatch(fetchMediaQuality(asset.id)).unwrap();
       setTarget({ ...asset, technical: response.data, preview: null, previewLoading: true, previewError: '' });
       reviewMethods.reset({ notes: asset.quality_notes || '' });
       try {
-        const previewResponse = await mediaApi.preview(asset.id);
+        const previewResponse = await dispatch(fetchMediaPreview(asset.id)).unwrap();
         setTarget((current) => current?.id === asset.id
           ? { ...current, preview: previewResponse.data, previewLoading: false }
           : current);
@@ -461,7 +474,7 @@ export function MediaQualityQueue({ onChanged }) {
   const refreshPreview = async () => {
     if (!target) return;
     try {
-      const response = await mediaApi.preview(target.id);
+      const response = await dispatch(fetchMediaPreview(target.id)).unwrap();
       setTarget((current) => current?.id === target.id
         ? { ...current, preview: response.data, previewError: '' }
         : current);
@@ -473,7 +486,7 @@ export function MediaQualityQueue({ onChanged }) {
     if (!target) return;
     try {
       setReviewError('');
-      await mediaApi.reviewQuality(target.id, { decision, notes: formData.notes.trim() });
+      await dispatch(reviewMediaQuality({ id: target.id, payload: { decision, notes: formData.notes.trim() } })).unwrap();
       setNotice(`Quality decision recorded: ${humanize(decision)}.`);
       setTarget(null);
       await load();
@@ -562,7 +575,7 @@ export function MediaArchivePage({ canRestore }) {
     return () => { active = false; };
   }, [load]);
   const restore = async (asset) => {
-    try { setLocalError(''); await mediaApi.restore(asset.id); setNotice(`${asset.display_name || asset.original_name} restored to the library. It was not published.`); await load(); }
+    try { setLocalError(''); await dispatch(restoreMediaAsset(asset.id)).unwrap(); setNotice(`${asset.display_name || asset.original_name} restored to the library. It was not published.`); await load(); }
     catch (cause) { setLocalError(cause.response?.data?.message || 'This asset could not be restored.'); }
   };
   const handleSearch = searchMethods.handleSubmit((formData) => {
@@ -576,12 +589,13 @@ export function MediaArchivePage({ canRestore }) {
 }
 
 export function AudioSubtitleAssets() {
+  const dispatch = useAppDispatch();
   const [assets, setAssets] = useState([]);
   const [meta, setMeta] = useState({ total: 0 });
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const load = useCallback(async () => { try { const response = await mediaApi.list({ per_page: 25, page: page + 1, has_tracks: 1 }); setAssets(response.data || []); if (response.meta) setMeta(response.meta); setError(''); } catch (cause) { setError(cause.response?.data?.message || 'Track assets could not be loaded.'); } finally { setLoading(false); } }, [page]);
+  const load = useCallback(async () => { try { const response = await dispatch(fetchMediaAssets({ per_page: 25, page: page + 1, has_tracks: 1 })).unwrap(); setAssets(response.data || []); if (response.meta) setMeta(response.meta); setError(''); } catch (cause) { setError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Track assets could not be loaded.'); } finally { setLoading(false); } }, [dispatch, page]);
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => { if (active) return load(); });
@@ -618,7 +632,7 @@ export function MediaReplacementApprovals({ canApprove = false }) {
   const approve = async (request) => {
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      await mediaApi.approveReplacement(request.id);
+      await dispatch(approveMediaReplacement(request.id)).unwrap();
       setNotice('Replacement request approved.');
       await load();
     } catch (cause) {
@@ -632,7 +646,7 @@ export function MediaReplacementApprovals({ canApprove = false }) {
     if (!rejectTarget) return;
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      await mediaApi.rejectReplacement(rejectTarget.id, formData.reason.trim());
+      await dispatch(rejectMediaReplacement({ id: rejectTarget.id, reason: formData.reason.trim() })).unwrap();
       setNotice('Replacement request rejected.');
       setRejectTarget(null);
       rejectMethods.reset({ reason: '' });
@@ -726,6 +740,7 @@ export function MediaReplacementApprovals({ canApprove = false }) {
 }
 
 export function MediaArtworkPanel({ canUpload = false }) {
+  const dispatch = useAppDispatch();
   const [items, setItems] = useState([]);
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -743,7 +758,7 @@ export function MediaArtworkPanel({ canUpload = false }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await mediaApi.fetchArtwork(category ? { category } : undefined);
+      const response = await dispatch(fetchMediaArtwork(category ? { category } : undefined)).unwrap();
       setItems(response.data || []);
       setError('');
     } catch (cause) {
@@ -767,7 +782,7 @@ export function MediaArtworkPanel({ canUpload = false }) {
       body.append('file', file, file.name);
       body.append('category', formData.category);
       if ((formData.title || '').trim()) body.append('title', formData.title.trim());
-      await mediaApi.uploadArtwork(body);
+      await dispatch(uploadMediaArtwork(body)).unwrap();
       setNotice('Artwork uploaded to centralized gallery.');
       uploadMethods.reset({ title: '', category: formData.category });
       setFile(null);
@@ -951,6 +966,7 @@ export function MediaAnalyticsPanel() {
 }
 
 export function MediaOrphanCleanup() {
+  const dispatch = useAppDispatch();
   const [orphans, setOrphans] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -959,7 +975,7 @@ export function MediaOrphanCleanup() {
   const scan = async () => {
     setBusy(true); setError(''); setNotice('');
     try {
-      const response = await mediaApi.fetchOrphans();
+      const response = await dispatch(fetchMediaOrphans()).unwrap();
       setOrphans(response.data || response);
     } catch (cause) {
       setError(cause.response?.data?.message || 'Orphan scan failed.');
@@ -972,7 +988,7 @@ export function MediaOrphanCleanup() {
     if (!dryRun && !window.confirm('Permanently delete unreferenced orphan files from storage?')) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const response = await mediaApi.cleanOrphans(dryRun);
+      const response = await dispatch(cleanMediaOrphans(dryRun)).unwrap();
       const result = response.data || response;
       setNotice(dryRun
         ? `Dry run complete: ${result.count ?? result.would_delete ?? 0} orphan file(s) would be removed (${formatBytes(result.bytes ?? result.reclaimable_bytes)}).`

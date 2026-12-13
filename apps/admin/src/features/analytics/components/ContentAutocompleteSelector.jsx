@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Autocomplete, Avatar, Box, Stack, TextField, Typography } from '@mui/material';
-import { analyticsHubApi } from '../analyticsHub.api';
+import { useAppDispatch } from 'src/store/hooks';
+import { searchAnalyticsContent } from 'src/store/slices/analyticsSlice';
 
 const optionKey = (item) =>
   item ? `${item.content_type || ''}:${String(item.content_id ?? '')}` : '';
@@ -14,6 +15,7 @@ export function ContentAutocompleteSelector({
   onChange,
   sx,
 }) {
+  const dispatch = useAppDispatch();
   const [searchQuery, setSearchQuery] = useState('');
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -23,11 +25,11 @@ export function ContentAutocompleteSelector({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await analyticsHubApi.contentSearch({
+        const res = await dispatch(searchAnalyticsContent({
           q: searchQuery || undefined,
           content_type: contentType || undefined,
           limit: 20,
-        });
+        })).unwrap();
         if (active) setOptions(Array.isArray(res) ? res : []);
       } catch {
         if (active) setOptions([]);
@@ -39,7 +41,7 @@ export function ContentAutocompleteSelector({
       active = false;
       clearTimeout(timer);
     };
-  }, [searchQuery, contentType]);
+  }, [dispatch, searchQuery, contentType]);
 
   const mergedOptions = useMemo(() => {
     if (!value) return options;

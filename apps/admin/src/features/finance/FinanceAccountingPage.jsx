@@ -28,8 +28,24 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAccountingOverview, selectFinance } from 'src/store/slices/financeSlice';
-import { accountingApi } from './accounting.api';
+import {
+  exportAccountingGl,
+  fetchAccountingDocuments,
+  fetchAccountingGlEntries,
+  fetchAccountingOverview,
+  fetchAccountingReconciliationReport,
+  fetchAccountingSettlements,
+  fetchAccountingTaxRules,
+  postAccountingSettlement,
+  reviewAccountingAdjustment,
+  reviewAccountingDocument,
+  saveAccountingPolicy,
+  saveAccountingTaxRule,
+  selectFinance,
+  settleAccountingDocument,
+  storeAccountingDocument,
+  transitionAccountingPeriod,
+} from 'src/store/slices/financeSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 function formatMinor(minor, currency = 'BDT') {
@@ -93,17 +109,17 @@ export function FinanceAccountingPage() {
     try {
       const [, tr, st, gl, dc] = await Promise.all([
         dispatch(fetchAccountingOverview({ period })),
-        accountingApi.taxRules(),
-        accountingApi.settlements({ page: 1 }),
-        accountingApi.glEntries({ period, page: 1 }),
-        accountingApi.documents({ page: 1 }),
+        dispatch(fetchAccountingTaxRules()).unwrap(),
+        dispatch(fetchAccountingSettlements({ page: 1 })).unwrap(),
+        dispatch(fetchAccountingGlEntries({ period, page: 1 })).unwrap(),
+        dispatch(fetchAccountingDocuments({ page: 1 })).unwrap(),
       ]);
       setTaxRules(tr || []);
       setSettlements(st?.data || []);
       setGlEntries(gl?.data || []);
       setDocuments(dc?.data || []);
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Unable to load accounting workspace.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load accounting workspace.');
     }
   }, [dispatch, period]);
 
@@ -112,44 +128,44 @@ export function FinanceAccountingPage() {
   const handlePeriodAction = async (action) => {
     setActionError('');
     try {
-      await accountingApi.transitionPeriod({ period, action });
+      await dispatch(transitionAccountingPeriod({ period, action })).unwrap();
       setNotice(`Period ${period} updated (${action}).`);
       await loadAll();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Period update failed.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Period update failed.');
     }
   };
 
   const handleSaveTax = taxMethods.handleSubmit(async (data) => {
     setActionError('');
     try {
-      await accountingApi.saveTaxRule({
+      await dispatch(saveAccountingTaxRule({
         ...data,
         rate_bps: Number(data.rate_bps || 0),
-      });
+      })).unwrap();
       setNotice('Tax rule saved.');
       taxMethods.reset(defaultTaxForm);
       await loadAll();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Failed to save tax rule.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Failed to save tax rule.');
     }
   });
 
   const handleCreateDoc = docMethods.handleSubmit(async (data) => {
     setActionError('');
     try {
-      await accountingApi.storeDocument({
+      await dispatch(storeAccountingDocument({
         ...data,
         subtotal_minor: Number(data.subtotal_minor || 0),
         tax_minor: Number(data.tax_minor || 0),
         period,
         idempotency_key: crypto.randomUUID(),
-      });
+      })).unwrap();
       setNotice('AP/AR document submitted for independent approval.');
       docMethods.reset(defaultDocForm);
       await loadAll();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Failed to create document.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Failed to create document.');
     }
   });
 
@@ -174,7 +190,7 @@ export function FinanceAccountingPage() {
                 size="small"
                 onClick={async () => {
                   try {
-                    const blob = await accountingApi.exportGl({ period });
+                    const blob = await dispatch(exportAccountingGl({ period })).unwrap();
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
@@ -182,7 +198,7 @@ export function FinanceAccountingPage() {
                     a.click();
                     URL.revokeObjectURL(url);
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to export GL CSV.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to export GL CSV.');
                   }
                 }}
               >
@@ -285,7 +301,7 @@ export function FinanceAccountingPage() {
                         <TableCell><StatusChip status={b.status} /></TableCell>
                         <TableCell><RowActionsMenu>
                           {b.status !== 'posted' && (
-                            <ActionButton action="post" onClick={async () => { await accountingApi.postSettlement(b.id); await loadAll(); }}>Post to GL</ActionButton>
+                            <ActionButton action="post" onClick={async () => { await dispatch(postAccountingSettlement(b.id)).unwrap(); await loadAll(); }}>Post to GL</ActionButton>
                           )}
                         </RowActionsMenu></TableCell>
                       </TableRow>
@@ -361,10 +377,10 @@ export function FinanceAccountingPage() {
                           <TableCell><StatusChip status={d.status} /></TableCell>
                           <TableCell><RowActionsMenu>
                             {d.status === 'pending_approval' && (
-                              <ActionButton action="approve" onClick={async () => { await accountingApi.reviewDocument(d.id, { decision: 'approve', note: 'Approved' }); await loadAll(); }}>Approve</ActionButton>
+                              <ActionButton action="approve" onClick={async () => { await dispatch(reviewAccountingDocument({ id: d.id, payload: { decision: 'approve', note: 'Approved' } })).unwrap(); await loadAll(); }}>Approve</ActionButton>
                             )}
                             {d.status === 'approved' && (
-                              <ActionButton action="settle" onClick={async () => { await accountingApi.settleDocument(d.id, { amount_minor: Number(d.total_minor) - Number(d.settled_minor) }); await loadAll(); }}>Settle</ActionButton>
+                              <ActionButton action="settle" onClick={async () => { await dispatch(settleAccountingDocument({ id: d.id, payload: { amount_minor: Number(d.total_minor) - Number(d.settled_minor) } })).unwrap(); await loadAll(); }}>Settle</ActionButton>
                             )}
                           </RowActionsMenu></TableCell>
                         </TableRow>
@@ -434,10 +450,10 @@ export function FinanceAccountingPage() {
                   variant="outlined"
                   onClick={async () => {
                     try {
-                      const rep = await accountingApi.reconciliationReport({ period });
+                      const rep = await dispatch(fetchAccountingReconciliationReport({ period })).unwrap();
                       setNotice(`Reconciliation (${rep.period}): ${rep.collected_payments?.length || 0} currency payment groups, ${rep.trial_balance?.length || 0} GL accounts, ${rep.open_ap_ar?.length || 0} open AP/AR groups.`);
                     } catch (err) {
-                      setActionError(err?.response?.data?.message || err?.message || 'Failed to load reconciliation report.');
+                      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to load reconciliation report.');
                     }
                   }}
                 >
@@ -451,10 +467,10 @@ export function FinanceAccountingPage() {
                     const account = window.prompt('Account code value (e.g. 5200):', '5200');
                     if (!account) return;
                     try {
-                      await accountingApi.savePolicy({ policy_key: key.trim(), policy_value: { account_code: account.trim() } });
+                      await dispatch(saveAccountingPolicy({ policy_key: key.trim(), policy_value: { account_code: account.trim() } })).unwrap();
                       setNotice(`Accounting policy [${key.trim()}] saved.`);
                     } catch (err) {
-                      setActionError(err?.response?.data?.message || err?.message || 'Failed to save accounting policy.');
+                      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to save accounting policy.');
                     }
                   }}
                 >
@@ -468,11 +484,11 @@ export function FinanceAccountingPage() {
                     const note = window.prompt('Approval note (min 3 chars):', 'Approved after verification');
                     if (!note) return;
                     try {
-                      await accountingApi.reviewAdjustment(aid.trim(), { decision: 'approve', note: note.trim() });
+                      await dispatch(reviewAccountingAdjustment({ id: aid.trim(), payload: { decision: 'approve', note: note.trim() } })).unwrap();
                       setNotice(`Accounting adjustment ${aid} approved and posted to GL.`);
                       await loadAll();
                     } catch (err) {
-                      setActionError(err?.response?.data?.message || err?.message || 'Failed to approve adjustment.');
+                      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to approve adjustment.');
                     }
                   }}
                 >

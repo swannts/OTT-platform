@@ -12,8 +12,7 @@ import Typography from '@mui/material/Typography';
 
 import { StatusChip } from 'src/components/status';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchMediaProviders, selectMedia } from 'src/store/slices/mediaSlice';
-import { mediaApi } from '../media.api';
+import { fetchMediaProviders, probeMediaProvider, selectMedia } from 'src/store/slices/mediaSlice';
 
 export function MediaProviderSettings() {
   const dispatch = useAppDispatch();
@@ -32,10 +31,10 @@ export function MediaProviderSettings() {
     setProbeError('');
     setProbeResult(null);
     try {
-      const response = await mediaApi.probeProvider(status?.default_provider || 'bunny');
+      const response = await dispatch(probeMediaProvider(status?.default_provider || 'bunny')).unwrap();
       setProbeResult(response.data || response);
     } catch (cause) {
-      setProbeError(cause.response?.data?.message || 'Provider connection probe failed.');
+      setProbeError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Provider connection probe failed.');
     } finally {
       setProbing(false);
     }

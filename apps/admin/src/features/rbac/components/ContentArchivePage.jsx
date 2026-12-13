@@ -31,9 +31,14 @@ import { ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchContentArchives } from 'src/store/slices/rbacSlice';
+import {
+  archiveContent,
+  archiveContentMany,
+  fetchContentArchives,
+  restoreArchivedContent,
+  searchArchiveableContent,
+} from 'src/store/slices/rbacSlice';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
-import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
@@ -47,7 +52,7 @@ const ActionSchema = zod.object({
   reason: zod.string().trim().min(8, 'Provide a reason with at least eight characters.').max(1000),
 });
 
-const messageOf = (error, fallback) => error?.response?.data?.message || Object.values(error?.response?.data?.errors || {}).flat()[0] || fallback;
+const messageOf = (error, fallback) => (typeof error === 'string' ? error : error?.response?.data?.message || Object.values(error?.response?.data?.errors || {}).flat()[0] || error?.message || fallback);
 const labelOf = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 export function ContentArchivePage() {
@@ -102,7 +107,7 @@ export function ContentArchivePage() {
     setSearching(true);
     setError('');
     try {
-      const response = await rbacApi.searchArchiveableContent({ content_type: formData.content_type, search: query });
+      const response = await dispatch(searchArchiveableContent({ content_type: formData.content_type, search: query })).unwrap();
       setSearchResults(response.data || []);
       setSelectedIds([]);
     } catch (cause) {
@@ -125,18 +130,18 @@ export function ContentArchivePage() {
     setNotice('');
     try {
       if (action.kind === 'archive') {
-        await rbacApi.archiveContent(action.record.content_type, action.record.id, { reason: trimmedReason });
+        await dispatch(archiveContent({ contentType: action.record.content_type, contentId: action.record.id, data: { reason: trimmedReason } })).unwrap();
         setSearchResults((current) => current.filter((item) => item.id !== action.record.id));
         setSelectedIds((current) => current.filter((id) => id !== action.record.id));
         setNotice('Content archived. It is no longer published.');
       } else if (action.kind === 'archive-many') {
-        await rbacApi.archiveContentMany(action.record.content_type, { content_ids: action.record.items.map((item) => item.id), reason: trimmedReason });
+        await dispatch(archiveContentMany({ contentType: action.record.content_type, data: { content_ids: action.record.items.map((item) => item.id), reason: trimmedReason } })).unwrap();
         const selected = new Set(action.record.items.map((item) => item.id));
         setSearchResults((current) => current.filter((item) => !selected.has(item.id)));
         setSelectedIds([]);
         setNotice(`${action.record.items.length} titles were archived together. They are no longer published.`);
       } else {
-        await rbacApi.restoreArchivedContent(action.record.id, { reason: trimmedReason });
+        await dispatch(restoreArchivedContent({ archiveId: action.record.id, data: { reason: trimmedReason } })).unwrap();
         setPage(0);
         setNotice('Content restored as an unpublished draft. Submit and approve it again before publication.');
       }

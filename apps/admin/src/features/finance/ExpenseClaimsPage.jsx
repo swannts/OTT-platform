@@ -31,8 +31,13 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchExpenseClaims, selectFinance } from 'src/store/slices/financeSlice';
-import { expenseClaimsApi } from './expenseClaims.api';
+import {
+  createExpenseClaim,
+  fetchExpenseClaims,
+  fetchExpenseClaimsSummary,
+  reviewExpenseClaim,
+  selectFinance,
+} from 'src/store/slices/financeSlice';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
@@ -67,7 +72,7 @@ const ClaimSchema = zod.object({
 const DecisionSchema = zod.object({
   reason: zod.string().trim().min(5, 'Decision reason must be at least 5 characters.').max(1000),
 });
-const errorText = (error) => error?.response?.data?.message || 'The expense claim operation could not be completed.';
+const errorText = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The expense claim operation could not be completed.');
 const dateText = (value) => {
   if (!value) return '—';
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -115,7 +120,7 @@ export function ExpenseClaimsPage() {
     setActionError('');
     await Promise.all([
       dispatch(fetchExpenseClaims({ ...filters, page: page + 1, per_page: rowsPerPage })),
-      expenseClaimsApi.summary()
+      dispatch(fetchExpenseClaimsSummary()).unwrap()
         .then((nextSummary) => setSummary(nextSummary))
         .catch((cause) => setActionError(errorText(cause))),
     ]);
@@ -126,7 +131,7 @@ export function ExpenseClaimsPage() {
   const submitClaim = createMethods.handleSubmit(async (data) => {
     setBusy(true); setActionError(''); setNotice('');
     try {
-      const result = await expenseClaimsApi.create({
+      const result = await dispatch(createExpenseClaim({
         supplier_name: data.supplier_name.trim(),
         supplier_invoice_number: data.supplier_invoice_number.trim(),
         category: data.category,
@@ -137,7 +142,7 @@ export function ExpenseClaimsPage() {
         evidence_reference: data.evidence_reference.trim(),
         submission_reason: data.submission_reason.trim(),
         idempotency_key: window.crypto.randomUUID(),
-      });
+      })).unwrap();
       setCreateOpen(false);
       setNotice(result.idempotent_replay ? 'The earlier expense claim submission was recovered.' : 'Expense claim submitted for independent approval.');
       await refresh();
@@ -150,7 +155,7 @@ export function ExpenseClaimsPage() {
     const reason = data.reason.trim();
     setBusy(true); setActionError(''); setNotice('');
     try {
-      await expenseClaimsApi.review(decisionTarget.id, { decision: decisionTarget.decision, reason });
+      await dispatch(reviewExpenseClaim({ id: decisionTarget.id, payload: { decision: decisionTarget.decision, reason } })).unwrap();
       setDecisionTarget(null);
       setNotice(decisionTarget.decision === 'approve' ? 'Expense claim approved. No payment was executed.' : 'Expense claim rejected.');
       await refresh();

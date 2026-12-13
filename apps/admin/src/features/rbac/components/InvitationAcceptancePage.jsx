@@ -13,7 +13,8 @@ import CardContent from '@mui/material/CardContent';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
-import { rbacApi } from '../api/rbac.api';
+import { useAppDispatch } from 'src/store/hooks';
+import { acceptInvitation } from 'src/store/slices/rbacSlice';
 
 const InvitationSchema = zod
   .object({
@@ -28,6 +29,7 @@ const InvitationSchema = zod
   });
 
 export function InvitationAcceptancePage({ token }) {
+  const dispatch = useAppDispatch();
   const router = useRouter();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,10 +49,10 @@ export function InvitationAcceptancePage({ token }) {
     setError('');
     setSaving(true);
     try {
-      await rbacApi.acceptInvitation({ token, ...formData });
+      await dispatch(acceptInvitation({ token, ...formData })).unwrap();
       setAccepted(true);
     } catch (submitError) {
-      setError(submitError.message || 'This invitation could not be accepted.');
+      setError(typeof submitError === 'string' ? submitError : submitError?.message || 'This invitation could not be accepted.');
     } finally {
       setSaving(false);
     }

@@ -25,16 +25,27 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
-import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchTechnicalOpsOverview, selectOperations } from 'src/store/slices/operationsSlice';
+import {
+  createOperationsIncident,
+  fetchOperationsHealth,
+  fetchOperationsIncidents,
+  fetchOperationsJobs,
+  fetchOperationsLogs,
+  fetchOperationsPlayback,
+  fetchTechnicalOpsOverview,
+  retryOperationsJob,
+  selectOperations,
+  updateOperationsIncident,
+} from 'src/store/slices/operationsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const serviceLabels = {
-  application: 'Laravel API', database: 'Database', redis: 'Redis', rabbitmq: 'RabbitMQ', rabbitmq_management: 'RabbitMQ management', go_worker: 'Go worker', backups: 'Backups', media_processing: 'Media processing', playback_geo: 'Playback geo trust',
+  application: 'Laravel API', database: 'Database', redis: 'Redis', laravel_queue: 'Laravel queue backend', backups: 'Backups', media_processing: 'Media processing', playback_geo: 'Playback geo trust',
+  rabbitmq: 'Legacy RabbitMQ incident', go_worker: 'Retired Go worker incident',
 };
 
 function formatBytes(value) {
@@ -96,16 +107,16 @@ export function TechnicalOperationsPage() {
   });
 
   const loadOperations = useCallback(() => Promise.allSettled([
-      ...(canHealth ? [rbacApi.operationsHealth()] : []),
-      ...(canLogs ? [rbacApi.operationsLogs({ per_page: 50 })] : []),
-      ...(canJobs ? [rbacApi.operationsJobs({ per_page: 50 })] : []),
-      ...(canPlayback ? [rbacApi.operationsPlayback({
+      ...(canHealth ? [dispatch(fetchOperationsHealth()).unwrap()] : []),
+      ...(canLogs ? [dispatch(fetchOperationsLogs({ per_page: 50 })).unwrap()] : []),
+      ...(canJobs ? [dispatch(fetchOperationsJobs({ per_page: 50 })).unwrap()] : []),
+      ...(canPlayback ? [dispatch(fetchOperationsPlayback({
         hours: playbackFilters.hours,
         event_code: playbackFilters.event_code || undefined,
         page: playbackPage + 1,
         per_page: 10,
-      })] : []),
-    ]), [canHealth, canJobs, canLogs, canPlayback, playbackFilters, playbackPage]);
+      })).unwrap()] : []),
+    ]), [canHealth, canJobs, canLogs, canPlayback, dispatch, playbackFilters, playbackPage]);
 
   const applyOperations = useCallback((requests) => {
     let index = 0;
@@ -129,17 +140,17 @@ export function TechnicalOperationsPage() {
   const loadIncidents = useCallback(async (page = incidentPage) => {
     if (!canIncidents) return;
     try {
-      const result = await rbacApi.operationsIncidents({
+      const result = await dispatch(fetchOperationsIncidents({
         page: page + 1,
         per_page: 5,
         ...Object.fromEntries(Object.entries(incidentFilters).filter(([, value]) => value)),
-      });
+      })).unwrap();
       setIncidents(result.data || []);
       setIncidentMeta(result.meta || { last_page: 1, total: result.data?.length || 0 });
     } catch {
       setError((current) => current || 'Could not load incidents.');
     }
-  }, [canIncidents, incidentFilters, incidentPage]);
+  }, [canIncidents, dispatch, incidentFilters, incidentPage]);
 
   const refresh = useCallback(async () => {
     setError('');
@@ -170,13 +181,13 @@ export function TechnicalOperationsPage() {
     setBusy(true);
     setError('');
     try { await action(); await refresh(); }
-    catch (actionError) { setError(actionError.response?.data?.message || 'The operation could not be completed.'); }
+    catch (actionError) { setError(typeof actionError === 'string' ? actionError : actionError?.response?.data?.message || actionError?.message || 'The operation could not be completed.'); }
     finally { setBusy(false); }
   };
 
   const createIncident = incidentMethods.handleSubmit((data) => (
     runAction(async () => {
-      await rbacApi.createOperationsIncident(data);
+      await dispatch(createOperationsIncident(data)).unwrap();
       incidentMethods.reset({ title: '', summary: '', severity: 'medium', affected_services: [] });
     })
   ));
@@ -208,9 +219,6 @@ export function TechnicalOperationsPage() {
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
         Incident email route: {health?.alerting?.mail_configured ? 'configured (delivery unverified)' : 'not configured'} · Minimum severity: {health?.alerting?.minimum_severity || 'not reported'}
       </Typography>
-      {health?.rabbitmq_queues && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1.5 }}>
-        {health.rabbitmq_queues.map((queue) => <Chip key={queue.name} variant="outlined" label={`${queue.name}: ${queue.messages} messages, ${queue.consumers} consumers`} />)}
-      </Stack>}
       {health?.media_processing && health.media_processing.status !== 'not_configured' && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1.5 }}>
         <Chip variant="outlined" label={`Media jobs: ${health.media_processing.queued} queued · ${health.media_processing.processing} processing · ${health.media_processing.failed} failed`} />
         <Chip
@@ -337,7 +345,7 @@ export function TechnicalOperationsPage() {
       <Typography variant="h6" sx={{ mb: 2 }}>Failed Laravel jobs</Typography>
       <Table size="small"><TableHead><TableRow><TableCell>Job</TableCell><TableCell>Queue</TableCell><TableCell>Failed at</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
         <TableBody>{jobs.map((job) => <TableRow key={job.id}><TableCell>{job.job_type}</TableCell><TableCell>{job.queue}</TableCell><TableCell>{job.failed_at}</TableCell>
-          <TableCell align="right"><RowActionsMenu>{canRetry && job.retry_allowed && <ActionButton action="retry" disabled={busy} onClick={() => runAction(() => rbacApi.retryOperationsJob(job.id))}>Retry</ActionButton>}</RowActionsMenu></TableCell>
+          <TableCell align="right"><RowActionsMenu>{canRetry && job.retry_allowed && <ActionButton action="retry" disabled={busy} onClick={() => runAction(() => dispatch(retryOperationsJob(job.id)).unwrap())}>Retry</ActionButton>}</RowActionsMenu></TableCell>
         </TableRow>)}{jobs.length === 0 && <TableRow><TableCell colSpan={4} align="center">No failed Laravel jobs.</TableCell></TableRow>}</TableBody>
       </Table>
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Payloads and exception traces are not exposed. Only explicitly idempotent campaign delivery jobs can be retried here.</Typography>
@@ -353,7 +361,7 @@ export function TechnicalOperationsPage() {
             {['low', 'medium', 'high', 'critical'].map((severity) => <MenuItem key={severity} value={severity}>{severity}</MenuItem>)}
           </Field.Select>
           <Field.Select name="affected_services" label="Affected services" SelectProps={{ multiple: true }}>
-            {['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((service) => <MenuItem key={service} value={service}>{service.replaceAll('_', ' ')}</MenuItem>)}
+            {['api', 'database', 'redis', 'laravel_queue', 'playback', 'media_processing', 'cdn', 'drm'].map((service) => <MenuItem key={service} value={service}>{service.replaceAll('_', ' ')}</MenuItem>)}
           </Field.Select>
           <Button type="submit" variant="contained" disabled={busy}>Create incident</Button>
         </Stack>
@@ -409,7 +417,7 @@ export function TechnicalOperationsPage() {
                 }}
               >
                 <MenuItem value="">All services</MenuItem>
-                {['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}
+                {['api', 'database', 'redis', 'laravel_queue', 'playback', 'media_processing', 'cdn', 'drm'].map((value) => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}
               </Field.Select>
             </Stack>
           </Form>
@@ -417,8 +425,8 @@ export function TechnicalOperationsPage() {
         <Stack spacing={1.5}>{incidents.map((incident) => <Stack key={incident.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
           <Stack><Typography variant="subtitle2">{incident.title}</Typography><Typography variant="body2" color="text.secondary">{incident.summary}</Typography><Typography variant="caption">{incident.severity} · {(incident.affected_services || []).map((service) => service.replaceAll('_', ' ')).join(', ') || 'services not specified'} · opened {incident.created_at}</Typography></Stack>
           <Stack direction="row" spacing={1} alignItems="center"><StatusChip status={incident.status} />
-            {incident.status === 'open' && <ActionButton action="acknowledge" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'acknowledged' }))}>Acknowledge</ActionButton>}
-            {incident.status !== 'resolved' && <ActionButton action="resolve" disabled={busy} onClick={() => runAction(() => rbacApi.updateOperationsIncident(incident.id, { status: 'resolved' }))}>Resolve</ActionButton>}
+            {incident.status === 'open' && <ActionButton action="acknowledge" disabled={busy} onClick={() => runAction(() => dispatch(updateOperationsIncident({ id: incident.id, payload: { status: 'acknowledged' } })).unwrap())}>Acknowledge</ActionButton>}
+            {incident.status !== 'resolved' && <ActionButton action="resolve" disabled={busy} onClick={() => runAction(() => dispatch(updateOperationsIncident({ id: incident.id, payload: { status: 'resolved' } })).unwrap())}>Resolve</ActionButton>}
           </Stack>
         </Stack>)}{incidents.length === 0 && <Typography color="text.secondary">No incidents recorded.</Typography>}</Stack>
         <TablePagination component="div" count={incidentMeta.total} page={incidentPage}

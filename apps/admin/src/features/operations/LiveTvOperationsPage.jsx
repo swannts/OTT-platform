@@ -31,13 +31,24 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
-import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearOperationsErrors, fetchLiveTvOverview, selectOperations } from 'src/store/slices/operationsSlice';
+import {
+  clearOperationsErrors,
+  createLiveTvChannel,
+  createLiveTvSchedule,
+  deleteLiveTvChannel,
+  fetchLiveTvOverview,
+  fetchLiveTvProbeHistory,
+  probeLiveTvChannel,
+  selectOperations,
+  transitionLiveTvSchedule,
+  updateLiveTvChannel,
+  updateLiveTvChannelStatus,
+} from 'src/store/slices/operationsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyForm = { channel_id: '', title: '', title_bn: '', program_type: 'program', starts_at: '', ends_at: '', description: '' };
@@ -55,8 +66,9 @@ const emptyChannelForm = {
 };
 const dateTimeValue = (value) => (value ? new Date(value).toISOString().slice(0, 16).replace('T', ' ') : '');
 const errorMessage = (err, fallback) => {
+  if (typeof err === 'string') return err;
   const validation = err?.response?.data?.errors;
-  return (validation && Object.values(validation).flat()[0]) || err?.response?.data?.message || fallback;
+  return (validation && Object.values(validation).flat()[0]) || err?.response?.data?.message || err?.message || fallback;
 };
 
 const ScheduleSchema = zod.object({
@@ -145,11 +157,11 @@ export function LiveTvOperationsPage() {
   const createSchedule = scheduleMethods.handleSubmit(async (data) => {
     setBusy(true); setError(''); setNotice('');
     try {
-      await rbacApi.createLiveTvSchedule({
+      await dispatch(createLiveTvSchedule({
         ...data,
         starts_at: `${data.starts_at}:00Z`,
         ends_at: `${data.ends_at}:00Z`,
-      });
+      })).unwrap();
       scheduleMethods.reset({ ...emptyForm, channel_id: data.channel_id });
       setNotice('Program added to the channel schedule.');
       await refresh();
@@ -193,10 +205,10 @@ export function LiveTvOperationsPage() {
         description: (data.description || '').trim() || null,
       };
       if (editingChannel) {
-        await rbacApi.updateLiveTvChannel(editingChannel.id, payload);
+        await dispatch(updateLiveTvChannel({ id: editingChannel.id, payload })).unwrap();
         setNotice('Live TV channel updated.');
       } else {
-        await rbacApi.createLiveTvChannel(payload);
+        await dispatch(createLiveTvChannel(payload)).unwrap();
         setNotice('Live TV channel created.');
       }
       setChannelDialogOpen(false);
@@ -210,7 +222,7 @@ export function LiveTvOperationsPage() {
     if (!deleteChannelTarget) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      await rbacApi.deleteLiveTvChannel(deleteChannelTarget.id);
+      await dispatch(deleteLiveTvChannel(deleteChannelTarget.id)).unwrap();
       setNotice(`Channel "${deleteChannelTarget.name}" deleted.`);
       setDeleteChannelTarget(null);
       await refresh();
@@ -222,7 +234,7 @@ export function LiveTvOperationsPage() {
   const probeChannel = async (channel) => {
     setProbingId(channel.id); setError('');
     try {
-      const res = await rbacApi.probeLiveTvChannel(channel.id);
+      const res = await dispatch(probeLiveTvChannel(channel.id)).unwrap();
       setProbeResults((current) => ({ ...current, [channel.id]: res.data }));
     } catch (probeError) {
       setError(errorMessage(probeError, `Could not probe stream for ${channel.name}.`));
@@ -237,7 +249,7 @@ export function LiveTvOperationsPage() {
     setProbeHistoryChannel(channel);
     setProbeHistoryPage(page);
     try {
-      const response = await rbacApi.liveTvProbeHistory(channel.id, { page: page + 1, per_page: 20 });
+      const response = await dispatch(fetchLiveTvProbeHistory({ id: channel.id, params: { page: page + 1, per_page: 20 } })).unwrap();
       setProbeHistory(response.data || []);
       setProbeHistoryTotal(response.total || 0);
     } catch (historyError) {
@@ -252,7 +264,7 @@ export function LiveTvOperationsPage() {
     const enabling = !statusTarget.status;
     setBusy(true); setError(''); setNotice('');
     try {
-      await rbacApi.updateLiveTvChannelStatus(statusTarget.id, { status: enabling, reason: data.reason.trim() });
+      await dispatch(updateLiveTvChannelStatus({ id: statusTarget.id, payload: { status: enabling, reason: data.reason.trim() } })).unwrap();
       setNotice(enabling ? 'Channel restored.' : 'Emergency takedown completed and audited.');
       setStatusTarget(null);
       statusMethods.reset({ reason: '' });
@@ -265,7 +277,7 @@ export function LiveTvOperationsPage() {
   const transitionProgram = async (program, status, reason = null) => {
     setBusy(true); setError(''); setNotice('');
     try {
-      await rbacApi.transitionLiveTvSchedule(program.id, { status, ...(reason ? { reason: reason.trim() } : {}) });
+      await dispatch(transitionLiveTvSchedule({ id: program.id, payload: { status, ...(reason ? { reason: reason.trim() } : {}) } })).unwrap();
       setNotice(`Program marked ${status}.`);
       await refresh();
     } catch (actionError) {

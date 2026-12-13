@@ -5,7 +5,7 @@ namespace App\Services\Media;
 use App\Models\MediaAsset;
 use App\Models\MediaProcessingJob;
 use App\Models\MediaUploadSession;
-use App\Services\EventPublisher;
+use App\Services\Media\MediaQueueDispatcher;
 use App\Support\Operations\OperationsEventLogger;
 use App\Support\Rbac\AdminAuditLogger;
 use Aws\S3\Exception\S3Exception;
@@ -307,7 +307,7 @@ final class MultipartUploadRecoveryService
 
         if ($result['should_publish']) {
             $priority = max(1, min(255, (int) ($job->priority ?? 100)));
-            $published = EventPublisher::publish(
+            $published = MediaQueueDispatcher::publish(
                 'media.transcode.requested',
                 [
                     'media_asset_id' => $currentAsset->id,

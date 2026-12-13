@@ -31,11 +31,17 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAutomationOverview, selectOperations } from 'src/store/slices/operationsSlice';
-import { automationApi } from './automation.api';
+import {
+  createAutomationRule,
+  fetchAutomationOverview,
+  fetchAutomationRuleVersions,
+  retryAutomationExecution,
+  selectOperations,
+  setAutomationRuleStatus,
+} from 'src/store/slices/operationsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
-const errorMessage = (error) => error.response?.data?.message || 'The automation request could not be completed.';
+const errorMessage = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The automation request could not be completed.');
 const dateLabel = (value) => value ? new Date(`${value.replace(' ', 'T').replace(/Z$/, '')}Z`).toLocaleString() : '—';
 const label = (value) => String(value || '').replaceAll('_', ' ');
 const actionLabel = (value) => ({
@@ -100,7 +106,7 @@ export function AdminAutomationPage() {
   const createRule = createMethods.handleSubmit(async (data) => {
     setActionError(''); setNotice('');
     try {
-      await automationApi.createRule(data);
+      await dispatch(createAutomationRule(data)).unwrap();
       setOpen(false); createMethods.reset(defaultCreateValues);
       setNotice('Automation rule saved as a draft. Review its scope, then activate it.'); await load();
     } catch (cause) { setActionError(errorMessage(cause)); }
@@ -110,13 +116,13 @@ export function AdminAutomationPage() {
     if (!selected) return;
     setActionError(''); setNotice('');
     try {
-      await automationApi.setStatus(selected.id, { status: selected.nextStatus, reason: data.reason });
+      await dispatch(setAutomationRuleStatus({ id: selected.id, payload: { status: selected.nextStatus, reason: data.reason } })).unwrap();
       setSelected(null); statusMethods.reset({ reason: '' }); setNotice('Rule status updated and version history recorded.'); await load();
     } catch (cause) { setActionError(errorMessage(cause)); }
   });
 
   const showHistory = async (rule) => {
-    try { setHistory({ name: rule.name, versions: (await automationApi.versions(rule.id)).data || [] }); }
+    try { setHistory({ name: rule.name, versions: (await dispatch(fetchAutomationRuleVersions(rule.id)).unwrap()).data || [] }); }
     catch (cause) { setActionError(errorMessage(cause)); }
   };
 
@@ -124,7 +130,7 @@ export function AdminAutomationPage() {
     if (!retrySelected) return;
     setActionError(''); setNotice('');
     try {
-      await automationApi.retryExecution(retrySelected.id, { reason: data.reason.trim() });
+      await dispatch(retryAutomationExecution({ id: retrySelected.id, payload: { reason: data.reason.trim() } })).unwrap();
       setRetrySelected(null); retryMethods.reset({ reason: '' });
       setNotice('One audited manual retry was queued. The worker will revalidate the source record and active rule before running it.');
       await load();

@@ -42,8 +42,28 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchSecurityGovernanceOverview, selectGovernance } from 'src/store/slices/governanceSlice';
-import { securityGovernanceApi } from './securityGovernance.api';
+import {
+  addSecurityCaseNote,
+  approveAccessReviewCampaignItemWaiver,
+  approveTempPermission,
+  createAccessReviewCampaign,
+  fetchAccessReviewAssignments,
+  fetchAccessReviewCampaignItems,
+  fetchAccessReviewCampaigns,
+  fetchAccessReviewSubjects,
+  fetchSecurityCaseEvents,
+  fetchSecurityCases,
+  fetchSecurityGovernanceOverview,
+  reassignAccessReviewCampaignItem,
+  recordAccessReview,
+  resolveSecurityCase,
+  revokeSecuritySession,
+  selectGovernance,
+  storeSecurityCase,
+  updateMfaPolicy,
+  verifyAccessReviewRemediation,
+  waiveAccessReviewCampaignItem,
+} from 'src/store/slices/governanceSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
@@ -108,28 +128,28 @@ export function SecurityGovernancePage() {
     if (!canReviewAccess && !canManageSecurity) return;
     const requestSequence = ++reviewSubjectsRequest.current;
     try {
-      const result = await securityGovernanceApi.accessReviewSubjects({ per_page: 100, search: reviewSearch.trim() || undefined });
+      const result = await dispatch(fetchAccessReviewSubjects({ per_page: 100, search: reviewSearch.trim() || undefined })).unwrap();
       if (requestSequence !== reviewSubjectsRequest.current) return;
       const subjects = result?.data || [];
       setReviewSubjects((current) => [...new Map([...current, ...subjects].map((subject) => [String(subject.staff_id), subject])).values()]);
       setSelectedReviewStaffId((current) => current || String(subjects[0]?.staff_id || ''));
     } catch (e) {
-      if (requestSequence === reviewSubjectsRequest.current) setError(e?.response?.data?.message || e?.message || 'Unable to load staff access for review.');
+      if (requestSequence === reviewSubjectsRequest.current) setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load staff access for review.');
     }
-  }, [canManageSecurity, canReviewAccess, reviewSearch]);
+  }, [canManageSecurity, canReviewAccess, dispatch, reviewSearch]);
 
   const loadCampaignWork = useCallback(async () => {
     try {
       const [campaigns, assignments] = await Promise.all([
-        securityGovernanceApi.accessReviewCampaigns(),
-        canReviewAccess ? securityGovernanceApi.accessReviewAssignments() : Promise.resolve([]),
+        dispatch(fetchAccessReviewCampaigns()).unwrap(),
+        canReviewAccess ? dispatch(fetchAccessReviewAssignments()).unwrap() : Promise.resolve([]),
       ]);
       setReviewCampaigns(campaigns || []);
       setReviewAssignments(assignments || []);
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load access review campaigns.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load access review campaigns.');
     }
-  }, [canReviewAccess]);
+  }, [canReviewAccess, dispatch]);
 
   const load = useCallback(async () => {
     setError('');
@@ -142,15 +162,15 @@ export function SecurityGovernancePage() {
   const loadSecurityCases = useCallback(async () => {
     const requestSequence = ++caseRequestSequence.current;
     try {
-      const result = await securityGovernanceApi.cases({
+      const result = await dispatch(fetchSecurityCases({
         ...caseFilters, search: caseFilters.search.trim() || undefined,
         page: casePage + 1, per_page: casePerPage,
-      });
+      })).unwrap();
       if (requestSequence === caseRequestSequence.current) setCaseListing(result);
     } catch (e) {
-      if (requestSequence === caseRequestSequence.current) setError(e?.response?.data?.message || e?.message || 'Unable to load security cases.');
+      if (requestSequence === caseRequestSequence.current) setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load security cases.');
     }
-  }, [caseFilters, casePage, casePerPage]);
+  }, [caseFilters, casePage, casePerPage, dispatch]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -170,7 +190,7 @@ export function SecurityGovernancePage() {
   }, [tab, loadCampaignWork]);
 
   const openCase = caseMethods.handleSubmit(async (formData) => {
-    await securityGovernanceApi.storeCase(formData);
+    await dispatch(storeSecurityCase(formData)).unwrap();
     caseMethods.reset({ case_type: 'fraud', severity: 'medium', summary: '' });
     setNotice('Security case opened.');
     await Promise.all([load(), loadSecurityCases()]);
@@ -182,10 +202,10 @@ export function SecurityGovernancePage() {
     setReviewBusy(true);
     setError('');
     try {
-      await securityGovernanceApi.recordAccessReview({
+      await dispatch(recordAccessReview({
         subject_staff_id: Number(selectedReviewStaffId), decision: reviewDecision, notes: reviewNotes.trim(),
         ...(activeReviewCampaignId ? { campaign_id: activeReviewCampaignId } : {}),
-      });
+      })).unwrap();
       setNotice('Access review recorded with a hash-verified snapshot of the staff member’s current access.');
       setReviewNotes('');
       setReviewDecision('certified');
@@ -193,7 +213,7 @@ export function SecurityGovernancePage() {
       setActiveReviewCampaignId('');
       await Promise.all([load(), loadReviewSubjects(), loadCampaignWork()]);
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to record this access review.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to record this access review.');
     } finally {
       setReviewBusy(false);
     }
@@ -203,7 +223,7 @@ export function SecurityGovernancePage() {
     setError('');
     const requestSequence = ++reviewSubjectsRequest.current;
     try {
-      const result = await securityGovernanceApi.accessReviewSubjects({ staff_id: assignment.subject_staff_id, per_page: 1 });
+      const result = await dispatch(fetchAccessReviewSubjects({ staff_id: assignment.subject_staff_id, per_page: 1 })).unwrap();
       if (requestSequence !== reviewSubjectsRequest.current) return;
       const subject = result?.data?.[0];
       if (!subject) throw new Error('The assigned staff account is no longer eligible for review.');
@@ -215,7 +235,7 @@ export function SecurityGovernancePage() {
       setReviewNotes('');
       setNotice(`${assignment.campaign_name}: review the current access snapshot and record the assigned certification.`);
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load the assigned staff access.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load the assigned staff access.');
     }
   };
 
@@ -225,10 +245,10 @@ export function SecurityGovernancePage() {
     setCampaignBusy(true);
     setError('');
     try {
-      await securityGovernanceApi.createAccessReviewCampaign({
+      await dispatch(createAccessReviewCampaign({
         name: campaignName.trim(), due_at: new Date(campaignDueAt).toISOString(),
         subject_staff_ids: campaignSubjectIds.map(Number), reviewer_staff_ids: campaignReviewerIds.map(Number),
-      });
+      })).unwrap();
       setCampaignDialogOpen(false);
       setCampaignName('');
       setCampaignDueAt('');
@@ -237,7 +257,7 @@ export function SecurityGovernancePage() {
       setNotice('Access review campaign created and assignments distributed to independent reviewers.');
       await loadCampaignWork();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to create this access review campaign.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to create this access review campaign.');
     } finally {
       setCampaignBusy(false);
     }
@@ -246,13 +266,13 @@ export function SecurityGovernancePage() {
   const manageCampaign = async (campaign) => {
     setError('');
     try {
-      const result = await securityGovernanceApi.accessReviewCampaignItems(campaign.id);
+      const result = await dispatch(fetchAccessReviewCampaignItems(campaign.id)).unwrap();
       setManagedCampaign(campaign);
       setManagedCampaignItems(result.data || []);
       setManagedCampaignEvents(result.events || []);
       setCampaignItemDrafts({});
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load campaign assignments.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load campaign assignments.');
     }
   };
 
@@ -268,13 +288,13 @@ export function SecurityGovernancePage() {
     try {
       const payload = { reason: draft.reason.trim() };
       if (action === 'reassign') payload.reviewer_staff_id = Number(draft.reviewerId);
-      if (action === 'reassign') await securityGovernanceApi.reassignAccessReviewCampaignItem(managedCampaign.id, item.id, payload);
-      else await securityGovernanceApi.waiveAccessReviewCampaignItem(managedCampaign.id, item.id, payload);
+      if (action === 'reassign') await dispatch(reassignAccessReviewCampaignItem({ campaignId: managedCampaign.id, itemId: item.id, payload })).unwrap();
+      else await dispatch(waiveAccessReviewCampaignItem({ campaignId: managedCampaign.id, itemId: item.id, payload })).unwrap();
       setNotice(action === 'reassign' ? 'Review assignment reassigned and recorded in campaign history.' : 'Review assignment waived with an audited reason.');
       await manageCampaign(managedCampaign);
       await loadCampaignWork();
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to update campaign assignment.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to update campaign assignment.');
     } finally {
       setCampaignItemBusyId('');
     }
@@ -288,11 +308,11 @@ export function SecurityGovernancePage() {
     }
     setError('');
     try {
-      setCaseEvents(await securityGovernanceApi.caseEvents(caseId));
+      setCaseEvents(await dispatch(fetchSecurityCaseEvents(caseId)).unwrap());
       setCaseHistoryId(caseId);
       setCaseNoteDraft('');
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to load the investigation history.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to load the investigation history.');
     }
   };
 
@@ -302,12 +322,12 @@ export function SecurityGovernancePage() {
     setCaseNoteBusy(true);
     setError('');
     try {
-      await securityGovernanceApi.addCaseNote(caseHistoryId, caseNoteDraft.trim());
+      await dispatch(addSecurityCaseNote({ caseId: caseHistoryId, note: caseNoteDraft.trim() })).unwrap();
       setCaseNoteDraft('');
-      setCaseEvents(await securityGovernanceApi.caseEvents(caseHistoryId));
+      setCaseEvents(await dispatch(fetchSecurityCaseEvents(caseHistoryId)).unwrap());
       setNotice('Investigation note added to the case history.');
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to add the investigation note.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to add the investigation note.');
     } finally {
       setCaseNoteBusy(false);
     }
@@ -319,14 +339,14 @@ export function SecurityGovernancePage() {
     setCaseTransitionBusy(true);
     setError('');
     try {
-      await securityGovernanceApi.resolveCase(caseTransition.id, { status: caseTransition.status, resolution_note: caseTransitionNote.trim() });
+      await dispatch(resolveSecurityCase({ caseId: caseTransition.id, payload: { status: caseTransition.status, resolution_note: caseTransitionNote.trim() } })).unwrap();
       setCaseTransition(null);
       setCaseTransitionNote('');
       setNotice(`Case moved to ${caseTransition.status}.`);
       await Promise.all([load(), loadSecurityCases()]);
-      if (caseHistoryId === caseTransition.id) setCaseEvents(await securityGovernanceApi.caseEvents(caseTransition.id));
+      if (caseHistoryId === caseTransition.id) setCaseEvents(await dispatch(fetchSecurityCaseEvents(caseTransition.id)).unwrap());
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Unable to update the security case.');
+      setError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to update the security case.');
     } finally {
       setCaseTransitionBusy(false);
     }
@@ -377,7 +397,7 @@ export function SecurityGovernancePage() {
                   onChange: async (e) => {
                     const checked = e.target.checked;
                     mfaMethods.setValue('mfa_enforced', checked);
-                    await securityGovernanceApi.updateMfaPolicy(checked);
+                    await dispatch(updateMfaPolicy(checked)).unwrap();
                     setNotice('Staff MFA policy updated.');
                     await load();
                   },
@@ -494,7 +514,7 @@ export function SecurityGovernancePage() {
                         <TableCell>{tp.permission}</TableCell>
                         <TableCell>{tp.expires_at}</TableCell>
                         <TableCell><StatusChip status={tp.status} /></TableCell>
-                        <TableCell><RowActionsMenu>{tp.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await securityGovernanceApi.approveTempPermission(tp.id); await load(); }}>Approve</ActionButton>}</RowActionsMenu></TableCell>
+                        <TableCell><RowActionsMenu>{tp.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await dispatch(approveTempPermission(tp.id)).unwrap(); await load(); }}>Approve</ActionButton>}</RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {(data?.temporary_permissions || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No temporary permissions.</TableCell></TableRow>}
@@ -541,7 +561,7 @@ export function SecurityGovernancePage() {
                         <TableCell>{s.email}</TableCell>
                         <TableCell>{s.name}</TableCell>
                         <TableCell>{s.last_used_at || s.created_at}</TableCell>
-                        <TableCell><RowActionsMenu><ActionButton action="revoke" onClick={async () => { await securityGovernanceApi.revokeSession(s.id); await load(); }}>Revoke</ActionButton></RowActionsMenu></TableCell>
+                        <TableCell><RowActionsMenu><ActionButton action="revoke" onClick={async () => { await dispatch(revokeSecuritySession(s.id)).unwrap(); await load(); }}>Revoke</ActionButton></RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {(data?.active_staff_sessions || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No active staff sessions.</TableCell></TableRow>}
@@ -648,7 +668,7 @@ export function SecurityGovernancePage() {
                                     const notes = window.prompt('Verification notes for permission correction (min 5 chars):', 'Verified revoked roles/permissions');
                                     if (!notes || notes.trim().length < 5) return;
                                     try {
-                                      await securityGovernanceApi.verifyAccessReviewRemediation(ar.id, notes.trim());
+                                      await dispatch(verifyAccessReviewRemediation({ id: ar.id, notes: notes.trim() })).unwrap();
                                       setNotice('Access review remediation verified against updated snapshot.');
                                       await load();
                                     } catch (err) {
@@ -742,7 +762,7 @@ export function SecurityGovernancePage() {
                       action="approve"
                       onClick={async () => {
                         try {
-                          await securityGovernanceApi.approveAccessReviewCampaignItemWaiver(managedCampaign.id, item.id, { decision: 'approve', reason: draft.reason || 'Independent waiver approved' });
+                          await dispatch(approveAccessReviewCampaignItemWaiver({ campaignId: managedCampaign.id, itemId: item.id, payload: { decision: 'approve', reason: draft.reason || 'Independent waiver approved' } })).unwrap();
                           setNotice('Access review waiver approved.');
                           await openCampaignManager(managedCampaign);
                           await load();
@@ -757,7 +777,7 @@ export function SecurityGovernancePage() {
                       action="reject"
                       onClick={async () => {
                         try {
-                          await securityGovernanceApi.approveAccessReviewCampaignItemWaiver(managedCampaign.id, item.id, { decision: 'reject', reason: draft.reason || 'Waiver rejected' });
+                          await dispatch(approveAccessReviewCampaignItemWaiver({ campaignId: managedCampaign.id, itemId: item.id, payload: { decision: 'reject', reason: draft.reason || 'Waiver rejected' } })).unwrap();
                           setNotice('Access review waiver rejected.');
                           await openCampaignManager(managedCampaign);
                           await load();

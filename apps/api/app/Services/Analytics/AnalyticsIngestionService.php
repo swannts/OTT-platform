@@ -373,7 +373,7 @@ final class AnalyticsIngestionService implements AnalyticsIngestionServiceInterf
     }
 
     /**
-     * Authoritative server-side event emission (payments, subscriptions, Live TV probes, Go worker).
+     * Authoritative server-side event emission (payments, subscriptions, Live TV probes, media jobs).
      *
      * @param array<string, mixed> $event
      */

@@ -31,8 +31,18 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAdCampaigns, fetchAdRevisions, selectMarketing } from 'src/store/slices/marketingSlice';
-import { advertisingApi } from './advertising.api';
+import {
+  approveAdRevision,
+  createAdRevision,
+  fetchAdCampaigns,
+  fetchAdRevisions,
+  fetchAdTargets,
+  pauseAdCampaign,
+  rejectAdRevision,
+  selectMarketing,
+  submitAdRevision,
+  updateAdRevision,
+} from 'src/store/slices/marketingSlice';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
@@ -126,11 +136,12 @@ export function AdvertisingCampaignsPage() {
   useEffect(() => {
     if (!canManage || !watchedTargetType) return undefined;
     let active = true;
-    advertisingApi.targets({ type: watchedTargetType, search: targetSearch || undefined, per_page: 50 })
+    dispatch(fetchAdTargets({ type: watchedTargetType, search: targetSearch || undefined, per_page: 50 }))
+      .unwrap()
       .then((result) => { if (active) setTargetOptions(result.data || []); })
-      .catch((cause) => { if (active) setLocalError(errorMessage(cause)); });
+      .catch((cause) => { if (active) setLocalError(typeof cause === 'string' ? cause : errorMessage(cause)); });
     return () => { active = false; };
-  }, [canManage, watchedTargetType, targetSearch]);
+  }, [canManage, dispatch, watchedTargetType, targetSearch]);
 
   const openCreate = () => {
     setCampaignPublicId(null); setRevisionId(null); editorMethods.reset(emptyForm); setEditorOpen(true); setLocalError('');
@@ -174,14 +185,14 @@ export function AdvertisingCampaignsPage() {
     setLocalError(''); setNotice('');
     const payload = { ...data, reason: data.reason.trim(), target_selection: (data.target_selection || []).map(String) };
     try {
-      if (revisionId) await advertisingApi.updateRevision(revisionId, payload);
-      else await advertisingApi.createRevision({ ...payload, campaign_public_id: campaignPublicId || undefined });
+      if (revisionId) await dispatch(updateAdRevision({ id: revisionId, payload })).unwrap();
+      else await dispatch(createAdRevision({ ...payload, campaign_public_id: campaignPublicId || undefined })).unwrap();
       setEditorOpen(false); setNotice('Campaign draft saved. Submit it for independent approval before it changes delivery.'); await load();
-    } catch (cause) { setLocalError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(typeof cause === 'string' ? cause : errorMessage(cause)); }
   });
   const submitRevision = async (revision) => {
-    try { await advertisingApi.submit(revision.id); setNotice('Campaign revision submitted for review.'); await load(); }
-    catch (cause) { setLocalError(errorMessage(cause)); }
+    try { await dispatch(submitAdRevision(revision.id)).unwrap(); setNotice('Campaign revision submitted for review.'); await load(); }
+    catch (cause) { setLocalError(typeof cause === 'string' ? cause : errorMessage(cause)); }
   };
   const decide = reviewMethods.handleSubmit(async (data) => {
     if (!review) return;
@@ -191,15 +202,15 @@ export function AdvertisingCampaignsPage() {
       return;
     }
     try {
-      if (review.decision === 'approve') await advertisingApi.approve(review.id, { review_note: trimmedNote || undefined });
-      else await advertisingApi.reject(review.id, { review_note: trimmedNote });
+      if (review.decision === 'approve') await dispatch(approveAdRevision({ id: review.id, payload: { review_note: trimmedNote || undefined } })).unwrap();
+      else await dispatch(rejectAdRevision({ id: review.id, payload: { review_note: trimmedNote } })).unwrap();
       setReview(null); reviewMethods.reset({ note: '' }); setNotice(review.decision === 'approve' ? 'Campaign change approved and published.' : 'Campaign revision rejected with feedback.'); await load();
-    } catch (cause) { setLocalError(errorMessage(cause)); }
+    } catch (cause) { setLocalError(typeof cause === 'string' ? cause : errorMessage(cause)); }
   });
   const pauseCampaign = pauseMethods.handleSubmit(async (data) => {
     if (!pause) return;
-    try { await advertisingApi.pause(pause.public_id, { reason: data.reason.trim() }); setPause(null); pauseMethods.reset({ reason: '' }); setNotice('Campaign paused immediately and recorded in the audit log.'); await load(); }
-    catch (cause) { setLocalError(errorMessage(cause)); }
+    try { await dispatch(pauseAdCampaign({ publicId: pause.public_id, payload: { reason: data.reason.trim() } })).unwrap(); setPause(null); pauseMethods.reset({ reason: '' }); setNotice('Campaign paused immediately and recorded in the audit log.'); await load(); }
+    catch (cause) { setLocalError(typeof cause === 'string' ? cause : errorMessage(cause)); }
   });
   const handleSearch = searchMethods.handleSubmit((data) => {
     setCampaignPage(0); setAppliedSearch((data.search || '').trim());

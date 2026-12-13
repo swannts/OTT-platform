@@ -39,14 +39,14 @@ return [
             'table' => 'jobs',
             'queue' => 'default',
             'retry_after' => 90,
-            'after_commit' => false,
+            'after_commit' => true,
         ],
 
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => 'localhost',
             'queue' => 'default',
-            'retry_after' => 90,
+            'retry_after' => (int) env('QUEUE_RETRY_AFTER', 21660),
             'block_for' => 0,
             'after_commit' => false,
         ],
@@ -69,6 +69,18 @@ return [
             'retry_after' => 90,
             'block_for' => null,
             'after_commit' => false,
+        ],
+
+        // Media transcodes can run for hours, so they use a separate Laravel
+        // connection with a visibility timeout longer than the worker timeout.
+        'media' => [
+            'driver' => env('MEDIA_QUEUE_CONNECTION', 'database'),
+            'table' => 'jobs',
+            'queue' => 'media',
+            'retry_after' => (int) env('QUEUE_RETRY_AFTER', 21660),
+            'connection' => 'default',
+            'block_for' => null,
+            'after_commit' => true,
         ],
 
     ],

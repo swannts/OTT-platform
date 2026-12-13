@@ -4,7 +4,7 @@ namespace App\Services;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -29,13 +29,22 @@ final class AdminOperationsService
             $checks['redis'] = ['status' => 'unavailable'];
         }
 
-        $checks['rabbitmq'] = ['status' => $this->tcpAvailable(
-            (string) config('services.rabbitmq_host'),
-            (int) config('services.rabbitmq_port'),
-        ) ? 'ok' : 'unavailable'];
-
-        $rabbitQueues = $this->rabbitQueues();
-        $checks['rabbitmq_management'] = ['status' => $rabbitQueues === null ? 'unavailable' : 'ok'];
+        $queueConnection = (string) config('queue.default');
+        $queueCounts = ['connection' => $queueConnection, 'queued' => null, 'reserved' => null, 'failed' => null];
+        try {
+            $ordinaryQueues = ['default', 'notifications'];
+            $mediaQueues = ['media-high', 'media', 'media-low'];
+            $queueCounts['queued'] = array_sum(array_map(static fn (string $queue): int => Queue::connection()->size($queue), $ordinaryQueues))
+                + array_sum(array_map(static fn (string $queue): int => Queue::connection('media')->size($queue), $mediaQueues));
+            if ($queueConnection === 'database' && Schema::hasTable('jobs')) {
+                $queueNames = [...$ordinaryQueues, ...$mediaQueues];
+                $queueCounts['queued'] = DB::table('jobs')->whereIn('queue', $queueNames)->whereNull('reserved_at')->count();
+                $queueCounts['reserved'] = DB::table('jobs')->whereIn('queue', $queueNames)->whereNotNull('reserved_at')->count();
+            }
+            $checks['laravel_queue'] = ['status' => in_array($queueConnection, ['database', 'redis', 'sqs', 'beanstalkd'], true) ? 'ok' : 'unavailable'];
+        } catch (\Throwable) {
+            $checks['laravel_queue'] = ['status' => 'unavailable'];
+        }
 
         $backupStatus = $this->backupStatus();
         $checks['backups'] = ['status' => $backupStatus['status']];
@@ -44,28 +53,6 @@ final class AdminOperationsService
         $checks['media_processing'] = ['status' => $mediaProcessing['status']];
         $checks['playback_geo'] = $this->playbackGeoConfiguration();
 
-        $workerUrl = (string) config('services.go_worker_health_url', '');
-        if (trim($workerUrl) === '') {
-            $checks['go_worker'] = ['status' => 'not_configured'];
-        } else {
-            try {
-                $worker = Http::timeout(2)->acceptJson()->get($workerUrl);
-                $workerData = $worker->json();
-                $checks['go_worker'] = [
-                    'status' => $worker->successful() && data_get($workerData, 'status') === 'ok' ? 'ok' : 'degraded',
-                    'checks' => is_array(data_get($workerData, 'checks')) ? data_get($workerData, 'checks') : [],
-                ];
-            } catch (\Throwable) {
-                $checks['go_worker'] = ['status' => 'unavailable'];
-            }
-        }
-
-        $queueConnection = (string) config('queue.default');
-        $queueCounts = ['connection' => $queueConnection, 'queued' => null, 'reserved' => null, 'failed' => null];
-        if ($queueConnection === 'database' && Schema::hasTable('jobs')) {
-            $queueCounts['queued'] = DB::table('jobs')->whereNull('reserved_at')->count();
-            $queueCounts['reserved'] = DB::table('jobs')->whereNotNull('reserved_at')->count();
-        }
         if (Schema::hasTable('failed_jobs')) {
             $queueCounts['failed'] = DB::table('failed_jobs')->count();
         }
@@ -101,7 +88,6 @@ final class AdminOperationsService
             'services' => $checks,
             'runtime_resources' => app(RuntimeResourceMetrics::class)->snapshot(),
             'queue' => $queueCounts,
-            'rabbitmq_queues' => $rabbitQueues,
             'backups' => $backupStatus,
             'media_processing' => $mediaProcessing,
         ];
@@ -197,34 +183,4 @@ final class AdminOperationsService
         return ['status' => $status, 'disks' => $disks];
     }
 
-    /** @return list<array{name: string, messages: int, ready: int, unacknowledged: int, consumers: int}>|null */
-    private function rabbitQueues(): ?array
-    {
-        try {
-            $url = rtrim((string) config('services.rabbitmq_management_url'), '/').'/queues/%2F';
-            $response = Http::timeout(2)->withBasicAuth(
-                (string) config('services.rabbitmq_username'),
-                (string) config('services.rabbitmq_password'),
-            )->acceptJson()->get($url);
-            if (!$response->successful() || !is_array($response->json())) return null;
-
-            $allowlist = ['ott.media.processing', 'ott.notifications', 'ott.data.import', 'ott.cron.maintenance', 'ott.dead-letter'];
-            return collect($response->json())->filter(static fn (array $queue): bool => in_array($queue['name'] ?? null, $allowlist, true))
-                ->map(static fn (array $queue): array => [
-                    'name' => (string) $queue['name'], 'messages' => (int) ($queue['messages'] ?? 0),
-                    'ready' => (int) ($queue['messages_ready'] ?? 0), 'unacknowledged' => (int) ($queue['messages_unacknowledged'] ?? 0),
-                    'consumers' => (int) ($queue['consumers'] ?? 0),
-                ])->values()->all();
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
-    private function tcpAvailable(string $host, int $port): bool
-    {
-        $socket = @fsockopen($host, $port, $errorCode, $errorMessage, 1.0);
-        if ($socket === false) return false;
-        fclose($socket);
-        return true;
-    }
 }

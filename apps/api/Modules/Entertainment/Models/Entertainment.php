@@ -100,7 +100,7 @@ class Entertainment extends BaseModel
             $thumb = $model->poster_url ?: $model->thumbnail_url ?: $model->poster_tv_url;
             if (!empty($thumb) && (empty($model->blurhash) || $model->wasChanged(['poster_url', 'thumbnail_url', 'poster_tv_url']))) {
                 try {
-                    \App\Services\EventPublisher::dispatchThumbnailBlurHash('entertainments', $model->id, $thumb, $model->type ?? 'movie');
+                    \App\Services\Media\MediaQueueDispatcher::dispatchThumbnailBlurHash('entertainments', $model->id, $thumb, $model->type ?? 'movie');
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::warning("[Entertainment] BlurHash job dispatch skipped: " . $e->getMessage());
                 }

@@ -19,7 +19,7 @@ final class CreateOperationsIncidentRequest extends FormRequest
             'summary' => ['required', 'string', 'max:3000'],
             'severity' => ['required', Rule::in(['low', 'medium', 'high', 'critical'])],
             'affected_services' => ['sometimes', 'array', 'max:10'],
-            'affected_services.*' => ['string', Rule::in(['api', 'database', 'redis', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'])],
+            'affected_services.*' => ['string', Rule::in(['api', 'database', 'redis', 'laravel_queue', 'rabbitmq', 'go_worker', 'playback', 'media_processing', 'cdn', 'drm'])],
         ];
     }
 }

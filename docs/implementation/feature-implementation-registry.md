@@ -1,7 +1,7 @@
 # OTT Platform Feature Implementation Registry
 
 **Baseline Branch:** `main` (`d0f64b2ee9aa6845de970ed9fa99198b04e4503d`) -> Working Branch: `feat/admin-management-completion`
-**Scope:** Existing OTT platform (`apps/api`, `apps/admin`, `apps/web`, `apps/mobile`, `apps/worker`, `compose*.yaml`, `.github/workflows/`). Rust migration (`apps/rust-api`) is explicitly excluded.  
+**Scope:** Existing OTT platform (`apps/api`, `apps/admin`, `apps/web`, `apps/mobile`, `compose*.yaml`, `.github/workflows/`). Background jobs and media processing now run on Laravel queues; the retired Go worker is not part of the current application set. Rust migration (`apps/rust-api`) is explicitly excluded.
 **Status Legend:**
 - `implemented` — Complete in source code for the current architecture.
 - `partial` — Core path exists, with specific documented gaps.
@@ -55,16 +55,16 @@
 
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
-| Chunked Upload, Transcoding Worker, Versioning, Tracks | `api`, `admin`, `worker` | `testing-deferred` | `AdminMediaController`, `apps/worker/internal/handlers/media_transcode.go` |
+| Chunked Upload, Laravel Transcoding Queue, Versioning, Tracks | `api`, `admin` | `testing-deferred` | `AdminMediaController`, `MediaQueueDispatcher`, `ProcessMediaTranscode` |
 | Asset Library Filters (resolution, provider, category) | `api`, `admin` | `testing-deferred` | `AdminMediaController::index()` resolution filter + `MediaLibrary.jsx` |
 | Owner-scoped Media Library Saved Searches | `api`, `admin` | `testing-deferred` | `/api/admin/media/saved-searches` and the Media Library filter bar save/load/delete validated allowlisted filters for the signed-in staff owner. The additive UUIDv7 `admin_media_saved_searches` table enforces owner/name uniqueness and user isolation; filters are re-applied through the existing server-side asset index. Focused `AdminMediaSavedSearchTest` coverage is added; migration, API and admin runtime verification deferred. |
 | Centralized Artwork Management | `api`, `admin` | `testing-deferred` | `AdminMediaController::artworkIndex`, `uploadArtwork`, `MediaArtworkPanel` |
 | Detailed Rendition Inventory & Per-Tier Storage Accounting | `api`, `admin` | `testing-deferred` | `AdminMediaController::renditions`, `storage()` (`local_source_bytes`, `local_rendition_bytes`, `local_track_bytes`), `MediaAssetDetailsPage.jsx` |
-| Processing Queue Priority & Interrupted-Job Recovery | `api`, `admin`, `worker` | `testing-deferred` | `ott.media.processing.v2` (`x-max-priority: 255`) + legacy drain, `EventPublisher` unrouted detection, `RecoverInterruptedMediaJobs` |
+| Processing Queue Priority & Interrupted-Job Recovery | `api`, `admin` | `testing-deferred` | Laravel media queues (`media-high`, `media`, `media-low`), `MediaQueueDispatcher`, and `RecoverInterruptedMediaJobs` |
 | Advanced Admin Media Preview (`hls.js`, quality/subtitles, DASH, token refresh) | `api`, `admin` | `testing-deferred` | `AdminMediaController::preview` / `previewFile` + `MediaAssetDetailsPage.jsx` |
 | Asset-Level Review & Audit History | `api`, `admin` | `testing-deferred` | `media_quality_reviews` table, `AdminMediaController::history`, `MediaAssetDetailsPage.jsx` |
 | Processing & Storage Analytics | `api`, `admin` | `testing-deferred` | `AdminMediaController::analytics` (DB-aggregated time-series/failure-code/duration metrics), `MediaAnalyticsPanel` |
-| Provider-Neutral Worker Transcode Storage (S3/R2) | `worker` | `testing-deferred` | Go worker `internal/storage/s3.go` (AWS SigV4) + `media_transcode.go` download/upload/cleanup for `s3`/`r2`; live S3/R2 verification blocked on credentials |
+| Provider-Neutral Laravel Transcode Storage (S3/R2) | `api` | `testing-deferred` | `ProcessMediaTranscode` stages supported private/S3/R2 sources and stores outputs on the asset disk; live S3/R2 verification remains blocked on credentials |
 
 ## 3. Editorial and Quality Approval Workflows
 
@@ -94,7 +94,7 @@
 | Bunny CDN `bcdn_token` HS256 Signing | `api` | `testing-deferred` | `BunnyStreamProvider::authorizePlayback()` |
 | CDN Signed URL Adapter (`cloudfront` / `cloudflare`) | `api`, `infra` | `partial` | `CdnMediaUrlService` and Cloudflare verifier reject inactive/expired keys and avoid legacy key fallback with an authoritative ring. Rotation is source-level only; live edge/key verification remains external. |
 | CDN session revocation | `api`, `infra` | `testing-deferred` | `PublishCdnSessionRevocations` now evaluates per-session entitlement (preserving free content and valid verified PPV/rentals, revoking expired/downgraded subscription sessions via batched bulk queries) and `CheckSubscription` uses `subscriptions:check`. Durable `cdn_session_revocations` outbox + Cloudflare KV push remain eventually consistent; live KV propagation & receipt verification remain deferred. |
-| Provider-Neutral S3/R2 Storage & Direct Multipart Upload | `api`, `worker` | `testing-deferred` | `AdminMediaStorageController` + `MultipartUploadRecoveryService` + `RecoverInterruptedMultipartUploads` (`media:recover-multipart-uploads` every 5 min) + `CleanExpiredMediaUploads` reconcile `completing`/expired sessions via `headObject`, recover valid objects idempotently without duplicating `MediaProcessingJob`, and safely delete invalid/abandoned objects. Live object storage credentials remain blocked/deferred. |
+| Provider-Neutral S3/R2 Storage & Direct Multipart Upload | `api` | `testing-deferred` | `AdminMediaStorageController` + `MultipartUploadRecoveryService` + `RecoverInterruptedMultipartUploads` (`media:recover-multipart-uploads` every 5 min) + `CleanExpiredMediaUploads` reconcile `completing`/expired sessions via `headObject`, recover valid objects idempotently without duplicating `MediaProcessingJob`, and safely delete invalid/abandoned objects. Live object storage credentials remain blocked/deferred. |
 | Live Cloud Origin Isolation, Proxy CIDRs & Edge Rotation | `infra` | `blocked` | Blocked on cloud bucket, CDN zone, origin keys, and `PLAYBACK_GEO_TRUSTED_PROXY_CIDRS` |
 
 ## 6. Commercial DRM Integration Architecture
@@ -102,8 +102,8 @@
 | Feature | Apps | Status | Notes & References |
 | --- | --- | --- | --- |
 | DRM Config & Policy Management (`media.drm.configure`) | `api`, `admin` | `testing-deferred` | `AdminMediaController::drmConfiguration()`, `AdminDrmController::updateConfiguration()` |
-| DRM Provider Adapter, License Proxy & Client Wiring | `api`, `web`, `mobile`, `worker` | `testing-deferred` | Go worker `packageCommercialDRM` packages ABR video ladder + external tracks with Shaka Packager (`drm_master.m3u8` / `drm_manifest.mpd`), supports per-asset `DRM_KEY_PROVISION_URL` key provisioning, and persists `metadata.drm` provenance. `PlaybackAuthorizationAction` / `PlaybackSessionController` enforce content-specific `drm_required` / `drm_policy` (`paid_only` / `always` / `explicit`) without falling back to clear playback, and `PlaybackMediaController` supports `.mpd`. Live commercial DRM provider key server, certs & E2E verification remain blocked/deferred. |
-| Live Widevine / FairPlay / PlayReady Commercial License Issuance | `api`, `web`, `mobile`, `worker` | `blocked` | Blocked on commercial DRM provider account, CENC/FairPlay packaging keys/certs & test devices |
+| DRM Provider Adapter, License Proxy & Client Wiring | `api`, `web`, `mobile` | `partial` | Playback policy and authorization remain in place. Laravel transcode packaging currently fails closed for DRM-required assets; Shaka packaging and key provisioning must be reimplemented before this capability is restored. |
+| Live Widevine / FairPlay / PlayReady Commercial License Issuance | `api`, `web`, `mobile` | `blocked` | Blocked on commercial DRM provider account, CENC/FairPlay packaging keys/certs & test devices |
 
 ## 7. Playback Security and Entitlement Enforcement
 

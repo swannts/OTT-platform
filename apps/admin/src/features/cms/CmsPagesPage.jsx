@@ -33,8 +33,17 @@ import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchCmsPages, selectCms } from 'src/store/slices/cmsSlice';
-import { cmsPagesApi } from './cmsPages.api';
+import {
+  approveCmsPageRevision,
+  createCmsPageRevision,
+  fetchCmsPageDetail,
+  fetchCmsPageRevisions,
+  fetchCmsPages,
+  rejectCmsPageRevision,
+  selectCms,
+  submitCmsPageRevision,
+  updateCmsPageRevision,
+} from 'src/store/slices/cmsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyDraft = { slug: '', name: '', name_bn: '', description: '', description_bn: '', reason: '' };
@@ -49,7 +58,7 @@ const PageDraftSchema = zod.object({
 const RejectSchema = zod.object({
   review_note: zod.string().trim().min(5, 'Reviewer feedback must be at least 5 characters.'),
 });
-const getError = (cause) => cause?.response?.data?.message || 'The CMS request could not be completed.';
+const getError = (cause) => (typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'The CMS request could not be completed.');
 
 const CMS_PAGE_TABS = ['published', 'revisions'];
 
@@ -95,7 +104,7 @@ export function CmsPagesPage() {
     try {
       const [, revisionResult] = await Promise.all([
         dispatch(fetchCmsPages({ page: pageIndex + 1, per_page: 10, search: appliedSearch || undefined })),
-        cmsPagesApi.revisions({ page: revisionIndex + 1, per_page: 10, search: appliedSearch || undefined }),
+        dispatch(fetchCmsPageRevisions({ page: revisionIndex + 1, per_page: 10, search: appliedSearch || undefined })).unwrap(),
       ]);
       setRevisions(revisionResult.data || []);
       setRevisionMeta({ page: revisionResult.current_page || 1, last_page: revisionResult.last_page || 1, total: revisionResult.total || 0 });
@@ -112,7 +121,7 @@ export function CmsPagesPage() {
     let content = page;
     if (page) {
       try {
-        content = await cmsPagesApi.page(page.slug);
+        content = await dispatch(fetchCmsPageDetail(page.slug)).unwrap();
       } catch (cause) {
         setError(getError(cause));
         return;
@@ -145,8 +154,8 @@ export function CmsPagesPage() {
     try {
       const payload = { ...data, reason: data.reason.trim() };
       const response = revisionId
-        ? await cmsPagesApi.updateRevision(revisionId, payload)
-        : await cmsPagesApi.createRevision({ ...payload, operation, ...(pageSlug ? { page_slug: pageSlug } : {}) });
+        ? await dispatch(updateCmsPageRevision({ id: revisionId, payload })).unwrap()
+        : await dispatch(createCmsPageRevision({ ...payload, operation, ...(pageSlug ? { page_slug: pageSlug } : {}) })).unwrap();
       const savedId = response?.id || revisionId;
       setRevisionId(savedId);
       editorMethods.reset({ ...data, reason: '' });
@@ -163,7 +172,7 @@ export function CmsPagesPage() {
   const submitRevision = async (id) => {
     setError('');
     try {
-      await cmsPagesApi.submit(id);
+      await dispatch(submitCmsPageRevision(id)).unwrap();
       setNotice('Revision submitted for independent approval.');
       await load();
     } catch (cause) { setError(getError(cause)); }
@@ -172,7 +181,7 @@ export function CmsPagesPage() {
   const approveRevision = async (id) => {
     setError('');
     try {
-      await cmsPagesApi.approve(id, { review_note: null });
+      await dispatch(approveCmsPageRevision({ id, payload: { review_note: null } })).unwrap();
       setRejecting(null);
       rejectMethods.reset({ review_note: '' });
       setNotice('Revision approved and published.');
@@ -184,7 +193,7 @@ export function CmsPagesPage() {
     if (!rejecting) return;
     setError('');
     try {
-      await cmsPagesApi.reject(rejecting.id, { review_note: data.review_note.trim() });
+      await dispatch(rejectCmsPageRevision({ id: rejecting.id, payload: { review_note: data.review_note.trim() } })).unwrap();
       setRejecting(null);
       rejectMethods.reset({ review_note: '' });
       setNotice('Revision rejected with reviewer feedback.');

@@ -24,8 +24,11 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchSuitabilityCriteria } from 'src/store/slices/rbacSlice';
-import { rbacApi } from '../api/rbac.api';
+import {
+  createContentSuitabilityCriterion,
+  fetchSuitabilityCriteria,
+  updateContentSuitabilityCriterion,
+} from 'src/store/slices/rbacSlice';
 import { RbacPageHeader } from './RbacPageHeader';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
@@ -67,14 +70,14 @@ export function ContentSuitabilityPage() {
   const save = async (operation) => {
     setBusy(true); setError(''); setMessage('');
     try { await operation(); await load(); setMessage('Checklist configuration saved and audited.'); }
-    catch (saveError) { setError(saveError.response?.data?.message || 'Checklist change could not be saved.'); }
+    catch (saveError) { setError(typeof saveError === 'string' ? saveError : saveError?.message || 'Checklist change could not be saved.'); }
     finally { setBusy(false); }
   };
 
   const createCriterion = createMethods.handleSubmit((formData) =>
     save(async () => {
       const { reason: changeReason, ...criterion } = formData;
-      await rbacApi.createContentSuitabilityCriterion({ ...criterion, sort_order: Number(criterion.sort_order), reason: changeReason });
+      await dispatch(createContentSuitabilityCriterion({ ...criterion, sort_order: Number(criterion.sort_order), reason: changeReason })).unwrap();
       createMethods.reset(initialForm);
     })
   );
@@ -199,7 +202,7 @@ export function ContentSuitabilityPage() {
           <TableContainer>
             <Table>
               <TableHead><TableRow><TableCell>Criterion</TableCell><TableCell>Guidance</TableCell><TableCell>Order</TableCell><TableCell>Status</TableCell><TableCell>Change</TableCell></TableRow></TableHead>
-              <TableBody>{rows.map((row) => <CriterionRow key={row.id} row={row} busy={busy} onSave={(changes, why) => save(() => rbacApi.updateContentSuitabilityCriterion(row.id, { ...changes, reason: why }))} />)}
+              <TableBody>{rows.map((row) => <CriterionRow key={row.id} row={row} busy={busy} onSave={(changes, why) => save(() => dispatch(updateContentSuitabilityCriterion({ id: row.id, data: { ...changes, reason: why } })).unwrap())} />)}
                 {!rows.length && <TableRow><TableCell colSpan={5} align="center">No criteria found.</TableCell></TableRow>}
               </TableBody>
             </Table>

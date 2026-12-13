@@ -18,8 +18,14 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { CardGridSkeleton } from 'src/components/skeletons';
 import { ActionButton } from 'src/components/status';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchCustomDashboards, fetchMetricDefinitions } from 'src/store/slices/analyticsSlice';
-import { analyticsHubApi } from './analyticsHub.api';
+import {
+  deleteCustomDashboard,
+  fetchAnalyticsMetricWidget,
+  fetchCustomDashboards,
+  fetchMetricDefinitions,
+  storeCustomDashboard,
+  updateCustomDashboard,
+} from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -84,10 +90,10 @@ export function CustomDashboardsPage() {
       const entries = await Promise.all(
         uniqueMetricKeys.map(async (key) => {
           try {
-            const data = await analyticsHubApi.metricWidget({ metric_key: key, from, to });
+            const data = await dispatch(fetchAnalyticsMetricWidget({ metric_key: key, from, to })).unwrap();
             return [key, data];
           } catch (err) {
-            return [key, { status: err?.response?.status === 403 ? 'unauthorized' : 'unavailable', display_name: key }];
+            return [key, { status: (err?.status ?? err?.response?.status) === 403 ? 'unauthorized' : 'unavailable', display_name: key }];
           }
         }),
       );
@@ -119,10 +125,10 @@ export function CustomDashboardsPage() {
         widgets: draftWidgets,
       };
       if (editingId) {
-        await analyticsHubApi.updateDashboard(editingId, payload);
+        await dispatch(updateCustomDashboard({ id: editingId, payload })).unwrap();
         setNotice('Custom dashboard updated.');
       } else {
-        await analyticsHubApi.storeDashboard(payload);
+        await dispatch(storeCustomDashboard(payload)).unwrap();
         setNotice('Custom dashboard saved.');
       }
       setEditingId(null);
@@ -130,7 +136,7 @@ export function CustomDashboardsPage() {
       setDraftWidgets([{ metric_key: metricKey, chart_type: chartType, size: widgetSize }]);
       await load();
     } catch (err) {
-      setActionError(err?.response?.data?.message || err?.message || 'Unable to save dashboard.');
+      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Unable to save dashboard.');
     }
   };
 
@@ -370,12 +376,12 @@ export function CustomDashboardsPage() {
                       <ActionButton
                         action="duplicate"
                         onClick={async () => {
-                          await analyticsHubApi.storeDashboard({
+                          await dispatch(storeCustomDashboard({
                             name: `${d.name} (Copy)`,
                             scope: 'personal',
                             filters: { from, to },
                             widgets,
-                          });
+                          })).unwrap();
                           setNotice('Dashboard duplicated.');
                           await load();
                         }}
@@ -385,7 +391,7 @@ export function CustomDashboardsPage() {
                       <ActionButton
                         action="delete"
                         onClick={async () => {
-                          await analyticsHubApi.deleteDashboard(d.id);
+                          await dispatch(deleteCustomDashboard(d.id)).unwrap();
                           await load();
                         }}
                       >

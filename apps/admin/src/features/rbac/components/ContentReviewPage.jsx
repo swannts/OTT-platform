@@ -32,11 +32,24 @@ import { StatusChip } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchContentReviewQueue } from 'src/store/slices/rbacSlice';
-import { catalogApi } from 'src/features/catalog/catalog.api';
-import { videoCatalogApi } from 'src/features/videos/videoCatalog.api';
+import {
+  approveContent,
+  fetchContentPublicationReadiness,
+  fetchContentReviewQueue,
+  fetchContentSuitabilityAssessment,
+  publishContent,
+  rejectContent,
+  saveContentSuitabilityAssessment,
+  searchPublishedContent,
+  submitContent,
+  submitContentRevision,
+} from 'src/store/slices/rbacSlice';
+import {
+  fetchEntertainments,
+  fetchEpisodes,
+  fetchVideos,
+} from 'src/store/slices/catalogSlice';
 import { PERMISSIONS, hasPermission } from '../permissions';
-import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
 const RevisionSchema = zod.object({
@@ -159,10 +172,10 @@ export function ContentReviewPage() {
       const params = { per_page: 25, ...(query ? { search: query } : {}) };
       const req =
         contentType === 'video'
-          ? videoCatalogApi.list(params)
+          ? dispatch(fetchVideos(params)).unwrap()
           : contentType === 'episode'
-            ? catalogApi.listEpisodes(params)
-            : catalogApi.listEntertainments(params);
+            ? dispatch(fetchEpisodes(params)).unwrap()
+            : dispatch(fetchEntertainments(params)).unwrap();
 
       req
         .then((response) => {
@@ -204,9 +217,10 @@ export function ContentReviewPage() {
     let active = true;
     const timeout = setTimeout(() => {
       setSearchingPublishedContent(true);
-      rbacApi.searchPublishedContent({ content_type: revisionType, search: query })
+      dispatch(searchPublishedContent({ content_type: revisionType, search: query }))
+        .unwrap()
         .then((response) => { if (active) setRevisionOptions(response.data || []); })
-        .catch((searchError) => { if (active) setError(searchError.response?.data?.message || 'Published titles could not be searched.'); })
+        .catch((searchError) => { if (active) setError(typeof searchError === 'string' ? searchError : searchError?.message || 'Published titles could not be searched.'); })
         .finally(() => { if (active) setSearchingPublishedContent(false); });
     }, 250);
 
@@ -226,7 +240,7 @@ export function ContentReviewPage() {
       load();
       return true;
     } catch (actionError) {
-      reportError(actionError.response?.data?.message || 'The workflow action could not be completed.');
+      reportError(typeof actionError === 'string' ? actionError : actionError?.message || 'The workflow action could not be completed.');
       return false;
     } finally {
       setBusy(false);
@@ -234,7 +248,7 @@ export function ContentReviewPage() {
   };
 
   const approveSubmission = async (row) => {
-    const approved = await run(() => rbacApi.approveContent(row.id, {}), 'Revision approved.');
+    const approved = await run(() => dispatch(approveContent({ id: row.id, data: {} })).unwrap(), 'Revision approved.');
     if (approved) {
       setApprovedSubmissionIds((current) => new Set(current).add(String(row.id)));
       setSelectedQueueSubmissionId('');
@@ -261,7 +275,7 @@ export function ContentReviewPage() {
     setAssessmentHash('');
     assessmentMethods.reset({ notes: '', answers: {} });
     try {
-      const response = await rbacApi.getContentSuitabilityAssessment(row.id);
+      const response = await dispatch(fetchContentSuitabilityAssessment(row.id)).unwrap();
       const payload = response.data;
       setAssessmentCriteria(payload.criteria || []);
       setAssessmentHash(payload.criteria_hash || '');
@@ -273,7 +287,7 @@ export function ContentReviewPage() {
         })),
       });
     } catch (loadError) {
-      setAssessmentError(loadError.response?.data?.message || 'The suitability checklist could not be loaded.');
+      setAssessmentError(typeof loadError === 'string' ? loadError : loadError?.message || 'The suitability checklist could not be loaded.');
     }
   };
 
@@ -281,11 +295,14 @@ export function ContentReviewPage() {
     if (!assessmentTarget) return;
     const target = assessmentTarget;
     const saved = await run(async () => {
-      await rbacApi.saveContentSuitabilityAssessment(target.id, {
-        criteria_hash: assessmentHash,
-        notes: formData.notes,
-        answers: assessmentCriteria.map((criterion) => ({ criterion_id: criterion.id, ...(formData.answers?.[criterion.id] || { level: '', notes: '' }) })),
-      });
+      await dispatch(saveContentSuitabilityAssessment({
+        id: target.id,
+        data: {
+          criteria_hash: assessmentHash,
+          notes: formData.notes,
+          answers: assessmentCriteria.map((criterion) => ({ criterion_id: criterion.id, ...(formData.answers?.[criterion.id] || { level: '', notes: '' }) })),
+        },
+      })).unwrap();
     }, 'Editorial suitability assessment saved.', setAssessmentError);
     if (saved) {
       setAssessmentError('');
@@ -297,7 +314,7 @@ export function ContentReviewPage() {
     const id = String(formData.content_item?.id || '').trim();
     if (!id) return;
     await run(async () => {
-      await rbacApi.submitContent(id, { content_type: formData.content_type });
+      await dispatch(submitContent({ id, data: { content_type: formData.content_type } })).unwrap();
       submitMethods.setValue('content_item', null);
       setSubmitSearch('');
     }, 'Content submitted for review.');
@@ -317,7 +334,7 @@ export function ContentReviewPage() {
       return;
     }
     await run(async () => {
-      await rbacApi.submitContentRevision(formData.revision_type, id, { changes, reason });
+      await dispatch(submitContentRevision({ type: formData.revision_type, id, data: { changes, reason } })).unwrap();
       revisionMethods.reset({ ...EMPTY_REVISION, revision_type: formData.revision_type });
       setRevisionSearch('');
     }, 'Published metadata revision submitted for independent review.');
@@ -328,7 +345,7 @@ export function ContentReviewPage() {
     const target = rejectTarget;
     const note = formData.note.trim();
     const rejected = await run(
-      () => rbacApi.rejectContent(target.id, { note }),
+      () => dispatch(rejectContent({ id: target.id, data: { note } })).unwrap(),
       target.status === 'approved' ? 'Submission returned to the editor.' : 'Revision rejected with feedback.',
       setRejectError,
     );
@@ -345,11 +362,11 @@ export function ContentReviewPage() {
     setReadinessReport(null);
     setError('');
     try {
-      const response = await rbacApi.contentPublicationReadiness(row.id);
+      const response = await dispatch(fetchContentPublicationReadiness(row.id)).unwrap();
       setReadinessReport(response.data);
       setReadinessById((current) => ({ ...current, [row.id]: response.data }));
     } catch (checkError) {
-      setError(checkError.response?.data?.message || 'Publication readiness could not be checked.');
+      setError(typeof checkError === 'string' ? checkError : checkError?.message || 'Publication readiness could not be checked.');
       setReadinessTarget(null);
     } finally {
       setReadinessLoading(false);
@@ -472,7 +489,7 @@ export function ContentReviewPage() {
                             {row.status === 'in_review' && canApprove && assessmentComplete && <Button size="small" variant="contained" color="success" disabled={busy} onClick={() => approveSubmission(row)}>Approve title</Button>}
                             {['in_review', 'approved'].includes(row.status) && canReject && <Button size="small" color="error" variant="outlined" onClick={() => { setRejectError(''); setRejectTarget(row); rejectMethods.reset({ note: '' }); }}>{row.status === 'approved' ? 'Return to editor' : 'Request changes'}</Button>}
                             {row.status === 'approved' && canPublish && <Button size="small" variant="outlined" onClick={() => checkPublicationReadiness(row)} disabled={readinessLoading}>{readinessLoading && readinessTarget?.id === row.id ? 'Checking…' : 'Check publishing'}</Button>}
-                            {row.status === 'approved' && canPublish && (row.readiness?.ready || readinessById[row.id]?.ready) && <Button size="small" variant="contained" onClick={() => run(() => rbacApi.publishContent(row.id), 'Approved content published.')}>Publish</Button>}
+                            {row.status === 'approved' && canPublish && (row.readiness?.ready || readinessById[row.id]?.ready) && <Button size="small" variant="contained" onClick={() => run(() => dispatch(publishContent(row.id)).unwrap(), 'Approved content published.')}>Publish</Button>}
                           </Stack>
                         </Stack>
                       </Stack>

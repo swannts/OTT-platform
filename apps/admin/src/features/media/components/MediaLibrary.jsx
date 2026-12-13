@@ -39,8 +39,17 @@ import { Iconify } from 'src/components/iconify';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows, CardGridSkeleton } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearMediaErrors, fetchMediaAssets, selectMedia } from 'src/store/slices/mediaSlice';
-import { mediaApi } from '../media.api';
+import {
+  archiveMediaAsset,
+  clearMediaErrors,
+  createMediaSavedSearch,
+  deleteMediaSavedSearch,
+  fetchMediaAssets,
+  fetchMediaSavedSearches,
+  retryMediaAsset,
+  selectMedia,
+  setMediaSavedSearchSharing,
+} from 'src/store/slices/mediaSlice';
 
 const CATEGORIES = ['movie', 'episode', 'trailer', 'teaser', 'standalone_video', 'promotional_video', 'video', 'audio', 'subtitle', 'poster', 'backdrop', 'thumbnail', 'artwork', 'other'];
 const STATUSES = ['uploaded', 'queued', 'processing', 'ready', 'failed'];
@@ -129,13 +138,13 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
 
   useEffect(() => {
     let active = true;
-    mediaApi.savedSearches().then((response) => {
+    dispatch(fetchMediaSavedSearches()).unwrap().then((response) => {
       if (active) setSavedSearches(response.data || []);
     }).catch((cause) => {
-      if (active) setLocalError(cause.response?.data?.message || 'Saved media searches could not be loaded.');
+      if (active) setLocalError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Saved media searches could not be loaded.');
     });
     return () => { active = false; };
-  }, []);
+  }, [dispatch]);
 
   const applyFilters = filterMethods.handleSubmit((formData) => {
     setPage(0);
@@ -165,7 +174,7 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
     setSavedSearchBusy(true);
     setSavedSearchError('');
     try {
-      const response = await mediaApi.createSavedSearch({ name: formData.name.trim(), filters: applied, is_shared: formData.is_shared });
+      const response = await dispatch(createMediaSavedSearch({ name: formData.name.trim(), filters: applied, is_shared: formData.is_shared })).unwrap();
       const created = response.data;
       setSavedSearches((current) => [...current, created].sort((left, right) => left.name.localeCompare(right.name)));
       filterMethods.setValue('saved_search_id', created.id);
@@ -173,7 +182,7 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
       setSaveSearchOpen(false);
       setNotice(created.is_shared ? `Shared “${created.name}” with media staff.` : `Saved “${created.name}” for your account.`);
     } catch (cause) {
-      setSavedSearchError(cause.response?.data?.message || Object.values(cause.response?.data?.errors || {}).flat()[0] || 'This saved search could not be created.');
+      setSavedSearchError(typeof cause === 'string' ? cause : cause?.response?.data?.message || Object.values(cause?.response?.data?.errors || {}).flat()[0] || 'This saved search could not be created.');
     } finally {
       setSavedSearchBusy(false);
     }
@@ -185,11 +194,11 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
     setSavedSearchError('');
     try {
       const nextShared = !selectedSearch.is_shared;
-      await mediaApi.setSavedSearchSharing(selectedSearch.id, nextShared);
+      await dispatch(setMediaSavedSearchSharing({ id: selectedSearch.id, isShared: nextShared })).unwrap();
       setSavedSearches((current) => current.map((item) => item.id === selectedSearch.id ? { ...item, is_shared: nextShared } : item));
       setNotice(nextShared ? `“${selectedSearch.name}” is now shared with media staff.` : `“${selectedSearch.name}” is private again.`);
     } catch (cause) {
-      setSavedSearchError(cause.response?.data?.message || 'Sharing could not be updated.');
+      setSavedSearchError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Sharing could not be updated.');
     } finally {
       setSavedSearchBusy(false);
     }
@@ -201,13 +210,13 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
     setSavedSearchBusy(true);
     setSavedSearchError('');
     try {
-      await mediaApi.deleteSavedSearch(target.id);
+      await dispatch(deleteMediaSavedSearch(target.id)).unwrap();
       setSavedSearches((current) => current.filter((item) => item.id !== target.id));
       filterMethods.setValue('saved_search_id', '');
       setDeleteSearchOpen(false);
       setNotice(`Deleted saved search “${target.name}”.`);
     } catch (cause) {
-      setSavedSearchError(cause.response?.data?.message || 'This saved search could not be deleted.');
+      setSavedSearchError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'This saved search could not be deleted.');
     } finally {
       setSavedSearchBusy(false);
     }
@@ -215,7 +224,7 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
 
   const archiveSelected = archiveMethods.handleSubmit(async (formData) => {
     setConfirmOpen(false);
-    const results = await Promise.allSettled(selected.map((id) => mediaApi.archive(id, formData.reason || '')));
+    const results = await Promise.allSettled(selected.map((id) => dispatch(archiveMediaAsset({ id, reason: formData.reason || '' })).unwrap()));
     const archivedCount = results.filter((result) => result.status === 'fulfilled').length;
     const blockedCount = results.length - archivedCount;
     setNotice(`${archivedCount} asset${archivedCount === 1 ? '' : 's'} archived${blockedCount ? `; ${blockedCount} blocked by permissions or published-content dependencies` : ''}.`);
@@ -226,11 +235,11 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
 
   const retry = async (asset) => {
     try {
-      const response = await mediaApi.retry(asset.id);
+      const response = await dispatch(retryMediaAsset(asset.id)).unwrap();
       setNotice(response.data?.queue_available === false ? 'Retry was not accepted by the processing queue.' : `Processing retry queued for ${asset.display_name || asset.original_name}.`);
       await load();
       onRefresh?.();
-    } catch (cause) { setLocalError(cause.response?.data?.message || 'Processing retry could not be queued.'); }
+    } catch (cause) { setLocalError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Processing retry could not be queued.'); }
   };
 
   const toggleSelected = (id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -246,7 +255,7 @@ export function MediaLibrary({ canDelete, canRetry, canShareSearches = false, on
           <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.25}>
             <Field.Text name="search" label="Search title, filename, or content" size="small" fullWidth={false} sx={{ flex: 2, minWidth: 220 }} />
             <Field.Select name="status" label="Status" size="small" fullWidth={false} sx={{ minWidth: 155 }}><MenuItem value="">All statuses</MenuItem>{STATUSES.map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Field.Select>
-            <Field.Select name="provider" label="Provider" size="small" fullWidth={false} sx={{ minWidth: 150 }}><MenuItem value="">All providers</MenuItem><MenuItem value="local">Local / Go worker</MenuItem><MenuItem value="bunny">Bunny Stream</MenuItem></Field.Select>
+            <Field.Select name="provider" label="Provider" size="small" fullWidth={false} sx={{ minWidth: 150 }}><MenuItem value="">All providers</MenuItem><MenuItem value="local">Local / Laravel queue</MenuItem><MenuItem value="bunny">Bunny Stream</MenuItem></Field.Select>
             <Field.Select name="category" label="Category" size="small" fullWidth={false} sx={{ minWidth: 170 }}><MenuItem value="">All categories</MenuItem>{CATEGORIES.map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Field.Select>
             <Field.Select name="quality_status" label="Quality control" size="small" fullWidth={false} sx={{ minWidth: 190 }}><MenuItem value="">All QC states</MenuItem>{QUALITY.map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Field.Select>
             <Button type="submit" variant="contained" startIcon={<Iconify icon="solar:magnifer-bold" />}>Search</Button>

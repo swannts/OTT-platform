@@ -29,8 +29,14 @@ import { Form, Field } from 'src/components/hook-form';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchPlatformConfigOverview, selectSettings } from 'src/store/slices/settingsSlice';
-import { platformConfigApi } from './platformConfig.api';
+import {
+  fetchPlatformConfigOverview,
+  saveApprovalPolicy,
+  saveFeatureFlag,
+  savePlatformSettings,
+  saveTranslation,
+  selectSettings,
+} from 'src/store/slices/settingsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const PLATFORM_CONFIG_TABS = ['feature-flags', 'translations', 'transcode-profiles', 'approval-policies'];
@@ -77,24 +83,24 @@ export function PlatformConfigPage() {
   useEffect(() => { load(); }, [load]);
 
   const saveFlag = flagMethods.handleSubmit(async (formData) => {
-    await platformConfigApi.saveFeatureFlag(formData);
+    await dispatch(saveFeatureFlag(formData)).unwrap();
     flagMethods.reset({ flag_key: '', description: '', is_enabled: false });
     setNotice('Feature flag saved.');
     await load();
   });
 
-  const saveTranslation = transMethods.handleSubmit(async (formData) => {
-    await platformConfigApi.saveTranslation(formData);
+  const saveTranslationHandler = transMethods.handleSubmit(async (formData) => {
+    await dispatch(saveTranslation(formData)).unwrap();
     transMethods.reset({ locale: 'bn', translation_key: '', translation_value: '' });
     setNotice('Translation saved.');
     await load();
   });
 
   const savePolicy = policyMethods.handleSubmit(async (formData) => {
-    await platformConfigApi.saveApprovalPolicy({
+    await dispatch(saveApprovalPolicy({
       ...formData,
       default_sla_hours: Number(formData.default_sla_hours || 24),
-    });
+    })).unwrap();
     setNotice('Approval policy saved.');
     await load();
   });
@@ -147,11 +153,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -205,7 +211,7 @@ export function PlatformConfigPage() {
                           <TableCell>{f.flag_key}</TableCell>
                           <TableCell>{f.description || '—'}</TableCell>
                           <TableCell><StatusChip status={f.is_enabled ? 'enabled' : 'disabled'} /></TableCell>
-                          <TableCell><RowActionsMenu><ActionButton action={f.is_enabled ? 'disable' : 'enable'} onClick={async () => { await platformConfigApi.saveFeatureFlag({ flag_key: f.flag_key, description: f.description, is_enabled: !f.is_enabled }); await load(); }}>Toggle</ActionButton></RowActionsMenu></TableCell>
+                          <TableCell><RowActionsMenu><ActionButton action={f.is_enabled ? 'disable' : 'enable'} onClick={async () => { await dispatch(saveFeatureFlag({ flag_key: f.flag_key, description: f.description, is_enabled: !f.is_enabled })).unwrap(); await load(); }}>Toggle</ActionButton></RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {(data?.feature_flags || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No feature flags configured.</TableCell></TableRow>}
@@ -232,11 +238,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -282,7 +288,7 @@ export function PlatformConfigPage() {
           <Stack spacing={2}>
             <Card>
               <CardContent>
-                <Form methods={transMethods} onSubmit={saveTranslation}>
+                <Form methods={transMethods} onSubmit={saveTranslationHandler}>
                   <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
                     <Field.Select name="locale" size="small" label="Locale" fullWidth={false} sx={{ minWidth: 110 }}>
                       <MenuItem value="bn">Bangla (bn)</MenuItem>
@@ -309,11 +315,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -389,11 +395,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -478,11 +484,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -542,11 +548,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -617,11 +623,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -697,11 +703,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >
@@ -760,11 +766,11 @@ export function PlatformConfigPage() {
                   const settings = {};
                   keys.forEach((k) => { settings[k] = String(fd.get(k) ?? ''); });
                   try {
-                    await platformConfigApi.savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') });
+                    await dispatch(savePlatformSettings({ settings, reason: String(fd.get('reason') || 'Platform config update') })).unwrap();
                     setNotice('Platform branding and app settings updated.');
                     await load();
                   } catch (err) {
-                    setActionError(err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
+                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to update platform settings.');
                   }
                 }}
               >

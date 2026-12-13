@@ -36,10 +36,9 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAuditLogs, selectRbac } from 'src/store/slices/rbacSlice';
+import { fetchAuditLogs, getAuditExportUrl, selectRbac } from 'src/store/slices/rbacSlice';
 
 import { PERMISSIONS, hasPermission } from '../permissions';
-import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
@@ -175,7 +174,7 @@ export function AuditLogPage() {
     }
   };
 
-  const exportUrl = rbacApi.auditExportUrl(activeFilters);
+  const exportUrl = getAuditExportUrl(activeFilters);
 
   const selectedUtc = selectedRow ? formatUtcParts(selectedRow.created_at) : null;
 

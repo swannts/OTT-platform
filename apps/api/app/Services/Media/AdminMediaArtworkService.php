@@ -7,7 +7,7 @@ use App\Contracts\Services\AdminMediaArtworkServiceInterface;
 use App\Models\MediaAsset;
 use App\Models\MediaAssetTrack;
 use App\Models\User;
-use App\Services\EventPublisher;
+use App\Services\Media\MediaQueueDispatcher;
 use App\Services\Upload\FileUploadValidationService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
@@ -271,7 +271,7 @@ class AdminMediaArtworkService implements AdminMediaArtworkServiceInterface
 
         $published = false;
         if ($job) {
-            $published = (bool) EventPublisher::publish(
+            $published = (bool) MediaQueueDispatcher::publish(
                 'media.transcode.requested',
                 ['media_asset_id' => $asset->id, 'job_id' => $job->id, 'priority' => $priority],
                 'media-job-'.$job->id,
@@ -363,7 +363,7 @@ class AdminMediaArtworkService implements AdminMediaArtworkServiceInterface
                     'audio_bitrate_kbps' => (int) $transcodeProfile->audio_bitrate_kbps,
                 ];
             }
-            $published = EventPublisher::publish('media.transcode.requested', $eventPayload, 'media-job-'.$job->id, $priority);
+            $published = MediaQueueDispatcher::publish('media.transcode.requested', $eventPayload, 'media-job-'.$job->id, $priority);
             if (! $published) {
                 $job->update([
                     'status' => 'failed',

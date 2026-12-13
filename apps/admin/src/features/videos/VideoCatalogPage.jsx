@@ -36,13 +36,23 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { Iconify } from 'src/components/iconify';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
-import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearCatalogErrors, fetchVideos, selectCatalog } from 'src/store/slices/catalogSlice';
-import { videoCatalogApi } from './videoCatalog.api';
+import {
+  checkContentDuplicates,
+  clearCatalogErrors,
+  createVideo,
+  deleteVideo as deleteVideoThunk,
+  fetchVideoGenres,
+  fetchVideoMediaAssets,
+  fetchVideos,
+  selectCatalog,
+  submitCatalogContent,
+  updateVideo,
+  uploadCatalogArtwork,
+} from 'src/store/slices/catalogSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 import { ArtworkField } from 'src/components/upload/artwork-field';
 
@@ -101,6 +111,7 @@ const VideoDraftSchema = zod.object({
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 function DuplicateTitleWarning({ control, enabled, editingId }) {
+  const dispatch = useAppDispatch();
   const title = useWatch({ control, name: 'name' });
   const titleBn = useWatch({ control, name: 'name_bn' });
   const [matches, setMatches] = useState([]);
@@ -117,15 +128,15 @@ function DuplicateTitleWarning({ control, enabled, editingId }) {
       setCheckError('');
       if (normalizedTitle.length < 3 && normalizedTitleBn.length < 3) return;
 
-      rbacApi.contentDuplicates({
+      dispatch(checkContentDuplicates({
         content_type: 'video',
         title: normalizedTitle.length >= 3 ? normalizedTitle : undefined,
         title_bn: normalizedTitleBn.length >= 3 ? normalizedTitleBn : undefined,
         exclude_id: editingId,
-      }).then((response) => {
+      })).unwrap().then((response) => {
         if (active) setMatches(response.data || []);
       }).catch((cause) => {
-        if (active) setCheckError(cause?.response?.data?.message || 'Possible duplicate titles could not be checked.');
+        if (active) setCheckError(typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'Possible duplicate titles could not be checked.');
       });
     }, 500);
 
@@ -133,7 +144,7 @@ function DuplicateTitleWarning({ control, enabled, editingId }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, editingId, title, titleBn]);
+  }, [dispatch, enabled, editingId, title, titleBn]);
 
   return (
     <>
@@ -210,23 +221,23 @@ export function VideoCatalogPage() {
   useEffect(() => {
     if (!canCreate && !canUpdate) return undefined;
     let active = true;
-    videoCatalogApi.listGenres({ status: true, per_page: 100 })
+    dispatch(fetchVideoGenres({ status: true, per_page: 100 })).unwrap()
       .then((response) => { if (active) setGenreOptions(response?.data || []); })
       .catch(() => { if (active) setGenreOptions([]); });
     return () => { active = false; };
-  }, [canCreate, canUpdate]);
+  }, [canCreate, canUpdate, dispatch]);
 
   useEffect(() => {
     if (!canAttachMedia) return undefined;
     let active = true;
     Promise.all([
-      videoCatalogApi.listMediaAssets({ category: 'standalone_video', status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' }),
-      videoCatalogApi.listMediaAssets({ category: 'video', status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' }),
+      dispatch(fetchVideoMediaAssets({ category: 'standalone_video', status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })).unwrap(),
+      dispatch(fetchVideoMediaAssets({ category: 'video', status: 'ready', per_page: 100, sort: 'created_at', sort_dir: 'desc' })).unwrap(),
     ])
       .then((responses) => { if (active) setMediaAssets(responses.flatMap((response) => response.data || [])); })
       .catch(() => { if (active) setMediaAssets([]); });
     return () => { active = false; };
-  }, [canAttachMedia]);
+  }, [canAttachMedia, dispatch]);
 
   const openCreate = () => { setEditing(null); editorMethods.reset(emptyForm); setEditorOpen(true); };
   const openEdit = (video) => {
@@ -251,14 +262,14 @@ export function VideoCatalogPage() {
     const { media_asset_id: selectedAsset, genres: selectedGenres, ...editableFields } = data;
     const payload = { ...editableFields, genre_ids: (selectedGenres || []).map((genre) => String(genre.id)), ...(canAttachMedia ? { media_asset_id: selectedAsset ? Number(selectedAsset) : null } : {}), plan_id: data.plan_id || null, price: data.price || null, available_for: data.available_for || null, access_duration: data.access_duration || null, discount: data.discount || null, purchase_type: data.access === 'pay-per-view' ? data.purchase_type : null, IMDb_rating: data.IMDb_rating || null };
     try {
-      if (editing) await videoCatalogApi.update(editing.id, payload);
-      else await videoCatalogApi.create(payload);
+      if (editing) await dispatch(updateVideo({ id: editing.id, payload })).unwrap();
+      else await dispatch(createVideo(payload)).unwrap();
       setEditorOpen(false);
       setNotice(editing ? 'Draft video updated.' : 'Video draft created. Add its artwork and media asset, then submit it for review.');
       if (!editing) setPage(0);
       await load();
     } catch (cause) {
-      setError(cause.response?.data?.message || 'The video draft could not be saved.');
+      setError(typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'The video draft could not be saved.');
     } finally {
       setSaving(false);
     }
@@ -268,11 +279,11 @@ export function VideoCatalogPage() {
     setError('');
     setNotice('');
     try {
-      await rbacApi.submitContent(video.id, { content_type: 'video' });
+      await dispatch(submitCatalogContent({ id: video.id, payload: { content_type: 'video' } })).unwrap();
       setNotice(`“${video.name}” was submitted for review.`);
       await load();
     } catch (cause) {
-      setError(cause.response?.data?.message || 'This video could not be submitted for review.');
+      setError(typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'This video could not be submitted for review.');
     }
   };
 
@@ -282,13 +293,13 @@ export function VideoCatalogPage() {
     setError('');
     setNotice('');
     try {
-      await videoCatalogApi.delete(deleteTarget.id);
+      await dispatch(deleteVideoThunk(deleteTarget.id)).unwrap();
       setDeleteTarget(null);
       setNotice(`“${deleteTarget.name || 'Untitled video'}” was deleted. Its media asset remains in the media library.`);
       if (videos.length === 1 && page > 0) setPage((current) => current - 1);
       else await load();
     } catch (cause) {
-      setError(cause.response?.data?.message || 'This video could not be deleted. It may be published or awaiting review.');
+      setError(typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'This video could not be deleted. It may be published or awaiting review.');
     } finally {
       setDeleting(false);
     }
@@ -299,12 +310,12 @@ export function VideoCatalogPage() {
     setNotice('');
     setArtworkUploading((current) => ({ ...current, [field]: true }));
     try {
-      const response = await videoCatalogApi.uploadArtwork(file);
+      const response = await dispatch(uploadCatalogArtwork(file)).unwrap();
       editorMethods.setValue(field, response.data.url, { shouldDirty: true });
       setNotice(`${humanize(field)} uploaded. Save the draft to keep this image.`);
       return true;
     } catch (cause) {
-      setError(cause.response?.data?.message || 'The artwork image could not be uploaded.');
+      setError(typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'The artwork image could not be uploaded.');
       return false;
     } finally {
       setArtworkUploading((current) => ({ ...current, [field]: false }));

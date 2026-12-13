@@ -7,7 +7,7 @@ use App\Contracts\Services\AdminMediaProcessingServiceInterface;
 use App\Models\MediaAsset;
 use App\Models\MediaProcessingJob;
 use App\Models\User;
-use App\Services\EventPublisher;
+use App\Services\Media\MediaQueueDispatcher;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -225,7 +225,7 @@ class AdminMediaProcessingService implements AdminMediaProcessingServiceInterfac
             return $job;
         });
 
-        $published = EventPublisher::publish(
+        $published = MediaQueueDispatcher::publish(
             'media.transcode.requested',
             ['media_asset_id' => $asset->id, 'job_id' => $job->id, 'priority' => $priority],
             'media-job-'.$job->id,

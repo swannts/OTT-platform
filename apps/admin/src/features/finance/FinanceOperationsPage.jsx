@@ -41,15 +41,31 @@ import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import {
+  executeFinanceRefund,
+  exportFinancePayments,
+  fetchFinanceDisputes,
+  fetchFinanceFailedEvents,
+  fetchFinanceInvoice,
   fetchFinanceOverview,
+  fetchFinancePaymentDetail,
+  fetchFinanceReconciliation,
+  fetchFinanceReconciliationHistory,
   fetchFinanceRefunds,
+  fetchFinanceRefundStatus,
+  fetchFinanceReport,
   fetchFinanceTransactions,
+  fetchSslcommerzSettings,
+  reconcileFinancePayment,
+  requestFinanceRefund,
+  reviewFinancePaymentRisk,
+  reviewFinanceRefund,
+  runFinanceBatchReconciliation,
   selectFinance,
+  updateSslcommerzSettings,
 } from 'src/store/slices/financeSlice';
-import { financeApi } from './finance.api';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
-const errorText = (error) => error?.response?.data?.message || 'The finance request could not be completed.';
+const errorText = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The finance request could not be completed.');
 const zeroDecimal = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
 const toMinor = (amount, currency) => Math.round(Number(amount) * (zeroDecimal.has(String(currency).toUpperCase()) ? 1 : 100));
 const money = (amount, currency) => {
@@ -164,14 +180,14 @@ export function FinanceOperationsPage() {
     if (canViewPayments) {
       tasks.push(dispatch(fetchFinanceOverview()).unwrap());
       tasks.push(dispatch(fetchFinanceRefunds({ per_page: 50 })).unwrap());
-      tasks.push(financeApi.disputes().then((value) => { result.disputes = value.data || []; }));
-      tasks.push(financeApi.failedEvents().then((value) => { result.failedEvents = value; }));
-      tasks.push(financeApi.sslcommerzSettings().then((value) => { result.sslConfig = value; }).catch(() => { result.sslConfig = null; }));
+      tasks.push(dispatch(fetchFinanceDisputes()).unwrap().then((value) => { result.disputes = value.data || []; }));
+      tasks.push(dispatch(fetchFinanceFailedEvents()).unwrap().then((value) => { result.failedEvents = value; }));
+      tasks.push(dispatch(fetchSslcommerzSettings()).unwrap().then((value) => { result.sslConfig = value; }).catch(() => { result.sslConfig = null; }));
     }
     if (canReconcile) {
-      tasks.push(financeApi.reconciliation().then((value) => { result.reconciliation = value; }));
-      tasks.push(financeApi.reconciliationHistory().then((value) => { result.reconciliationHistory = value; }));
-      tasks.push(financeApi.report({}).then((value) => { result.report = value; }));
+      tasks.push(dispatch(fetchFinanceReconciliation()).unwrap().then((value) => { result.reconciliation = value; }));
+      tasks.push(dispatch(fetchFinanceReconciliationHistory()).unwrap().then((value) => { result.reconciliationHistory = value; }));
+      tasks.push(dispatch(fetchFinanceReport({})).unwrap().then((value) => { result.report = value; }));
     }
     await Promise.all(tasks);
     return result;
@@ -242,7 +258,7 @@ export function FinanceOperationsPage() {
   const openPayment = async (payment) => {
     setSelected({ payment, refunds: [], disputes: [] });
     if (!payment.verified_payment_id) return;
-    try { setSelected(await financeApi.payment(payment.verified_payment_id)); }
+    try { setSelected(await dispatch(fetchFinancePaymentDetail(payment.verified_payment_id)).unwrap()); }
     catch (cause) { setLocalError(errorText(cause)); }
   };
 
@@ -254,12 +270,12 @@ export function FinanceOperationsPage() {
     }
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      await financeApi.requestRefund({
+      await dispatch(requestFinanceRefund({
         verified_payment_id: refundTarget.verified_payment_id,
         amount_minor: toMinor(data.amount, refundTarget.currency),
         reason: data.reason.trim(),
         idempotency_key: window.crypto.randomUUID(),
-      });
+      })).unwrap();
       setRefundTarget(null); setNotice('Refund request submitted for independent approval.'); await refresh();
     } catch (cause) { setLocalError(errorText(cause)); }
     finally { setBusy(false); }
@@ -267,7 +283,7 @@ export function FinanceOperationsPage() {
 
   const reviewRefund = async (refund, decision) => {
     setBusy(true); setLocalError(''); setNotice('');
-    try { await financeApi.reviewRefund(refund.id, { decision }); setNotice(decision === 'approve' ? 'Refund approved.' : 'Refund rejected.'); await refresh(); }
+    try { await dispatch(reviewFinanceRefund({ id: refund.id, payload: { decision } })).unwrap(); setNotice(decision === 'approve' ? 'Refund approved.' : 'Refund rejected.'); await refresh(); }
     catch (cause) { setLocalError(errorText(cause)); }
     finally { setBusy(false); }
   };
@@ -288,7 +304,7 @@ export function FinanceOperationsPage() {
           payload.reconciliation_note = note.trim();
         }
       }
-      const result = await financeApi.executeRefund(refund.id, payload);
+      const result = await dispatch(executeFinanceRefund({ id: refund.id, payload })).unwrap();
       setNotice(result.message); await refresh();
     }
     catch (cause) { setLocalError(errorText(cause)); }
@@ -298,7 +314,7 @@ export function FinanceOperationsPage() {
   const reconcilePayment = async (payment) => {
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      const result = await financeApi.reconcilePayment(payment.verified_payment_id);
+      const result = await dispatch(reconcileFinancePayment(payment.verified_payment_id)).unwrap();
       setNotice(`Provider reconciliation: ${result.result}.`);
     } catch (cause) { setLocalError(errorText(cause)); }
     finally { setBusy(false); }
@@ -307,7 +323,7 @@ export function FinanceOperationsPage() {
   const runBatchReconciliation = async () => {
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      const result = await financeApi.runBatchReconciliation();
+      const result = await dispatch(runFinanceBatchReconciliation()).unwrap();
       setNotice(result?.message || `Batch reconciliation completed (${result?.checked ?? result?.processed ?? 0} checked).`);
       await refresh();
     } catch (cause) { setLocalError(errorText(cause)); }
@@ -319,7 +335,7 @@ export function FinanceOperationsPage() {
     if (!invoiceWindow) { setLocalError('Allow pop-ups to open the invoice.'); return; }
     setBusy(true); setLocalError('');
     try {
-      const response = await financeApi.invoice(payment.verified_payment_id);
+      const response = await dispatch(fetchFinanceInvoice(payment.verified_payment_id)).unwrap();
       const url = URL.createObjectURL(response.data);
       invoiceWindow.location.href = url;
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -330,7 +346,7 @@ export function FinanceOperationsPage() {
   const exportPayments = async () => {
     setBusy(true); setLocalError('');
     try {
-      const response = await financeApi.export({ search, gateway, status });
+      const response = await dispatch(exportFinancePayments({ search, gateway, status })).unwrap();
       const url = URL.createObjectURL(response.data);
       const link = document.createElement('a');
       link.href = url; link.download = 'finance-payments.csv'; link.click(); URL.revokeObjectURL(url);
@@ -341,12 +357,12 @@ export function FinanceOperationsPage() {
   const saveSslcommerzConfig = sslMethods.handleSubmit(async (data) => {
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      const updated = await financeApi.updateSslcommerzSettings({
+      const updated = await dispatch(updateSslcommerzSettings({
         enabled: Boolean(data.enabled),
         sandbox: Boolean(data.sandbox),
         store_id: data.store_id,
         ...(data.store_password?.trim() ? { store_password: data.store_password.trim() } : {}),
-      });
+      })).unwrap();
       setSslConfig(updated);
       sslMethods.setValue('store_password', '');
       setNotice('SSLCOMMERZ merchant configuration saved.');
@@ -357,7 +373,7 @@ export function FinanceOperationsPage() {
   const checkRefundStatus = async (refund) => {
     setCheckingRefundId(refund.id); setLocalError(''); setNotice('');
     try {
-      const data = await financeApi.refundStatus(refund.id);
+      const data = await dispatch(fetchFinanceRefundStatus(refund.id)).unwrap();
       await dispatch(fetchFinanceRefunds({ per_page: 50 })).unwrap();
       const providerStatus = String(data?.provider_status || 'unknown').replaceAll('_', ' ');
       const localStatus = String(data?.local_status || refund.status || 'unknown').replaceAll('_', ' ');
@@ -387,12 +403,15 @@ export function FinanceOperationsPage() {
 
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      const result = await financeApi.executeRefund(refund.id, {
-        ...payload,
-        manual_resolution: normalized === 'succeeded' ? 'confirm_succeeded' : 'confirm_failed',
-        evidence_reference: evidenceReference.trim(),
-        manual_reconciliation_note: note.trim(),
-      });
+      const result = await dispatch(executeFinanceRefund({
+        id: refund.id,
+        payload: {
+          ...payload,
+          manual_resolution: normalized === 'succeeded' ? 'confirm_succeeded' : 'confirm_failed',
+          evidence_reference: evidenceReference.trim(),
+          manual_reconciliation_note: note.trim(),
+        },
+      })).unwrap();
       setNotice(result.message); await refresh();
     } catch (cause) { setLocalError(errorText(cause)); }
     finally { setBusy(false); }
@@ -403,7 +422,7 @@ export function FinanceOperationsPage() {
     if (note === null) return;
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      await financeApi.riskReview(payment.verified_payment_id, { decision: 'mark_for_refund', note: note.trim() || null });
+      await dispatch(reviewFinancePaymentRisk({ id: payment.verified_payment_id, payload: { decision: 'mark_for_refund', note: note.trim() || null } })).unwrap();
       setNotice('Refund request created for independent approval.');
       await refresh();
     } catch (cause) { setLocalError(errorText(cause)); }

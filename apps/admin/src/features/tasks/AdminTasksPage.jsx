@@ -35,8 +35,21 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearOperationsErrors, fetchAdminTasks, fetchTaskRecurring, selectOperations } from 'src/store/slices/operationsSlice';
-import { tasksApi } from './tasks.api';
+import {
+  bulkUpdateAdminTasks,
+  clearOperationsErrors,
+  commentAdminTask,
+  createAdminTask,
+  createTaskRecurring,
+  fetchAdminTasks,
+  fetchTaskAssignees,
+  fetchTaskDepartments,
+  fetchTaskDetail,
+  fetchTaskRecurring,
+  selectOperations,
+  setTaskRecurringActive,
+  updateAdminTask,
+} from 'src/store/slices/operationsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: '' };
@@ -132,33 +145,33 @@ export function AdminTasksPage() {
   useEffect(() => {
     if (!canView) return undefined;
     let active = true;
-    tasksApi.departments().then((result) => {
+    dispatch(fetchTaskDepartments()).unwrap().then((result) => {
       if (active) setDepartments(result.data || []);
     }).catch((cause) => {
-      if (active) setError(errorMessage(cause));
+      if (active) setError(typeof cause === 'string' ? cause : errorMessage(cause));
     });
     return () => { active = false; };
-  }, [canView]);
+  }, [canView, dispatch]);
 
   useEffect(() => {
     const taskId = new URLSearchParams(window.location.search).get('task');
     if (!taskId || !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) return;
-    tasksApi.get(taskId).then((result) => setDetail(result.data)).catch((cause) => setError(errorMessage(cause)));
-  }, []);
+    dispatch(fetchTaskDetail(taskId)).unwrap().then((result) => setDetail(result.data)).catch((cause) => setError(typeof cause === 'string' ? cause : errorMessage(cause)));
+  }, [dispatch]);
 
   useEffect(() => {
     if ((!editorOpen && !bulkAssignOpen && !recurringEditorOpen) || !canAssign) return undefined;
     let active = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await tasksApi.assignees(assigneeSearch.trim() ? { search: assigneeSearch.trim() } : {});
+        const result = await dispatch(fetchTaskAssignees(assigneeSearch.trim() ? { search: assigneeSearch.trim() } : {})).unwrap();
         if (active) setAssignees(result.data || []);
       } catch (cause) {
-        if (active) setError(errorMessage(cause));
+        if (active) setError(typeof cause === 'string' ? cause : errorMessage(cause));
       }
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [assigneeSearch, bulkAssignOpen, canAssign, editorOpen, recurringEditorOpen]);
+  }, [assigneeSearch, bulkAssignOpen, canAssign, dispatch, editorOpen, recurringEditorOpen]);
 
   const openCreate = () => {
     taskMethods.reset(emptyTask);
@@ -177,66 +190,66 @@ export function AdminTasksPage() {
   const saveRecurringTask = recurringMethods.handleSubmit(async (data) => {
     setSaving(true); setError(''); setNotice('');
     try {
-      await tasksApi.createRecurring({
+      await dispatch(createTaskRecurring({
         title: data.title.trim(), cadence: data.cadence, priority: data.priority,
         next_run_at: new Date(data.next_run_at).toISOString(),
         ...(canAssign && data.assigned_to ? { assigned_to: data.assigned_to.id } : {}),
-      });
+      })).unwrap();
       setRecurringEditorOpen(false);
       setNotice('Recurring task schedule created. It will create tasks at its scheduled run time.');
       await loadRecurring();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
     finally { setSaving(false); }
   });
 
   const setRecurringActive = async (schedule) => {
     setRecurringBusyId(schedule.id); setError(''); setNotice('');
     try {
-      await tasksApi.setRecurringActive(schedule.id, !schedule.is_active);
+      await dispatch(setTaskRecurringActive({ id: schedule.id, isActive: !schedule.is_active })).unwrap();
       setNotice(`Recurring schedule ${schedule.is_active ? 'paused' : 'resumed'}.`);
       await loadRecurring();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
     finally { setRecurringBusyId(''); }
   };
 
   const saveTask = taskMethods.handleSubmit(async (data) => {
     setSaving(true); setError(''); setNotice('');
     try {
-      await tasksApi.create({
+      await dispatch(createAdminTask({
         ...data,
         due_at: data.due_at ? new Date(data.due_at).toISOString() : null,
         reminder_at: data.reminder_at ? new Date(data.reminder_at).toISOString() : null,
         ...(canAssign && data.assigned_to ? { assigned_to: data.assigned_to.id } : {}),
         department_id: data.department_id || null,
-      });
+      })).unwrap();
       setEditorOpen(false); setNotice('Task created and recorded in its activity history.'); await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
     finally { setSaving(false); }
   });
 
   const openDetail = async (row) => {
-    try { setDetail((await tasksApi.get(row.id)).data); commentMethods.reset({ comment: '' }); }
-    catch (cause) { setError(errorMessage(cause)); }
+    try { setDetail((await dispatch(fetchTaskDetail(row.id)).unwrap()).data); commentMethods.reset({ comment: '' }); }
+    catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
   };
 
   const updateStatus = async (row, nextStatus) => {
     try {
-      const result = await tasksApi.update(row.id, { status: nextStatus });
+      const result = await dispatch(updateAdminTask({ id: row.id, payload: { status: nextStatus } })).unwrap();
       setNotice(`Task marked ${humanize(nextStatus)}.`);
       if (detail?.id === row.id) setDetail(result.data);
       await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
   };
 
   const applyBulkStatus = async () => {
     if (!bulkStatus || selectedTaskIds.length === 0) return;
     setSaving(true); setError(''); setNotice('');
     try {
-      const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, status: bulkStatus });
+      const result = await dispatch(bulkUpdateAdminTasks({ task_ids: selectedTaskIds, status: bulkStatus })).unwrap();
       setBulkStatusConfirmOpen(false); setSelectedTaskIds([]); setBulkStatus(''); bulkStatusMethods.reset({ bulkStatus: '' });
       setNotice(`Updated ${result.data?.updated || 0} of ${result.data?.selected || selectedTaskIds.length} selected tasks.`);
       await load();
-    } catch (cause) { setBulkStatusConfirmOpen(false); setError(errorMessage(cause)); }
+    } catch (cause) { setBulkStatusConfirmOpen(false); setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
     finally { setSaving(false); }
   };
 
@@ -244,11 +257,11 @@ export function AdminTasksPage() {
     if (!data.assigned_to || selectedTaskIds.length === 0) return;
     setSaving(true); setError(''); setNotice('');
     try {
-      const result = await tasksApi.bulkUpdate({ task_ids: selectedTaskIds, assigned_to: data.assigned_to.id });
+      const result = await dispatch(bulkUpdateAdminTasks({ task_ids: selectedTaskIds, assigned_to: data.assigned_to.id })).unwrap();
       setBulkAssignOpen(false); bulkAssignMethods.reset({ assigned_to: null }); setAssigneeSearch(''); setSelectedTaskIds([]);
       setNotice(`Reassigned ${result.data?.updated || 0} of ${result.data?.selected || selectedTaskIds.length} selected tasks.`);
       await load();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
     finally { setSaving(false); }
   });
 
@@ -274,9 +287,9 @@ export function AdminTasksPage() {
     if (!detail) return;
     setSaving(true); setError('');
     try {
-      setDetail((await tasksApi.comment(detail.id, data.comment.trim())).data);
+      setDetail((await dispatch(commentAdminTask({ id: detail.id, comment: data.comment.trim() })).unwrap()).data);
       commentMethods.reset({ comment: '' });
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(typeof cause === 'string' ? cause : errorMessage(cause)); }
     finally { setSaving(false); }
   });
 

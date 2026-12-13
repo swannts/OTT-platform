@@ -11,9 +11,11 @@ import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { Iconify } from 'src/components/iconify';
-import { mediaApi } from 'src/features/media/media.api';
+import { useAppDispatch } from 'src/store/hooks';
+import { fetchCatalogMediaPreview } from 'src/store/slices/catalogSlice';
 
 export function CatalogVideoPreviewDialog({ open, item, onClose }) {
+  const dispatch = useAppDispatch();
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const [previewResult, setPreviewResult] = useState({ assetId: null, data: null, error: '' });
@@ -26,7 +28,7 @@ export function CatalogVideoPreviewDialog({ open, item, onClose }) {
   useEffect(() => {
     if (!open || !assetId) return undefined;
     let active = true;
-    mediaApi.preview(assetId)
+    dispatch(fetchCatalogMediaPreview(assetId)).unwrap()
       .then((response) => {
         if (active) {
           setPreviewResult({
@@ -40,17 +42,17 @@ export function CatalogVideoPreviewDialog({ open, item, onClose }) {
         if (active) setPreviewResult({
           assetId,
           data: null,
-          error: cause?.response?.data?.message || 'A protected preview could not be loaded.',
+          error: typeof cause === 'string' ? cause : cause?.response?.data?.message || cause?.message || 'A protected preview could not be loaded.',
         });
       });
     return () => { active = false; };
-  }, [assetId, open]);
+  }, [assetId, dispatch, open]);
 
   useEffect(() => {
     if (!open || !preview?.expires_in_seconds || !assetId) return undefined;
     const refreshMs = Math.max(15000, (Number(preview.expires_in_seconds) - 15) * 1000);
     const timer = window.setTimeout(() => {
-      mediaApi.preview(assetId)
+      dispatch(fetchCatalogMediaPreview(assetId)).unwrap()
         .then((response) => {
           if (response?.data) {
             setPreviewResult({
@@ -63,7 +65,7 @@ export function CatalogVideoPreviewDialog({ open, item, onClose }) {
         .catch(() => {});
     }, refreshMs);
     return () => window.clearTimeout(timer);
-  }, [assetId, open, preview]);
+  }, [assetId, dispatch, open, preview]);
 
   useEffect(() => {
     const video = videoRef.current;

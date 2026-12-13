@@ -28,8 +28,16 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAdCommercialsOverview, selectMarketing } from 'src/store/slices/marketingSlice';
-import { advertisingOpsApi } from './advertisingOps.api';
+import {
+  approveAdDisplayCampaign,
+  approveAdExperiment,
+  fetchAdCampaignMetrics,
+  fetchAdCommercialsOverview,
+  markAdInvoicePaid,
+  selectMarketing,
+  storeAdAdvertiser,
+  storeAdAgency,
+} from 'src/store/slices/marketingSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const ADVERTISING_TABS = ['agencies', 'campaigns', 'experiments'];
@@ -58,22 +66,22 @@ export function AdvertisingCommercialsPage() {
   const handleAddAgency = agencyMethods.handleSubmit(async (values) => {
     setActionError('');
     try {
-      await advertisingOpsApi.storeAgency({ name: values.name.trim() });
+      await dispatch(storeAdAgency({ name: values.name.trim() })).unwrap();
       agencyMethods.reset({ name: '' });
       await load();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Unable to add agency.');
+      setActionError(typeof e === 'string' ? e : e?.message || 'Unable to add agency.');
     }
   });
 
   const handleAddAdvertiser = advertiserMethods.handleSubmit(async (values) => {
     setActionError('');
     try {
-      await advertisingOpsApi.storeAdvertiser({ name: values.name.trim(), currency: 'BDT' });
+      await dispatch(storeAdAdvertiser({ name: values.name.trim(), currency: 'BDT' })).unwrap();
       advertiserMethods.reset({ name: '' });
       await load();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Unable to add advertiser.');
+      setActionError(typeof e === 'string' ? e : e?.message || 'Unable to add advertiser.');
     }
   });
 
@@ -154,16 +162,16 @@ export function AdvertisingCommercialsPage() {
                           <TableCell><StatusChip status={c.status} /></TableCell>
                           <TableCell><RowActionsMenu>
                             <Stack direction="row" spacing={1}>
-                              {c.status === 'draft' && <ActionButton action="approve" onClick={async () => { await advertisingOpsApi.approveDisplayCampaign(c.id); await load(); }}>Approve</ActionButton>}
+                              {c.status === 'draft' && <ActionButton action="approve" onClick={async () => { await dispatch(approveAdDisplayCampaign(c.id)).unwrap(); await load(); }}>Approve</ActionButton>}
                               <ActionButton
                                 action="metrics"
                                 onClick={async () => {
                                   setAnalyticsTarget({ type: 'advertising_campaign', id: c.id, title: c.name });
                                   try {
-                                    const m = await advertisingOpsApi.campaignMetrics(c.id);
+                                    const m = await dispatch(fetchAdCampaignMetrics(c.id)).unwrap();
                                     setNotice(`${c.name}: ${m.verified_events?.impressions ?? 0} impressions, ${m.verified_events?.clicks ?? 0} clicks (${m.ctr_pct}% CTR), ${m.verified_events?.completions ?? 0} completions.`);
                                   } catch (err) {
-                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to load campaign metrics.');
+                                    setActionError(typeof err === 'string' ? err : err?.message || 'Failed to load campaign metrics.');
                                   }
                                 }}
                               >
@@ -200,11 +208,11 @@ export function AdvertisingCommercialsPage() {
                                   const ref = window.prompt('Enter payment reference (min 3 chars):');
                                   if (!ref || ref.trim().length < 3) return;
                                   try {
-                                    await advertisingOpsApi.markInvoicePaid(inv.id, ref.trim());
+                                    await dispatch(markAdInvoicePaid({ id: inv.id, paymentReference: ref.trim() })).unwrap();
                                     setNotice(`Invoice ${inv.invoice_number} marked paid.`);
                                     await load();
                                   } catch (err) {
-                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to mark invoice paid.');
+                                    setActionError(typeof err === 'string' ? err : err?.message || 'Failed to mark invoice paid.');
                                   }
                                 }}
                               >
@@ -243,11 +251,11 @@ export function AdvertisingCommercialsPage() {
                               action="approve"
                               onClick={async () => {
                                 try {
-                                  await advertisingOpsApi.approveExperiment(e.id);
+                                  await dispatch(approveAdExperiment(e.id)).unwrap();
                                   setNotice(`Experiment ${e.name} approved and activated.`);
                                   await load();
                                 } catch (err) {
-                                  setActionError(err?.response?.data?.message || err?.message || 'Failed to approve experiment.');
+                                  setActionError(typeof err === 'string' ? err : err?.message || 'Failed to approve experiment.');
                                 }
                               }}
                             >

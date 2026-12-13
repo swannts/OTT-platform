@@ -34,9 +34,25 @@ import { useAuthContext } from 'src/auth/hooks';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { KpiRowSkeleton, ChartCardSkeleton } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearMediaErrors, fetchMediaAssetDetail, selectMedia } from 'src/store/slices/mediaSlice';
+import {
+  activateMediaVersion,
+  addMediaTrack,
+  attachMediaToContent,
+  clearMediaErrors,
+  deleteMediaTrack,
+  fetchMediaAssetDetail,
+  fetchMediaAssetHistory,
+  fetchMediaContentOptions,
+  fetchMediaPreview,
+  fetchMediaRenditions,
+  fetchMediaVersions,
+  proposeMediaReplacement,
+  refreshMediaProvider,
+  rollbackMediaVersion,
+  selectMedia,
+  updateMediaAsset,
+} from 'src/store/slices/mediaSlice';
 import { MediaUploadManager } from './components/MediaUploadManager';
-import { mediaApi } from './media.api';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const TRACK_ROLES = ['main', 'dub', 'commentary', 'description', 'captions', 'forced', 'other'];
@@ -164,9 +180,9 @@ export function MediaAssetDetailsPage() {
     try {
       const [assetResponse, versionsResponse, renditionsResponse, historyResponse] = await Promise.all([
         dispatch(fetchMediaAssetDetail(assetId)).unwrap(),
-        permissions.has('media.view') ? mediaApi.versions(assetId) : Promise.resolve({ data: [] }),
-        permissions.has('media.view') ? mediaApi.fetchRenditions(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
-        permissions.has('media.view') ? mediaApi.fetchAssetHistory(assetId).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        permissions.has('media.view') ? dispatch(fetchMediaVersions(assetId)).unwrap() : Promise.resolve({ data: [] }),
+        permissions.has('media.view') ? dispatch(fetchMediaRenditions(assetId)).unwrap().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        permissions.has('media.view') ? dispatch(fetchMediaAssetHistory(assetId)).unwrap().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
       ]);
       resetAssetForm({
         display_name: assetResponse?.data?.display_name || '',
@@ -187,7 +203,7 @@ export function MediaAssetDetailsPage() {
     try {
       const [, versionsResponse] = await Promise.all([
         dispatch(fetchMediaAssetDetail(assetId)).unwrap(),
-        mediaApi.versions(assetId),
+        dispatch(fetchMediaVersions(assetId)).unwrap(),
       ]);
       setVersions(versionsResponse.data || []);
     } catch (cause) {
@@ -203,7 +219,7 @@ export function MediaAssetDetailsPage() {
   useEffect(() => {
     if (!permissions.has('media.preview') || !assetId || !['ready', 'processing'].includes(asset?.status)) return undefined;
     let active = true;
-    mediaApi.preview(assetId).then((response) => { if (active) setPreview(response.data); })
+    dispatch(fetchMediaPreview(assetId)).unwrap().then((response) => { if (active) setPreview(response.data); })
       .catch(() => { if (active) setPreview(null); });
     return () => { active = false; };
   }, [asset?.status, assetId, permissions]);
@@ -217,7 +233,7 @@ export function MediaAssetDetailsPage() {
       delayMs = (Number(preview.ttl_seconds) - 20) * 1000;
     }
     const timer = window.setTimeout(() => {
-      mediaApi.preview(assetId)
+      dispatch(fetchMediaPreview(assetId)).unwrap()
         .then((response) => { if (response?.data) setPreview(response.data); })
         .catch(() => {});
     }, Math.max(15000, delayMs));
@@ -318,7 +334,7 @@ export function MediaAssetDetailsPage() {
     }
     let active = true;
     const timer = window.setTimeout(() => {
-      mediaApi.contentOptions(contentSearch.trim()).then((response) => {
+      dispatch(fetchMediaContentOptions(contentSearch.trim())).unwrap().then((response) => {
         if (active) setContentOptions(response.data || []);
       }).catch((cause) => { if (active) setLocalError(cause.response?.data?.message || 'Content options could not be loaded.'); });
     }, 250);
@@ -342,11 +358,11 @@ export function MediaAssetDetailsPage() {
 
   const attach = attachMethods.handleSubmit((formData) => {
     if (!formData.content) return;
-    perform(() => mediaApi.attachToContent(asset.id, formData.content.id, formData.content.type), 'Asset attached to the selected draft content.');
+    perform(() => dispatch(attachMediaToContent({ assetId: asset.id, contentId: formData.content.id, contentType: formData.content.type })).unwrap(), 'Asset attached to the selected draft content.');
   });
 
   const saveAssetDetails = assetMethods.handleSubmit((formData) => {
-    perform(() => mediaApi.update(asset.id, formData), 'Asset details updated.');
+    perform(() => dispatch(updateMediaAsset({ assetId: asset.id, payload: formData })).unwrap(), 'Asset details updated.');
   });
 
   const addTrack = trackMethods.handleSubmit(async (formData) => {
@@ -357,22 +373,25 @@ export function MediaAssetDetailsPage() {
       if (typeof value === 'boolean') body.append(key, value ? '1' : '0');
       else if (value !== '' && value != null) body.append(key, String(value));
     });
-    await perform(() => mediaApi.addTrack(asset.id, body), 'Track uploaded. Existing playback remains available while its new rendition is processed.');
+    await perform(() => dispatch(addMediaTrack({ assetId: asset.id, body })).unwrap(), 'Track uploaded. Existing playback remains available while its new rendition is processed.');
     trackMethods.reset({ ...formData, display_name: '' });
     setTrackFile(null);
   });
 
   const removeTrack = (trackAsset) => {
-    perform(() => mediaApi.deleteTrack(asset.id, trackAsset.id), 'Track removal was queued for processing.');
+    perform(() => dispatch(deleteMediaTrack({ assetId: asset.id, trackAssetId: trackAsset.id })).unwrap(), 'Track removal was queued for processing.');
     setTrackToRemove(null);
   };
 
   const submitReplacementProposal = replacementMethods.handleSubmit(async (formData) => {
     await perform(
-      () => mediaApi.proposeReplacement(asset.id, {
-        version_id: formData.version_id ? Number(formData.version_id) : undefined,
-        reason: formData.reason.trim(),
-      }),
+      () => dispatch(proposeMediaReplacement({
+        assetId: asset.id,
+        payload: {
+          version_id: formData.version_id ? Number(formData.version_id) : undefined,
+          reason: formData.reason.trim(),
+        },
+      })).unwrap(),
       'Replacement request submitted for approval.'
     );
     setReplacementDialogOpen(false);
@@ -441,7 +460,7 @@ export function MediaAssetDetailsPage() {
               </Grid>
               {asset?.quality_notes && <Alert severity={asset.quality_status === 'rejected' ? 'error' : 'info'} sx={{ mt: 2 }}><Typography variant="subtitle2">Quality review</Typography>{asset.quality_notes}<Typography variant="caption" display="block">{asset.quality_reviewer?.name || 'Reviewer unavailable'} · {asset.quality_reviewed_at ? new Date(asset.quality_reviewed_at).toLocaleString() : 'Date unavailable'}</Typography></Alert>}
               {asset?.latest_processing_job && <Box sx={{ mt: 2, p: 1.5, bgcolor: 'background.neutral', borderRadius: 1.5 }}><Typography variant="subtitle2">Latest processing attempt</Typography><Typography variant="body2">{humanize(asset.latest_processing_job.stage)}{asset?.processing_provider === 'bunny' && !Number.isFinite(asset?.provider_metadata?.encode_progress) ? '' : ` · ${asset?.processing_provider === 'bunny' ? asset.provider_metadata.encode_progress : asset.latest_processing_job.progress ?? 0}%`} · {humanize(asset.latest_processing_job.status)}</Typography>{asset.latest_processing_job.failure_message && <Typography variant="caption" color="error.main">{asset.latest_processing_job.failure_message}</Typography>}</Box>}
-              {permissions.has('media.processing.manage') && asset?.processing_provider === 'bunny' && <Button sx={{ mt: 2 }} variant="outlined" disabled={busy} onClick={() => perform(() => mediaApi.refreshProvider(asset.id), 'Bunny status refreshed from the provider API.')}>Refresh provider status</Button>}
+              {permissions.has('media.processing.manage') && asset?.processing_provider === 'bunny' && <Button sx={{ mt: 2 }} variant="outlined" disabled={busy} onClick={() => perform(() => dispatch(refreshMediaProvider(asset.id)).unwrap(), 'Bunny status refreshed from the provider API.')}>Refresh provider status</Button>}
             </CardContent></Card>
           </Grid>
           <Grid item xs={12} md={5} sx={{ minWidth: 0 }}>
@@ -540,13 +559,13 @@ export function MediaAssetDetailsPage() {
             <Box><Typography variant="h6">Source versions</Typography><Typography variant="body2" color="text.secondary">Activation requires a ready, quality-approved source. Published titles require the publishing workflow.</Typography></Box>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               {permissions.has('media.update') && <Button variant="outlined" color="warning" disabled={busy} onClick={() => { replacementMethods.reset({ version_id: String(replacementSource?.id || ''), reason: '' }); setReplacementDialogOpen(true); }}>Propose replacement for published content</Button>}
-              {permissions.has('media.version.activate') && !asset?.is_active_version && <Button variant="outlined" disabled={busy || asset?.status !== 'ready' || asset?.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.activateVersion(asset.id), 'Version activated for draft content.')}>Activate this version</Button>}
+              {permissions.has('media.version.activate') && !asset?.is_active_version && <Button variant="outlined" disabled={busy || asset?.status !== 'ready' || asset?.quality_status !== 'approved'} onClick={() => perform(() => dispatch(activateMediaVersion(asset.id)).unwrap(), 'Version activated for draft content.')}>Activate this version</Button>}
             </Stack>
           </Stack>
           <Table size="small"><TableHead><TableRow><TableCell>Version</TableCell><TableCell>Filename</TableCell><TableCell>Status</TableCell><TableCell>Quality</TableCell><TableCell>Uploaded</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>{versions.map((version) => <TableRow key={version.id} selected={version.is_active}>
               <TableCell>v{version.version}{version.is_active && <StatusChip sx={{ ml: 1 }} status="active" label="Active" />}</TableCell><TableCell>{version.original_name}</TableCell><TableCell>{humanize(version.status)}</TableCell><TableCell>{humanize(version.quality_status)}</TableCell><TableCell>{version.created_at ? new Date(version.created_at).toLocaleString() : '—'}</TableCell>
-              <TableCell align="right"><RowActionsMenu>{permissions.has('media.version.rollback') && !version.is_active && <ActionButton action="activate" disabled={busy || version.status !== 'ready' || version.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.rollbackVersion(asset.id, version.id), `Version ${version.version} activated for draft content.`)}>Activate / rollback</ActionButton>}</RowActionsMenu></TableCell>
+              <TableCell align="right"><RowActionsMenu>{permissions.has('media.version.rollback') && !version.is_active && <ActionButton action="activate" disabled={busy || version.status !== 'ready' || version.quality_status !== 'approved'} onClick={() => perform(() => dispatch(rollbackMediaVersion({ assetId: asset.id, versionId: version.id })).unwrap(), `Version ${version.version} activated for draft content.`)}>Activate / rollback</ActionButton>}</RowActionsMenu></TableCell>
             </TableRow>)}{!versions.length && <TableRow><TableCell colSpan={6}>No replacement versions are recorded.</TableCell></TableRow>}</TableBody>
           </Table>
         </CardContent></Card>

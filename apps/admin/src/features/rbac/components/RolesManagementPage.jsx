@@ -38,11 +38,14 @@ import { PERMISSIONS, hasPermission } from '../permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import {
   clearSliceErrors,
+  createRole,
+  deleteRole,
   fetchPermissions,
+  fetchRole,
   fetchRoles,
   selectRbac,
+  updateRole,
 } from 'src/store/slices/rbacSlice';
-import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
 const emptyForm = { title: '', description: '', is_active: true, permissions: [] };
@@ -166,14 +169,14 @@ export function RolesManagementPage() {
         is_active: data.is_active,
       };
       if (canManagePermissions) payload.permissions = data.permissions;
-      if (selected) await rbacApi.updateRole(selected.id, payload);
-      else await rbacApi.createRole(payload);
+      if (selected) await dispatch(updateRole({ id: selected.id, data: payload })).unwrap();
+      else await dispatch(createRole(payload)).unwrap();
       setDialog(false);
       setNotice(selected ? 'Role updated.' : 'Role created.');
       await load();
       await checkUserSession();
     } catch (saveError) {
-      setActionError(saveError.message || 'The role could not be saved.');
+      setActionError(typeof saveError === 'string' ? saveError : saveError?.message || 'The role could not be saved.');
     } finally {
       setSaving(false);
     }
@@ -183,19 +186,19 @@ export function RolesManagementPage() {
     if (!window.confirm(`Delete the custom role “${role.title}”?`)) return;
     setActionError('');
     try {
-      await rbacApi.deleteRole(role.id);
+      await dispatch(deleteRole(role.id)).unwrap();
       setNotice('Role deleted.');
       await load();
     } catch (deleteError) {
-      setActionError(deleteError.message || 'The role could not be deleted.');
+      setActionError(typeof deleteError === 'string' ? deleteError : deleteError?.message || 'The role could not be deleted.');
     }
   };
 
   const showHistory = async (role) => {
     try {
-      setHistory(await rbacApi.getRole(role.id));
+      setHistory(await dispatch(fetchRole(role.id)).unwrap());
     } catch (historyError) {
-      setActionError(historyError.message || 'Role details could not be loaded.');
+      setActionError(typeof historyError === 'string' ? historyError : historyError?.message || 'Role details could not be loaded.');
     }
   };
 

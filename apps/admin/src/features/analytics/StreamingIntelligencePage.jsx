@@ -65,7 +65,7 @@ export function StreamingIntelligencePage() {
           <Box>
             <Typography variant="h4">Real-Time Streaming, QoE & Infrastructure</Typography>
             <Typography variant="body2" color="text.secondary">
-              Authorized playback leases, diagnostic QoE events, Go media worker jobs, and infrastructure alert status.
+              Authorized playback leases, diagnostic QoE events, Laravel media queue jobs, and infrastructure alert status.
             </Typography>
           </Box>
           <Stack direction="row" spacing={1.5}>

@@ -39,8 +39,17 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAnalyticsOverview, fetchAnalyticsReports, selectAnalytics } from 'src/store/slices/analyticsSlice';
-import { analyticsApi } from './analytics.api';
+import {
+  cancelAnalyticsReport,
+  downloadAnalyticsReportCsv,
+  exportAnalyticsCsv,
+  fetchAnalyticsOverview,
+  fetchAnalyticsRealtime,
+  fetchAnalyticsReport,
+  fetchAnalyticsReports,
+  scheduleAnalyticsReport,
+  selectAnalytics,
+} from 'src/store/slices/analyticsSlice';
 
 const GROUPS = [
   { key: 'audience', label: 'Audience', permission: 'analytics.audience.view' },
@@ -62,7 +71,7 @@ const ScheduleReportSchema = zod.object({
   group: zod.string().min(1, 'Report is required.'),
   scheduled_at: zod.string().min(1, 'Run time is required.'),
 });
-const errorText = (error) => error?.response?.data?.message || 'The analytics request could not be completed.';
+const errorText = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The analytics request could not be completed.');
 const dateText = (value) => (value ? new Date(value).toLocaleString() : '—');
 
 function Metric({ title, value }) {
@@ -266,7 +275,7 @@ export function AnalyticsDashboardPage() {
   useEffect(() => {
     if (!canViewRealtime) return undefined;
     let active = true;
-    const loadRealtime = () => analyticsApi.realtime().then((result) => {
+    const loadRealtime = () => dispatch(fetchAnalyticsRealtime()).unwrap().then((result) => {
       if (active) setRealtime(result);
     }).catch(() => undefined);
     void loadRealtime();
@@ -275,11 +284,11 @@ export function AnalyticsDashboardPage() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [canViewRealtime]);
+  }, [canViewRealtime, dispatch]);
 
   const download = async (group) => {
     try {
-      const blob = await analyticsApi.export({ group, ...appliedRange, ...appliedFilters });
+      const blob = await dispatch(exportAnalyticsCsv({ group, ...appliedRange, ...appliedFilters })).unwrap();
       const url = window.URL.createObjectURL(blob); const anchor = document.createElement('a');
       anchor.href = url; anchor.download = `ott-${group}-analytics-${appliedRange.from}-${appliedRange.to}.csv`; anchor.click(); window.URL.revokeObjectURL(url);
     } catch (cause) { setActionError(errorText(cause)); }
@@ -295,7 +304,7 @@ export function AnalyticsDashboardPage() {
     setActionReportsBusy(true);
     setActionError('');
     try {
-      await analyticsApi.cancelReport(report.id);
+      await dispatch(cancelAnalyticsReport(report.id)).unwrap();
       setNotice(`Report #${report.id} cancelled.`);
       await dispatch(fetchAnalyticsReports());
     } catch (cause) {
@@ -317,7 +326,7 @@ export function AnalyticsDashboardPage() {
   const schedule = scheduleMethods.handleSubmit(async (formData) => {
     setActionBusy(true); setActionError(''); setNotice('');
     try {
-      await analyticsApi.scheduleReport({ group: formData.group, ...appliedRange, scheduled_at: new Date(formData.scheduled_at).toISOString() });
+      await dispatch(scheduleAnalyticsReport({ group: formData.group, ...appliedRange, scheduled_at: new Date(formData.scheduled_at).toISOString() })).unwrap();
       setNotice('Aggregate report scheduled. It will appear here after the report runner processes it.');
       await refreshReports();
     } catch (cause) { setActionError(errorText(cause)); }
@@ -326,7 +335,7 @@ export function AnalyticsDashboardPage() {
 
   const downloadReportCsv = async (report) => {
     try {
-      const blob = await analyticsApi.downloadReportCsv(report.id);
+      const blob = await dispatch(downloadAnalyticsReportCsv(report.id)).unwrap();
       const url = window.URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -338,7 +347,7 @@ export function AnalyticsDashboardPage() {
 
   const downloadReport = async (id) => {
     try {
-      const report = await analyticsApi.report(id);
+      const report = await dispatch(fetchAnalyticsReport(id)).unwrap();
       const payload = typeof report.result === 'string' ? JSON.parse(report.result) : report.result;
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = window.URL.createObjectURL(blob); const anchor = document.createElement('a');

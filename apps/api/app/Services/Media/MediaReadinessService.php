@@ -27,7 +27,7 @@ class MediaReadinessService
         $base = trim((string) $asset->rendition_path, '/');
         $metadata = $asset->metadata ?? [];
         // FFprobe-style metadata may be stored with capitalized keys, while the
-        // Go worker and existing local assets store normalized lowercase keys.
+        // Queue processing and existing local assets store normalized lowercase keys.
         $streams = $metadata['Streams'] ?? $metadata['streams'] ?? [];
         $streams = is_array($streams) ? $streams : [];
         $hasVideo = collect($streams)->contains(fn ($stream): bool => ($stream['codec_type'] ?? null) === 'video'

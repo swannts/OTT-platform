@@ -129,7 +129,7 @@ class Episode extends BaseModel
             $thumb = $episode->poster_url ?: $episode->poster_tv_url;
             if (!empty($thumb) && (empty($episode->blurhash) || $episode->wasChanged(['poster_url', 'poster_tv_url']))) {
                 try {
-                    \App\Services\EventPublisher::dispatchThumbnailBlurHash('episodes', $episode->id, $thumb, 'episode');
+                    \App\Services\Media\MediaQueueDispatcher::dispatchThumbnailBlurHash('episodes', $episode->id, $thumb, 'episode');
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::warning("[Episode] BlurHash job dispatch skipped: " . $e->getMessage());
                 }

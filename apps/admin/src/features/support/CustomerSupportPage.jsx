@@ -35,15 +35,40 @@ import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchSupportOverview, fetchSupportTickets, selectCustomers } from 'src/store/slices/customersSlice';
-import { supportApi } from './support.api';
+import {
+  addSupportTicketNote,
+  createSupportTicket,
+  escalateBreachedSupportSla,
+  escalateSupportTicket,
+  fetchSupportAssignees,
+  fetchSupportCustomer,
+  fetchSupportCustomerDevices,
+  fetchSupportCustomerPayments,
+  fetchSupportCustomerPlayback,
+  fetchSupportOverview,
+  fetchSupportResponseTemplates,
+  fetchSupportSlaPolicies,
+  fetchSupportTicketDetail,
+  fetchSupportTickets,
+  logSupportFirstResponse,
+  replySupportTicket,
+  revokeSupportDevice,
+  revokeSupportPlaybackSession,
+  saveSupportResponseTemplate,
+  saveSupportSlaPolicy,
+  searchSupportCustomers,
+  selectCustomers,
+  submitSupportSurvey,
+  updateSupportTicket,
+  uploadSupportAttachment,
+} from 'src/store/slices/customersSlice';
 import { Iconify } from 'src/components/iconify';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
-const errorText = (error) => error?.response?.data?.message || 'The support request could not be completed.';
+const errorText = (error) => (typeof error === 'string' ? error : error?.response?.data?.message || error?.message || 'The support request could not be completed.');
 const dateText = (value) => (value ? new Date(value).toLocaleString() : '—');
 const paginationMeta = (response) => response?.meta || {
   total: response?.total || 0,
@@ -169,12 +194,12 @@ export function CustomerSupportPage() {
     const tasks = [];
     if (canTickets) {
       tasks.push(dispatch(fetchSupportOverview()));
-      tasks.push(supportApi.assignees().then((value) => { result.assignees = value; }));
-      if (canManageSla) tasks.push(supportApi.slaPolicies().then((value) => { result.slaPolicies = value; }));
-      if (canViewTemplates) tasks.push(supportApi.responseTemplates().then((value) => { result.responseTemplates = value; }));
+      tasks.push(dispatch(fetchSupportAssignees()).unwrap().then((value) => { result.assignees = value; }));
+      if (canManageSla) tasks.push(dispatch(fetchSupportSlaPolicies()).unwrap().then((value) => { result.slaPolicies = value; }));
+      if (canViewTemplates) tasks.push(dispatch(fetchSupportResponseTemplates()).unwrap().then((value) => { result.responseTemplates = value; }));
     }
     if (canAccounts && search.trim().length >= 2) {
-      tasks.push(supportApi.customers(search.trim()).then((value) => { result.customers = value.data || []; }));
+      tasks.push(dispatch(searchSupportCustomers(search.trim())).unwrap().then((value) => { result.customers = value.data || []; }));
     }
     await Promise.all(tasks);
     return result;
@@ -249,41 +274,45 @@ export function CustomerSupportPage() {
   const openCustomer = async (id) => {
     setError('');
     try {
-      const next = await supportApi.customer(id); setCustomer(next);
+      const next = await dispatch(fetchSupportCustomer(id)).unwrap(); setCustomer(next);
       const jobs = [];
-      if (canPayments) jobs.push(supportApi.payments(id).then(setPayments));
-      if (canDevices) jobs.push(supportApi.devices(id).then(setDevices));
-      if (canPlayback) jobs.push(supportApi.playback(id).then(setPlayback));
+      if (canPayments) jobs.push(dispatch(fetchSupportCustomerPayments(id)).unwrap().then(setPayments));
+      if (canDevices) jobs.push(dispatch(fetchSupportCustomerDevices(id)).unwrap().then(setDevices));
+      if (canPlayback) jobs.push(dispatch(fetchSupportCustomerPlayback(id)).unwrap().then(setPlayback));
       await Promise.all(jobs);
     } catch (cause) { setError(errorText(cause)); }
   };
 
   const openTicket = async (id) => {
-    try { setResponseTemplateId(''); templateCopyMethods.setValue('responseTemplateId', ''); setSelectedTicket(await supportApi.ticket(id)); setError(''); }
+    try { setResponseTemplateId(''); templateCopyMethods.setValue('responseTemplateId', ''); setSelectedTicket(await dispatch(fetchSupportTicketDetail(id)).unwrap()); setError(''); }
     catch (cause) { setError(errorText(cause)); }
   };
 
   const createTicket = createTicketMethods.handleSubmit(async (data) => {
-    const created = await run(async () => supportApi.createTicket({
+    const created = await run(async () => dispatch(createSupportTicket({
       customer_id: Number(data.customer_id),
       subject: data.subject.trim(),
       description: data.description.trim(),
       category: data.category,
       priority: data.priority,
       assigned_to: data.assigned_to ? Number(data.assigned_to) : null,
-    }), 'Ticket created.');
+    })).unwrap(), 'Ticket created.');
     if (created) createTicketMethods.reset(defaultCreateTicketValues);
   });
 
   const saveSlaPolicy = slaMethods.handleSubmit(async (data) => {
     const saved = await run(async () => {
-      await supportApi.saveSlaPolicy(data.category, data.priority, {
-        first_response_minutes: Number(data.first_response_minutes),
-        resolution_minutes: Number(data.resolution_minutes),
-        is_active: data.is_active,
-        reason: data.reason.trim(),
-      });
-      setSlaPolicies(await supportApi.slaPolicies());
+      await dispatch(saveSupportSlaPolicy({
+        category: data.category,
+        priority: data.priority,
+        payload: {
+          first_response_minutes: Number(data.first_response_minutes),
+          resolution_minutes: Number(data.resolution_minutes),
+          is_active: data.is_active,
+          reason: data.reason.trim(),
+        },
+      })).unwrap();
+      setSlaPolicies(await dispatch(fetchSupportSlaPolicies()).unwrap());
     }, 'SLA policy saved. Existing ticket deadlines remain unchanged.');
     if (saved) slaMethods.setValue('reason', '');
   });
@@ -303,11 +332,14 @@ export function CustomerSupportPage() {
   };
 
   const saveResponseTemplate = templateMethods.handleSubmit(async (data) => {
-    const saved = await run(() => supportApi.saveResponseTemplate(editingTemplateId, {
-      ...data,
-      category: data.category || null,
-      reason: data.reason.trim(),
-    }), editingTemplateId ? 'Saved response updated.' : 'Saved response created.');
+    const saved = await run(() => dispatch(saveSupportResponseTemplate({
+      id: editingTemplateId,
+      payload: {
+        ...data,
+        category: data.category || null,
+        reason: data.reason.trim(),
+      },
+    })).unwrap(), editingTemplateId ? 'Saved response updated.' : 'Saved response created.');
     if (saved) setTemplateDialog(false);
   });
 
@@ -334,23 +366,26 @@ export function CustomerSupportPage() {
   const addNote = noteMethods.handleSubmit(async (data) => {
     const note = data.note.trim();
     if (!note || !selectedTicket) return;
-    const saved = await run(async () => { await supportApi.addNote(selectedTicket.id, note); setSelectedTicket(await supportApi.ticket(selectedTicket.id)); }, 'Internal note added.');
+    const saved = await run(async () => { await dispatch(addSupportTicketNote({ id: selectedTicket.id, note })).unwrap(); setSelectedTicket(await dispatch(fetchSupportTicketDetail(selectedTicket.id)).unwrap()); }, 'Internal note added.');
     if (saved) noteMethods.reset({ note: '' });
   });
 
   const logFirstResponse = firstResponseMethods.handleSubmit(async (data) => {
     const saved = await run(async () => {
-      await supportApi.logFirstResponse(selectedTicket.id, {
-        channel: data.channel,
-        summary: data.summary.trim(),
-      });
+      await dispatch(logSupportFirstResponse({
+        id: selectedTicket.id,
+        payload: {
+          channel: data.channel,
+          summary: data.summary.trim(),
+        },
+      })).unwrap();
       await openTicket(selectedTicket.id);
     }, 'External response recorded. This action logs a response already sent; it does not send a customer message.');
     if (saved) firstResponseMethods.reset({ channel: 'email', summary: '' });
   });
 
   const escalate = escalateMethods.handleSubmit(async (data) => {
-    const saved = await run(async () => { await supportApi.escalate(selectedTicket.id, { target: data.target, reason: data.reason.trim() }); setSelectedTicket(await supportApi.ticket(selectedTicket.id)); }, 'Ticket escalated.');
+    const saved = await run(async () => { await dispatch(escalateSupportTicket({ id: selectedTicket.id, payload: { target: data.target, reason: data.reason.trim() } })).unwrap(); setSelectedTicket(await dispatch(fetchSupportTicketDetail(selectedTicket.id)).unwrap()); }, 'Ticket escalated.');
     if (saved) escalateMethods.reset({ target: 'technical_operations', reason: '' });
   });
 
@@ -480,16 +515,16 @@ export function CustomerSupportPage() {
           </Alert>
           <Form methods={ticketActionMethods} onSubmit={(event) => event.preventDefault()}>
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mb: 2 }}>
-              <Field.Select name="status" label="Status" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('status', e.target.value); run(async () => { await supportApi.updateTicket(selectedTicket.id, { status: e.target.value }); await openTicket(selectedTicket.id); }, 'Ticket status updated.'); }} sx={{ minWidth: 180 }}>
+              <Field.Select name="status" label="Status" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('status', e.target.value); run(async () => { await dispatch(updateSupportTicket({ id: selectedTicket.id, payload: { status: e.target.value } })).unwrap(); await openTicket(selectedTicket.id); }, 'Ticket status updated.'); }} sx={{ minWidth: 180 }}>
                 {['open', 'in_progress', 'waiting_customer', 'resolved', 'closed'].map((s) => <MenuItem key={s} value={s}>{s.replace('_', ' ')}</MenuItem>)}
               </Field.Select>
-              <Field.Select name="category" label="Category" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('category', e.target.value); run(async () => { await supportApi.updateTicket(selectedTicket.id, { category: e.target.value }); await openTicket(selectedTicket.id); }, 'Ticket category and SLA snapshot updated.'); }} sx={{ minWidth: 170 }}>
+              <Field.Select name="category" label="Category" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('category', e.target.value); run(async () => { await dispatch(updateSupportTicket({ id: selectedTicket.id, payload: { category: e.target.value } })).unwrap(); await openTicket(selectedTicket.id); }, 'Ticket category and SLA snapshot updated.'); }} sx={{ minWidth: 170 }}>
                 {['account', 'billing', 'playback', 'device', 'subscription', 'general'].map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
               </Field.Select>
-              <Field.Select name="priority" label="Priority" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('priority', e.target.value); run(async () => { await supportApi.updateTicket(selectedTicket.id, { priority: e.target.value }); await openTicket(selectedTicket.id); }, 'Priority updated.'); }} sx={{ minWidth: 140 }}>
+              <Field.Select name="priority" label="Priority" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('priority', e.target.value); run(async () => { await dispatch(updateSupportTicket({ id: selectedTicket.id, payload: { priority: e.target.value } })).unwrap(); await openTicket(selectedTicket.id); }, 'Priority updated.'); }} sx={{ minWidth: 140 }}>
                 {['low', 'normal', 'high', 'urgent'].map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
               </Field.Select>
-              <Field.Select name="assigned_to" label="Assignee" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('assigned_to', e.target.value); run(async () => { await supportApi.updateTicket(selectedTicket.id, { assigned_to: e.target.value ? Number(e.target.value) : null }); await openTicket(selectedTicket.id); }, 'Ticket assignment updated.'); }} sx={{ minWidth: 200 }}>
+              <Field.Select name="assigned_to" label="Assignee" size="small" fullWidth={false} onChange={(e) => { ticketActionMethods.setValue('assigned_to', e.target.value); run(async () => { await dispatch(updateSupportTicket({ id: selectedTicket.id, payload: { assigned_to: e.target.value ? Number(e.target.value) : null } })).unwrap(); await openTicket(selectedTicket.id); }, 'Ticket assignment updated.'); }} sx={{ minWidth: 200 }}>
                 <MenuItem value="">Unassigned</MenuItem>{assignees.map((a) => <MenuItem key={a.id} value={String(a.id)}>{a.name || a.email}</MenuItem>)}
               </Field.Select>
               <Button variant="outlined" onClick={() => openCustomer(selectedTicket.customer_id)}>Open customer 360°</Button>
@@ -518,7 +553,7 @@ export function CustomerSupportPage() {
               onClick={() => {
                 const msg = window.prompt('Customer reply message:');
                 if (!msg || msg.trim().length < 2) return;
-                run(async () => { await supportApi.reply(selectedTicket.id, msg.trim()); await openTicket(selectedTicket.id); }, 'Customer reply recorded.');
+                run(async () => { await dispatch(replySupportTicket({ id: selectedTicket.id, message: msg.trim() })).unwrap(); await openTicket(selectedTicket.id); }, 'Customer reply recorded.');
               }}
             >
               Send Customer Reply
@@ -536,7 +571,7 @@ export function CustomerSupportPage() {
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  run(async () => { await supportApi.uploadAttachment(selectedTicket.id, file); await openTicket(selectedTicket.id); }, 'Attachment uploaded.');
+                  run(async () => { await dispatch(uploadSupportAttachment({ id: selectedTicket.id, file })).unwrap(); await openTicket(selectedTicket.id); }, 'Attachment uploaded.');
                 }}
               />
             </Button>
@@ -549,7 +584,7 @@ export function CustomerSupportPage() {
                   const rating = Number(window.prompt('Customer satisfaction rating (1-5):', '5'));
                   if (!rating || rating < 1 || rating > 5) return;
                   const feedback = window.prompt('Feedback (optional):', '') || '';
-                  run(async () => { await supportApi.submitSurvey(selectedTicket.id, { rating, feedback }); }, 'Satisfaction survey recorded.');
+                  run(async () => { await dispatch(submitSupportSurvey({ id: selectedTicket.id, payload: { rating, feedback } })).unwrap(); }, 'Satisfaction survey recorded.');
                 }}
               >
                 Record CSAT Survey
@@ -561,7 +596,7 @@ export function CustomerSupportPage() {
               variant="outlined"
               disabled={busy}
               onClick={() => run(async () => {
-                const res = await supportApi.escalateBreachedSla(100);
+                const res = await dispatch(escalateBreachedSupportSla(100)).unwrap();
                 setNotice(`Checked ${res.checked} tickets; escalated ${res.escalated_count} SLA-breached tickets.`);
               })}
             >
@@ -606,8 +641,8 @@ export function CustomerSupportPage() {
         {customer && <Card><CardContent><Typography variant="h6">Customer 360° — {customer.customer.name} (#{customer.customer.id})</Typography><Typography color="text.secondary">{customer.customer.email} · {customer.customer.banned ? 'Banned' : customer.customer.status ? 'Active' : 'Disabled'} · Joined {dateText(customer.customer.created_at)}</Typography>
           {customer.subscriptions && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Subscription history (read-only)</Typography><Table size="small"><TableHead><TableRow>{['Plan', 'Status', 'Start', 'End', 'Amount', 'Level'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{customer.subscriptions.map((s) => <TableRow key={s.id}><TableCell>{s.name}</TableCell><TableCell>{s.status}</TableCell><TableCell>{dateText(s.start_date)}</TableCell><TableCell>{dateText(s.end_date)}</TableCell><TableCell>{s.amount}</TableCell><TableCell>{s.level}</TableCell></TableRow>)}</TableBody></Table></>}
           {canPayments && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Payment investigation (masked references)</Typography><Table size="small"><TableHead><TableRow>{['Source', 'Gateway', 'Reference', 'Purchase', 'Amount', 'Status', 'Date'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{payments.map((p) => <TableRow key={`${p.source}-${p.id}`}><TableCell>{p.source}</TableCell><TableCell>{p.gateway}</TableCell><TableCell>{p.reference || '—'}</TableCell><TableCell>{p.purchase_type} #{p.purchase_id}</TableCell><TableCell>{(p.amount_minor / 100).toFixed(2)} {p.currency}</TableCell><TableCell>{p.status}</TableCell><TableCell>{dateText(p.created_at)}</TableCell></TableRow>)}</TableBody></Table></>}
-          {canDevices && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Registered devices and sessions</Typography><Table size="small"><TableHead><TableRow>{['Device', 'Platform', 'Profile', 'Session', 'Last activity', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{devices.map((d) => <TableRow key={d.id}><TableCell>{d.device_name || `Device #${d.id}`}</TableCell><TableCell>{d.platform}</TableCell><TableCell>{d.active_profile || '—'}</TableCell><TableCell>{d.session_active ? 'Active' : 'Inactive'}</TableCell><TableCell>{dateText(d.last_activity)}</TableCell><TableCell><RowActionsMenu>{canRevoke && d.session_active && <ActionButton action="revoke" disabled={busy} onClick={() => { if (window.confirm('Revoke this customer device session?')) run(() => supportApi.revoke(customer.customer.id, d.id).then(() => openCustomer(customer.customer.id)), 'Device session revoked.'); }}>Revoke</ActionButton>}</RowActionsMenu></TableCell></TableRow>)}</TableBody></Table></>}
-          {canPlayback && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Playback diagnostics</Typography><Table size="small"><TableHead><TableRow>{['Event', 'Session', 'Content', 'Occurred'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.events || []).map((event) => <TableRow key={event.id}><TableCell>{event.event_code}</TableCell><TableCell>{event.session_reference || '—'}</TableCell><TableCell>{event.content_type} #{event.content_id}</TableCell><TableCell>{dateText(event.occurred_at)}</TableCell></TableRow>)}</TableBody></Table><Typography variant="subtitle2" sx={{ mt: 1 }}>Recent playback sessions</Typography><Table size="small"><TableHead><TableRow>{['Session', 'Content', 'Last heartbeat', 'Status', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.sessions || []).map((session) => <TableRow key={session.id}><TableCell>{session.session_reference}</TableCell><TableCell>{session.content_type} #{session.content_id}</TableCell><TableCell>{dateText(session.last_heartbeat_at)}</TableCell><TableCell>{session.ended_at ? 'Ended' : 'Active'}</TableCell><TableCell><RowActionsMenu>{canRevoke && !session.ended_at && <ActionButton action="revoke" disabled={busy} onClick={() => { if (window.confirm('End this playback session for the customer?')) run(() => supportApi.revokePlaybackSession(customer.customer.id, session.id).then(() => openCustomer(customer.customer.id)), 'Playback session revoked.'); }}>Revoke</ActionButton>}</RowActionsMenu></TableCell></TableRow>)}</TableBody></Table></>}
+          {canDevices && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Registered devices and sessions</Typography><Table size="small"><TableHead><TableRow>{['Device', 'Platform', 'Profile', 'Session', 'Last activity', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{devices.map((d) => <TableRow key={d.id}><TableCell>{d.device_name || `Device #${d.id}`}</TableCell><TableCell>{d.platform}</TableCell><TableCell>{d.active_profile || '—'}</TableCell><TableCell>{d.session_active ? 'Active' : 'Inactive'}</TableCell><TableCell>{dateText(d.last_activity)}</TableCell><TableCell><RowActionsMenu>{canRevoke && d.session_active && <ActionButton action="revoke" disabled={busy} onClick={() => { if (window.confirm('Revoke this customer device session?')) run(() => dispatch(revokeSupportDevice({ customerId: customer.customer.id, deviceId: d.id })).unwrap().then(() => openCustomer(customer.customer.id)), 'Device session revoked.'); }}>Revoke</ActionButton>}</RowActionsMenu></TableCell></TableRow>)}</TableBody></Table></>}
+          {canPlayback && <><Typography variant="subtitle1" sx={{ mt: 2 }}>Playback diagnostics</Typography><Table size="small"><TableHead><TableRow>{['Event', 'Session', 'Content', 'Occurred'].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.events || []).map((event) => <TableRow key={event.id}><TableCell>{event.event_code}</TableCell><TableCell>{event.session_reference || '—'}</TableCell><TableCell>{event.content_type} #{event.content_id}</TableCell><TableCell>{dateText(event.occurred_at)}</TableCell></TableRow>)}</TableBody></Table><Typography variant="subtitle2" sx={{ mt: 1 }}>Recent playback sessions</Typography><Table size="small"><TableHead><TableRow>{['Session', 'Content', 'Last heartbeat', 'Status', ''].map((x) => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{(playback?.sessions || []).map((session) => <TableRow key={session.id}><TableCell>{session.session_reference}</TableCell><TableCell>{session.content_type} #{session.content_id}</TableCell><TableCell>{dateText(session.last_heartbeat_at)}</TableCell><TableCell>{session.ended_at ? 'Ended' : 'Active'}</TableCell><TableCell><RowActionsMenu>{canRevoke && !session.ended_at && <ActionButton action="revoke" disabled={busy} onClick={() => { if (window.confirm('End this playback session for the customer?')) run(() => dispatch(revokeSupportPlaybackSession({ customerId: customer.customer.id, sessionId: session.id })).unwrap().then(() => openCustomer(customer.customer.id)), 'Playback session revoked.'); }}>Revoke</ActionButton>}</RowActionsMenu></TableCell></TableRow>)}</TableBody></Table></>}
         </CardContent></Card>}
       </Stack>}
     </DashboardContent>

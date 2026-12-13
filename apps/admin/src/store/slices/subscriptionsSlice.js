@@ -81,6 +81,182 @@ export const fetchPpvOffers = createAsyncThunk(
   }
 );
 
+export const requestSubscriptionAdjustment = createAsyncThunk(
+  'subscriptions/requestAdjustment',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await subscriptionOpsApi.requestAdjustment(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Failed to submit adjustment.'));
+    }
+  }
+);
+
+export const revokeSubscriptionAdjustment = createAsyncThunk(
+  'subscriptions/revokeAdjustment',
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      return await subscriptionOpsApi.revokeAdjustment(id, payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Failed to process subscription adjustment.'));
+    }
+  }
+);
+
+export const reviewSubscriptionAdjustment = createAsyncThunk(
+  'subscriptions/reviewAdjustment',
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      return await subscriptionOpsApi.reviewAdjustment(id, payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Failed to process subscription adjustment.'));
+    }
+  }
+);
+
+export const reconcileCustomerEntitlements = createAsyncThunk(
+  'subscriptions/reconcileCustomer',
+  async (customerId, { rejectWithValue }) => {
+    try {
+      return await subscriptionOpsApi.reconcileCustomer(customerId);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Failed to reconcile customer entitlements.'));
+    }
+  }
+);
+
+export const fetchSubscriptionPricingOptions = createAsyncThunk(
+  'subscriptions/fetchPricingOptions',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.pricingOptions();
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load pricing options.'));
+    }
+  }
+);
+
+export const createSubscriptionPlan = createAsyncThunk(
+  'subscriptions/createPlan',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.createPlan(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const updateSubscriptionPlan = createAsyncThunk(
+  'subscriptions/updatePlan',
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.updatePlan(id, payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const archiveSubscriptionPlan = createAsyncThunk(
+  'subscriptions/archivePlan',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.archivePlan(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const simulateSubscriptionEntitlements = createAsyncThunk(
+  'subscriptions/simulate',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.simulate(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const createCoupon = createAsyncThunk(
+  'subscriptions/createCoupon',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.createCoupon(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const updateCoupon = createAsyncThunk(
+  'subscriptions/updateCoupon',
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.updateCoupon(id, payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const archiveCoupon = createAsyncThunk(
+  'subscriptions/archiveCoupon',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.archiveCoupon(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const fetchSubscriberDetail = createAsyncThunk(
+  'subscriptions/fetchSubscriberDetail',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.subscriber(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load subscriber details.'));
+    }
+  }
+);
+
+export const cancelSubscriptionAtPeriodEnd = createAsyncThunk(
+  'subscriptions/cancelAtPeriodEnd',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.cancelAtPeriodEnd(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const createTrialPolicy = createAsyncThunk(
+  'subscriptions/createTrialPolicy',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.createTrialPolicy(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
+export const updateTrialPolicy = createAsyncThunk(
+  'subscriptions/updateTrialPolicy',
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      return await subscriptionsApi.updateTrialPolicy(id, payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The subscription request could not be completed.'));
+    }
+  }
+);
+
 const initialState = {
   plans: createResourceState(null),
   subscribers: createResourceState(null),

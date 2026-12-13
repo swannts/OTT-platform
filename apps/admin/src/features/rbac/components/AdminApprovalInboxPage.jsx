@@ -33,8 +33,13 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { hasAnyPermission, hasPermission } from '../permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchApprovalInbox, selectRbac } from 'src/store/slices/rbacSlice';
-import { rbacApi } from '../api/rbac.api';
+import {
+  assignApproval,
+  fetchApprovalAssignmentHistory,
+  fetchApprovalInbox,
+  fetchApprovalReviewers,
+  selectRbac,
+} from 'src/store/slices/rbacSlice';
 import { AccessDeniedView } from './AccessDeniedView';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
@@ -112,10 +117,10 @@ export function AdminApprovalInboxPage() {
     setAssignmentError('');
     setAssignmentLoading(true);
     try {
-      const response = await rbacApi.approvalReviewers({ domain: item.domain });
+      const response = await dispatch(fetchApprovalReviewers({ domain: item.domain })).unwrap();
       setReviewers(response.data || []);
     } catch (cause) {
-      setAssignmentError(cause.response?.data?.message || 'Eligible reviewers could not be loaded.');
+      setAssignmentError(typeof cause === 'string' ? cause : cause?.message || 'Eligible reviewers could not be loaded.');
     } finally {
       setAssignmentLoading(false);
     }
@@ -127,10 +132,10 @@ export function AdminApprovalInboxPage() {
     setHistoryError('');
     setHistoryLoading(true);
     try {
-      const response = await rbacApi.approvalAssignmentHistory(item.domain, item.subject_id);
+      const response = await dispatch(fetchApprovalAssignmentHistory({ domain: item.domain, subjectId: item.subject_id })).unwrap();
       setHistoryEvents(response.data?.events || []);
     } catch (cause) {
-      setHistoryError(cause.response?.data?.message || 'Assignment history could not be loaded.');
+      setHistoryError(typeof cause === 'string' ? cause : cause?.message || 'Assignment history could not be loaded.');
     } finally {
       setHistoryLoading(false);
     }
@@ -141,14 +146,18 @@ export function AdminApprovalInboxPage() {
     setAssignmentSaving(true);
     setAssignmentError('');
     try {
-      await rbacApi.assignApproval(assignmentItem.domain, assignmentItem.subject_id, {
-        assigned_to: formData.reviewer_id ? Number(formData.reviewer_id) : null,
-      });
+      await dispatch(assignApproval({
+        domain: assignmentItem.domain,
+        subjectId: assignmentItem.subject_id,
+        data: {
+          assigned_to: formData.reviewer_id ? Number(formData.reviewer_id) : null,
+        },
+      })).unwrap();
       setAssignmentItem(null);
       setNotice('Reviewer assignment saved. The department workflow still controls the final decision.');
       await load();
     } catch (cause) {
-      setAssignmentError(cause.response?.data?.message || 'The reviewer assignment could not be saved.');
+      setAssignmentError(typeof cause === 'string' ? cause : cause?.message || 'The reviewer assignment could not be saved.');
     } finally {
       setAssignmentSaving(false);
     }

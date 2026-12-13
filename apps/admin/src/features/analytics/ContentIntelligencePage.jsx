@@ -29,8 +29,15 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { ActionButton, StatusChip } from 'src/components/status';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchContentIntelligence, selectAnalytics } from 'src/store/slices/analyticsSlice';
-import { analyticsHubApi } from './analyticsHub.api';
+import {
+  fetchContentIntelligence,
+  fetchContentPreviewPosition,
+  fetchContentProfitability,
+  fetchContentRetention,
+  fetchSeriesProgression,
+  searchAnalyticsContent,
+  selectAnalytics,
+} from 'src/store/slices/analyticsSlice';
 import {
   AnalyticsDateFilterBar,
   AnalyticsKpiCard,
@@ -87,22 +94,23 @@ export function ContentIntelligencePage() {
     const qId = searchParams.get('content_id');
     if (!qType || !qId) return;
     let cancelled = false;
-    analyticsHubApi.contentSearch({ content_type: qType, limit: 25 }).then((items) => {
+    dispatch(searchAnalyticsContent({ content_type: qType, limit: 25 })).unwrap().then((items) => {
       if (cancelled) return;
       const match = (items || []).find((i) => String(i.content_id) === String(qId) && i.content_type === qType)
         || { content_type: qType, content_id: qId, title: `${qType} #${qId}` };
       if (qType === 'tvshow') {
         setSeriesSelected(match);
-        analyticsHubApi.seriesProgression(String(qId), { from, to }).then((res) => { if (!cancelled) setSeriesData(res); }).catch(() => {});
+        dispatch(fetchSeriesProgression({ seriesId: String(qId), params: { from, to } })).unwrap().then((res) => { if (!cancelled) setSeriesData(res); }).catch(() => {});
       } else {
         setRetSelected(match);
-        analyticsHubApi.retention({ content_type: qType, content_id: String(qId), media_version: 'v1', from, to })
+        dispatch(fetchContentRetention({ content_type: qType, content_id: String(qId), media_version: 'v1', from, to }))
+          .unwrap()
           .then((res) => { if (!cancelled) setRetData(res); })
           .catch(() => {});
       }
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [searchParams, from, to]);
+  }, [dispatch, searchParams, from, to]);
 
   const loadRetention = async (selected = retSelected, version = retVersion, compare = compareSelected) => {
     if (!selected) {
@@ -113,27 +121,27 @@ export function ContentIntelligencePage() {
     setPreviewInfo(null);
     try {
       const [primary, secondary] = await Promise.all([
-        analyticsHubApi.retention({
+        dispatch(fetchContentRetention({
           content_type: selected.content_type,
           content_id: String(selected.content_id),
           media_version: version || 'v1',
           from,
           to,
-        }),
+        })).unwrap(),
         compare
-          ? analyticsHubApi.retention({
+          ? dispatch(fetchContentRetention({
               content_type: compare.content_type,
               content_id: String(compare.content_id),
               media_version: 'v1',
               from,
               to,
-            })
+            })).unwrap()
           : Promise.resolve(null),
       ]);
       setRetData(primary);
       setCompareRetData(secondary);
     } catch (err) {
-      setActionError(err?.response?.data?.message || err?.message || 'Unable to load video retention.');
+      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Unable to load video retention.');
     }
   };
 
@@ -144,9 +152,9 @@ export function ContentIntelligencePage() {
     }
     setActionError('');
     try {
-      setSeriesData(await analyticsHubApi.seriesProgression(String(seriesSelected.content_id), { from, to }));
+      setSeriesData(await dispatch(fetchSeriesProgression({ seriesId: String(seriesSelected.content_id), params: { from, to } })).unwrap());
     } catch (err) {
-      setActionError(err?.response?.data?.message || err?.message || 'Unable to load series progression.');
+      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Unable to load series progression.');
     }
   };
 
@@ -154,9 +162,9 @@ export function ContentIntelligencePage() {
     setProfLoading(true);
     setActionError('');
     try {
-      setProfData(await analyticsHubApi.profitability({ period }));
+      setProfData(await dispatch(fetchContentProfitability({ period })).unwrap());
     } catch (err) {
-      setActionError(err?.response?.data?.message || err?.message || 'Unable to load content profitability.');
+      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Unable to load content profitability.');
     } finally {
       setProfLoading(false);
     }
@@ -462,11 +470,11 @@ export function ContentIntelligencePage() {
                               <ActionButton
                                 action="preview"
                                 onClick={async () => {
-                                  const res = await analyticsHubApi.previewPosition({
+                                  const res = await dispatch(fetchContentPreviewPosition({
                                     content_type: retData.content_type,
                                     content_id: retData.content_id,
                                     position_seconds: b.bucket_start_sec,
-                                  });
+                                  })).unwrap();
                                   setPreviewInfo(res);
                                 }}
                               >

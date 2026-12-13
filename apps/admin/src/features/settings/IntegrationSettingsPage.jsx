@@ -20,7 +20,8 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
-import { integrationsApi } from './integrations.api';
+import { useAppDispatch } from 'src/store/hooks';
+import { fetchIntegrationSettings, updateIntegrationSettings } from 'src/store/slices/settingsSlice';
 
 const empty = {
   google: { enabled: false, client_id: '', redirect_uri: '', client_secret_configured: false },
@@ -34,8 +35,9 @@ const empty = {
 };
 
 const errorMessage = (error) => {
+  if (typeof error === 'string') return error;
   const firstValidationError = Object.values(error?.response?.data?.errors || {}).flat()[0];
-  return firstValidationError || error?.response?.data?.message || 'Integration settings could not be saved.';
+  return firstValidationError || error?.response?.data?.message || error?.message || 'Integration settings could not be saved.';
 };
 
 function SecretField({ label, configured, value, onChange }) {
@@ -58,6 +60,7 @@ function Status({ enabled, ready }) {
 }
 
 export function IntegrationSettingsPage() {
+  const dispatch = useAppDispatch();
   const { user } = useAuthContext();
   const canManage = hasPermission(user, PERMISSIONS.SETTINGS_INTEGRATIONS_MANAGE);
   const [values, setValues] = useState(empty);
@@ -70,14 +73,14 @@ export function IntegrationSettingsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setValues({ ...empty, ...(await integrationsApi.get()) });
+      setValues({ ...empty, ...(await dispatch(fetchIntegrationSettings()).unwrap()) });
       setError('');
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [dispatch]);
 
   useEffect(() => { if (canManage) load(); else setLoading(false); }, [canManage, load]);
 
@@ -96,7 +99,7 @@ export function IntegrationSettingsPage() {
           ? (secrets[`${provider}_${field}`] || '')
           : values[provider][field],
       ]));
-      const updated = await integrationsApi.update(payload);
+      const updated = await dispatch(updateIntegrationSettings(payload)).unwrap();
       setValues((current) => ({ ...current, [provider]: updated[provider] }));
       setSecrets((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${provider}_`))));
       setNotice(`${provider === 'bunny' ? 'Bunny Stream' : provider[0].toUpperCase() + provider.slice(1)} settings saved.`);

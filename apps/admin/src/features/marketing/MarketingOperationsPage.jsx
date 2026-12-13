@@ -43,12 +43,33 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import {
+  approveMarketingCampaign,
+  createMarketingBanner,
+  createMarketingCampaign,
+  deleteMarketingBanner,
+  fetchMarketingBannerContentTypes,
   fetchMarketingBanners,
+  fetchMarketingCampaignAnalytics,
   fetchMarketingCampaigns,
+  fetchMarketingHomepage,
+  fetchMarketingHomepageCatalog,
+  fetchMarketingHomepageRevisions,
   fetchMarketingOverview,
+  fetchMarketingSegments,
+  pauseMarketingCampaign,
+  previewMarketingHomepageDraft,
+  rejectMarketingCampaign,
+  rollbackMarketingHomepageRevision,
+  saveMarketingHomepageDraft,
+  scheduleMarketingCampaign,
+  scheduleMarketingHomepage,
   selectMarketing,
+  submitMarketingCampaign,
+  updateMarketingBanner,
+  updateMarketingCampaign,
+  updateMarketingHomepage,
+  uploadMarketingBannerArtwork,
 } from 'src/store/slices/marketingSlice';
-import { marketingApi } from './marketing.api';
 import { toast } from 'src/components/snackbar';
 import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/image-crop-viewport';
@@ -358,13 +379,13 @@ export function MarketingOperationsPage() {
     const requests = [
       dispatch(fetchMarketingOverview()).unwrap(),
       dispatch(fetchMarketingCampaigns()).unwrap(),
-      marketingApi.segments(),
+      dispatch(fetchMarketingSegments()).unwrap(),
     ];
     if (canManageBanners) {
       requests.push(
         dispatch(fetchMarketingBanners()).unwrap(),
-        marketingApi.homepage(),
-        marketingApi.bannerContentTypes(),
+        dispatch(fetchMarketingHomepage()).unwrap(),
+        dispatch(fetchMarketingBannerContentTypes()).unwrap(),
       );
     }
     const [, , nextSegments, , nextHomepage, nextBannerContentTypes] = await Promise.all(requests);
@@ -433,21 +454,22 @@ export function MarketingOperationsPage() {
     if (!canManageBanners || tab !== 'layout') return undefined;
     let active = true;
     const timer = window.setTimeout(() => {
-      marketingApi.homepageCatalog(catalogSearch, currentContentSection?.contentType || 'movie')
+      dispatch(fetchMarketingHomepageCatalog({ search: catalogSearch, contentType: currentContentSection?.contentType || 'movie' }))
+        .unwrap()
         .then((result) => { if (active) setCatalogItems(result?.data || []); })
-        .catch((cause) => { if (active) setLocalError(message(cause)); });
+        .catch((cause) => { if (active) setLocalError(typeof cause === 'string' ? cause : message(cause)); });
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [canManageBanners, catalogSearch, contentEditingSection, currentContentSection?.contentType, tab]);
+  }, [canManageBanners, catalogSearch, contentEditingSection, currentContentSection?.contentType, dispatch, tab]);
 
   useEffect(() => {
     if (!canManageBanners || tab !== 'layout') return undefined;
     let active = true;
-    marketingApi.homepageRevisions().then((result) => {
+    dispatch(fetchMarketingHomepageRevisions()).unwrap().then((result) => {
       if (active) setHomepageRevisions(result?.data || []);
-    }).catch((cause) => { if (active) setLocalError(message(cause)); });
+    }).catch((cause) => { if (active) setLocalError(typeof cause === 'string' ? cause : message(cause)); });
     return () => { active = false; };
-  }, [canManageBanners, tab]);
+  }, [canManageBanners, dispatch, tab]);
 
   const perform = async (action, success, refreshAfter = true) => {
     setBusy(true); setLocalError(''); setNotice('');
@@ -485,9 +507,11 @@ export function MarketingOperationsPage() {
     };
     setBusy(true); setLocalError(''); setNotice('');
     try {
-      const campaign = selected ? await marketingApi.updateCampaign(selected.id, data) : await marketingApi.createCampaign(data);
+      const campaign = selected
+        ? await dispatch(updateMarketingCampaign({ id: selected.id, payload: data })).unwrap()
+        : await dispatch(createMarketingCampaign(data)).unwrap();
       setSelected(null); campaignMethods.reset(defaultCampaignForm); setNotice(selected ? 'Draft updated.' : `Draft created (#${campaign.id}).`); await refresh();
-    } catch (cause) { setLocalError(message(cause)); }
+    } catch (cause) { setLocalError(typeof cause === 'string' ? cause : message(cause)); }
     finally { setBusy(false); }
   });
 
@@ -516,8 +540,8 @@ export function MarketingOperationsPage() {
     setLocalError('');
     setNotice('');
     try {
-      if (isEditing) await marketingApi.updateBanner(bannerEdit.id, data);
-      else await marketingApi.createBanner(data);
+      if (isEditing) await dispatch(updateMarketingBanner({ id: bannerEdit.id, payload: data })).unwrap();
+      else await dispatch(createMarketingBanner(data)).unwrap();
 
       setBannerEdit(null);
       setBannerDialogOpen(false);
@@ -564,11 +588,11 @@ export function MarketingOperationsPage() {
     setUploadingArtwork(target);
     setLocalError('');
     try {
-      const uploaded = await marketingApi.uploadBannerArtwork(file);
+      const uploaded = await dispatch(uploadMarketingBannerArtwork(file)).unwrap();
       setNotice('Cropped artwork uploaded. Save the banner to publish this image.');
       return uploaded.url;
     } catch (cause) {
-      setLocalError(message(cause));
+      setLocalError(typeof cause === 'string' ? cause : message(cause));
       return null;
     } finally {
       setUploadingArtwork('');
@@ -599,7 +623,7 @@ export function MarketingOperationsPage() {
   const confirmBannerDelete = async () => {
     if (!bannerDelete) return;
     const banner = bannerDelete;
-    const saved = await perform(() => marketingApi.deleteBanner(banner.id), 'Banner deleted.');
+    const saved = await perform(() => dispatch(deleteMarketingBanner(banner.id)).unwrap(), 'Banner deleted.');
     if (saved) {
       if (bannerEdit?.id === banner.id) closeBannerDialog();
       setBannerDelete(null);
@@ -670,8 +694,8 @@ export function MarketingOperationsPage() {
   const saveHomepage = homepageMethods.handleSubmit(() => {
     const payload = buildHomepagePayload();
     void perform(async () => {
-      await marketingApi.updateHomepage(payload);
-      const revisions = await marketingApi.homepageRevisions();
+      await dispatch(updateMarketingHomepage(payload)).unwrap();
+      const revisions = await dispatch(fetchMarketingHomepageRevisions()).unwrap();
       setHomepageRevisions(revisions?.data || []);
     }, 'Homepage layout published. Changes will appear on the customer website shortly.');
   });
@@ -679,8 +703,8 @@ export function MarketingOperationsPage() {
   const saveHomepageDraft = () => {
     const payload = buildHomepagePayload();
     void perform(async () => {
-      await marketingApi.saveHomepageDraft(payload);
-      const revisions = await marketingApi.homepageRevisions();
+      await dispatch(saveMarketingHomepageDraft(payload)).unwrap();
+      const revisions = await dispatch(fetchMarketingHomepageRevisions()).unwrap();
       setHomepageRevisions(revisions?.data || []);
     }, 'Homepage draft saved without publishing.', false);
   };
@@ -688,7 +712,7 @@ export function MarketingOperationsPage() {
   const previewHomepageDraft = () => {
     const payload = buildHomepagePayload();
     void perform(async () => {
-      const preview = await marketingApi.previewHomepageDraft(payload);
+      const preview = await dispatch(previewMarketingHomepageDraft(payload)).unwrap();
       setHomepageDraftPreview(preview || payload);
     }, 'Draft preview generated.');
   };
@@ -700,8 +724,8 @@ export function MarketingOperationsPage() {
       scheduled_at: new Date(data.scheduled_at).toISOString(),
     };
     void perform(async () => {
-      await marketingApi.scheduleHomepage(payload);
-      const revisions = await marketingApi.homepageRevisions();
+      await dispatch(scheduleMarketingHomepage(payload)).unwrap();
+      const revisions = await dispatch(fetchMarketingHomepageRevisions()).unwrap();
       setHomepageRevisions(revisions?.data || []);
       setHomepageScheduleOpen(false);
       homepageScheduleMethods.reset({ scheduled_at: '' });
@@ -711,8 +735,8 @@ export function MarketingOperationsPage() {
   const rollbackHomepage = (revision) => {
     if (!window.confirm(`Restore homepage layout from ${new Date(revision.created_at).toLocaleString()}? The current published layout will also be saved for rollback.`)) return;
     void perform(async () => {
-      await marketingApi.rollbackHomepageRevision(revision.id);
-      const revisions = await marketingApi.homepageRevisions();
+      await dispatch(rollbackMarketingHomepageRevision(revision.id)).unwrap();
+      const revisions = await dispatch(fetchMarketingHomepageRevisions()).unwrap();
       setHomepageRevisions(revisions?.data || []);
     }, 'Homepage layout restored.');
   };
@@ -746,7 +770,7 @@ export function MarketingOperationsPage() {
     const expiresAtIso = data.expires_at ? new Date(`${data.expires_at}:00Z`).toISOString() : null;
     setScheduleTarget(null);
     await perform(
-      () => marketingApi.schedule(target.id, { scheduled_at: scheduledAtIso, expires_at: expiresAtIso }),
+      () => dispatch(scheduleMarketingCampaign({ id: target.id, payload: { scheduled_at: scheduledAtIso, expires_at: expiresAtIso } })).unwrap(),
       'Campaign scheduled.'
     );
   });
@@ -757,7 +781,7 @@ export function MarketingOperationsPage() {
     const review_note = data.note.trim();
     setRejectTarget(null);
     rejectMethods.reset({ note: '' });
-    await perform(() => marketingApi.reject(target.id, { review_note }), 'Campaign returned for revision.');
+    await perform(() => dispatch(rejectMarketingCampaign({ id: target.id, payload: { review_note } })).unwrap(), 'Campaign returned for revision.');
   });
 
   if (!canManage) return <DashboardContent><Alert severity="error">You do not have permission to access marketing operations.</Alert></DashboardContent>;
@@ -796,7 +820,7 @@ export function MarketingOperationsPage() {
         </Card>
 
         {tab === 'calendar' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Campaign calendar and approvals</Typography>
-          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><RowActionsMenu><Stack direction="row" justifyContent="flex-end" spacing={0.5}>{['draft', 'rejected'].includes(campaign.status) && <ActionButton action="edit" disabled={busy} onClick={() => { setSelected(campaign); campaignMethods.reset({ name: campaign.name || '', kind: campaign.kind || 'notification', channel: campaign.channel || 'email', audience_segment: campaign.audience_segment || 'email_consented', subject: campaign.subject || '', body: campaign.body || '', call_to_action: campaign.call_to_action || '', destination_url: campaign.destination_url || '', coupon_id: campaign.coupon_id || '', featured_content: campaign.featured_content?.join(', ') || '', headline: campaign.landing_page?.headline || '', description: campaign.landing_page?.description || '', hero_image: campaign.landing_page?.hero_image || '', variant_b_percent: campaign.variant_b_percent || 0, variant_b_subject: campaign.variant_b?.subject || '', variant_b_body: campaign.variant_b?.body || '', variant_b_url: campaign.variant_b?.destination_url || '' }); setTab('builder'); }}>Edit</ActionButton>}{campaign.status === 'draft' && <ActionButton action="submit" disabled={busy} onClick={() => perform(() => marketingApi.submit(campaign.id), 'Submitted for independent approval.')}>Submit</ActionButton>}{canApprove && campaign.status === 'pending_approval' && <><ActionButton action="reject" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => perform(() => marketingApi.approve(campaign.id), 'Campaign approved.')}>Approve</ActionButton></>}{campaign.status === 'approved' && <ActionButton action="schedule" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</ActionButton>}{['scheduled', 'published'].includes(campaign.status) && <ActionButton action="disable" disabled={busy} onClick={() => perform(() => marketingApi.pause(campaign.id), 'Campaign deactivated.')}>Deactivate</ActionButton>}{campaign.published_at && <ActionButton action="analytics" onClick={async () => { try { setAnalytics(await marketingApi.analytics(campaign.id)); setDrawerEntity({ id: campaign.id, title: campaign.name }); } catch (cause) { setLocalError(message(cause)); } }}>Analytics</ActionButton>}</Stack></RowActionsMenu></TableCell></TableRow>)}</TableBody></Table>}
+          {campaigns.length === 0 ? <Typography color="text.secondary">No campaigns have been created.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type / channel</TableCell><TableCell>Segment</TableCell><TableCell>Status</TableCell><TableCell>Schedule</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead><TableBody>{campaigns.map((campaign) => <TableRow key={campaign.id}><TableCell>{campaign.name}</TableCell><TableCell>{campaign.kind}{campaign.channel ? ` · ${campaign.channel}` : ''}</TableCell><TableCell>{campaign.audience_segment}</TableCell><TableCell>{campaign.status}</TableCell><TableCell>{campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString() : '—'}{campaign.expires_at ? ` – ${new Date(campaign.expires_at).toLocaleString()}` : ''}</TableCell><TableCell>{campaign.sent_count ?? 0} / {campaign.recipients_count ?? 0} sent · {campaign.failed_count ?? 0} failed</TableCell><TableCell align="right"><RowActionsMenu><Stack direction="row" justifyContent="flex-end" spacing={0.5}>{['draft', 'rejected'].includes(campaign.status) && <ActionButton action="edit" disabled={busy} onClick={() => { setSelected(campaign); campaignMethods.reset({ name: campaign.name || '', kind: campaign.kind || 'notification', channel: campaign.channel || 'email', audience_segment: campaign.audience_segment || 'email_consented', subject: campaign.subject || '', body: campaign.body || '', call_to_action: campaign.call_to_action || '', destination_url: campaign.destination_url || '', coupon_id: campaign.coupon_id || '', featured_content: campaign.featured_content?.join(', ') || '', headline: campaign.landing_page?.headline || '', description: campaign.landing_page?.description || '', hero_image: campaign.landing_page?.hero_image || '', variant_b_percent: campaign.variant_b_percent || 0, variant_b_subject: campaign.variant_b?.subject || '', variant_b_body: campaign.variant_b?.body || '', variant_b_url: campaign.variant_b?.destination_url || '' }); setTab('builder'); }}>Edit</ActionButton>}{campaign.status === 'draft' && <ActionButton action="submit" disabled={busy} onClick={() => perform(() => dispatch(submitMarketingCampaign(campaign.id)).unwrap(), 'Submitted for independent approval.')}>Submit</ActionButton>}{canApprove && campaign.status === 'pending_approval' && <><ActionButton action="reject" disabled={busy} onClick={() => rejectCampaign(campaign)}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => perform(() => dispatch(approveMarketingCampaign(campaign.id)).unwrap(), 'Campaign approved.')}>Approve</ActionButton></>}{campaign.status === 'approved' && <ActionButton action="schedule" disabled={busy} onClick={() => scheduleCampaign(campaign)}>Schedule</ActionButton>}{['scheduled', 'published'].includes(campaign.status) && <ActionButton action="disable" disabled={busy} onClick={() => perform(() => dispatch(pauseMarketingCampaign(campaign.id)).unwrap(), 'Campaign deactivated.')}>Deactivate</ActionButton>}{campaign.published_at && <ActionButton action="analytics" onClick={async () => { try { setAnalytics(await dispatch(fetchMarketingCampaignAnalytics(campaign.id)).unwrap()); setDrawerEntity({ id: campaign.id, title: campaign.name }); } catch (cause) { setLocalError(typeof cause === 'string' ? cause : message(cause)); } }}>Analytics</ActionButton>}</Stack></RowActionsMenu></TableCell></TableRow>)}</TableBody></Table>}
           {analytics && <Stack sx={{ mt: 2 }} spacing={1}><Typography variant="subtitle1">Performance — {analytics.campaign.name}</Typography>{analytics.performance.map((row) => <Typography key={`${row.channel}-${row.variant}-${row.status}`} variant="body2">{row.channel} · variant {row.variant} · {row.status}: {row.count}, opens {row.opens}, clicks {row.clicks}</Typography>)}</Stack>}
         </CardContent></Card>}
 

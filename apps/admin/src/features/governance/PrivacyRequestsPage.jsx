@@ -27,8 +27,16 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchPrivacyRequests, selectGovernance } from 'src/store/slices/governanceSlice';
-import { privacyApi } from './privacy.api';
+import {
+  decidePrivacyRequest,
+  downloadPrivacyRequestExport,
+  fetchPrivacyRequestDetail,
+  fetchPrivacyRequests,
+  resolvePrivacyRequest,
+  retryPrivacyRequestExecution,
+  selectGovernance,
+  startPrivacyRequestReview,
+} from 'src/store/slices/governanceSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const statuses = ['received', 'in_review', 'approved', 'rejected', 'resolved'];
@@ -75,13 +83,13 @@ export function PrivacyRequestsPage() {
     setActionError('');
     try {
       await operation(selected.id);
-      const detail = await privacyApi.show(selected.id);
+      const detail = await dispatch(fetchPrivacyRequestDetail(selected.id)).unwrap();
       setSelected(detail.request);
       setHistory(detail.events || []);
       await load();
       return true;
     } catch (failure) {
-      setActionError(failure.response?.data?.message || failure.message || 'The requested change failed.');
+      setActionError(typeof failure === 'string' ? failure : failure?.response?.data?.message || failure?.message || 'The requested change failed.');
       return false;
     } finally { setBusy(false); }
   };
@@ -100,14 +108,14 @@ export function PrivacyRequestsPage() {
     const trimmed = data.note.trim();
     let succeeded = false;
     if (action === 'approve' || action === 'reject') {
-      succeeded = await run((id) => privacyApi.decide(id, { decision: action, note: trimmed }));
+      succeeded = await run((id) => dispatch(decidePrivacyRequest({ id, payload: { decision: action, note: trimmed } })).unwrap());
     } else {
       const trimmedEvidence = (data.evidence || '').trim();
       if (!trimmedEvidence) {
         actionMethods.setError('evidence', { message: 'Evidence reference is required.' });
         return;
       }
-      succeeded = await run((id) => privacyApi.resolve(id, { summary: trimmed, evidence_reference: trimmedEvidence }));
+      succeeded = await run((id) => dispatch(resolvePrivacyRequest({ id, payload: { summary: trimmed, evidence_reference: trimmedEvidence } })).unwrap());
     }
     if (succeeded) { setAction(''); actionMethods.reset({ note: '', evidence: '' }); }
   });
@@ -154,15 +162,15 @@ export function PrivacyRequestsPage() {
             <MenuItem value="account_deletion">Account deletion</MenuItem>
           </Field.Select>
         </Stack></Form></Card>
-        <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Customer</TableCell><TableCell>Request</TableCell><TableCell>Status</TableCell><TableCell>Submitted</TableCell><TableCell /></TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={row.id} hover selected={selected?.id === row.id} onClick={async () => { try { const detail = await privacyApi.show(row.id); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setActionError(failure.message); } }}><TableCell>{`${row.first_name || ''} ${row.last_name || ''}`.trim() || row.email}<Typography variant="caption" display="block" color="text.secondary">{row.email}</Typography></TableCell><TableCell>{row.request_type === 'access_export' ? 'Data access / export' : 'Account deletion'}</TableCell><TableCell><StatusChip status={row.status} /></TableCell><TableCell>{new Date(row.created_at).toLocaleString()}</TableCell><TableCell><RowActionsMenu><ActionButton action="open" onClick={async (event) => { event.stopPropagation(); try { const detail = await privacyApi.show(row.id); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setActionError(failure.message); } }}>Open</ActionButton></RowActionsMenu></TableCell></TableRow>)}{!rows.length && <TableRow><TableCell colSpan={5}>No requests match these filters.</TableCell></TableRow>}</TableBody></Table></TableContainer>
+        <Card><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Customer</TableCell><TableCell>Request</TableCell><TableCell>Status</TableCell><TableCell>Submitted</TableCell><TableCell /></TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={row.id} hover selected={selected?.id === row.id} onClick={async () => { try { const detail = await dispatch(fetchPrivacyRequestDetail(row.id)).unwrap(); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setActionError(typeof failure === 'string' ? failure : failure?.message || 'Unable to load privacy request details.'); } }}><TableCell>{`${row.first_name || ''} ${row.last_name || ''}`.trim() || row.email}<Typography variant="caption" display="block" color="text.secondary">{row.email}</Typography></TableCell><TableCell>{row.request_type === 'access_export' ? 'Data access / export' : 'Account deletion'}</TableCell><TableCell><StatusChip status={row.status} /></TableCell><TableCell>{new Date(row.created_at).toLocaleString()}</TableCell><TableCell><RowActionsMenu><ActionButton action="open" onClick={async (event) => { event.stopPropagation(); try { const detail = await dispatch(fetchPrivacyRequestDetail(row.id)).unwrap(); setSelected(detail.request); setHistory(detail.events || []); } catch (failure) { setActionError(typeof failure === 'string' ? failure : failure?.message || 'Unable to load privacy request details.'); } }}>Open</ActionButton></RowActionsMenu></TableCell></TableRow>)}{!rows.length && <TableRow><TableCell colSpan={5}>No requests match these filters.</TableCell></TableRow>}</TableBody></Table></TableContainer>
           <TablePagination component="div" count={meta.total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={25} rowsPerPageOptions={[25]} labelRowsPerPage="Requests per page:" />
         </Card>
         {selected && <Card sx={{ p: 3 }}><Stack spacing={2}><Typography variant="h6">Request details</Typography><Typography variant="body2">{selected.customer_note || 'No note provided.'}</Typography><Typography variant="caption" color="text.secondary">Request ID: {selected.id}</Typography><Stack spacing={1}><Typography variant="subtitle2">History</Typography>{history.map((event) => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.created_at).toLocaleString()} · {event.action.replaceAll('_', ' ')}{event.note ? ` — ${event.note}` : ''}</Typography>)}</Stack><Stack direction="row" flexWrap="wrap" gap={1}>
-          {selected.status === 'received' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && <Button disabled={busy} variant="contained" onClick={() => run(privacyApi.startReview)}>Start review</Button>}
+          {selected.status === 'received' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && <Button disabled={busy} variant="contained" onClick={() => run((id) => dispatch(startPrivacyRequestReview(id)).unwrap())}>Start review</Button>}
           {selected.status === 'in_review' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_APPROVE) && <><Button disabled={busy} onClick={() => openAction('approve')}>Approve</Button><Button disabled={busy} color="error" onClick={() => openAction('reject')}>Reject</Button></>}
           {selected.status === 'approved' && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && <Button disabled={busy} variant="contained" onClick={() => openAction('resolve')}>Record & execute resolution</Button>}
           {(selected.status === 'approved' || selected.status === 'resolved') && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_MANAGE) && (
-            <Button disabled={busy} variant="outlined" onClick={() => run(privacyApi.retryExecution)}>Retry execution</Button>
+            <Button disabled={busy} variant="outlined" onClick={() => run((id) => dispatch(retryPrivacyRequestExecution(id)).unwrap())}>Retry execution</Button>
           )}
           {selected.request_type === 'export' && selected.status === 'resolved' && selected.export_path && hasPermission(user, PERMISSIONS.PRIVACY_REQUESTS_VIEW) && (
             <Button
@@ -170,7 +178,7 @@ export function PrivacyRequestsPage() {
               variant="outlined"
               onClick={async () => {
                 try {
-                  const blob = await privacyApi.downloadExport(selected.id);
+                  const blob = await dispatch(downloadPrivacyRequestExport(selected.id)).unwrap();
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
@@ -178,7 +186,7 @@ export function PrivacyRequestsPage() {
                   a.click();
                   URL.revokeObjectURL(url);
                 } catch (failure) {
-                  setActionError(failure?.response?.data?.message || failure?.message || 'Unable to download privacy export.');
+                  setActionError(typeof failure === 'string' ? failure : failure?.response?.data?.message || failure?.message || 'Unable to download privacy export.');
                 }
               }}
             >

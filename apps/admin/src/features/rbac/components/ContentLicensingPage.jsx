@@ -27,10 +27,18 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchContentLicenses } from 'src/store/slices/rbacSlice';
+import {
+  createContentRightsContract,
+  deactivateContentRightsContract,
+  fetchContentLicenses,
+  fetchContentLicenseWindow,
+  fetchItemContentRightsContracts,
+  replaceContentRightsContract,
+  updateContentLicenseWindow,
+  uploadContentRightsDocument,
+} from 'src/store/slices/rbacSlice';
 
 import { PERMISSIONS, hasPermission } from '../permissions';
-import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 
 const CONTENT_TYPES = [
@@ -71,10 +79,12 @@ function normalizeCountryCodes(value) {
 }
 
 function firstErrorMessage(error, fallback) {
-  const validationErrors = error.response?.data?.errors;
+  if (typeof error === 'string') return error;
+  const validationErrors = error?.response?.data?.errors;
   return (
     (validationErrors && Object.values(validationErrors).flat()[0]) ||
-    error.response?.data?.message ||
+    error?.response?.data?.message ||
+    error?.message ||
     fallback
   );
 }
@@ -151,7 +161,7 @@ export function ContentLicensingPage() {
     setMessage('');
     setLoadedContentKey('');
     try {
-      const response = await rbacApi.contentLicenseWindow(requestedType, requestedId);
+      const response = await dispatch(fetchContentLicenseWindow({ type: requestedType, id: requestedId })).unwrap();
       const nextWindow = {
         startsAt: toUtcInput(response.data?.starts_at),
         endsAt: toUtcInput(response.data?.ends_at),
@@ -164,7 +174,7 @@ export function ContentLicensingPage() {
       });
       setBaseline(nextWindow);
       setLoadedContentKey(`${requestedType}:${requestedId}`);
-      const rights = await rbacApi.contentRightsContracts({ content_type: requestedType, content_id: requestedId, per_page: 100 });
+      const rights = await dispatch(fetchItemContentRightsContracts({ content_type: requestedType, content_id: requestedId, per_page: 100 })).unwrap();
       setContracts(rights.data || []);
       setMessage('Licensing settings loaded for this catalog item.');
     } catch (loadError) {
@@ -201,11 +211,15 @@ export function ContentLicensingPage() {
     setError('');
     setMessage('');
     try {
-      const response = await rbacApi.updateContentLicenseWindow(contentType, contentId.trim(), {
-        starts_at: startsAtUtc,
-        ends_at: endsAtUtc,
-        allowed_country_codes: countryCodes,
-      });
+      const response = await dispatch(updateContentLicenseWindow({
+        type: contentType,
+        id: contentId.trim(),
+        data: {
+          starts_at: startsAtUtc,
+          ends_at: endsAtUtc,
+          allowed_country_codes: countryCodes,
+        },
+      })).unwrap();
       const savedWindow = {
         startsAt: toUtcInput(response.data?.starts_at),
         endsAt: toUtcInput(response.data?.ends_at),
@@ -232,10 +246,14 @@ export function ContentLicensingPage() {
     setError('');
     setMessage('');
     try {
-      await rbacApi.updateContentLicenseWindow(contentType, contentId.trim(), {
-        starts_at: null,
-        ends_at: null,
-      });
+      await dispatch(updateContentLicenseWindow({
+        type: contentType,
+        id: contentId.trim(),
+        data: {
+          starts_at: null,
+          ends_at: null,
+        },
+      })).unwrap();
       const clearedSchedule = { ...baseline, startsAt: '', endsAt: '' };
       windowMethods.setValue('starts_at', '');
       windowMethods.setValue('ends_at', '');
@@ -258,19 +276,19 @@ export function ContentLicensingPage() {
         rights_end_date: formData.rights_end_date || null,
         territory_codes: normalizeCountryCodes(formData.territory_codes), notes: formData.notes || null,
       };
-      const created = await rbacApi.createContentRightsContract(payload);
+      const created = await dispatch(createContentRightsContract(payload)).unwrap();
       const selectedDocument = contractDocument;
       contractMethods.reset({ licensor: '', contract_reference: '', rights_start_date: '', rights_end_date: '', territory_codes: '', notes: '' });
       setContractDocument(null);
-      if (selectedDocument) await rbacApi.uploadContentRightsDocument(created.data.id, selectedDocument);
+      if (selectedDocument) await dispatch(uploadContentRightsDocument({ id: created.data.id, file: selectedDocument })).unwrap();
       const [result] = await Promise.all([
-        rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+        dispatch(fetchItemContentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 })).unwrap(),
         dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 })),
       ]);
       setContracts(result.data || []);
       setMessage('Acquisition contract recorded. Territory/date conflicts are checked before saving.');
     } catch (contractError) {
-      const latest = await rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }).catch(() => null);
+      const latest = await dispatch(fetchItemContentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 })).unwrap().catch(() => null);
       if (latest) setContracts(latest.data || []);
       setError(firstErrorMessage(contractError, 'The rights contract could not be saved.'));
     } finally { setBusyAction(''); }
@@ -282,12 +300,15 @@ export function ContentLicensingPage() {
     setError('');
     setMessage('');
     try {
-      await rbacApi.deactivateContentRightsContract(deactivateTarget.id, {
-        status: formData.status,
-        reason: (formData.reason || '').trim() || null,
-      });
+      await dispatch(deactivateContentRightsContract({
+        id: deactivateTarget.id,
+        data: {
+          status: formData.status,
+          reason: (formData.reason || '').trim() || null,
+        },
+      })).unwrap();
       const [rights] = await Promise.all([
-        rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+        dispatch(fetchItemContentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 })).unwrap(),
         dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 })),
       ]);
       setContracts(rights.data || []);
@@ -306,18 +327,21 @@ export function ContentLicensingPage() {
     setError('');
     setMessage('');
     try {
-      await rbacApi.replaceContentRightsContract(replaceTarget.id, {
-        content_type: contentType,
-        content_id: contentId.trim(),
-        licensor: formData.licensor.trim(),
-        contract_reference: formData.contract_reference.trim(),
-        rights_start_date: formData.rights_start_date || null,
-        rights_end_date: formData.rights_end_date || null,
-        territory_codes: normalizeCountryCodes(formData.territory_codes),
-        notes: (formData.notes || '').trim() || null,
-      });
+      await dispatch(replaceContentRightsContract({
+        id: replaceTarget.id,
+        data: {
+          content_type: contentType,
+          content_id: contentId.trim(),
+          licensor: formData.licensor.trim(),
+          contract_reference: formData.contract_reference.trim(),
+          rights_start_date: formData.rights_start_date || null,
+          rights_end_date: formData.rights_end_date || null,
+          territory_codes: normalizeCountryCodes(formData.territory_codes),
+          notes: (formData.notes || '').trim() || null,
+        },
+      })).unwrap();
       const [rights] = await Promise.all([
-        rbacApi.contentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 }),
+        dispatch(fetchItemContentRightsContracts({ content_type: contentType, content_id: contentId.trim(), per_page: 100 })).unwrap(),
         dispatch(fetchContentLicenses({ expiring_days: 90, per_page: 100 })),
       ]);
       setContracts(rights.data || []);

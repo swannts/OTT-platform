@@ -27,8 +27,19 @@ import { Form, Field } from 'src/components/hook-form';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchRoyaltiesOverview, selectFinance } from 'src/store/slices/financeSlice';
-import { royaltiesApi } from './royalties.api';
+import {
+  approvePartnerCommission,
+  approveRoyaltyRule,
+  decideRoyaltyStatement,
+  fetchAcquisitionCommercials,
+  fetchPartnerFinancialSummary,
+  fetchRoyaltiesOverview,
+  generateRoyaltyStatement,
+  resolveRoyaltyDispute,
+  selectFinance,
+  storePartnerCommission,
+  storeRoyaltyRule,
+} from 'src/store/slices/financeSlice';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
@@ -102,18 +113,18 @@ export function RoyaltiesPage() {
   const handleCreateRule = ruleMethods.handleSubmit(async (data) => {
     setActionError('');
     try {
-      await royaltiesApi.storeRule({
+      await dispatch(storeRoyaltyRule({
         ...data,
         partner_id: data.partner_id.trim(),
         percentage_bps: data.percentage_bps === '' ? null : Number(data.percentage_bps),
         fixed_fee_minor: Number(data.fixed_fee_minor || 0),
         minimum_guarantee_minor: Number(data.minimum_guarantee_minor || 0),
         currency: 'BDT',
-      });
+      })).unwrap();
       setNotice('Contractual royalty rule draft created.');
       await loadAll();
     } catch (e) {
-      setActionError(e?.response?.data?.message || e?.message || 'Failed to create royalty rule.');
+      setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Failed to create royalty rule.');
     }
   });
 
@@ -181,18 +192,18 @@ export function RoyaltiesPage() {
                           <TableCell>{r.effective_from} – {r.effective_to || 'open'}</TableCell>
                           <TableCell><StatusChip status={r.status} /></TableCell>
                           <TableCell><RowActionsMenu>
-                            {r.status === 'draft' && <ActionButton action="approve" onClick={async () => { await royaltiesApi.approveRule(r.id); await loadAll(); }}>Approve</ActionButton>}
+                            {r.status === 'draft' && <ActionButton action="approve" onClick={async () => { await dispatch(approveRoyaltyRule(r.id)).unwrap(); await loadAll(); }}>Approve</ActionButton>}
                             {['approved', 'superseded'].includes(r.status) && (
                               <GenerateStatementForm
                                 rule={r}
                                 onGenerate={async (rule, selectedPeriod) => {
                                   setActionError('');
                                   try {
-                                    await royaltiesApi.generateStatement({ rule_id: rule.id, period: selectedPeriod || new Date().toISOString().slice(0, 7) });
+                                    await dispatch(generateRoyaltyStatement({ rule_id: rule.id, period: selectedPeriod || new Date().toISOString().slice(0, 7) })).unwrap();
                                     setNotice(rule.status === 'superseded' ? 'Historical royalty statement generated.' : 'Royalty statement generated.');
                                     await loadAll();
                                   } catch (e) {
-                                    setActionError(e?.response?.data?.message || e?.message || 'Unable to generate the statement for this period.');
+                                    setActionError(typeof e === 'string' ? e : e?.response?.data?.message || e?.message || 'Unable to generate the statement for this period.');
                                   }
                                 }}
                               />
@@ -228,8 +239,8 @@ export function RoyaltiesPage() {
                         <TableCell><RowActionsMenu>
                           <Stack direction="row" spacing={0.5}>
                             <ActionButton action="analytics" onClick={() => setAnalyticsPartner({ id: s.partner_id, title: s.partner_name || s.partner_id })}>Analytics</ActionButton>
-                            {s.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</ActionButton>}
-                            {s.status === 'approved' && <ActionButton action="settle" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</ActionButton>}
+                            {s.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await dispatch(decideRoyaltyStatement({ id: s.id, payload: { action: 'approve' } })).unwrap(); await loadAll(); }}>Approve</ActionButton>}
+                            {s.status === 'approved' && <ActionButton action="settle" onClick={async () => { await dispatch(decideRoyaltyStatement({ id: s.id, payload: { action: 'settle', settlement_reference: `SETTLE-${s.period}` } })).unwrap(); await loadAll(); }}>Settle</ActionButton>}
                           </Stack>
                         </RowActionsMenu></TableCell>
                       </TableRow>
@@ -264,11 +275,11 @@ export function RoyaltiesPage() {
                                   const note = window.prompt('Resolution note (min 5 chars):', 'Dispute resolved and reconciled');
                                   if (!note || note.trim().length < 5) return;
                                   try {
-                                    await royaltiesApi.resolveDispute(d.id, { status: 'resolved', resolution_note: note.trim() });
+                                    await dispatch(resolveRoyaltyDispute({ id: d.id, payload: { status: 'resolved', resolution_note: note.trim() } })).unwrap();
                                     setNotice('Dispute resolved.');
                                     await loadAll();
                                   } catch (err) {
-                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to resolve dispute.');
+                                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to resolve dispute.');
                                   }
                                 }}
                               >
@@ -280,11 +291,11 @@ export function RoyaltiesPage() {
                                   const note = window.prompt('Rejection note (min 5 chars):', 'Dispute rejected after audit');
                                   if (!note || note.trim().length < 5) return;
                                   try {
-                                    await royaltiesApi.resolveDispute(d.id, { status: 'rejected', resolution_note: note.trim() });
+                                    await dispatch(resolveRoyaltyDispute({ id: d.id, payload: { status: 'rejected', resolution_note: note.trim() } })).unwrap();
                                     setNotice('Dispute rejected.');
                                     await loadAll();
                                   } catch (err) {
-                                    setActionError(err?.response?.data?.message || err?.message || 'Failed to reject dispute.');
+                                    setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to reject dispute.');
                                   }
                                 }}
                               >
@@ -318,10 +329,10 @@ export function RoyaltiesPage() {
                       const pid = window.prompt('Enter Partner UUID:');
                       if (!pid) return;
                       try {
-                        const summary = await royaltiesApi.partnerFinancialSummary(pid.trim());
+                        const summary = await dispatch(fetchPartnerFinancialSummary(pid.trim())).unwrap();
                         setNotice(`Partner ${summary.partner?.name || pid}: ${summary.statements?.length || 0} statements, ${summary.commissions?.length || 0} commission rules, ${summary.disputes?.length || 0} disputes.`);
                       } catch (err) {
-                        setActionError(err?.response?.data?.message || err?.message || 'Failed to load partner financial summary.');
+                        setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to load partner financial summary.');
                       }
                     }}
                   >
@@ -335,15 +346,18 @@ export function RoyaltiesPage() {
                       const rate = window.prompt('Commission rate in bps (e.g. 1500 = 15%):', '1500');
                       if (!rate) return;
                       try {
-                        const created = await royaltiesApi.storePartnerCommission(pid.trim(), {
-                          commission_type: 'percentage_bps',
-                          rate_bps: Number(rate),
-                          currency: 'BDT',
-                          effective_from: new Date().toISOString().slice(0, 10),
-                        });
+                        const created = await dispatch(storePartnerCommission({
+                          partnerId: pid.trim(),
+                          payload: {
+                            commission_type: 'percentage_bps',
+                            rate_bps: Number(rate),
+                            currency: 'BDT',
+                            effective_from: new Date().toISOString().slice(0, 10),
+                          },
+                        })).unwrap();
                         setNotice(`Draft partner commission ${created.id} created.`);
                       } catch (err) {
-                        setActionError(err?.response?.data?.message || err?.message || 'Failed to create partner commission.');
+                        setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to create partner commission.');
                       }
                     }}
                   >
@@ -355,10 +369,10 @@ export function RoyaltiesPage() {
                       const cid = window.prompt('Commission UUID to approve:');
                       if (!cid) return;
                       try {
-                        await royaltiesApi.approvePartnerCommission(cid.trim());
+                        await dispatch(approvePartnerCommission(cid.trim())).unwrap();
                         setNotice(`Partner commission ${cid} approved.`);
                       } catch (err) {
-                        setActionError(err?.response?.data?.message || err?.message || 'Failed to approve partner commission.');
+                        setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to approve partner commission.');
                       }
                     }}
                   >
@@ -370,10 +384,10 @@ export function RoyaltiesPage() {
                       const oid = window.prompt('Acquisition Opportunity UUID:');
                       if (!oid) return;
                       try {
-                        const comm = await royaltiesApi.getAcquisitionCommercials(oid.trim());
+                        const comm = await dispatch(fetchAcquisitionCommercials(oid.trim())).unwrap();
                         setNotice(`Opportunity ${oid}: ${comm.versions?.length || 0} contract versions, ${comm.obligations?.length || 0} obligations.`);
                       } catch (err) {
-                        setActionError(err?.response?.data?.message || err?.message || 'Failed to load acquisition commercials.');
+                        setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Failed to load acquisition commercials.');
                       }
                     }}
                   >

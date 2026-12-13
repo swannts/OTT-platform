@@ -84,7 +84,7 @@ final class AdminContentPublicationService
                             'video' => 'videos',
                             default => 'entertainments',
                         };
-                        \App\Services\EventPublisher::dispatchThumbnailBlurHash($table, $contentId, $artworkUrl, $pageType);
+                        \App\Services\Media\MediaQueueDispatcher::dispatchThumbnailBlurHash($table, $contentId, $artworkUrl, $pageType);
                     }
                 });
             }

@@ -4,7 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\MediaAsset;
 use App\Models\MediaProcessingJob;
-use App\Services\EventPublisher;
+use App\Services\Media\MediaQueueDispatcher;
 use App\Support\Operations\OperationsEventLogger;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -114,7 +114,7 @@ class RecoverInterruptedMediaJobs extends Command
                     }
 
                     $priority = max(1, min(255, (int) ($candidate->priority ?? 100)));
-                    $published = EventPublisher::publish(
+                    $published = MediaQueueDispatcher::publish(
                         'media.transcode.requested',
                         [
                             'media_asset_id' => $candidate->media_asset_id,

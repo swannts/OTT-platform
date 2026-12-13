@@ -1,7 +1,7 @@
 # Domain boundaries
 
 The platform remains a Laravel modular monolith with independently deployed
-customer web, admin web, mobile/TV, and Go worker applications. Laravel APIs
+customer web, admin web, and mobile/TV applications. Laravel APIs
 and existing persistence remain the integration boundary; no new microservice
 or shared runtime package is introduced.
 
@@ -27,10 +27,9 @@ model morph values, queued payloads, migrations, and client dependencies.
 - `apps/web` owns the customer streaming experience and consumer routes.
 - `apps/admin` owns administrative workflows and the server-side admin BFF.
 - `apps/mobile` owns Flutter mobile and TV clients.
-- `apps/worker` owns asynchronous media and queue processing.
 - `apps/api` owns shared business rules, persistence, authentication,
   authorization, API compatibility, payments, playback entitlements, and
-  integrations.
+  integrations, queue jobs, media processing, and scheduled work.
 
 Customer subscription status and viewer profiles are not administrative
 roles. They remain separate account and entitlement concepts.

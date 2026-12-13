@@ -4,7 +4,6 @@ name: ${COMPOSE_PROJECT_NAME:-swann-ott-local}
 include:
   - path: ./infra/database/compose.yaml
   - path: ./infra/cache/compose.yaml
-  - path: ./infra/messaging/compose.yaml
   - path: ./infra/search/compose.yaml
 
 services:
@@ -28,8 +27,6 @@ services:
       redis:
         condition: service_healthy
       meilisearch:
-        condition: service_healthy
-      rabbitmq:
         condition: service_healthy
 
 networks:

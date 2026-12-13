@@ -126,9 +126,9 @@ class ProcessFileUpload implements ShouldQueue
 
             $this->filemanager->save();
 
-            // Offload async thumbnail/image BlurHash generation to Go Worker via RabbitMQ
+            // Update legacy file-manager status and generate image placeholders asynchronously.
             try {
-                \App\Services\EventPublisher::publish('media.upload.process', [
+                \App\Services\Media\MediaQueueDispatcher::publish('media.upload.process', [
                     'filemanager_id' => $this->filemanager->id,
                     'file_path' => $this->filemanager->file_url ?? $folderPath,
                     'disk_type' => $this->diskType,
@@ -137,7 +137,7 @@ class ProcessFileUpload implements ShouldQueue
                     'file_type' => $this->fileType,
                 ]);
             } catch (\Throwable $publishEx) {
-                Log::warning('[ProcessFileUpload] RabbitMQ background job dispatch skipped.', ['exception' => $publishEx::class]);
+                Log::warning('[ProcessFileUpload] Laravel background job dispatch skipped.', ['exception' => $publishEx::class]);
             }
 
             // Delete the unique file (with ID)

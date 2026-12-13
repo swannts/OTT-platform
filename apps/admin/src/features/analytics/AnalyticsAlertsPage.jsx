@@ -23,8 +23,11 @@ import { ActionButton, StatusChip } from 'src/components/status';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { fetchAnalyticsAlerts } from 'src/store/slices/analyticsSlice';
-import { analyticsHubApi } from './analyticsHub.api';
+import {
+  decideAnalyticsAlertEvent,
+  fetchAnalyticsAlerts,
+  storeAnalyticsAlertRule,
+} from 'src/store/slices/analyticsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const ALERT_METRICS = [
@@ -77,18 +80,18 @@ export function AnalyticsAlertsPage() {
     if (name.trim().length < 3) return;
     setActionError('');
     try {
-      await analyticsHubApi.storeAlertRule({
+      await dispatch(storeAnalyticsAlertRule({
         name: name.trim(),
         metric_key: metricKey.trim(),
         warning_threshold: Number(warningThreshold),
         critical_threshold: Number(criticalThreshold),
         severity,
-      });
+      })).unwrap();
       setName('');
       setNotice('Alert threshold rule saved.');
       await load();
     } catch (err) {
-      setActionError(err?.response?.data?.message || err?.message || 'Unable to save alert rule.');
+      setActionError(typeof err === 'string' ? err : err?.response?.data?.message || err?.message || 'Unable to save alert rule.');
     }
   };
 
@@ -147,10 +150,10 @@ export function AnalyticsAlertsPage() {
                       <TableCell><RowActionsMenu>
                         <Stack direction="row" spacing={0.75}>
                           {canManageAlerts && ev.status === 'open' && (
-                            <ActionButton action="acknowledge" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'acknowledge'); await load(); }}>Acknowledge</ActionButton>
+                            <ActionButton action="acknowledge" onClick={async () => { await dispatch(decideAnalyticsAlertEvent({ id: ev.id, decision: 'acknowledge' })).unwrap(); await load(); }}>Acknowledge</ActionButton>
                           )}
                           {canManageAlerts && ev.status !== 'resolved' && (
-                            <ActionButton action="resolve" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'resolve'); await load(); }}>Resolve</ActionButton>
+                            <ActionButton action="resolve" onClick={async () => { await dispatch(decideAnalyticsAlertEvent({ id: ev.id, decision: 'resolve' })).unwrap(); await load(); }}>Resolve</ActionButton>
                           )}
                         </Stack>
                       </RowActionsMenu></TableCell>

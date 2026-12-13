@@ -7,7 +7,7 @@ use App\Contracts\Services\AdminMediaUploadServiceInterface;
 use App\Models\MediaAsset;
 use App\Models\MediaUploadSession;
 use App\Models\User;
-use App\Services\EventPublisher;
+use App\Services\Media\MediaQueueDispatcher;
 use App\Services\Upload\FileUploadValidationService;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
@@ -384,7 +384,7 @@ class AdminMediaUploadService implements AdminMediaUploadServiceInterface
                     'audio_bitrate_kbps' => (int) $transcodeProfile->audio_bitrate_kbps,
                 ];
             }
-            $published = EventPublisher::publish('media.transcode.requested', $eventPayload, 'media-job-'.$job->id, $priority);
+            $published = MediaQueueDispatcher::publish('media.transcode.requested', $eventPayload, 'media-job-'.$job->id, $priority);
             if (! $published) {
                 $job->update([
                     'status' => 'failed',

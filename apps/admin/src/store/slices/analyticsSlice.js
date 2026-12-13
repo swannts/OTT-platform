@@ -196,6 +196,196 @@ export const fetchEntityAnalytics = createAsyncThunk(
   }
 );
 
+export const storeAnalyticsAlertRule = createAsyncThunk(
+  'analytics/storeAlertRule',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.storeAlertRule(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to save alert rule.'));
+    }
+  }
+);
+
+export const decideAnalyticsAlertEvent = createAsyncThunk(
+  'analytics/decideAlertEvent',
+  async ({ id, decision }, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.decideAlertEvent(id, decision);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to update alert event.'));
+    }
+  }
+);
+
+export const fetchAnalyticsRealtime = createAsyncThunk(
+  'analytics/fetchRealtime',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await analyticsApi.realtime();
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load realtime analytics.'));
+    }
+  }
+);
+
+export const exportAnalyticsCsv = createAsyncThunk(
+  'analytics/exportCsv',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await analyticsApi.export(params);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The analytics request could not be completed.'));
+    }
+  }
+);
+
+export const cancelAnalyticsReport = createAsyncThunk(
+  'analytics/cancelReport',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await analyticsApi.cancelReport(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The analytics request could not be completed.'));
+    }
+  }
+);
+
+export const scheduleAnalyticsReport = createAsyncThunk(
+  'analytics/scheduleReport',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await analyticsApi.scheduleReport(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The analytics request could not be completed.'));
+    }
+  }
+);
+
+export const downloadAnalyticsReportCsv = createAsyncThunk(
+  'analytics/downloadReportCsv',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await analyticsApi.downloadReportCsv(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The analytics request could not be completed.'));
+    }
+  }
+);
+
+export const fetchAnalyticsReport = createAsyncThunk(
+  'analytics/fetchReport',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await analyticsApi.report(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'The analytics request could not be completed.'));
+    }
+  }
+);
+
+export const searchAnalyticsContent = createAsyncThunk(
+  'analytics/searchContent',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.contentSearch(params);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to search content.'));
+    }
+  }
+);
+
+export const fetchSeriesProgression = createAsyncThunk(
+  'analytics/fetchSeriesProgression',
+  async ({ seriesId, params }, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.seriesProgression(seriesId, params);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load series progression.'));
+    }
+  }
+);
+
+export const fetchContentRetention = createAsyncThunk(
+  'analytics/fetchContentRetention',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.retention(params);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load video retention.'));
+    }
+  }
+);
+
+export const fetchContentProfitability = createAsyncThunk(
+  'analytics/fetchContentProfitability',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.profitability(params);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load content profitability.'));
+    }
+  }
+);
+
+export const fetchContentPreviewPosition = createAsyncThunk(
+  'analytics/fetchContentPreviewPosition',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.previewPosition(params);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to load preview position.'));
+    }
+  }
+);
+
+export const fetchAnalyticsMetricWidget = createAsyncThunk(
+  'analytics/fetchMetricWidget',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.metricWidget(params);
+    } catch (error) {
+      return rejectWithValue({
+        status: error?.response?.status,
+        message: extractApiError(error, 'Unable to load metric widget.'),
+      });
+    }
+  }
+);
+
+export const storeCustomDashboard = createAsyncThunk(
+  'analytics/storeCustomDashboard',
+  async (payload, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.storeDashboard(payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to save dashboard.'));
+    }
+  }
+);
+
+export const updateCustomDashboard = createAsyncThunk(
+  'analytics/updateCustomDashboard',
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.updateDashboard(id, payload);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to save dashboard.'));
+    }
+  }
+);
+
+export const deleteCustomDashboard = createAsyncThunk(
+  'analytics/deleteCustomDashboard',
+  async (id, { rejectWithValue }) => {
+    try {
+      return await analyticsHubApi.deleteDashboard(id);
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Unable to delete dashboard.'));
+    }
+  }
+);
+
 const initialState = {
   overview: createResourceState(null),
   reports: createResourceState([]),

@@ -84,7 +84,6 @@ services:
       APP_URL: ${APP_URL:-http://localhost:8000}
       ADMIN_UI_URL: ${ADMIN_UI_URL:-http://localhost:3032}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
-      GO_WORKER_HEALTH_URL: ${GO_WORKER_HEALTH_URL:-}
       DB_CONNECTION: ${DB_CONNECTION:-mysql}
       DB_HOST: ${DB_HOST:-mysql}
       DB_PORT: ${DB_PORT:-3306}
@@ -94,10 +93,10 @@ services:
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
-      RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
-      RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
-      RABBITMQ_USER: ${RABBITMQ_USER:-swann}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the root .env}
+      MEDIA_QUEUE_CONNECTION: ${MEDIA_QUEUE_CONNECTION:-database}
+      QUEUE_RETRY_AFTER: ${QUEUE_RETRY_AFTER:-21660}
+      HLS_ENCRYPTION_KEY_HEX: ${HLS_ENCRYPTION_KEY_HEX:-}
+      HLS_ENCRYPTION_KEY_URL: ${HLS_ENCRYPTION_KEY_URL:-}
       MEILISEARCH_HOST: ${MEILISEARCH_HOST:-http://meilisearch:7700}
       MEILISEARCH_KEY: ${MEILISEARCH_KEY:-}
       SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:3000,localhost:3032,127.0.0.1:3000,127.0.0.1:3032}
@@ -124,33 +123,26 @@ services:
       - ./apps/api/storage/app/private:/var/www/html/storage/app/private
       - backend-bootstrap-cache:/var/www/html/bootstrap/cache
 
-  worker:
-    build:
-      context: ./apps/worker
-      dockerfile: docker/Dockerfile.dev
-    init: true
-    depends_on:
-      mysql:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    environment:
-      APP_ENV: ${APP_ENV:-local}
-      RABBITMQ_URL: ${WORKER_RABBITMQ_URL:-amqp://${RABBITMQ_USER:-swann}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the root .env}@rabbitmq:5672/}
-      DB_DSN: ${WORKER_DB_DSN:-${DB_USERNAME:-root}:${DB_PASSWORD:?Set DB_PASSWORD in the root .env}@tcp(mysql:3306)/${DB_DATABASE:-swann}?charset=utf8mb4&parseTime=True&loc=Local}
-      REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
-      STORAGE_LOCAL_PATH: /var/www/html/storage/app/public
-      PRIVATE_STORAGE_PATH: /var/www/html/storage/app/private
-      WORKER_HEALTH_ADDR: :8081
-      WORKER_SCHEDULER_ENABLED: "false"
-    ports:
-      - "127.0.0.1:${WORKER_HEALTH_PORT:-8081}:8081"
-    volumes:
-      - ./apps/api/storage/app/public:/var/www/html/storage/app/public
-      - ./apps/api/storage/app/private:/var/www/html/storage/app/private
+  queue:
+    extends:
+      service: api
+    command: ["php", "artisan", "queue:work", "--queue=default,notifications", "--sleep=1", "--tries=3", "--timeout=120"]
+    restart: unless-stopped
+    ports: []
+
+  media-queue:
+    extends:
+      service: api
+    command: ["php", "artisan", "queue:work", "media", "--queue=media-high,media,media-low", "--sleep=1", "--tries=1", "--timeout=21600"]
+    restart: unless-stopped
+    ports: []
+
+  scheduler:
+    extends:
+      service: api
+    command: ["php", "artisan", "schedule:work"]
+    restart: unless-stopped
+    ports: []
 
   mysql:
     ports:
@@ -159,11 +151,6 @@ services:
   redis:
     ports:
       - "127.0.0.1:${REDIS_FORWARD_PORT:-6379}:6379"
-
-  rabbitmq:
-    ports:
-      - "127.0.0.1:${RABBITMQ_FORWARD_PORT:-5672}:5672"
-      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
 
   meilisearch:
     ports:

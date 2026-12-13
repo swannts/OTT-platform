@@ -17,11 +17,10 @@ database or Docker volume commands unless explicitly requested.
 
 | Path | Responsibility | Main conventions |
 | --- | --- | --- |
-| `apps/api` | Laravel modular monolith, REST APIs, persistence, business rules, auth, RBAC, payments, playback authorization, integrations | PHP/PSR-4; controllers delegate to existing domain services/actions; validate requests; protect mutations with backend authorization |
+| `apps/api` | Laravel modular monolith, REST APIs, persistence, business rules, auth, RBAC, payments, playback authorization, integrations, queues and media jobs | PHP/PSR-4; controllers delegate to existing domain services/actions; validate requests; protect mutations with backend authorization; use Laravel queues for async work |
 | `apps/web` | Customer streaming website | Next.js App Router; feature-based code; Server Components by default; preserve Axios/Redux thunks, DAL, HttpOnly `noor_session`, Cypress and Playwright |
 | `apps/admin` | Administrative portal and API BFF | Next.js App Router; preserve OTT feature modules, the Minimals template boundary, server-only Sanctum credentials, and backend permission enforcement |
 | `apps/mobile` | Flutter mobile and TV clients | Dart `snake_case.dart`; preserve app IDs, Firebase, signing, deep links, secure storage, notifications, payments, and media playback |
-| `apps/worker` | Go queue and media worker | Idiomatic Go; short lowercase packages; preserve module identity, RabbitMQ names/routing keys, retry/DLX behavior, FFmpeg and storage semantics |
 | `compose.yaml` | Local development stack | Preserve existing named volumes and data; do not use `down -v` |
 
 Read the relevant reference before cross-cutting changes:
@@ -31,7 +30,7 @@ Read the relevant reference before cross-cutting changes:
 - `docs/architecture/naming-conventions.md`
 - `docs/architecture/api-database-rbac-compatibility.md`
 - `docs/architecture/frontend-architecture.md`
-- `docs/architecture/worker-architecture.md`
+- `docs/architecture/queue-architecture.md`
 - `docs/architecture/mobile-architecture.md`
 - `docs/architecture/branding-configuration.md`
 
@@ -91,11 +90,6 @@ composer validate --no-check-publish
 composer dump-autoload --no-scripts
 php artisan route:list --path=api
 vendor/bin/phpunit
-
-# apps/worker
-test -z "$(gofmt -l $(find . -name '*.go' -type f))"
-go vet ./...
-go test ./...
 
 # apps/mobile
 flutter analyze

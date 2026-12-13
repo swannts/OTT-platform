@@ -37,9 +37,13 @@ import {
   clearSliceErrors,
   fetchRoles,
   fetchStaff,
+  fetchStaffPermissions,
+  inviteStaff,
+  revokeStaffSessions,
   selectRbac,
+  updateStaffRoles,
+  updateStaffStatus,
 } from 'src/store/slices/rbacSlice';
-import { rbacApi } from '../api/rbac.api';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { RbacPageHeader } from './RbacPageHeader';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
@@ -139,12 +143,12 @@ export function StaffManagementPage() {
     }
     setActionError('');
     try {
-      await rbacApi.inviteStaff(data);
+      await dispatch(inviteStaff(data)).unwrap();
       setInviteOpen(false);
       inviteMethods.reset({ email: '', role_names: [], current_password: '' });
       setNotice('Invitation sent. It expires after 48 hours.');
     } catch (inviteError) {
-      setActionError(inviteError.message || 'The invitation could not be sent.');
+      setActionError(typeof inviteError === 'string' ? inviteError : inviteError?.message || 'The invitation could not be sent.');
     }
   });
 
@@ -158,45 +162,48 @@ export function StaffManagementPage() {
     }
     setActionError('');
     try {
-      await rbacApi.updateStaffRoles(roleEditor.id, {
-        role_names: data.role_names,
-        current_password: data.current_password || undefined,
-      });
+      await dispatch(updateStaffRoles({
+        id: roleEditor.id,
+        data: {
+          role_names: data.role_names,
+          current_password: data.current_password || undefined,
+        },
+      })).unwrap();
       setRoleEditor(null);
       setNotice('Staff roles updated.');
       await load();
     } catch (roleError) {
-      setActionError(roleError.message || 'Staff roles could not be updated.');
+      setActionError(typeof roleError === 'string' ? roleError : roleError?.message || 'Staff roles could not be updated.');
     }
   });
 
   const updateStatus = async (person) => {
     setActionError('');
     try {
-      await rbacApi.updateStaffStatus(person.id, { active: !person.active });
+      await dispatch(updateStaffStatus({ id: person.id, data: { active: !person.active } })).unwrap();
       setNotice(person.active ? 'Staff account deactivated.' : 'Staff account activated.');
       await load();
     } catch (statusError) {
-      setActionError(statusError.message || 'Staff status could not be changed.');
+      setActionError(typeof statusError === 'string' ? statusError : statusError?.message || 'Staff status could not be changed.');
     }
   };
 
   const revokeSessions = async (person) => {
     if (!window.confirm(`Revoke all sessions for ${person.name}?`)) return;
     try {
-      await rbacApi.revokeStaffSessions(person.id);
+      await dispatch(revokeStaffSessions(person.id)).unwrap();
       setNotice('Staff sessions revoked.');
     } catch (sessionError) {
-      setActionError(sessionError.message || 'Sessions could not be revoked.');
+      setActionError(typeof sessionError === 'string' ? sessionError : sessionError?.message || 'Sessions could not be revoked.');
     }
   };
 
   const showPermissions = async (person) => {
     try {
-      const response = await rbacApi.getStaffPermissions(person.id);
+      const response = await dispatch(fetchStaffPermissions(person.id)).unwrap();
       setPermissionViewer({ person, permissions: response.data || [] });
     } catch (permissionError) {
-      setActionError(permissionError.message || 'Effective permissions could not be loaded.');
+      setActionError(typeof permissionError === 'string' ? permissionError : permissionError?.message || 'Effective permissions could not be loaded.');
     }
   };
 

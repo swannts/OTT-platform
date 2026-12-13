@@ -34,8 +34,16 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearSliceErrors, fetchPartners, selectRbac } from 'src/store/slices/rbacSlice';
-import { rbacApi } from '../api/rbac.api';
+import {
+  clearSliceErrors,
+  createPartner,
+  decidePartner,
+  fetchPartner,
+  fetchPartners,
+  selectRbac,
+  submitPartner,
+  updatePartner,
+} from 'src/store/slices/rbacSlice';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
@@ -45,7 +53,7 @@ const TYPES = ['content', 'production', 'distributor', 'advertising', 'affiliate
 const blankContact = () => ({ name: '', role_title: '', email: '', phone: '', is_primary: true });
 const blankPartner = () => ({ legal_name: '', display_name: '', partner_type: 'content', country_code: '', website_url: '', overview: '', notes: '', contacts: [blankContact()], reason: '' });
 const humanize = (value) => String(value || '').replaceAll('_', ' ');
-const firstError = (error) => Object.values(error.response?.data?.errors || {}).flat()[0] || error.response?.data?.message || 'The partner operation could not be completed.';
+const firstError = (error) => (typeof error === 'string' ? error : Object.values(error?.response?.data?.errors || {}).flat()[0] || error?.response?.data?.message || error?.message || 'The partner operation could not be completed.');
 
 const PartnerContactSchema = zod.object({
   id: zod.any().optional(),
@@ -139,7 +147,7 @@ export function PartnerDirectoryPage() {
   const openEdit = async (row) => {
     setBusy(true); setActionError('');
     try {
-      const result = await rbacApi.getPartner(row.id);
+      const result = await dispatch(fetchPartner(row.id)).unwrap();
       const partner = result.data;
       editorMethods.reset({
         legal_name: partner.legal_name || '',
@@ -166,7 +174,7 @@ export function PartnerDirectoryPage() {
 
   const openDetails = async (row) => {
     setBusy(true); setActionError('');
-    try { setDetail((await rbacApi.getPartner(row.id)).data); }
+    try { setDetail((await dispatch(fetchPartner(row.id)).unwrap()).data); }
     catch (cause) { setActionError(firstError(cause)); }
     finally { setBusy(false); }
   };
@@ -189,19 +197,19 @@ export function PartnerDirectoryPage() {
       country_code: (formData.country_code || '').trim().toUpperCase() || null,
       contacts: (formData.contacts || []).map(({ id, ...contact }) => contact),
     };
-    const operation = editor === 'new' ? () => rbacApi.createPartner(payload) : () => rbacApi.updatePartner(editor.id, payload);
+    const operation = editor === 'new' ? () => dispatch(createPartner(payload)).unwrap() : () => dispatch(updatePartner({ id: editor.id, data: payload })).unwrap();
     await run(operation, editor === 'new' ? 'Partner draft created.' : 'Partner record updated and audited.');
   });
 
   const submitForReview = submitMethods.handleSubmit(async (formData) => {
     if (!submitTarget) return;
-    await run(() => rbacApi.submitPartner(submitTarget.id, { reason: formData.reason.trim() }), 'Partner submitted for independent review.');
+    await run(() => dispatch(submitPartner({ id: submitTarget.id, data: { reason: formData.reason.trim() } })).unwrap(), 'Partner submitted for independent review.');
   });
 
   const recordReviewDecision = reviewMethods.handleSubmit(async (formData) => {
     if (!reviewTarget) return;
     await run(
-      () => rbacApi.decidePartner(reviewTarget.id, { decision: formData.decision, reason: formData.reason.trim() }),
+      () => dispatch(decidePartner({ id: reviewTarget.id, data: { decision: formData.decision, reason: formData.reason.trim() } })).unwrap(),
       formData.decision === 'active' ? 'Partner onboarding approved.' : 'Partner onboarding rejected.'
     );
   });

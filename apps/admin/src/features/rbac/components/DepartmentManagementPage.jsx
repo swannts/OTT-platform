@@ -30,14 +30,22 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
-import { clearSliceErrors, fetchDepartments, selectRbac } from 'src/store/slices/rbacSlice';
-import { rbacApi } from '../api/rbac.api';
+import {
+  clearSliceErrors,
+  createDepartment,
+  fetchDepartment,
+  fetchDepartmentOptions,
+  fetchDepartments,
+  fetchDepartmentStaffOptions,
+  selectRbac,
+  updateDepartment,
+} from 'src/store/slices/rbacSlice';
 import { RbacPageHeader } from './RbacPageHeader';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const blank = { name: '', slug: '', description: '', parent_id: '', status: 'active', staff: [], reason: '' };
 const slugify = (value) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const errorMessage = (error) => error.response?.data?.message || 'The department could not be saved.';
+const errorMessage = (error) => (typeof error === 'string' ? error : error?.message || 'The department could not be saved.');
 
 const DepartmentSchema = zod.object({
   name: zod.string().trim().min(2, 'Department name must be at least 2 characters.').max(120),
@@ -87,8 +95,8 @@ export function DepartmentManagementPage() {
           ...(active ? { active } : {}),
         })
       ),
-      rbacApi
-        .listDepartments({ per_page: 100, active: '1' })
+      dispatch(fetchDepartmentOptions({ per_page: 100, active: '1' }))
+        .unwrap()
         .then((parentResult) => setParentOptions(parentResult.data || []))
         .catch(() => {}),
     ]);
@@ -101,7 +109,7 @@ export function DepartmentManagementPage() {
     let current = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await rbacApi.departmentStaffOptions(staffSearch.trim() ? { search: staffSearch.trim() } : {});
+        const result = await dispatch(fetchDepartmentStaffOptions(staffSearch.trim() ? { search: staffSearch.trim() } : {})).unwrap();
         if (current) setStaffOptions((previous) => [...new Map([...previous, ...selectedStaff, ...(result.data || [])].map((person) => [person.id, person])).values()]);
       } catch (cause) {
         if (current) setActionError(errorMessage(cause));
@@ -116,7 +124,7 @@ export function DepartmentManagementPage() {
   const openEdit = async (row) => {
     setActionError('');
     try {
-      const result = await rbacApi.getDepartment(row.id);
+      const result = await dispatch(fetchDepartment(row.id)).unwrap();
       const department = result.data;
       const members = department.staff || [];
       setStaffOptions((current) => [...new Map([...current, ...members].map((person) => [person.id, person])).values()]);
@@ -145,8 +153,8 @@ export function DepartmentManagementPage() {
       reason: formData.reason,
     };
     try {
-      if (editor === 'new') await rbacApi.createDepartment(payload);
-      else await rbacApi.updateDepartment(editor.id, payload);
+      if (editor === 'new') await dispatch(createDepartment(payload)).unwrap();
+      else await dispatch(updateDepartment({ id: editor.id, data: payload })).unwrap();
       setEditor(null); setNotice('Department details and staff assignments were saved.'); await load();
     } catch (cause) { setActionError(errorMessage(cause)); }
     finally { setSaving(false); }

@@ -1,5 +1,7 @@
 # Monorepo migration report
 
+> Historical report for the monorepo path migration. The Go worker and RabbitMQ runtime described below were retired on 2026-12-13; current queue ownership and Compose services are documented in [queue architecture](queue-architecture.md) and the root README.
+
 ## Outcome
 
 The repository now groups its five existing applications under `apps/` and

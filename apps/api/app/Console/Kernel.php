@@ -32,10 +32,6 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
-        $schedule->command('queue:work --tries=3 --stop-when-empty')->name('queue-worker')->withoutOverlapping();
-
-        
-        
         // Notification commands - run daily
         $schedule->command('subscriptions:notify')->dailyAt('09:00')->description('Send subscription expiry reminders');
         $schedule->command('subscriptions:check')->name('subscriptions-check')->hourly()->withoutOverlapping()->description('Deactivate expired and cancel-at-period-end subscriptions');
