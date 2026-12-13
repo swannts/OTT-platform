@@ -78,7 +78,7 @@ return [
             'table' => 'jobs',
             'queue' => 'media',
             'retry_after' => (int) env('QUEUE_RETRY_AFTER', 21660),
-            'connection' => 'default',
+            'connection' => env('DB_QUEUE_CONNECTION'),
             'block_for' => null,
             'after_commit' => true,
         ],

@@ -1,5 +1,35 @@
 # Automatically merged by `docker compose up` for local development.
 services:
+  customer-api-rust:
+    build:
+      context: ./apps/customer-api-rust
+      dockerfile: Dockerfile
+      target: runtime
+    command: ["/app/customer-api-rust", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    init: true
+    ports:
+      - "127.0.0.1:${CUSTOMER_API_RUST_PORT:-8001}:8000"
+    environment:
+      APP_NAME: ${CUSTOMER_API_RUST_APP_NAME:-OTT Customer API (Rust)}
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_URL: http://localhost:${CUSTOMER_API_RUST_PORT:-8001}
+      DB_CONNECTION: mysql
+      DATABASE_URL: ${CUSTOMER_API_RUST_DATABASE_URL:-}
+      ACTIVE_STORAGE: ${ACTIVE_STORAGE:-local}
+      BUNNY_PULL_ZONE: ${BUNNY_PULL_ZONE:-}
+      DO_SPACES_URL: ${DO_SPACES_URL:-}
+      AWS_URL: ${AWS_URL:-}
+      PUBLIC_STORAGE_PATH: /var/www/html/storage/app/public
+      PUBLIC_ASSET_BASE_URL: ${APP_URL:-http://localhost:8000}
+      PHP_CUSTOMER_API_URL: ${PHP_CUSTOMER_API_URL:-http://api:8000/api}
+      PHP_MODULES_STATUS_FILE: /var/www/html/modules_statuses.json
+      PHP_SHORT_DRAMA_MODULE_FILE: /var/www/html/Modules/ShortDrama/module.json
+    volumes:
+      - ./apps/api/storage/app/public:/var/www/html/storage/app/public:ro
+      - ./apps/api/modules_statuses.json:/var/www/html/modules_statuses.json:ro
+      - ./apps/api/Modules:/var/www/html/Modules:ro
+
   admin:
     build:
       context: ./apps/admin

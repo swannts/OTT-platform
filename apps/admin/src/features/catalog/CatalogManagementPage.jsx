@@ -301,7 +301,7 @@ const IMPORT_ENTITIES = [
   { value: 'episodes', label: 'Episodes' },
   { value: 'videos', label: 'Standalone Videos' },
   { value: 'cast_crew', label: 'Cast & Crew' },
-  { value: 'genres', label: 'Genres' },
+  { value: 'genres', label: 'Islamic categories' },
 ];
 
 export function CatalogManagementPage() {
@@ -1498,7 +1498,7 @@ export function CatalogManagementPage() {
               <Grid item xs={12}><Field.Text name="short_description" label="Short description" multiline minRows={2} /></Grid>
               <Grid item xs={12} md={6}><Field.Text name="description" label="Description" multiline minRows={3} /></Grid>
               <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description in Bangla" multiline minRows={3} /></Grid>
-              <Grid item xs={12} md={6}><Field.Autocomplete name="genres" label="Genres" placeholder="Select genres" multiple options={genreAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} isOptionEqualToValue={(option, value) => option.id === value.id} /></Grid>
+              <Grid item xs={12} md={6}><Field.Autocomplete name="genres" label="Islamic categories" placeholder="Select one or more topics" multiple options={genreAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} isOptionEqualToValue={(option, value) => option.id === value.id} /><Typography variant="caption" color="text.secondary">Use these topics to organize and help viewers discover Islamic content.</Typography></Grid>
               <Grid item xs={12} md={6}><Field.Autocomplete name="talents" label="Cast and crew" placeholder="Select people" multiple options={talentAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => `${option.name}${option.type ? ` · ${humanize(option.type)}` : ''}`} isOptionEqualToValue={(option, value) => option.id === value.id} /></Grid>
               <ArtworkField label="Poster" value={watchedEntPoster} onChange={(value) => entMethods.setValue('poster_url', value, { shouldDirty: true, shouldTouch: true })} onUpload={(file) => uploadEntertainmentArtwork('poster_url', file)} uploading={entArtworkUploading.poster_url} disabled={editingEnt ? !canUpdate : !canCreate} urlInput={<Field.Text name="poster_url" label="Poster URL" />} />
               <ArtworkField label="Thumbnail" value={watchedEntThumbnail} onChange={(value) => entMethods.setValue('thumbnail_url', value, { shouldDirty: true, shouldTouch: true })} onUpload={(file) => uploadEntertainmentArtwork('thumbnail_url', file)} uploading={entArtworkUploading.thumbnail_url} disabled={editingEnt ? !canUpdate : !canCreate} urlInput={<Field.Text name="thumbnail_url" label="Thumbnail URL" />} />
