@@ -247,7 +247,10 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
       return;
     }
     if (result.processing_queue === 'unavailable') {
-      updateTask(task.id, { status: 'queue_unavailable', message: 'Upload stored, but processing was not queued. An administrator can retry it.' });
+      updateTask(task.id, {
+        status: 'queue_unavailable',
+        message: 'Upload stored, but media processing is unavailable. Check RabbitMQ and start the configured media worker before retrying.',
+      });
     } else {
       updateTask(task.id, { status: 'complete', message: task.replacesAssetId ? 'Replacement uploaded as a new version and processing was queued.' : 'Upload completed and processing was queued.' });
     }
@@ -326,7 +329,12 @@ export function MediaUploadManager({ onCompleted, replacementAsset = null }) {
     }
     if (pending.length) {
       try {
-        const created = await mediaApi.createUploadBatch(pending.map(({ file, ...item }) => ({ file_name: file.name, size_bytes: file.size, ...item })));
+        const created = await mediaApi.createUploadBatch(pending.map(({ file, displayName, ...item }) => ({
+          file_name: file.name,
+          display_name: displayName,
+          size_bytes: file.size,
+          ...item,
+        })));
         const manifestItems = created.data?.items || [];
         if (manifestItems.length !== pending.length) throw new Error('The server did not return all registered batch items.');
         pending.forEach(({ file, displayName, category: itemCategory, replaces_asset_id }, index) => {

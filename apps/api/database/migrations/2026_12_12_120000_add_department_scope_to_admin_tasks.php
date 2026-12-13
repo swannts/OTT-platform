@@ -25,8 +25,11 @@ return new class extends Migration
 
         if (Schema::hasColumn('admin_tasks', 'department_id')) {
             Schema::table('admin_tasks', function (Blueprint $table): void {
+                // MySQL may use the composite index to satisfy this foreign key,
+                // so remove the constraint before dropping its supporting index.
+                $table->dropForeign(['department_id']);
                 $table->dropIndex('admin_tasks_department_state_due_idx');
-                $table->dropConstrainedForeignId('department_id');
+                $table->dropColumn('department_id');
             });
         }
     }

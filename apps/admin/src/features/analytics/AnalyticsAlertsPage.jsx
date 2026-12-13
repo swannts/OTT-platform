@@ -25,6 +25,7 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchAnalyticsAlerts } from 'src/store/slices/analyticsSlice';
 import { analyticsHubApi } from './analyticsHub.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const ALERT_METRICS = [
   'revenue_decline_pct',
@@ -143,7 +144,7 @@ export function AnalyticsAlertsPage() {
                       <TableCell>{ev.observed_value} / {ev.threshold_value}</TableCell>
                       <TableCell><StatusChip status={ev.severity} /></TableCell>
                       <TableCell><StatusChip status={ev.status} /></TableCell>
-                      <TableCell>
+                      <TableCell><RowActionsMenu>
                         <Stack direction="row" spacing={0.75}>
                           {canManageAlerts && ev.status === 'open' && (
                             <ActionButton action="acknowledge" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'acknowledge'); await load(); }}>Acknowledge</ActionButton>
@@ -152,7 +153,7 @@ export function AnalyticsAlertsPage() {
                             <ActionButton action="resolve" onClick={async () => { await analyticsHubApi.decideAlertEvent(ev.id, 'resolve'); await load(); }}>Resolve</ActionButton>
                           )}
                         </Stack>
-                      </TableCell>
+                      </RowActionsMenu></TableCell>
                     </TableRow>
                   ))}
                   {(data.events || []).length === 0 && <TableRow><TableCell colSpan={6} align="center">No alert events triggered.</TableCell></TableRow>}

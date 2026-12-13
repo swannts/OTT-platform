@@ -44,6 +44,7 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchSecurityGovernanceOverview, selectGovernance } from 'src/store/slices/governanceSlice';
 import { securityGovernanceApi } from './securityGovernance.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const SECURITY_GOVERNANCE_TABS = ['cases', 'temporary-permissions', 'delegations', 'sessions', 'access-reviews'];
 const CaseSchema = zod.object({
@@ -446,7 +447,7 @@ export function SecurityGovernancePage() {
                           <TableCell><StatusChip status={c.severity} /></TableCell>
                           <TableCell>{c.summary}</TableCell>
                           <TableCell><StatusChip status={c.status} /></TableCell>
-                          <TableCell>
+                          <TableCell><RowActionsMenu>
                             <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                               {canApproveSecurity && c.status === 'open' && <ActionButton action="review" onClick={() => { setCaseTransition({ id: c.id, status: 'investigating' }); setCaseTransitionNote(''); }}>Investigate</ActionButton>}
                               {canApproveSecurity && ['open', 'investigating'].includes(c.status) && <>
@@ -455,7 +456,7 @@ export function SecurityGovernancePage() {
                               </>}
                               <ActionButton action="history" onClick={() => showCaseHistory(c.id)}>{caseHistoryId === c.id ? 'Hide history' : 'History'}</ActionButton>
                             </Stack>
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {securityCases.length === 0 && <TableRow><TableCell colSpan={5} align="center">No security cases match these filters.</TableCell></TableRow>}
@@ -493,7 +494,7 @@ export function SecurityGovernancePage() {
                         <TableCell>{tp.permission}</TableCell>
                         <TableCell>{tp.expires_at}</TableCell>
                         <TableCell><StatusChip status={tp.status} /></TableCell>
-                        <TableCell>{tp.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await securityGovernanceApi.approveTempPermission(tp.id); await load(); }}>Approve</ActionButton>}</TableCell>
+                        <TableCell><RowActionsMenu>{tp.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await securityGovernanceApi.approveTempPermission(tp.id); await load(); }}>Approve</ActionButton>}</RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {(data?.temporary_permissions || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No temporary permissions.</TableCell></TableRow>}
@@ -540,7 +541,7 @@ export function SecurityGovernancePage() {
                         <TableCell>{s.email}</TableCell>
                         <TableCell>{s.name}</TableCell>
                         <TableCell>{s.last_used_at || s.created_at}</TableCell>
-                        <TableCell><ActionButton action="revoke" onClick={async () => { await securityGovernanceApi.revokeSession(s.id); await load(); }}>Revoke</ActionButton></TableCell>
+                        <TableCell><RowActionsMenu><ActionButton action="revoke" onClick={async () => { await securityGovernanceApi.revokeSession(s.id); await load(); }}>Revoke</ActionButton></RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {(data?.active_staff_sessions || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No active staff sessions.</TableCell></TableRow>}
@@ -637,7 +638,7 @@ export function SecurityGovernancePage() {
                             </Stack>
                           </TableCell>
                           <TableCell>{ar.snapshot_role_count ?? '—'} roles · {ar.snapshot_permission_count ?? '—'} permissions<Typography variant="caption" display="block" color="text.secondary">{ar.snapshot_hash ? `SHA-256 ${ar.snapshot_hash.slice(0, 12)}…` : 'Legacy review without snapshot'}</Typography></TableCell>
-                          <TableCell>
+                          <TableCell><RowActionsMenu>
                             {ar.notes}
                             {ar.remediation_status === 'pending_remediation' && canApprove && Number(ar.subject_staff_id) !== Number(user?.id) && (
                               <Box sx={{ mt: 0.75 }}>
@@ -659,7 +660,7 @@ export function SecurityGovernancePage() {
                                 </ActionButton>
                               </Box>
                             )}
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                           <TableCell>{ar.reviewed_at}</TableCell>
                         </TableRow>
                       ))}

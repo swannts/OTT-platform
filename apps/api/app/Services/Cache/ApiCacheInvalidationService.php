@@ -85,7 +85,7 @@ class ApiCacheInvalidationService
         $this->invalidateDomain(
             'banner_data_cache_version',
             ['entertainment_data_v3_*', 'entertainment_data_v3_*_v*'],
-            false,
+            true,
             'banner data'
         );
     }

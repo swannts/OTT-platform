@@ -16,7 +16,7 @@ final class VideoCatalogRepository implements VideoCatalogRepositoryInterface
 {
     public function paginateVideos(array $filters): LengthAwarePaginator
     {
-        $query = Video::query()->where('type', 'video')->with('plan:id,name,level');
+        $query = Video::query()->where('type', 'video')->with(['plan:id,name,level', 'genres:id,name,name_bn,status']);
 
         if (! empty($filters['search'])) {
             $term = '%'.addcslashes((string) $filters['search'], '%_\\').'%';

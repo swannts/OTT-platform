@@ -50,8 +50,14 @@ $app = require_once __DIR__.'/../bootstrap/app.php';
 
 $kernel = $app->make(Kernel::class);
 
-$response = $kernel->handle(
-    $request = Request::capture()
-)->send();
+$response = $kernel->handle($request = Request::capture());
+
+// Prevent incidental output during bootstrap from corrupting streamed bodies
+// such as HLS playlists, where #EXTM3U must be the first response bytes.
+if (ob_get_level() > 0) {
+    ob_clean();
+}
+
+$response->send();
 
 $kernel->terminate($request, $response);

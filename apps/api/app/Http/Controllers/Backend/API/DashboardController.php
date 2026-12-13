@@ -402,9 +402,6 @@ public function getTrandingData(Request $request)
         $cacheVersion = Cache::get($cacheVersionKey, 0);
         $versionedCacheKey = $cacheKey . '_v' . $cacheVersion;
         
-        // Also clear the non-versioned key if it exists (for backward compatibility)
-        Cache::forget($cacheKey);
-        
         $ttl = 300; // 5 minutes cache
 
         $result = cacheApiResponse($versionedCacheKey, $ttl, function() use ($type, $user_id, $profile_id, $device_type, $is_restricted, $request) {

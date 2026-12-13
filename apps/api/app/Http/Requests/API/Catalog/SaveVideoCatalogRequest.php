@@ -33,6 +33,8 @@ abstract class SaveVideoCatalogRequest extends FormRequest
             'access_duration' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:3650'],
             'discount' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:99'],
             'available_for' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:3650'],
+            'genre_ids' => ['sometimes', 'array', 'max:20'],
+            'genre_ids.*' => ['required', 'string', 'distinct', Rule::exists('genres', 'id')->where('status', 1)->whereNull('deleted_at')],
         ];
     }
 }

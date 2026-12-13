@@ -2,6 +2,7 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { api } from '@/lib/api';
+import { ApiRequestError } from '@/lib/http/api-client';
 import { ContentDetails, EpisodeItem } from '@/types';
 import { TvShowDetailSection } from '@/features/tv-shows';
 
@@ -43,7 +44,18 @@ async function getTvShowData(id: string): Promise<{ show: ContentDetails; episod
       show = showData;
     }
   } catch (err) {
-    console.error(`Failed to fetch tvshow ${id} on server:`, err);
+    const expectedNotFound = err instanceof ApiRequestError && (
+      err.status === 404 || /(?:tv\s*show|tvshow|content) not found/i.test(err.message)
+    );
+    if (!expectedNotFound) {
+      console.error(`Failed to fetch tvshow ${id} on server:`, err);
+    }
+  }
+
+  // A missing show is handled by the route's notFound() call. Avoid making a
+  // second request for episodes when the parent resource does not exist.
+  if (!show) {
+    return null;
   }
 
   try {
@@ -68,10 +80,6 @@ async function getTvShowData(id: string): Promise<{ show: ContentDetails; episod
     }
   } catch (err) {
     console.error(`Failed to fetch episodes for ${id}:`, err);
-  }
-
-  if (!show) {
-    return null;
   }
 
   return { show, episodes };

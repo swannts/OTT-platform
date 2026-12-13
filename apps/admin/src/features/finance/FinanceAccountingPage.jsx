@@ -30,6 +30,7 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchAccountingOverview, selectFinance } from 'src/store/slices/financeSlice';
 import { accountingApi } from './accounting.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 function formatMinor(minor, currency = 'BDT') {
   const amount = Number(minor || 0) / 100;
@@ -282,11 +283,11 @@ export function FinanceAccountingPage() {
                         <TableCell>{formatMinor(b.total_net_minor, b.currency)}</TableCell>
                         <TableCell>{b.matched_count} / {b.mismatch_count}</TableCell>
                         <TableCell><StatusChip status={b.status} /></TableCell>
-                        <TableCell>
+                        <TableCell><RowActionsMenu>
                           {b.status !== 'posted' && (
                             <ActionButton action="post" onClick={async () => { await accountingApi.postSettlement(b.id); await loadAll(); }}>Post to GL</ActionButton>
                           )}
-                        </TableCell>
+                        </RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {settlements.length === 0 && <TableRow><TableCell colSpan={8} align="center">No settlement batches imported.</TableCell></TableRow>}
@@ -358,14 +359,14 @@ export function FinanceAccountingPage() {
                           <TableCell>{formatMinor(d.total_minor, d.currency)}</TableCell>
                           <TableCell>{formatMinor(d.settled_minor, d.currency)}</TableCell>
                           <TableCell><StatusChip status={d.status} /></TableCell>
-                          <TableCell>
+                          <TableCell><RowActionsMenu>
                             {d.status === 'pending_approval' && (
                               <ActionButton action="approve" onClick={async () => { await accountingApi.reviewDocument(d.id, { decision: 'approve', note: 'Approved' }); await loadAll(); }}>Approve</ActionButton>
                             )}
                             {d.status === 'approved' && (
                               <ActionButton action="settle" onClick={async () => { await accountingApi.settleDocument(d.id, { amount_minor: Number(d.total_minor) - Number(d.settled_minor) }); await loadAll(); }}>Settle</ActionButton>
                             )}
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {documents.length === 0 && <TableRow><TableCell colSpan={7} align="center">No AP/AR documents.</TableCell></TableRow>}

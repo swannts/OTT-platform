@@ -35,6 +35,7 @@ import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const EMPTY_LICENSOR = {
   legal_name: '', display_name: '', country_code: '', primary_contact_name: '',
@@ -338,11 +339,11 @@ export function ContentAcquisitionPage() {
                   <TableCell>{(item.territory_codes || []).join(', ') || 'Territory not proposed'}</TableCell>
                   <TableCell>{item.proposed_rights_start_date || 'Open'} – {item.proposed_rights_end_date || 'Open'}</TableCell>
                   <TableCell><Stack spacing={0.5}><StatusChip status={item.stage} />{item.decision_reason && <Typography variant="caption" color="text.secondary">{item.decision_reason}</Typography>}</Stack></TableCell>
-                  <TableCell><Stack direction="row" spacing={0.5}>
+                  <TableCell><RowActionsMenu><Stack direction="row" spacing={0.5}>
                     {canManage && ['draft', 'rejected'].includes(item.stage) && <><ActionButton action="edit" onClick={() => openOpportunity(item)}>Edit</ActionButton><ActionButton action="submit" onClick={() => submitOpportunity(item)} disabled={busy}>Submit</ActionButton></>}
                     {canApprove && item.stage === 'in_review' && <><ActionButton action="review" onClick={() => { setDecisionTarget(item); decisionMethods.reset({ decision: 'approved_to_negotiate', reason: '' }); }}>Review</ActionButton></>}
                     {item.stage === 'approved_to_negotiate' && <ActionButton action="history" onClick={() => openNegotiations(item)}>Negotiation history</ActionButton>}
-                  </Stack></TableCell>
+                  </Stack></RowActionsMenu></TableCell>
                 </TableRow>)}
                 {!opportunities.length && <TableRow><TableCell colSpan={6} align="center">No acquisition opportunities match this search.</TableCell></TableRow>}
               </TableBody>
@@ -356,7 +357,7 @@ export function ContentAcquisitionPage() {
             {canManage && <Button variant="outlined" onClick={() => openLicensor()}>Add licensor</Button>}
           </Stack>
           <TableContainer><Table size="small"><TableHead><TableRow><TableCell>Licensor</TableCell><TableCell>Country</TableCell><TableCell>Primary contact</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
-            <TableBody>{licensors.map((licensor) => <TableRow key={licensor.id} hover><TableCell><Typography variant="subtitle2">{licensor.display_name || licensor.legal_name}</Typography>{licensor.display_name && <Typography variant="caption" color="text.secondary">{licensor.legal_name}</Typography>}</TableCell><TableCell>{licensor.country_code || '—'}</TableCell><TableCell>{licensor.primary_contact_name || '—'}<Typography variant="caption" display="block" color="text.secondary">{licensor.primary_contact_email || licensor.primary_contact_phone || ''}</Typography></TableCell><TableCell><StatusChip status={licensor.status} /></TableCell><TableCell><Stack direction="row" spacing={0.5}><ActionButton action="analytics" onClick={() => setAnalyticsTarget(licensor)}>Analytics</ActionButton>{canManage && <ActionButton action="edit" onClick={() => openLicensor(licensor)}>Edit</ActionButton>}</Stack></TableCell></TableRow>)}
+            <TableBody>{licensors.map((licensor) => <TableRow key={licensor.id} hover><TableCell><Typography variant="subtitle2">{licensor.display_name || licensor.legal_name}</Typography>{licensor.display_name && <Typography variant="caption" color="text.secondary">{licensor.legal_name}</Typography>}</TableCell><TableCell>{licensor.country_code || '—'}</TableCell><TableCell>{licensor.primary_contact_name || '—'}<Typography variant="caption" display="block" color="text.secondary">{licensor.primary_contact_email || licensor.primary_contact_phone || ''}</Typography></TableCell><TableCell><StatusChip status={licensor.status} /></TableCell><TableCell><RowActionsMenu><Stack direction="row" spacing={0.5}><ActionButton action="analytics" onClick={() => setAnalyticsTarget(licensor)}>Analytics</ActionButton>{canManage && <ActionButton action="edit" onClick={() => openLicensor(licensor)}>Edit</ActionButton>}</Stack></RowActionsMenu></TableCell></TableRow>)}
               {!licensors.length && <TableRow><TableCell colSpan={5} align="center">No licensors match this search.</TableCell></TableRow>}
             </TableBody></Table></TableContainer>
         </Card>

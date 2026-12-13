@@ -11,6 +11,7 @@ export interface HomeInitialData {
   popularMovies: MediaItem[];
   payPerView: MediaItem[];
   tvShows: MediaItem[];
+  standaloneVideos: MediaItem[];
   liveChannels: LiveChannel[];
   homepageConfig: HomepageConfig;
 }
@@ -24,6 +25,7 @@ async function loadHomeInitialData(locale: 'en' | 'bn'): Promise<{ data: HomeIni
     popularMovies: [],
     payPerView: [],
     tvShows: [],
+    standaloneVideos: [],
     liveChannels: [],
     homepageConfig: { sections: [], premium_card: { enabled: false, title: '', description: '', image_url: '', cta: '', url: '' }, latest_movies: [] },
   };
@@ -35,23 +37,25 @@ async function loadHomeInitialData(locale: 'en' | 'bn'): Promise<{ data: HomeIni
       .then((value) => ({ status: 'fulfilled', value }) as const)
       .catch((reason: unknown) => ({ status: 'rejected', reason }) as const);
 
-    const [dashRes, liveRes, tvShowsRes, configRes] = await Promise.allSettled([
+    const [dashRes, liveRes, tvShowsRes, videosRes, configRes] = await Promise.allSettled([
       api.getDashboard(undefined, locale),
       api.getLiveTvDashboard(undefined, locale),
       api.getTvShows({ page: 1 }, undefined, locale),
+      api.getVideos(1, 100),
       api.getHomepageConfig(undefined, locale),
     ]);
 
     complete =
       bannerRes.status === 'fulfilled' &&
       bannerRes.value != null &&
-      bannerRes.value.length > 0 &&
       dashRes.status === 'fulfilled' &&
       dashRes.value != null &&
       liveRes.status === 'fulfilled' &&
       liveRes.value != null &&
       tvShowsRes.status === 'fulfilled' &&
       tvShowsRes.value != null &&
+      videosRes.status === 'fulfilled' &&
+      videosRes.value != null &&
       configRes.status === 'fulfilled';
 
     if (configRes.status === 'fulfilled' && configRes.value) result.homepageConfig = configRes.value;
@@ -105,6 +109,16 @@ async function loadHomeInitialData(locale: 'en' | 'bn'): Promise<{ data: HomeIni
           ? response.data
           : [];
       if (shows.length > 0) result.tvShows = shows.map(normalizeMediaItem);
+    }
+
+    if (videosRes.status === 'fulfilled' && videosRes.value) {
+      const response = videosRes.value;
+      const videos = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.data)
+          ? response.data
+          : [];
+      result.standaloneVideos = videos.map((video) => ({ ...normalizeMediaItem(video), type: 'video' }));
     }
 
     if (liveRes.status === 'fulfilled' && liveRes.value) {
@@ -164,11 +178,11 @@ class UncacheableHomeDataError extends Error {
 
 const getCachedHomeInitialData = unstable_cache(async (locale: 'en' | 'bn') => {
   const { data, complete } = await loadHomeInitialData(locale);
-  const hasCatalogData = [data.banners, data.top10, data.latestMovies, data.popularMovies, data.payPerView, data.tvShows, data.liveChannels]
-    .some((section) => section.length > 0);
-  if (!complete || !hasCatalogData) throw new UncacheableHomeDataError(data);
+  // A successful empty catalog is a valid state. Cache it so an earlier
+  // populated homepage cannot remain stale after catalog content is removed.
+  if (!complete) throw new UncacheableHomeDataError(data);
   return data;
-}, ['home-initial-data-v9'], {
+}, ['home-initial-data-v10'], {
   revalidate: 60,
   tags: ['home-initial-data', 'dashboard-detail', 'banner-data-home', 'livetv-dashboard'],
 });

@@ -21,8 +21,9 @@ final class ListContentWorkflowQueueRequest extends FormRequest
     {
         return [
             'status' => ['sometimes', 'in:in_review,approved'],
-            'content_type' => ['sometimes', 'in:entertainment,video,episode'],
+            'content_type' => ['sometimes', 'in:all,entertainment,video,episode'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'search' => ['sometimes', 'string', 'max:120'],
         ];
     }
 }

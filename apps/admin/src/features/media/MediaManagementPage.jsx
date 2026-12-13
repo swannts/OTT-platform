@@ -5,12 +5,15 @@ import { useUrlTabs } from 'src/hooks/use-url-tabs';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 
 import { DashboardContent } from 'src/layouts/dashboard';
 import { useAuthContext } from 'src/auth/hooks';
+import { Iconify } from 'src/components/iconify';
 import { MediaLibrary } from './components/MediaLibrary';
 import { MediaOverview } from './components/MediaOverview';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
@@ -31,7 +34,7 @@ const TABS = [
   { id: 'overview', label: 'Overview', permission: 'media.view' },
   { id: 'library', label: 'Media library', permission: 'media.view' },
   { id: 'artwork', label: 'Artwork', permission: 'media.view' },
-  { id: 'uploads', label: 'Upload manager', permission: 'media.upload' },
+  { id: 'uploads', label: 'Upload videos', permission: 'media.upload' },
   { id: 'processing', label: 'Processing queue', permission: 'media.view' },
   { id: 'quality', label: 'Quality control', permission: 'media.quality.review' },
   { id: 'replacements', label: 'Replacement approvals', permission: 'media.quality.review' },
@@ -47,7 +50,7 @@ export function MediaManagementPage() {
   const permissions = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
   const visibleTabs = useMemo(() => TABS.filter(({ id, permission }) => permissions.has(permission) && (id !== 'quality' || permissions.has('media.quality.review'))), [permissions]);
   const visibleTabIds = useMemo(() => visibleTabs.map(({ id }) => id), [visibleTabs]);
-  const { value: activeTab, onChange: handleTabChange } = useUrlTabs('/dashboard/media', visibleTabIds, visibleTabIds[0]);
+  const { value: activeTab, onChange: handleTabChange, setValue: setActiveTab } = useUrlTabs('/dashboard/media', visibleTabIds, visibleTabIds[0]);
   const canRetry = permissions.has('media.transcode.retry');
   const canArchive = permissions.has('media.delete');
   const canManageProcessing = permissions.has('media.processing.manage');
@@ -60,7 +63,7 @@ export function MediaManagementPage() {
     overview: <MediaOverview />,
     library: <MediaLibrary canDelete={canArchive} canRetry={canRetry} canShareSearches={canShareSearches} />,
     artwork: <MediaArtworkPanel canUpload={canUpload} />,
-    processing: <MediaProcessingQueue canManage={canManageProcessing} />,
+    processing: <MediaProcessingQueue canManage={canManageProcessing} canRetry={canRetry} />,
     quality: <MediaQualityQueue />,
     replacements: <MediaReplacementApprovals canApprove={canApproveReplacements} />,
     tracks: <AudioSubtitleAssets />,
@@ -76,12 +79,17 @@ export function MediaManagementPage() {
 
   return (
     <DashboardContent>
-      <Box sx={{ mb: 3 }}>
-        <Typography variant="h4">Media operations</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
-          Manage private media assets, processing, quality review, storage, and recovery.
-        </Typography>
-      </Box>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ mb: 3 }}>
+        <Box>
+          <Typography variant="h4">Media operations</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
+            Manage private media assets, processing, quality review, storage, and recovery.
+          </Typography>
+        </Box>
+        {canUpload && <Button variant="contained" startIcon={<Iconify icon="solar:upload-bold" />} onClick={() => setActiveTab('uploads')}>
+          Upload video
+        </Button>}
+      </Stack>
       <Box sx={{ mb: 3 }}><SectionAnalyticsSummary domain="media" /></Box>
       <Tabs
         value={activeTab}

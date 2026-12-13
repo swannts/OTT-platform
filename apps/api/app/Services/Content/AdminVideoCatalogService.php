@@ -44,8 +44,10 @@ final class AdminVideoCatalogService implements AdminVideoCatalogServiceInterfac
     {
         $this->authorizeMediaAssetAssignment($actor, $data);
         $this->validateAccessRequirements($data);
+        $genreIds = $data['genre_ids'] ?? [];
+        unset($data['genre_ids']);
 
-        $video = DB::transaction(function () use ($actor, $data): Video {
+        $video = DB::transaction(function () use ($actor, $data, $genreIds): Video {
             $this->assertReadyMediaAsset($data['media_asset_id'] ?? null);
             $video = new Video();
             $video->forceFill($data + [
@@ -55,19 +57,20 @@ final class AdminVideoCatalogService implements AdminVideoCatalogServiceInterfac
                 'updated_by' => $actor->getKey(),
             ]);
             $video->save();
+            $video->genres()->sync($genreIds);
             $this->audit->record($actor, 'video.draft.created', Video::class, $video->getKey(), null, $this->auditSummary($video));
 
             return $video;
         });
 
-        return $video->load('plan:id,name,level');
+        return $video->load(['plan:id,name,level', 'genres:id,name,name_bn,status']);
     }
 
     public function getVideo(Video $video): Video
     {
         abort_unless($video->type === 'video', 404);
 
-        return $video->load('plan:id,name,level');
+        return $video->load(['plan:id,name,level', 'genres:id,name,name_bn,status']);
     }
 
     public function updateVideo(User $actor, Video $video, array $data): Video
@@ -76,8 +79,11 @@ final class AdminVideoCatalogService implements AdminVideoCatalogServiceInterfac
         abort_if((bool) $video->status, 409, 'Published videos must be changed through a reviewed content revision.');
         $this->authorizeMediaAssetAssignment($actor, $data);
         $this->validateAccessRequirements($data, $video);
+        $hasGenreIds = array_key_exists('genre_ids', $data);
+        $genreIds = $data['genre_ids'] ?? [];
+        unset($data['genre_ids']);
 
-        DB::transaction(function () use ($actor, $video, $data): void {
+        DB::transaction(function () use ($actor, $video, $data, $hasGenreIds, $genreIds): void {
             $locked = $this->videos->findForUpdate($video->getKey());
             if (array_key_exists('media_asset_id', $data)) {
                 $this->assertReadyMediaAsset($data['media_asset_id']);
@@ -88,10 +94,13 @@ final class AdminVideoCatalogService implements AdminVideoCatalogServiceInterfac
 
             $before = $this->auditSummary($locked);
             $locked->forceFill($data + ['updated_by' => $actor->getKey()])->save();
+            if ($hasGenreIds) {
+                $locked->genres()->sync($genreIds);
+            }
             $this->audit->record($actor, 'video.draft.updated', Video::class, $locked->getKey(), $before, $this->auditSummary($locked));
         });
 
-        return $video->fresh()->load('plan:id,name,level');
+        return $video->fresh()->load(['plan:id,name,level', 'genres:id,name,name_bn,status']);
     }
 
     public function deleteVideo(User $actor, Video $video): mixed

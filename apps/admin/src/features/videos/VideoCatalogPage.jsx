@@ -1,8 +1,8 @@
 'use client';
 
 import { z as zod } from 'zod';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 
@@ -20,7 +20,6 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
-import Slider from '@mui/material/Slider';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -29,13 +28,12 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { Iconify } from 'src/components/iconify';
-import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
-import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/image-crop-viewport';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
@@ -45,11 +43,13 @@ import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearCatalogErrors, fetchVideos, selectCatalog } from 'src/store/slices/catalogSlice';
 import { videoCatalogApi } from './videoCatalog.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
+import { ArtworkField } from 'src/components/upload/artwork-field';
 
 const emptyForm = {
   name: '', name_bn: '', short_desc: '', description: '', description_bn: '', poster_url: '',
   poster_tv_url: '', thumbnail_url: '', duration: '', release_date: '', access: 'free', plan_id: '',
-  media_asset_id: '',
+  media_asset_id: '', genres: [],
   IMDb_rating: '', content_rating: '', is_restricted: false, price: '', available_for: '',
   purchase_type: 'rental', access_duration: '', discount: '',
 };
@@ -64,6 +64,7 @@ const VideoDraftSchema = zod.object({
   short_desc: zod.string().max(1000).optional().default(''),
   description: zod.string().optional().default(''),
   description_bn: zod.string().optional().default(''),
+  genres: zod.array(zod.any()).optional().default([]),
   poster_url: zod.string().optional().default(''),
   poster_tv_url: zod.string().optional().default(''),
   thumbnail_url: zod.string().optional().default(''),
@@ -99,151 +100,58 @@ const VideoDraftSchema = zod.object({
 
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-const artworkRatios = [
-  { label: 'Website card · 16:10', value: '16:10', ratio: 1.6 },
-  { label: 'Poster rail · 2:3', value: '2:3', ratio: 2 / 3 },
-  { label: 'Square · 1:1', value: '1:1', ratio: 1 },
-  { label: 'Original', value: 'original', ratio: null },
-];
-
-function ArtworkField({ label, value, onChange, onUpload, uploading, disabled }) {
-  const [failedUrl, setFailedUrl] = useState('');
-  const [localCropSource, setLocalCropSource] = useState('');
-  const pendingLocalUpload = useRef(false);
-  const previousValue = useRef(value);
-  const [cropOpen, setCropOpen] = useState(false);
-  const [zoom, setZoom] = useState(1);
-  const [focus, setFocus] = useState([50, 50]);
-  const [cropBusy, setCropBusy] = useState(false);
-  const [cropError, setCropError] = useState('');
-  const [filePickerOpen, setFilePickerOpen] = useState(false);
-  const cropMethods = useForm({ defaultValues: { cropRatio: '16:10' } });
-  const cropRatio = cropMethods.watch('cropRatio');
-  const imageFailed = Boolean(value && failedUrl === value);
-  const selectedRatio = artworkRatios.find((ratio) => ratio.value === cropRatio) || artworkRatios[0];
+function DuplicateTitleWarning({ control, enabled, editingId }) {
+  const title = useWatch({ control, name: 'name' });
+  const titleBn = useWatch({ control, name: 'name_bn' });
+  const [matches, setMatches] = useState([]);
+  const [checkError, setCheckError] = useState('');
 
   useEffect(() => {
-    setZoom(1);
-    setFocus([50, 50]);
-  }, [cropRatio]);
+    if (!enabled) return undefined;
 
-  useEffect(() => () => {
-    if (localCropSource) URL.revokeObjectURL(localCropSource);
-  }, [localCropSource]);
+    const normalizedTitle = (title || '').trim();
+    const normalizedTitleBn = (titleBn || '').trim();
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setMatches([]);
+      setCheckError('');
+      if (normalizedTitle.length < 3 && normalizedTitleBn.length < 3) return;
 
-  useEffect(() => {
-    if (previousValue.current === value) return;
-    previousValue.current = value;
-    if (pendingLocalUpload.current) pendingLocalUpload.current = false;
-    else setLocalCropSource('');
-  }, [value]);
-
-  const applyCrop = async () => {
-    setCropError('');
-    setCropBusy(true);
-    try {
-      const image = new Image();
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = () => reject(new Error('This image could not be loaded for cropping.'));
-        image.src = getCropCanvasSource(localCropSource || value);
+      rbacApi.contentDuplicates({
+        content_type: 'video',
+        title: normalizedTitle.length >= 3 ? normalizedTitle : undefined,
+        title_bn: normalizedTitleBn.length >= 3 ? normalizedTitleBn : undefined,
+        exclude_id: editingId,
+      }).then((response) => {
+        if (active) setMatches(response.data || []);
+      }).catch((cause) => {
+        if (active) setCheckError(cause?.response?.data?.message || 'Possible duplicate titles could not be checked.');
       });
+    }, 500);
 
-      const sourceRatio = image.naturalWidth / image.naturalHeight;
-      const targetRatio = selectedRatio.ratio || sourceRatio;
-      const baseWidth = sourceRatio > targetRatio ? image.naturalHeight * targetRatio : image.naturalWidth;
-      const baseHeight = sourceRatio > targetRatio ? image.naturalHeight : image.naturalWidth / targetRatio;
-      const cropWidth = baseWidth / zoom;
-      const cropHeight = baseHeight / zoom;
-      const sourceX = (image.naturalWidth - cropWidth) * (focus[0] / 100);
-      const sourceY = (image.naturalHeight - cropHeight) * (focus[1] / 100);
-      const outputWidth = targetRatio < 1 ? 1000 : 1600;
-      const outputHeight = Math.round(outputWidth / targetRatio);
-      const canvas = document.createElement('canvas');
-      canvas.width = outputWidth;
-      canvas.height = outputHeight;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Image crop is not supported by this browser.');
-      context.drawImage(image, sourceX, sourceY, cropWidth, cropHeight, 0, 0, outputWidth, outputHeight);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-      if (!blob) throw new Error('The cropped image could not be created.');
-      const file = new File([blob], `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-artwork.jpg`, { type: 'image/jpeg' });
-      const uploaded = await onUpload(file);
-      if (uploaded) {
-        setCropOpen(false);
-        setLocalCropSource('');
-      }
-      else setCropError('The cropped image could not be uploaded. Check the page message and try again.');
-    } catch (error) {
-      setCropError(error.message || 'Cropping failed. For remote images, use an image host that allows browser access or upload the file first.');
-    } finally {
-      setCropBusy(false);
-    }
-  };
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [enabled, editingId, title, titleBn]);
 
   return (
-    <Grid item xs={12} md={6}>
-      <Card variant="outlined" sx={{ p: 1.5, height: '100%', borderRadius: 2 }}>
-        <Stack direction="row" spacing={1.5} alignItems="stretch">
-          <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="subtitle2">{label}</Typography>
-            <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button size="small" variant="outlined" disabled={disabled || uploading} onClick={() => setFilePickerOpen(true)}>
-                {uploading ? 'Uploading…' : 'Upload image'}
-              </Button>
-              <Button size="small" startIcon={<Iconify icon="solar:crop-minimalistic-line-duotone" />} disabled={!value || imageFailed || disabled || uploading} onClick={() => { setCropError(''); setCropOpen(true); }}>Adjust for visitor site</Button>
-              {value && <Button size="small" color="error" disabled={disabled || uploading || cropBusy} onClick={() => {
-                setLocalCropSource('');
-                setFailedUrl('');
-                setCropError('');
-                onChange({ target: { value: '' } });
-              }}>Remove photo</Button>}
-            </Stack>
-            <Typography variant="caption" color="text.secondary">Landscape cards and portrait rails use different crops.</Typography>
+    <>
+      {checkError && <Alert severity="info">{checkError}</Alert>}
+      {matches.length > 0 && (
+        <Alert severity="warning">
+          <Stack spacing={0.5}>
+            <Typography variant="subtitle2">Possible matching catalog titles</Typography>
+            {matches.map((match) => (
+              <Typography key={`${match.content_type}:${match.id}`} variant="body2">
+                {match.name}{match.name_bn ? ` · ${match.name_bn}` : ''} — {humanize(match.type || match.content_type)} · {match.status ? 'Published' : 'Draft'} · {match.content_type} #{match.id}
+              </Typography>
+            ))}
+            <Typography variant="caption">Review these matches before saving. Similar titles are advisory and do not block distinct content.</Typography>
           </Stack>
-          <Box sx={{ width: { xs: 96, sm: 112 }, aspectRatio: '16 / 10', flexShrink: 0, alignSelf: 'center', display: 'grid', placeItems: 'center', overflow: 'hidden', bgcolor: 'action.hover', borderRadius: 1.5, border: 1, borderColor: 'divider' }}>
-            {(localCropSource || value) && !imageFailed ? <Box component="img" src={localCropSource || value} alt={`${label} preview`} onError={() => setFailedUrl(value)} sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} /> : <Typography variant="caption" color="text.secondary" textAlign="center" sx={{ px: 1 }}>{imageFailed ? 'Image unavailable' : 'No image'}</Typography>}
-          </Box>
-        </Stack>
-      </Card>
-
-      <Dialog open={cropOpen} onClose={() => !cropBusy && setCropOpen(false)} fullWidth maxWidth="sm">
-        <Form methods={cropMethods} onSubmit={(event) => event.preventDefault()}>
-          <DialogTitle>Adjust {label.toLowerCase()} for visitor cards</DialogTitle>
-          <DialogContent>
-            <Stack spacing={2} sx={{ pt: 1 }}>
-              <Typography variant="body2" color="text.secondary">Choose a real website placement, then position and zoom the image. Applying uploads a new cropped image to this draft.</Typography>
-              <Field.Select name="cropRatio" size="small" label="Visitor placement">
-                {artworkRatios.map((ratio) => <MenuItem key={ratio.value} value={ratio.value}>{ratio.label}</MenuItem>)}
-              </Field.Select>
-              <ImageCropViewport source={localCropSource || value} aspectRatio={selectedRatio.ratio} zoom={zoom} focus={focus} onFocusChange={setFocus} disabled={cropBusy || uploading} />
-              <Box>
-                <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="caption">Zoom · {zoom.toFixed(1)}×</Typography><Button size="small" onClick={() => { setZoom(1); setFocus([50, 50]); }} disabled={cropBusy || uploading}>Reset</Button></Stack>
-                <Slider size="small" min={1} max={3} step={0.1} value={zoom} onChange={(_, next) => setZoom(next)} aria-label="Crop zoom" />
-              </Box>
-              {cropError && <Alert severity="error">{cropError}</Alert>}
-            </Stack>
-          </DialogContent>
-          <DialogActions sx={{ p: 2 }}>
-            <Button onClick={() => setCropOpen(false)} disabled={cropBusy}>Cancel</Button>
-            <Button variant="contained" onClick={applyCrop} disabled={cropBusy || uploading}>{cropBusy ? 'Applying crop…' : 'Apply crop'}</Button>
-          </DialogActions>
-        </Form>
-      </Dialog>
-      <AddFilesDialog open={filePickerOpen} onClose={() => setFilePickerOpen(false)} onUpload={(files) => {
-        const file = files[0];
-        setLocalCropSource(URL.createObjectURL(file));
-        pendingLocalUpload.current = true;
-        setFailedUrl('');
-        return onUpload(file).then((uploaded) => {
-          if (!uploaded) {
-            pendingLocalUpload.current = false;
-            setLocalCropSource('');
-            throw new Error('Image upload failed. Check the page message and try again.');
-          }
-        });
-      }} accept={{ 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'] }} maxSize={10 * 1024 * 1024} title={`Add ${label.toLowerCase()}`} description="JPG, PNG, or WebP · up to 10 MB · crop for visitor placements after upload" uploadLabel="Upload image" />
-    </Grid>
+        </Alert>
+      )}
+    </>
   );
 }
 
@@ -256,8 +164,10 @@ export function VideoCatalogPage() {
   const canDelete = hasPermission(user, PERMISSIONS.CONTENT_DELETE);
   const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
   const canAccessMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) || hasPermission(user, PERMISSIONS.MEDIA_UPLOAD);
+  const canUploadMedia = hasPermission(user, PERMISSIONS.MEDIA_UPLOAD);
   const canAttachMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) && hasPermission(user, PERMISSIONS.MEDIA_UPDATE);
   const [mediaAssets, setMediaAssets] = useState([]);
+  const [genreOptions, setGenreOptions] = useState([]);
   const [applied, setApplied] = useState({});
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -271,8 +181,6 @@ export function VideoCatalogPage() {
   const [artworkUploading, setArtworkUploading] = useState({});
   const [editing, setEditing] = useState(null);
   const [analyticsVideo, setAnalyticsVideo] = useState(null);
-  const [duplicateMatches, setDuplicateMatches] = useState([]);
-  const [duplicateCheckError, setDuplicateCheckError] = useState('');
   const videos = videosPayload?.data || [];
   const plans = videosPayload?.plans || [];
   const meta = videosPayload?.meta || { current_page: page + 1, last_page: 1, per_page: pageSize, total: 0 };
@@ -282,8 +190,6 @@ export function VideoCatalogPage() {
   const filterMethods = useForm({ defaultValues: { status: '', access: '', media_source: '', artwork: '', review_status: '', sort_by: '' } });
   const editorMethods = useForm({ resolver: zodResolver(VideoDraftSchema), defaultValues: emptyForm });
 
-  const watchedName = editorMethods.watch('name');
-  const watchedNameBn = editorMethods.watch('name_bn');
   const watchedAccess = editorMethods.watch('access');
   const watchedPurchaseType = editorMethods.watch('purchase_type');
   const watchedMediaAssetId = editorMethods.watch('media_asset_id');
@@ -302,6 +208,15 @@ export function VideoCatalogPage() {
   }, [load]);
 
   useEffect(() => {
+    if (!canCreate && !canUpdate) return undefined;
+    let active = true;
+    videoCatalogApi.listGenres({ status: true, per_page: 100 })
+      .then((response) => { if (active) setGenreOptions(response?.data || []); })
+      .catch(() => { if (active) setGenreOptions([]); });
+    return () => { active = false; };
+  }, [canCreate, canUpdate]);
+
+  useEffect(() => {
     if (!canAttachMedia) return undefined;
     let active = true;
     Promise.all([
@@ -313,38 +228,12 @@ export function VideoCatalogPage() {
     return () => { active = false; };
   }, [canAttachMedia]);
 
-  useEffect(() => {
-    if (!editorOpen) return undefined;
-    const title = (watchedName || '').trim();
-    const titleBn = (watchedNameBn || '').trim();
-    if (title.length < 3 && titleBn.length < 3) {
-      setDuplicateMatches([]);
-      setDuplicateCheckError('');
-      return undefined;
-    }
-    setDuplicateMatches([]);
-    setDuplicateCheckError('');
-    let active = true;
-    const timer = window.setTimeout(() => {
-      rbacApi.contentDuplicates({
-        content_type: 'video',
-        title: title.length >= 3 ? title : undefined,
-        title_bn: titleBn.length >= 3 ? titleBn : undefined,
-        exclude_id: editing?.id,
-      }).then((response) => {
-        if (active) { setDuplicateMatches(response.data || []); setDuplicateCheckError(''); }
-      }).catch((cause) => {
-        if (active) { setDuplicateMatches([]); setDuplicateCheckError(cause.response?.data?.message || 'Possible duplicate titles could not be checked.'); }
-      });
-    }, 300);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [editorOpen, watchedName, watchedNameBn, editing]);
-
   const openCreate = () => { setEditing(null); editorMethods.reset(emptyForm); setEditorOpen(true); };
   const openEdit = (video) => {
     if (video.status !== 'draft') return;
     setEditing(video);
     const nextForm = { ...emptyForm, ...video };
+    nextForm.genres = video.genres || [];
     Object.keys(emptyForm).forEach((field) => {
       if (typeof emptyForm[field] === 'string') nextForm[field] = video[field] == null ? emptyForm[field] : String(video[field]);
     });
@@ -359,8 +248,8 @@ export function VideoCatalogPage() {
     setSaving(true);
     setError('');
     setNotice('');
-    const { media_asset_id: selectedAsset, ...editableFields } = data;
-    const payload = { ...editableFields, ...(canAttachMedia ? { media_asset_id: selectedAsset ? Number(selectedAsset) : null } : {}), plan_id: data.plan_id || null, price: data.price || null, available_for: data.available_for || null, access_duration: data.access_duration || null, discount: data.discount || null, purchase_type: data.access === 'pay-per-view' ? data.purchase_type : null, IMDb_rating: data.IMDb_rating || null };
+    const { media_asset_id: selectedAsset, genres: selectedGenres, ...editableFields } = data;
+    const payload = { ...editableFields, genre_ids: (selectedGenres || []).map((genre) => String(genre.id)), ...(canAttachMedia ? { media_asset_id: selectedAsset ? Number(selectedAsset) : null } : {}), plan_id: data.plan_id || null, price: data.price || null, available_for: data.available_for || null, access_duration: data.access_duration || null, discount: data.discount || null, purchase_type: data.access === 'pay-per-view' ? data.purchase_type : null, IMDb_rating: data.IMDb_rating || null };
     try {
       if (editing) await videoCatalogApi.update(editing.id, payload);
       else await videoCatalogApi.create(payload);
@@ -560,17 +449,17 @@ export function VideoCatalogPage() {
                   <>
                     {videos.map((video) => (
                       <TableRow key={video.id} hover>
-                        <TableCell><Stack direction="row" spacing={1.25} alignItems="center"><Avatar variant="rounded" src={video.poster_url || video.thumbnail_url || undefined} alt="" sx={{ width: 52, height: 64, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar><Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{video.name || 'Untitled video'}</Typography>{video.name_bn && <Typography variant="caption" color="text.secondary" display="block" noWrap>{video.name_bn}</Typography>}<Typography variant="caption" color="text.secondary">ID {video.id} · {video.duration || 'Duration not set'}</Typography></Box></Stack></TableCell>
+                        <TableCell><Stack direction="row" spacing={1.25} alignItems="center"><Avatar variant="rounded" src={video.poster_url || video.thumbnail_url || undefined} alt="" sx={{ width: 52, height: 64, bgcolor: 'action.hover' }}><Iconify icon="solar:videocamera-record-bold" /></Avatar><Box sx={{ minWidth: 0 }}><Typography variant="subtitle2" noWrap>{video.name || 'Untitled video'}</Typography>{video.name_bn && <Typography variant="caption" color="text.secondary" display="block" noWrap>{video.name_bn}</Typography>}<Typography variant="caption" color="text.secondary">ID {video.id} · {video.duration || 'Duration not set'}</Typography>{video.genres?.length > 0 && <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>{video.genres.map((genre) => <Chip key={genre.id} size="small" variant="outlined" label={genre.name_bn ? `${genre.name} / ${genre.name_bn}` : genre.name} />)}</Stack>}</Box></Stack></TableCell>
                         <TableCell><Typography variant="body2">{humanize(video.access)}</Typography>{video.access === 'paid' && <Typography variant="caption" color="text.secondary">{video.plan?.name || 'Plan not assigned'}</Typography>}{video.access === 'pay-per-view' && <Typography variant="caption" color="text.secondary">{video.price ? `${video.price} · ${humanize(video.purchase_type)} · ${video.purchase_type === 'rental' ? `${video.access_duration || '—'} rental days` : `${video.available_for || '—'} days available`}` : 'Price not set'}</Typography>}</TableCell>
                         <TableCell>{video.release_date || 'Unscheduled'}</TableCell>
                         <TableCell>{video.media_asset_id ? <ActionButton action="open" component={Link} href={`/dashboard/media/assets/${video.media_asset_id}`}>Asset #{video.media_asset_id}</ActionButton> : <Typography variant="caption" color="text.secondary">No asset linked</Typography>}</TableCell>
                         <TableCell><Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap><StatusChip status={video.status} label={humanize(video.status)} />{video.review_status && <StatusChip status={video.review_status} label={humanize(video.review_status)} />}</Stack></TableCell>
-                        <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                        <TableCell align="right"><RowActionsMenu><Stack direction="row" justifyContent="flex-end" spacing={0.5}>
                           <ActionButton action="analytics" onClick={() => setAnalyticsVideo(video)}>Analytics</ActionButton>
                           {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canUpdate && <ActionButton action="edit" onClick={() => openEdit(video)}>Edit</ActionButton>}
                           {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canSubmit && <ActionButton action="submit" onClick={() => submitForReview(video)}>Submit for review</ActionButton>}
                           {video.status === 'draft' && !['in_review', 'approved'].includes(video.review_status) && canDelete && <ActionButton action="delete" onClick={() => setDeleteTarget(video)}>Delete</ActionButton>}
-                        </Stack></TableCell>
+                        </Stack></RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {!videos.length && <TableRow><TableCell colSpan={6}><Stack alignItems="center" spacing={1} sx={{ py: 5 }}><Iconify icon="solar:videocamera-record-bold-duotone" width={40} /><Typography variant="subtitle1">No videos found</Typography><Typography variant="body2" color="text.secondary">Try clearing filters or create a new video draft.</Typography>{canCreate && <Button onClick={openCreate}>Create video draft</Button>}</Stack></TableCell></TableRow>}
@@ -592,15 +481,19 @@ export function VideoCatalogPage() {
               <Grid container spacing={1.5}>
                 <Grid item xs={12} md={6}><Field.Text name="name" label="Title *" inputProps={{ maxLength: 255 }} /></Grid>
                 <Grid item xs={12} md={6}><Field.Text name="name_bn" label="Title in Bangla" inputProps={{ maxLength: 255 }} /></Grid>
-                {duplicateCheckError && <Grid item xs={12}><Alert severity="info">{duplicateCheckError}</Alert></Grid>}
-                {duplicateMatches.length > 0 && <Grid item xs={12}><Alert severity="warning"><Stack spacing={0.5}><Typography variant="subtitle2">Possible matching catalog titles</Typography>{duplicateMatches.map((match) => <Typography key={`${match.content_type}:${match.id}`} variant="body2">{match.name}{match.name_bn ? ` · ${match.name_bn}` : ''} — {humanize(match.type || match.content_type)} · {match.status ? 'Published' : 'Draft'} · {match.content_type} #{match.id}</Typography>)}<Typography variant="caption">Review these matches before saving. Similar titles are advisory and do not block distinct content.</Typography></Stack></Alert></Grid>}
+                <Grid item xs={12}><DuplicateTitleWarning control={editorMethods.control} enabled={editorOpen} editingId={editing?.id} /></Grid>
                 <Grid item xs={12}><Field.Text name="short_desc" label="Short description" multiline minRows={2} inputProps={{ maxLength: 1000 }} /></Grid>
                 <Grid item xs={12} md={6}><Field.Text name="description" label="Description" multiline minRows={4} /></Grid>
                 <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description in Bangla" multiline minRows={4} /></Grid>
-                {canAttachMedia && <Grid item xs={12}><Field.Select name="media_asset_id" label="Ready source asset"><MenuItem value="">No source asset linked</MenuItem>{watchedMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedMediaAssetId)) && <MenuItem value={String(watchedMediaAssetId)}>Currently linked asset #{watchedMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · {asset.processing_provider || 'local'} · {asset.id}</MenuItem>)}</Field.Select><Typography variant="caption" color="text.secondary">Only ready video source assets are available. Linking a source does not publish the catalog draft.</Typography></Grid>}
-                <ArtworkField label="Poster" value={watchedPosterUrl} onChange={(event) => editorMethods.setValue('poster_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_url', file)} uploading={artworkUploading.poster_url} disabled={editing ? !canUpdate : !canCreate} />
-                <ArtworkField label="Thumbnail" value={watchedThumbnailUrl} onChange={(event) => editorMethods.setValue('thumbnail_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('thumbnail_url', file)} uploading={artworkUploading.thumbnail_url} disabled={editing ? !canUpdate : !canCreate} />
-                <ArtworkField label="TV poster" value={watchedPosterTvUrl} onChange={(event) => editorMethods.setValue('poster_tv_url', event.target.value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_tv_url', file)} uploading={artworkUploading.poster_tv_url} disabled={editing ? !canUpdate : !canCreate} />
+                <Grid item xs={12}><Field.Autocomplete name="genres" label="Islamic topics" placeholder="Choose one or more topics" multiple options={genreOptions} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} isOptionEqualToValue={(option, value) => option.id === value.id} /><Typography variant="caption" color="text.secondary">Choose every topic that fits. Categories help viewers discover Islamic content across the catalog.</Typography></Grid>
+                {canAttachMedia && <Grid item xs={12}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}><Field.Select name="media_asset_id" label="Ready source asset">
+                  <MenuItem value="">No source asset linked</MenuItem>
+                  {watchedMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedMediaAssetId)) && <MenuItem value={String(watchedMediaAssetId)}>Currently linked asset #{watchedMediaAssetId}</MenuItem>}
+                  {mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · {asset.processing_provider || 'local'} · {asset.id}</MenuItem>)}
+                </Field.Select>{canUploadMedia && <Button component={Link} href="/dashboard/media/uploads/" target="_blank" rel="noopener noreferrer" variant="outlined" sx={{ minHeight: 56, flexShrink: 0 }} startIcon={<Iconify icon="solar:upload-bold" />}>Upload video</Button>}</Stack><Typography variant="caption" color="text.secondary">Upload the source in Media → Upload manager. Once processing is complete, refresh this page and select the ready asset. Linking it does not publish this draft.</Typography></Grid>}
+                <ArtworkField label="Poster" value={watchedPosterUrl} onChange={(value) => editorMethods.setValue('poster_url', value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_url', file)} uploading={artworkUploading.poster_url} disabled={editing ? !canUpdate : !canCreate} />
+                <ArtworkField label="Thumbnail" value={watchedThumbnailUrl} onChange={(value) => editorMethods.setValue('thumbnail_url', value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('thumbnail_url', file)} uploading={artworkUploading.thumbnail_url} disabled={editing ? !canUpdate : !canCreate} />
+                <ArtworkField label="TV poster" value={watchedPosterTvUrl} onChange={(value) => editorMethods.setValue('poster_tv_url', value, { shouldDirty: true })} onUpload={(file) => uploadArtwork('poster_tv_url', file)} uploading={artworkUploading.poster_tv_url} disabled={editing ? !canUpdate : !canCreate} />
                 <Grid item xs={6} md={3}><Field.Text name="duration" label="Duration" placeholder="00:42:00" /></Grid>
                 <Grid item xs={6} md={3}><Field.DatePicker name="release_date" label="Release date" valueFormat="YYYY-MM-DD" /></Grid>
                 <Grid item xs={12} md={4}><Field.Select name="access" label="Access"><MenuItem value="free">Free</MenuItem><MenuItem value="paid">Subscription plan</MenuItem><MenuItem value="pay-per-view">Pay per view</MenuItem></Field.Select></Grid>

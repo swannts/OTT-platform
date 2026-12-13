@@ -37,6 +37,7 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearOperationsErrors, fetchAdminTasks, fetchTaskRecurring, selectOperations } from 'src/store/slices/operationsSlice';
 import { tasksApi } from './tasks.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyTask = { title: '', description: '', priority: 'normal', due_at: '', reminder_at: '', assigned_to: null, department_id: '' };
 const TaskSchema = zod.object({
@@ -320,7 +321,7 @@ export function AdminTasksPage() {
                     <TableCell>{schedule.assignee || 'Unassigned'}</TableCell>
                     <TableCell>{dateLabel(schedule.next_run_at)}</TableCell>
                     <TableCell><StatusChip status={schedule.is_active ? 'active' : 'paused'} /></TableCell>
-                    <TableCell align="right">{canManageSchedule && <ActionButton action={schedule.is_active ? 'pause' : 'activate'} disabled={recurringBusyId === schedule.id} onClick={() => setRecurringActive(schedule)}>{schedule.is_active ? 'Pause' : 'Resume'}</ActionButton>}</TableCell>
+                    <TableCell align="right"><RowActionsMenu>{canManageSchedule && <ActionButton action={schedule.is_active ? 'pause' : 'activate'} disabled={recurringBusyId === schedule.id} onClick={() => setRecurringActive(schedule)}>{schedule.is_active ? 'Pause' : 'Resume'}</ActionButton>}</RowActionsMenu></TableCell>
                   </TableRow>;
                 })}
                 {recurringRows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 2 }}>No recurring schedules are visible to you.</Typography></TableCell></TableRow>}
@@ -450,7 +451,7 @@ export function AdminTasksPage() {
               <TableCell><StatusChip status={task.priority} /></TableCell>
               <TableCell>{dateLabel(task.due_at)}</TableCell>
               <TableCell>{canAssign || String(task.assigned_to) === String(user?.id) || String(task.created_by) === String(user?.id) || departments.some((department) => department.id === task.department_id) ? <Select size="small" value={task.status} aria-label={`Update status for ${task.title}`} onChange={(event) => updateStatus(task, event.target.value)}>{['open', 'in_progress', 'completed', 'cancelled'].map((value) => <MenuItem key={value} value={value}>{humanize(value)}</MenuItem>)}</Select> : <StatusChip status={task.status} />}</TableCell>
-              <TableCell align="right"><ActionButton action="history" onClick={() => openDetail(task)}>Activity</ActionButton></TableCell>
+              <TableCell align="right"><RowActionsMenu><ActionButton action="history" onClick={() => openDetail(task)}>Activity</ActionButton></RowActionsMenu></TableCell>
             </TableRow>)}
             {!loading && rows.length === 0 && <TableRow><TableCell colSpan={8} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No tasks match this view.</Typography></TableCell></TableRow>}
           </TableBody>

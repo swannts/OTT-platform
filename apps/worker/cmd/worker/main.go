@@ -85,16 +85,20 @@ func main() {
 
 	// 6. Integrated Go Cron Scheduler (Option A: eliminates PHP cron overhead)
 	c := cron.New()
-	// Every minute: purge expired multi-device login sessions
-	_, _ = c.AddFunc("* * * * *", func() {
-		_ = cronH.Handle([]byte(`{"event":"cron.sessions","payload":{"task_name":"cron.sessions"}}`))
-	})
-	// Daily at 09:00: check expiring subscriptions
-	_, _ = c.AddFunc("0 9 * * *", func() {
-		_ = cronH.Handle([]byte(`{"event":"cron.subscriptions","payload":{"task_name":"cron.subscriptions"}}`))
-	})
-	c.Start()
-	log.Info().Msg("Integrated Go scheduler started (session cleaner: every 1m, subscriptions: daily)")
+	if cfg.SchedulerEnabled {
+		// Every minute: purge expired multi-device login sessions
+		_, _ = c.AddFunc("* * * * *", func() {
+			_ = cronH.Handle([]byte(`{"event":"cron.sessions","payload":{"task_name":"cron.sessions"}}`))
+		})
+		// Daily at 09:00: check expiring subscriptions
+		_, _ = c.AddFunc("0 9 * * *", func() {
+			_ = cronH.Handle([]byte(`{"event":"cron.subscriptions","payload":{"task_name":"cron.subscriptions"}}`))
+		})
+		c.Start()
+		log.Info().Msg("Integrated Go scheduler started (session cleaner: every 1m, subscriptions: daily)")
+	} else {
+		log.Info().Msg("Integrated Go scheduler disabled by configuration")
+	}
 
 	healthAddress := config.GetEnv("WORKER_HEALTH_ADDR", ":8081")
 	healthServer := &http.Server{Addr: healthAddress, Handler: workerhealth.Handler(db, b, cfg.RedisAddr, consumersReady), ReadHeaderTimeout: 2 * time.Second}

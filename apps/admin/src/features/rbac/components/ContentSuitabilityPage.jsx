@@ -27,6 +27,7 @@ import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchSuitabilityCriteria } from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const initialForm = { code: '', label: '', label_bn: '', guidance: '', sort_order: 90, reason: '' };
 
@@ -256,7 +257,7 @@ function CriterionRow({ row, busy, onSave }) {
         <TableCell sx={{ minWidth: 320 }}><Field.Text name="guidance" size="small" label="Guidance" /></TableCell>
         <TableCell><Field.Text name="sort_order" size="small" type="number" fullWidth={false} sx={{ width: 90 }} /></TableCell>
         <TableCell><StatusChip status={watchedEnabled ? 'active' : 'disabled'} /><Field.Switch name="enabled" label="" slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }} /></TableCell>
-        <TableCell sx={{ minWidth: 250 }}><Stack spacing={1}><Field.Text name="reason" size="small" label="Change reason" /><ActionButton action="update" disabled={busy || (watchedRowReason || '').trim().length < 8} onClick={handleSave}>Save</ActionButton></Stack></TableCell>
+        <TableCell sx={{ minWidth: 250 }}><RowActionsMenu><Stack spacing={1}><Field.Text name="reason" size="small" label="Change reason" /><ActionButton action="update" disabled={busy || (watchedRowReason || '').trim().length < 8} onClick={handleSave}>Save</ActionButton></Stack></RowActionsMenu></TableCell>
       </TableRow>
     </FormProvider>
   );

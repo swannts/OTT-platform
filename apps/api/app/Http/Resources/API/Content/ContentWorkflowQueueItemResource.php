@@ -18,7 +18,9 @@ final class ContentWorkflowQueueItemResource extends JsonResource
 
     public function toArray(Request $request): array
     {
-        $item = $this->contentMap->get((string) $this->content_id);
+        $contentType = $this->contentType === 'all' ? $this->content_type : $this->contentType;
+        $map = $this->contentType === 'all' ? $this->contentMap->get($contentType, collect()) : $this->contentMap;
+        $item = $map->get((string) $this->content_id);
 
         return [
             'id' => $this->id,
@@ -34,7 +36,7 @@ final class ContentWorkflowQueueItemResource extends JsonResource
             'proposed_changes' => $this->proposed_changes,
             'submission_reason' => $this->submission_reason,
             'suitability_assessment' => $this->suitability_assessment,
-            'content' => $item ? (new WorkflowContentSummaryResource($item, $this->contentType))->resolve($request) : null,
+            'content' => $item ? (new WorkflowContentSummaryResource($item, $contentType))->resolve($request) : null,
         ];
     }
 }

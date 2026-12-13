@@ -35,6 +35,7 @@ import { fetchContentArchives } from 'src/store/slices/rbacSlice';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const typeOptions = [
   { value: 'entertainment', label: 'Movies and series' },
@@ -196,7 +197,7 @@ export function ContentArchivePage() {
               {canArchive && <TableCell padding="checkbox"><Checkbox size="small" checked={selectedIds.includes(item.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} inputProps={{ 'aria-label': `Select ${item.name} for archival` }} /></TableCell>}
               <TableCell><Stack><Typography variant="body2">{item.name}</Typography>{item.name_bn && <Typography variant="caption" color="text.secondary">{item.name_bn}</Typography>}</Stack></TableCell>
               <TableCell>{labelOf(item.type)}</TableCell><TableCell>{item.release_date || '—'}</TableCell>
-              <TableCell align="right"><ActionButton action="archive" disabled={!canArchive} onClick={() => beginAction('archive', { ...item, content_type: contentType })}>Archive</ActionButton></TableCell>
+              <TableCell align="right"><RowActionsMenu><ActionButton action="archive" disabled={!canArchive} onClick={() => beginAction('archive', { ...item, content_type: contentType })}>Archive</ActionButton></RowActionsMenu></TableCell>
             </TableRow>)}</TableBody>
           </Table></>}
           {searchResults.length === 0 && searchText.length >= 2 && !searching && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>No published titles matched this search.</Typography>}
@@ -232,7 +233,7 @@ export function ContentArchivePage() {
                 <TableCell><Stack><Typography variant="body2">{archive.title}</Typography>{archive.title_bn && <Typography variant="caption" color="text.secondary">{archive.title_bn}</Typography>}</Stack></TableCell>
                 <TableCell><Chip size="small" variant="outlined" label={labelOf(archive.item_type || archive.content_type)} /></TableCell>
                 <TableCell>{archive.archived_by}</TableCell><TableCell>{archive.archived_at ? new Date(archive.archived_at).toLocaleString() : '—'}</TableCell><TableCell>{archive.archive_reason}</TableCell>
-                <TableCell align="right">{canRestore && <ActionButton action="restore" onClick={() => beginAction('restore', archive)}>Restore as draft</ActionButton>}</TableCell>
+                <TableCell align="right"><RowActionsMenu>{canRestore && <ActionButton action="restore" onClick={() => beginAction('restore', archive)}>Restore as draft</ActionButton>}</RowActionsMenu></TableCell>
               </TableRow>)}
               {!archivesLoading && archives.length === 0 && <TableRow><TableCell colSpan={6} align="center">No active archive records.</TableCell></TableRow>}
             </TableBody>

@@ -157,7 +157,10 @@ class MediaAssetRepository implements MediaAssetRepositoryInterface
     public function paginateArchived(?string $search, int $perPage): LengthAwarePaginator
     {
         $query = MediaAsset::onlyTrashed()
-            ->with(['uploader:id,name,email', 'archiver:id,name,email'])
+            ->with([
+                'uploader:id,username,first_name,last_name,email',
+                'archiver:id,username,first_name,last_name,email',
+            ])
             ->orderByDesc('archived_at')
             ->orderByDesc('deleted_at');
 

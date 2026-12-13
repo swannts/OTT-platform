@@ -949,7 +949,10 @@ final class EnterpriseDomainAndEntityAnalyticsService
             $charts[] = [
                 'title' => 'Episode Completion Progression (%)',
                 'type' => 'bar',
-                'categories' => array_map(fn ($e) => "E{$e['episode_number']} {$e['title']}", $eps),
+                'categories' => array_map(
+                    fn ($episode) => 'E'.($episode['episode_number'] ?? '?').' '.($episode['name'] ?? 'Episode'),
+                    $eps,
+                ),
                 'series' => [['name' => 'Cohort Retention %', 'data' => array_map(fn ($e) => $e['cohort_retention_pct'] ?? 0, $eps)]],
             ];
         }

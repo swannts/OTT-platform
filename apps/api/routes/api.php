@@ -15,7 +15,6 @@ use Modules\Entertainment\Http\Controllers\API\EntertainmentsController;
 use Modules\Entertainment\Http\Controllers\API\PlaybackSessionController;
 use Modules\LiveTV\Http\Controllers\API\LiveTVsController;
 use App\Http\Controllers\TvAuthController;
-use App\Http\Controllers\Backend\SettingController;
 use App\Http\Controllers\Auth\WebQrLoginController;
 use Modules\CastCrew\Http\Controllers\API\CastCrewController;
 use Modules\Frontend\Http\Controllers\Auth\OTPController;
@@ -340,10 +339,17 @@ Route::prefix('admin')->group(function () {
         Route::get('media/upload-batches/{batch}', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'show'])->whereUuid('batch');
         Route::post('media/upload-batches/{batch}/items/{item}/cancel', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'cancelItem'])->whereUuid('batch')->whereUuid('item')->middleware('explicit.permission:media.upload');
         Route::post('media/upload-batches/{batch}/items/{item}/fail', [\App\Http\Controllers\API\AdminMediaUploadBatchController::class, 'failItem'])->whereUuid('batch')->whereUuid('item')->middleware('explicit.permission:media.upload');
-        Route::post('media/uploads', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'beginUpload'])->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
+        Route::post('media/uploads', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'beginUpload'])
+            ->withoutMiddleware('throttle:api')
+            ->middleware(['explicit.permission:media.upload', 'throttle:20,1']);
         Route::delete('media/uploads/{session}', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'cancelUpload'])->middleware('explicit.permission:media.upload');
-        Route::put('media/uploads/{session}/chunks/{index}', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'uploadChunk'])->whereNumber('index')->middleware(['explicit.permission:media.upload', 'throttle:120,1']);
-        Route::post('media/uploads/{session}/complete', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'completeUpload'])->middleware(['explicit.permission:media.upload', 'throttle:5,1']);
+        Route::put('media/uploads/{session}/chunks/{index}', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'uploadChunk'])
+            ->whereNumber('index')
+            ->withoutMiddleware('throttle:api')
+            ->middleware(['explicit.permission:media.upload', 'throttle:120,1']);
+        Route::post('media/uploads/{session}/complete', [\App\Http\Controllers\API\AdminMediaUploadController::class, 'completeUpload'])
+            ->withoutMiddleware('throttle:api')
+            ->middleware(['explicit.permission:media.upload', 'throttle:5,1']);
         Route::post('media/assets/{asset}/retry', [\App\Http\Controllers\API\AdminMediaProcessingController::class, 'retry'])->middleware(['explicit.permission:media.transcode.retry', 'throttle:5,1']);
         Route::delete('media/assets/{asset}', [\App\Http\Controllers\API\AdminMediaController::class, 'destroy'])->middleware('explicit.permission:media.delete');
         Route::post('media/assets/{asset}/tracks', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'addTrack'])->middleware('throttle:20,1');
@@ -616,10 +622,8 @@ Route::prefix('admin')->group(function () {
 });
 
 Route::get('admin/media/assets/{asset}/preview/{file}', [\App\Http\Controllers\API\AdminMediaArtworkController::class, 'previewFile'])
-    ->where('file', '.*')->middleware('signed')->name('admin.media.preview.file');
+    ->where('file', '.*')->middleware('signed:relative')->name('admin.media.preview.file');
 
-Route::post('/store-access-token', [SettingController::class, 'storeToken']);
-Route::post('/token-revoke', [SettingController::class, 'revokeToken']);
 Route::get('get-tranding-data', [DashboardController::class, 'getTrandingData']);
 Route::get('v3/image-blurhash', [ImageBlurHashController::class, 'show'])
     ->withoutMiddleware('throttle:api')
@@ -648,16 +652,12 @@ Route::middleware(['auth:sanctum', 'checkApiDevice', 'throttle:api'])->group(fun
     Route::get('user-detail', [AuthController::class, 'userDetails']);
     Route::post('/web-qr-scan', [WebQrLoginController::class, 'scan'])->name('api.web-qr.scan');
 
-    Route::apiResource('setting', SettingController::class);
-    Route::apiResource('notification', NotificationsController::class);
-
     Route::get('notification-list', [NotificationsController::class, 'notificationList']);
     Route::get('notification-count', [NotificationsController::class, 'notificationCount']);
     Route::post('notification-mark-all-read', [NotificationsController::class, 'markAllAsRead']);
     Route::post('notification/{id}/mark-read', [NotificationsController::class, 'markAsRead']);
 
 
-    Route::get('gallery-list', [DashboardController::class, 'globalGallery']);
     Route::get('search-list', [DashboardController::class, 'searchList']);
     Route::post('update-profile', [AuthController::class, 'updateProfile']);
 

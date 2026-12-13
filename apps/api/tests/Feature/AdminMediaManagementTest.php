@@ -144,6 +144,51 @@ class AdminMediaManagementTest extends TestCase
         $this->postJson("/api/admin/media/assets/{$asset->id}/retry")->assertStatus(409);
     }
 
+    public function test_idle_asset_with_stale_queued_status_can_retry_but_active_jobs_cannot(): void
+    {
+        $mediaManager = User::factory()->create();
+        $mediaManager->assignRole('media_manager');
+        $this->actingAs($mediaManager, 'sanctum');
+
+        $asset = MediaAsset::query()->create([
+            'uploaded_by' => $mediaManager->id, 'original_name' => 'stale-queue.mp4', 'disk' => 'private',
+            'source_path' => 'media/originals/stale-queue/source.mp4', 'mime_type' => 'video/mp4',
+            'extension' => 'mp4', 'size_bytes' => 128, 'sha256' => str_repeat('b', 64), 'status' => 'queued',
+        ]);
+        MediaProcessingJob::query()->create([
+            'media_asset_id' => $asset->id, 'type' => 'transcode', 'status' => 'failed',
+            'attempts' => 0, 'max_attempts' => 3, 'failure_code' => 'queue_unavailable',
+            'idempotency_key' => hash('sha256', 'stale-queued-failed-job'),
+        ]);
+
+        $this->postJson("/api/admin/media/assets/{$asset->id}/retry")
+            ->assertAccepted()
+            ->assertJsonPath('data.status', 'queued');
+        $this->assertDatabaseHas('media_processing_jobs', [
+            'media_asset_id' => $asset->id, 'status' => 'queued', 'attempts' => 0,
+        ]);
+
+        $activeAsset = MediaAsset::query()->create([
+            'uploaded_by' => $mediaManager->id, 'original_name' => 'active-queue.mp4', 'disk' => 'private',
+            'source_path' => 'media/originals/active-queue/source.mp4', 'mime_type' => 'video/mp4',
+            'extension' => 'mp4', 'size_bytes' => 128, 'sha256' => str_repeat('c', 64), 'status' => 'queued',
+        ]);
+        MediaProcessingJob::query()->create([
+            'media_asset_id' => $activeAsset->id, 'type' => 'transcode', 'status' => 'queued',
+            'attempts' => 0, 'max_attempts' => 3, 'idempotency_key' => hash('sha256', 'active-queue-job'),
+        ]);
+        MediaProcessingJob::query()->create([
+            'media_asset_id' => $activeAsset->id, 'type' => 'transcode', 'status' => 'failed',
+            'attempts' => 0, 'max_attempts' => 3, 'idempotency_key' => hash('sha256', 'active-queue-failed-job'),
+        ]);
+        $activeJobCount = $activeAsset->processingJobs()->count();
+
+        $this->postJson("/api/admin/media/assets/{$activeAsset->id}/retry")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'This media asset already has an active processing job.');
+        $this->assertSame($activeJobCount, $activeAsset->processingJobs()->count());
+    }
+
     public function test_media_search_and_status_filters_are_validated_and_paginated(): void
     {
         $mediaManager = User::factory()->create();
@@ -151,6 +196,97 @@ class AdminMediaManagementTest extends TestCase
 
         $this->actingAs($mediaManager, 'sanctum')->getJson('/api/admin/media/assets?status=unknown')->assertUnprocessable();
         $this->getJson('/api/admin/media/assets?per_page=1000')->assertUnprocessable();
+    }
+
+    public function test_super_admin_can_review_quality_for_an_asset_they_uploaded(): void
+    {
+        $superAdmin = User::factory()->create();
+        $superAdmin->assignRole('super-admin');
+        $asset = MediaAsset::query()->create([
+            'uploaded_by' => $superAdmin->id,
+            'original_name' => 'super-admin-upload.mp4',
+            'disk' => 'private',
+            'source_path' => 'media/originals/super-admin-upload/source.mp4',
+            'rendition_path' => 'media/renditions/super-admin-upload',
+            'mime_type' => 'video/mp4',
+            'extension' => 'mp4',
+            'size_bytes' => 128,
+            'sha256' => str_repeat('d', 64),
+            'status' => 'ready',
+            'quality_status' => 'awaiting_manual_review',
+            'metadata' => [
+                'Format' => ['duration' => '12'],
+                'Streams' => [['codec_type' => 'video', 'width' => 1920, 'height' => 1080]],
+            ],
+        ]);
+        Storage::disk('private')->put($asset->source_path, 'source');
+        Storage::disk('private')->put($asset->rendition_path.'/master.m3u8', '#EXTM3U');
+        Storage::disk('private')->put($asset->rendition_path.'/manifest.mpd', '<MPD/>');
+        Storage::disk('private')->put($asset->rendition_path.'/poster.jpg', 'poster');
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->postJson("/api/admin/media/assets/{$asset->id}/quality/review", [
+                'decision' => 'approve',
+                'notes' => 'Reviewed playback and technical quality.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.quality_status', 'approved');
+
+        $this->assertDatabaseHas('media_assets', [
+            'id' => $asset->id,
+            'quality_status' => 'approved',
+            'quality_reviewed_by' => $superAdmin->id,
+        ]);
+    }
+
+    public function test_asset_details_load_quality_reviewer_using_existing_user_columns(): void
+    {
+        $mediaManager = User::factory()->create();
+        $mediaManager->assignRole('media_manager');
+        $reviewer = User::factory()->create([
+            'first_name' => 'Mina',
+            'last_name' => 'Rahman',
+        ]);
+        $asset = MediaAsset::query()->create([
+            'uploaded_by' => $mediaManager->id,
+            'quality_reviewed_by' => $reviewer->id,
+            'quality_status' => 'approved',
+            'original_name' => 'reviewed-film.mp4',
+            'disk' => 'private',
+            'source_path' => 'media/originals/reviewed-film/source.mp4',
+            'mime_type' => 'video/mp4',
+            'extension' => 'mp4',
+            'size_bytes' => 128,
+            'status' => 'ready',
+        ]);
+        MediaProcessingJob::query()->create([
+            'media_asset_id' => $asset->id,
+            'type' => 'transcode',
+            'status' => 'completed',
+            'attempts' => 1,
+            'max_attempts' => 3,
+            'idempotency_key' => hash('sha256', 'reviewed-asset-job'),
+        ]);
+        MediaAssetTrack::query()->create([
+            'media_asset_id' => $asset->id,
+            'uploaded_by' => $mediaManager->id,
+            'kind' => 'subtitle',
+            'language' => 'en',
+            'original_name' => 'captions.vtt',
+            'disk' => 'private',
+            'path' => 'media/tracks/captions.vtt',
+            'mime_type' => 'text/vtt',
+            'size_bytes' => 32,
+        ]);
+
+        $this->actingAs($mediaManager, 'sanctum')
+            ->getJson("/api/admin/media/assets/{$asset->id}")
+            ->assertOk()
+            ->assertJsonPath('data.quality_reviewer.id', $reviewer->id)
+            ->assertJsonPath('data.quality_reviewer.name', 'Mina Rahman')
+            ->assertJsonPath('data.quality_reviewer.email', $reviewer->email)
+            ->assertJsonPath('data.processing_jobs.0.type', 'transcode')
+            ->assertJsonPath('data.asset_tracks.0.language', 'en');
     }
 
     public function test_subtitle_and_audio_tracks_require_separate_permissions_and_keep_paths_private(): void

@@ -38,6 +38,7 @@ import { rbacApi } from '../api/rbac.api';
 import { AccessDeniedView } from './AccessDeniedView';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const APPROVAL_PERMISSIONS = [
   'content.approve', 'licensing.acquisition.approve', 'media.quality.review', 'marketing.campaigns.approve',
@@ -222,7 +223,7 @@ export function AdminApprovalInboxPage() {
                   <TableCell>{item.submitted_at ? new Date(`${item.submitted_at.replace(' ', 'T')}Z`).toLocaleString() : '—'}</TableCell>
                   <TableCell>{item.assignment?.name || <Typography variant="caption" color="text.secondary">Unassigned</Typography>}</TableCell>
                   <TableCell><StatusChip status={item.status} /></TableCell>
-                  <TableCell align="right"><Stack direction="row" justifyContent="flex-end" spacing={0.5}><ActionButton action="history" disabled={historyLoading} onClick={() => openAssignmentHistory(item)}>History</ActionButton><ActionButton action="reassign" onClick={() => openAssignment(item)}>{item.assignment ? 'Reassign' : 'Assign'}</ActionButton><ActionButton action="open" component={Link} href={item.href}>Open workflow</ActionButton></Stack></TableCell>
+                  <TableCell align="right"><RowActionsMenu><Stack direction="row" justifyContent="flex-end" spacing={0.5}><ActionButton action="history" disabled={historyLoading} onClick={() => openAssignmentHistory(item)}>History</ActionButton><ActionButton action="reassign" onClick={() => openAssignment(item)}>{item.assignment ? 'Reassign' : 'Assign'}</ActionButton><ActionButton action="open" component={Link} href={item.href}>Open workflow</ActionButton></Stack></RowActionsMenu></TableCell>
                 </TableRow>
               ))}
               {!loading && data.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>{error ? 'Queue unavailable.' : 'No pending approvals in the selected scope.'}</Typography></TableCell></TableRow>}

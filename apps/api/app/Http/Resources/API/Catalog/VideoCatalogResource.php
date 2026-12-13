@@ -43,6 +43,12 @@ final class VideoCatalogResource extends JsonResource
             'available_for' => $this->available_for,
             'status' => (bool) $this->status ? 'published' : 'draft',
             'media_asset_id' => $this->media_asset_id,
+            'genres' => $this->whenLoaded('genres', fn () => $this->genres->map(fn ($genre): array => [
+                'id' => (string) $genre->getKey(),
+                'name' => $genre->getRawOriginal('name'),
+                'name_bn' => $genre->getRawOriginal('name_bn'),
+            ])->values()),
+            'genre_ids' => $this->whenLoaded('genres', fn () => $this->genres->map(fn ($genre): string => (string) $genre->getKey())->values()),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
 

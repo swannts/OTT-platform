@@ -186,9 +186,16 @@ class AdminMediaProcessingService implements AdminMediaProcessingServiceInterfac
         $job = DB::transaction(function () use ($actor, $asset, $priority): MediaProcessingJob {
             $lockedAsset = $this->repository->findAssetForUpdateOrFail($asset->id);
             abort_if($lockedAsset->purging_at !== null || $lockedAsset->deletion_state === 'deleting', 409, 'This media asset is being permanently deleted.');
-            abort_unless(in_array($lockedAsset->status, ['failed', 'ready'], true), 409, 'Only failed processing on an idle asset can be retried.');
             $previous = $lockedAsset->processingJobs()->where('type', 'transcode')->latest()->lockForUpdate()->firstOrFail();
             abort_unless($previous->status === 'failed', 409, 'The latest processing attempt is not failed.');
+            $hasActiveJob = $lockedAsset->processingJobs()
+                ->where('type', 'transcode')
+                ->whereIn('status', ['queued', 'processing'])
+                ->exists();
+            abort_if($hasActiveJob, 409, 'This media asset already has an active processing job.');
+            $retryableAssetStatus = in_array($lockedAsset->status, ['failed', 'ready'], true)
+                || $lockedAsset->status === 'queued';
+            abort_unless($retryableAssetStatus, 409, 'Only failed processing on an idle asset can be retried.');
             $previousAssetStatus = $lockedAsset->status;
             $attemptsUsed = (int) $lockedAsset->processingJobs()->where('type', 'transcode')->sum('attempts');
             abort_if($attemptsUsed >= $previous->max_attempts, 409, 'Media job retry limit has been reached.');
@@ -225,15 +232,34 @@ class AdminMediaProcessingService implements AdminMediaProcessingServiceInterfac
             $priority
         );
         if (! $published) {
-            $job->update([
-                'status' => 'failed',
-                'failure_code' => 'queue_unavailable',
-                'failure_message' => 'The processing queue did not accept the retry.',
-                'completed_at' => now(),
-            ]);
-            if (! filled($asset->rendition_path)) {
-                $asset->update(['status' => 'failed', 'failure_code' => 'queue_unavailable']);
-            }
+            DB::transaction(function () use ($asset, $job): void {
+                $lockedAsset = $this->repository->findAssetForUpdateOrFail($asset->id);
+                $lockedJob = $lockedAsset->processingJobs()
+                    ->whereKey($job->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                // A broker response can be uncertain. Do not overwrite a job
+                // that a worker has already claimed after publication.
+                if ($lockedJob === null || $lockedJob->status !== 'queued') {
+                    return;
+                }
+
+                $lockedJob->update([
+                    'status' => 'failed',
+                    'failure_code' => 'queue_unavailable',
+                    'failure_message' => 'The processing queue did not accept the retry.',
+                    'completed_at' => now(),
+                ]);
+
+                $hasOtherActiveJob = $lockedAsset->processingJobs()
+                    ->where('id', '!=', $lockedJob->id)
+                    ->whereIn('status', ['queued', 'processing'])
+                    ->exists();
+                if (! $hasOtherActiveJob && $lockedAsset->status === 'queued' && ! filled($lockedAsset->rendition_path)) {
+                    $lockedAsset->update(['status' => 'failed', 'failure_code' => 'queue_unavailable']);
+                }
+            });
         }
 
         return ['job_id' => $job->id, 'status' => $job->fresh()->status, 'queue_available' => (bool) $published];

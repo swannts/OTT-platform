@@ -38,6 +38,7 @@ import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearOperationsErrors, fetchLiveTvOverview, selectOperations } from 'src/store/slices/operationsSlice';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyForm = { channel_id: '', title: '', title_bn: '', program_type: 'program', starts_at: '', ends_at: '', description: '' };
 const emptyChannelForm = {
@@ -334,7 +335,7 @@ export function LiveTvOperationsPage() {
                     )}
                   </TableCell>
                   <TableCell><StatusChip status={channel.status ? 'live' : 'inactive'} label={channel.status ? 'On air' : 'Off air'} /></TableCell>
-                  <TableCell align="right">
+                  <TableCell align="right"><RowActionsMenu>
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
                       <ActionButton action="inspect" disabled={busy || probingId === channel.id || !channel.stream_configured} onClick={() => probeChannel(channel)}>
                         {probingId === channel.id ? 'Probing…' : 'Probe Stream'}
@@ -349,7 +350,7 @@ export function LiveTvOperationsPage() {
                         </ActionButton>
                       )}
                     </Stack>
-                  </TableCell>
+                  </RowActionsMenu></TableCell>
                 </TableRow>
               );
             })}
@@ -375,7 +376,7 @@ export function LiveTvOperationsPage() {
         <Grid item xs={12} lg={canSchedule ? 8 : 12}><Card><CardContent>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}><Typography variant="h6">Electronic program guide</Typography><Button onClick={refresh}>Refresh</Button></Stack>
           <Table size="small"><TableHead><TableRow><TableCell>Program</TableCell><TableCell>Channel</TableCell><TableCell>Type</TableCell><TableCell>UTC window</TableCell><TableCell>Status</TableCell>{canSchedule && <TableCell align="right">Actions</TableCell>}</TableRow></TableHead>
-            <TableBody>{schedules.map((item) => <TableRow key={item.id}><TableCell>{item.title}</TableCell><TableCell>{item.channel_name}</TableCell><TableCell>{item.program_type}</TableCell><TableCell>{dateTimeValue(item.starts_at)} – {dateTimeValue(item.ends_at)}</TableCell><TableCell><StatusChip status={item.status} /></TableCell>{canSchedule && <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">{item.status === 'scheduled' && <ActionButton action="activate" disabled={busy} onClick={() => transitionProgram(item, 'live')}>Mark live</ActionButton>}{['scheduled', 'live'].includes(item.status) && <ActionButton action="cancel" disabled={busy} onClick={() => { setCancelProgramTarget(item); cancelProgramMethods.reset({ reason: '' }); }}>Cancel</ActionButton>}{item.status === 'live' && <ActionButton action="complete" disabled={busy} onClick={() => transitionProgram(item, 'completed')}>Complete</ActionButton>}</Stack></TableCell>}</TableRow>)}
+            <TableBody>{schedules.map((item) => <TableRow key={item.id}><TableCell>{item.title}</TableCell><TableCell>{item.channel_name}</TableCell><TableCell>{item.program_type}</TableCell><TableCell>{dateTimeValue(item.starts_at)} – {dateTimeValue(item.ends_at)}</TableCell><TableCell><StatusChip status={item.status} /></TableCell>{canSchedule && <TableCell align="right"><RowActionsMenu><Stack direction="row" spacing={0.5} justifyContent="flex-end">{item.status === 'scheduled' && <ActionButton action="activate" disabled={busy} onClick={() => transitionProgram(item, 'live')}>Mark live</ActionButton>}{['scheduled', 'live'].includes(item.status) && <ActionButton action="cancel" disabled={busy} onClick={() => { setCancelProgramTarget(item); cancelProgramMethods.reset({ reason: '' }); }}>Cancel</ActionButton>}{item.status === 'live' && <ActionButton action="complete" disabled={busy} onClick={() => transitionProgram(item, 'completed')}>Complete</ActionButton>}</Stack></RowActionsMenu></TableCell>}</TableRow>)}
               {schedules.length === 0 && <TableRow><TableCell colSpan={canSchedule ? 6 : 5} align="center">No EPG entries have been scheduled.</TableCell></TableRow>}</TableBody>
           </Table>
         </CardContent></Card></Grid>

@@ -78,6 +78,11 @@ class VideoResourceV3 extends JsonResource
             'imdb_rating' => $this->IMDb_rating,
             'duration' => $this->duration,
             'poster_image' => setBaseUrlWithFileName($this->poster_url,'image','video'),
+            'genres' => $this->whenLoaded('genres', fn () => $this->genres->map(fn ($genre): array => [
+                'id' => (string) $genre->getKey(),
+                'name' => $genre->getRawOriginal('name'),
+                'name_bn' => $genre->getRawOriginal('name_bn'),
+            ])->values()),
         ];
     }
 }

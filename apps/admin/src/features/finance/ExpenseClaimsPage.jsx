@@ -34,6 +34,7 @@ import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchExpenseClaims, selectFinance } from 'src/store/slices/financeSlice';
 import { expenseClaimsApi } from './expenseClaims.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const categories = [
   ['content_acquisition', 'Content acquisition'],
@@ -199,7 +200,7 @@ export function ExpenseClaimsPage() {
                 <TableCell><StatusChip status={claim.status} />{claim.decision_reason && <Typography display="block" variant="caption">{claim.decision_reason}</Typography>}</TableCell>
                 <TableCell>{[claim.submitter_first_name, claim.submitter_last_name].filter(Boolean).join(' ') || claim.submitter_email || `Staff ${claim.submitted_by}`}</TableCell>
                 <TableCell>{[claim.reviewer_first_name, claim.reviewer_last_name].filter(Boolean).join(' ') || claim.reviewer_email || '—'}</TableCell>
-                <TableCell>{canApprove && claim.status === 'pending_approval' && Number(claim.submitted_by) !== Number(user?.id) && <Stack direction="row" spacing={0.5}><ActionButton action="reject" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'reject', supplier: claim.supplier_name }); }}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'approve', supplier: claim.supplier_name }); }}>Approve</ActionButton></Stack>}</TableCell>
+                <TableCell><RowActionsMenu>{canApprove && claim.status === 'pending_approval' && Number(claim.submitted_by) !== Number(user?.id) && <Stack direction="row" spacing={0.5}><ActionButton action="reject" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'reject', supplier: claim.supplier_name }); }}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => { decisionMethods.reset({ reason: '' }); setDecisionTarget({ id: claim.id, decision: 'approve', supplier: claim.supplier_name }); }}>Approve</ActionButton></Stack>}</RowActionsMenu></TableCell>
               </TableRow>)
             )}
           </TableBody></Table>

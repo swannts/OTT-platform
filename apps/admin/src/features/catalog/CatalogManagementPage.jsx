@@ -36,11 +36,15 @@ import { Form, Field } from 'src/components/hook-form';
 import { DashboardContent } from 'src/layouts/dashboard';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { Iconify } from 'src/components/iconify';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 import { useAuthContext } from 'src/auth/hooks';
 import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { rbacApi } from 'src/features/rbac/api/rbac.api';
 import { RbacPageHeader } from 'src/features/rbac/components/RbacPageHeader';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { CatalogVideoPreviewDialog } from './components/CatalogVideoPreviewDialog';
+import { ArtworkField } from 'src/components/upload/artwork-field';
+import { videoCatalogApi } from 'src/features/videos/videoCatalog.api';
 import { StatusChip, ActionButton } from 'src/components/status';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
@@ -57,6 +61,8 @@ import {
 import { catalogApi } from './catalog.api';
 
 const humanize = (value) => String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+const isPublishedStatus = (status) => status === true || status === 1 || status === '1' || String(status).toLowerCase() === 'published';
+const isDraftStatus = (status) => status === 'draft' || status === false || status === 0 || status === '0';
 
 const firstError = (error, fallback) => {
   const errors = error?.response?.data?.errors;
@@ -288,6 +294,7 @@ export function CatalogManagementPage() {
   const canCreate = hasPermission(user, PERMISSIONS.CONTENT_CREATE);
   const canUpdate = hasPermission(user, PERMISSIONS.CONTENT_UPDATE);
   const canDelete = hasPermission(user, PERMISSIONS.CONTENT_DELETE);
+  const canPreview = hasPermission(user, PERMISSIONS.MEDIA_PREVIEW);
   const canSubmit = hasPermission(user, PERMISSIONS.CONTENT_SUBMIT);
   const canAttachMedia = hasPermission(user, PERMISSIONS.MEDIA_VIEW) && hasPermission(user, PERMISSIONS.MEDIA_UPDATE);
 
@@ -307,11 +314,13 @@ export function CatalogManagementPage() {
   const [entDialogOpen, setEntDialogOpen] = useState(false);
   const [editingEnt, setEditingEnt] = useState(null);
   const [entSaving, setEntSaving] = useState(false);
+  const [entArtworkUploading, setEntArtworkUploading] = useState({});
   const [entDuplicates, setEntDuplicates] = useState([]);
   const [entDuplicateError, setEntDuplicateError] = useState('');
   const entRows = entState.data?.data || [];
   const entMeta = entState.data?.meta || { total: 0 };
   const entLoading = entState.loading;
+  const entArtworkBusy = Object.values(entArtworkUploading).some(Boolean);
 
   // Seasons & Episodes state
   const [showOptions, setShowOptions] = useState([]);
@@ -321,6 +330,8 @@ export function CatalogManagementPage() {
   const [seasonSaving, setSeasonSaving] = useState(false);
   const seasonRows = seasonState.data?.data || [];
   const seasonLoading = seasonState.loading;
+  const [episodeSeasonOptions, setEpisodeSeasonOptions] = useState([]);
+  const [episodeFormSeasonOptions, setEpisodeFormSeasonOptions] = useState([]);
 
   const [episodeFilterShow, setEpisodeFilterShow] = useState('');
   const [episodeFilterSeason, setEpisodeFilterSeason] = useState('');
@@ -329,6 +340,7 @@ export function CatalogManagementPage() {
   const [editingEpisode, setEditingEpisode] = useState(null);
   const [episodeSaving, setEpisodeSaving] = useState(false);
   const [analyticsEntity, setAnalyticsEntity] = useState(null);
+  const [previewItem, setPreviewItem] = useState(null);
   const episodeRows = episodeState.data?.data || [];
   const episodeMeta = episodeState.data?.meta || { total: 0 };
   const episodeLoading = episodeState.loading;
@@ -392,6 +404,8 @@ export function CatalogManagementPage() {
 
   const watchedEntName = entMethods.watch('name');
   const watchedEntNameBn = entMethods.watch('name_bn');
+  const watchedEntPoster = entMethods.watch('poster_url');
+  const watchedEntThumbnail = entMethods.watch('thumbnail_url');
   const watchedEntMediaAssetId = entMethods.watch('media_asset_id');
   const watchedEntAccess = entMethods.watch('movie_access');
   const watchedEntPurchaseType = entMethods.watch('purchase_type');
@@ -399,6 +413,7 @@ export function CatalogManagementPage() {
   const watchedEpMediaAssetId = episodeMethods.watch('media_asset_id');
   const watchedEpAccess = episodeMethods.watch('access');
   const watchedEpPurchaseType = episodeMethods.watch('purchase_type');
+  const watchedEpisodeFormShow = episodeMethods.watch('entertainment_id');
 
   const watchedImportEntity = bulkImportMethods.watch('entity');
   const watchedRetryReason = retryImportMethods.watch('reason') || '';
@@ -406,6 +421,7 @@ export function CatalogManagementPage() {
   const watchedSeasonFilterShow = seasonFilterMethods.watch('entertainment_id');
   const watchedEpisodeFilterShow = episodeFilterMethods.watch('entertainment_id');
   const watchedEpisodeFilterSeason = episodeFilterMethods.watch('season_id');
+  const setEpisodeFilterValue = episodeFilterMethods.setValue;
 
   useEffect(() => {
     setSeasonFilterShow(watchedSeasonFilterShow);
@@ -414,7 +430,8 @@ export function CatalogManagementPage() {
   useEffect(() => {
     setEpisodeFilterShow(watchedEpisodeFilterShow);
     setEpisodePage(0);
-  }, [watchedEpisodeFilterShow]);
+    setEpisodeFilterValue('season_id', '');
+  }, [watchedEpisodeFilterShow, setEpisodeFilterValue]);
 
   useEffect(() => {
     setEpisodeFilterSeason(watchedEpisodeFilterSeason);
@@ -440,6 +457,26 @@ export function CatalogManagementPage() {
       .then((res) => setMediaAssets((res?.data || []).filter((asset) => ['movie', 'episode', 'video', 'standalone_video'].includes(asset.category))))
       .catch(() => setMediaAssets([]));
   }, [canAttachMedia, canView]);
+
+  useEffect(() => {
+    if (!canView) return undefined;
+    let active = true;
+    setEpisodeSeasonOptions([]);
+    catalogApi.listSeasons({ per_page: 100, ...(episodeFilterShow ? { entertainment_id: episodeFilterShow } : {}) })
+      .then((response) => { if (active) setEpisodeSeasonOptions(response?.data || []); })
+      .catch(() => { if (active) setEpisodeSeasonOptions([]); });
+    return () => { active = false; };
+  }, [canView, episodeFilterShow]);
+
+  useEffect(() => {
+    if (!canView) return undefined;
+    let active = true;
+    setEpisodeFormSeasonOptions([]);
+    catalogApi.listSeasons({ per_page: 100, ...(watchedEpisodeFormShow ? { entertainment_id: watchedEpisodeFormShow } : {}) })
+      .then((response) => { if (active) setEpisodeFormSeasonOptions(response?.data || []); })
+      .catch(() => { if (active) setEpisodeFormSeasonOptions([]); });
+    return () => { active = false; };
+  }, [canView, watchedEpisodeFormShow]);
 
   const loadImportRuns = useCallback(async (page = importPage) => {
     const response = await dispatch(fetchImportRuns({ page: page + 1, per_page: 20 })).unwrap();
@@ -574,6 +611,25 @@ export function CatalogManagementPage() {
     } catch (cause) { setError(firstError(cause, 'Could not load catalog metadata for editing.')); }
   };
 
+  const uploadEntertainmentArtwork = async (field, file) => {
+    setError('');
+    setNotice('');
+    setEntArtworkUploading((current) => ({ ...current, [field]: true }));
+    try {
+      const response = await videoCatalogApi.uploadArtwork(file);
+      const url = response?.data?.url;
+      if (!url) throw new Error('The artwork upload did not return an image URL.');
+      entMethods.setValue(field, url, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+      setNotice(`${humanize(field)} uploaded. Save the catalog draft to keep this image.`);
+      return true;
+    } catch (cause) {
+      setError(firstError(cause, 'The artwork image could not be uploaded.'));
+      return false;
+    } finally {
+      setEntArtworkUploading((current) => ({ ...current, [field]: false }));
+    }
+  };
+
   const saveEntertainment = entMethods.handleSubmit(async (data) => {
     setEntSaving(true);
     setError('');
@@ -640,7 +696,7 @@ export function CatalogManagementPage() {
       short_desc: season.short_desc || '',
       description: season.description || '',
       poster_url: season.poster_url || '',
-      status: Boolean(season.status),
+      status: isPublishedStatus(season.status),
     });
     setSeasonDialogOpen(true);
   };
@@ -676,7 +732,7 @@ export function CatalogManagementPage() {
     episodeMethods.reset({
       ...emptyEpisodeForm,
       entertainment_id: episodeFilterShow || showOptions[0]?.id || '',
-      season_id: episodeFilterSeason || seasonRows[0]?.id || '',
+      season_id: episodeFilterSeason || episodeFormSeasonOptions[0]?.id || '',
     });
     setEpisodeDialogOpen(true);
   };
@@ -990,7 +1046,7 @@ export function CatalogManagementPage() {
                     ) : (
                       <>
                         {entRows.map((item, index) => {
-                          const isDraft = item.status === 'draft' || item.status === false || item.status === 0;
+                          const isDraft = isDraftStatus(item.status);
                           const locked = ['in_review', 'approved'].includes(item.review_status);
                           return (
                             <TableRow key={item.public_id || `${item.type || 'item'}-${item.id}-${index}`} hover>
@@ -1013,17 +1069,16 @@ export function CatalogManagementPage() {
                                 </Stack>
                               </TableCell>
                               <TableCell align="right">
-                                <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                  <ActionButton
-                                    action="analytics"
-                                    onClick={() => setAnalyticsEntity({ type: item.type === 'tvshow' ? 'tvshow' : 'movie', id: item.id, title: item.name })}
-                                  >
-                                    Analytics
-                                  </ActionButton>
-                                  {isDraft && !locked && canUpdate && <ActionButton action="edit" onClick={() => openEditEnt(item)}>Edit</ActionButton>}
-                                  {isDraft && !locked && canSubmit && <ActionButton action="submit" onClick={() => submitForReview('entertainment', item)}>Submit</ActionButton>}
-                                  {isDraft && !locked && canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'entertainment', item })}>Delete</ActionButton>}
-                                </Stack>
+                                <RowActionsMenu
+                                  label={`Actions for ${item.name}`}
+                                  actions={[
+                                    canPreview && { label: 'Watch preview', disabled: !item.media_asset_id, onClick: () => setPreviewItem(item) },
+                                    { label: 'Analytics', onClick: () => setAnalyticsEntity({ type: item.type === 'tvshow' ? 'tvshow' : 'movie', id: item.id, title: item.name }) },
+                                    isDraft && !locked && canUpdate && { label: 'Edit', onClick: () => openEditEnt(item) },
+                                    isDraft && !locked && canSubmit && { label: 'Submit for review', onClick: () => submitForReview('entertainment', item) },
+                                    isDraft && !locked && canDelete && { label: 'Delete', danger: true, onClick: () => setDeleteState({ kind: 'entertainment', item }) },
+                                  ]}
+                                />
                               </TableCell>
                             </TableRow>
                           );
@@ -1084,14 +1139,12 @@ export function CatalogManagementPage() {
                               <TableCell><Typography variant="subtitle2">{season.name}</Typography><Typography variant="caption" color="text.secondary">ID {season.id}</Typography></TableCell>
                               <TableCell>{season.entertainment?.name || season.entertainment_id}</TableCell>
                               <TableCell>{season.season_number ?? '—'}</TableCell>
-                              <TableCell><StatusChip status={season.status ? 'published' : 'draft'} /></TableCell>
-                              <TableCell align="right">
-                                <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                  <ActionButton action="analytics" onClick={() => setAnalyticsEntity({ type: 'season', id: season.id, title: season.name })}>Analytics</ActionButton>
-                                  {canUpdate && <ActionButton action="edit" onClick={() => openEditSeason(season)}>Edit</ActionButton>}
-                                  {canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'season', item: season })}>Delete</ActionButton>}
-                                </Stack>
-                              </TableCell>
+                              <TableCell><StatusChip status={isPublishedStatus(season.status) ? 'published' : 'draft'} /></TableCell>
+                              <TableCell align="right"><RowActionsMenu label={`Actions for ${season.name}`} actions={[
+                                { label: 'Analytics', onClick: () => setAnalyticsEntity({ type: 'season', id: season.id, title: season.name }) },
+                                canUpdate && { label: 'Edit', onClick: () => openEditSeason(season) },
+                                canDelete && { label: 'Delete', danger: true, onClick: () => setDeleteState({ kind: 'season', item: season }) },
+                              ]} /></TableCell>
                             </TableRow>
                           ))}
                           {!seasonRows.length && <TableRow><TableCell colSpan={5} align="center">No seasons found.</TableCell></TableRow>}
@@ -1123,7 +1176,7 @@ export function CatalogManagementPage() {
                       </Field.Select>
                       <Field.Select name="season_id" size="small" label="Season" fullWidth={false} sx={{ minWidth: 160 }}>
                         <MenuItem value="">All seasons</MenuItem>
-                        {seasonRows.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+                        {episodeSeasonOptions.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
                       </Field.Select>
                       {canCreate && <Button variant="contained" onClick={openCreateEpisode}>New episode</Button>}
                     </Stack>
@@ -1162,19 +1215,12 @@ export function CatalogManagementPage() {
                                     {ep.review_status && <StatusChip status={ep.review_status} label={humanize(ep.review_status)} />}
                                   </Stack>
                                 </TableCell>
-                                <TableCell align="right">
-                                  <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                    <ActionButton
-                                      action="analytics"
-                                      onClick={() => setAnalyticsEntity({ type: 'episode', id: ep.id, title: ep.name })}
-                                    >
-                                      Analytics
-                                    </ActionButton>
-                                    {isDraft && !locked && canUpdate && <ActionButton action="edit" onClick={() => openEditEpisode(ep)}>Edit</ActionButton>}
-                                    {isDraft && !locked && canSubmit && <ActionButton action="submit" onClick={() => submitForReview('episode', ep)}>Submit</ActionButton>}
-                                    {isDraft && !locked && canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'episode', item: ep })}>Delete</ActionButton>}
-                                  </Stack>
-                                </TableCell>
+                                <TableCell align="right"><RowActionsMenu label={`Actions for ${ep.name}`} actions={[
+                                  { label: 'Analytics', onClick: () => setAnalyticsEntity({ type: 'episode', id: ep.id, title: ep.name }) },
+                                  isDraft && !locked && canUpdate && { label: 'Edit', onClick: () => openEditEpisode(ep) },
+                                  isDraft && !locked && canSubmit && { label: 'Submit for review', onClick: () => submitForReview('episode', ep) },
+                                  isDraft && !locked && canDelete && { label: 'Delete', danger: true, onClick: () => setDeleteState({ kind: 'episode', item: ep }) },
+                                ]} /></TableCell>
                               </TableRow>
                             );
                           })}
@@ -1232,12 +1278,10 @@ export function CatalogManagementPage() {
                             <TableCell><Typography variant="subtitle2">{genre.name}</Typography>{genre.name_bn && <Typography variant="caption" color="text.secondary">{genre.name_bn}</Typography>}</TableCell>
                             <TableCell>{genre.slug}</TableCell>
                             <TableCell><StatusChip status={genre.status ? 'active' : 'inactive'} /></TableCell>
-                            <TableCell align="right">
-                              <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                {canUpdate && <ActionButton action="edit" onClick={() => openEditGenre(genre)}>Edit</ActionButton>}
-                                {canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'genre', item: genre })}>Delete</ActionButton>}
-                              </Stack>
-                            </TableCell>
+                            <TableCell align="right"><RowActionsMenu label={`Actions for ${genre.name}`} actions={[
+                              canUpdate && { label: 'Edit', onClick: () => openEditGenre(genre) },
+                              canDelete && { label: 'Delete', danger: true, onClick: () => setDeleteState({ kind: 'genre', item: genre }) },
+                            ]} /></TableCell>
                           </TableRow>
                         ))}
                         {!genreRows.length && <TableRow><TableCell colSpan={4} align="center">No genres found.</TableCell></TableRow>}
@@ -1308,12 +1352,10 @@ export function CatalogManagementPage() {
                             <TableCell>{humanize(member.type)}</TableCell>
                             <TableCell>{member.designation || '—'}</TableCell>
                             <TableCell><StatusChip status={member.status ? 'active' : 'inactive'} /></TableCell>
-                            <TableCell align="right">
-                              <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                                {canUpdate && <ActionButton action="edit" onClick={() => openEditCast(member)}>Edit</ActionButton>}
-                                {canDelete && <ActionButton action="delete" onClick={() => setDeleteState({ kind: 'cast_crew', item: member })}>Delete</ActionButton>}
-                              </Stack>
-                            </TableCell>
+                            <TableCell align="right"><RowActionsMenu label={`Actions for ${member.name}`} actions={[
+                              canUpdate && { label: 'Edit', onClick: () => openEditCast(member) },
+                              canDelete && { label: 'Delete', danger: true, onClick: () => setDeleteState({ kind: 'cast_crew', item: member }) },
+                            ]} /></TableCell>
                           </TableRow>
                         ))}
                         {!castRows.length && <TableRow><TableCell colSpan={5} align="center">No cast or crew members found.</TableCell></TableRow>}
@@ -1396,7 +1438,9 @@ export function CatalogManagementPage() {
                           <TableCell>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.finished_at ? new Date(run.finished_at).toLocaleString() : '—'}</TableCell>
                           <TableCell>{run.error_code || '—'}</TableCell>
-                          <TableCell>{canCreate && ['failed', 'dispatch_unknown'].includes(run.status) && <ActionButton action="retry" disabled={retryingImport} onClick={() => { setRetryImportRun(run); retryImportMethods.reset({ reason: '' }); }}>{run.status === 'failed' ? 'Retry import' : 'Retry dispatch'}</ActionButton>}</TableCell>
+                          <TableCell><RowActionsMenu label={`Actions for import ${run.id}`} actions={[
+                            canCreate && ['failed', 'dispatch_unknown'].includes(run.status) && { label: run.status === 'failed' ? 'Retry import' : 'Retry dispatch', disabled: retryingImport, onClick: () => { setRetryImportRun(run); retryImportMethods.reset({ reason: '' }); } },
+                          ]} /></TableCell>
                         </TableRow>
                       ))}</TableBody>
                     </Table>
@@ -1409,7 +1453,7 @@ export function CatalogManagementPage() {
       </Stack>
 
       {/* Entertainment Create/Edit Dialog */}
-      <Dialog open={entDialogOpen} onClose={() => !entSaving && setEntDialogOpen(false)} fullWidth maxWidth="md">
+      <Dialog open={entDialogOpen} onClose={() => !entSaving && !entArtworkBusy && setEntDialogOpen(false)} fullWidth maxWidth="md">
         <Form methods={entMethods} onSubmit={saveEntertainment}>
           <DialogTitle>{editingEnt ? 'Edit catalog draft' : 'New movie or TV show draft'}</DialogTitle>
           <DialogContent>
@@ -1431,9 +1475,9 @@ export function CatalogManagementPage() {
               <Grid item xs={12} md={6}><Field.Text name="description_bn" label="Description in Bangla" multiline minRows={3} /></Grid>
               <Grid item xs={12} md={6}><Field.Autocomplete name="genres" label="Genres" placeholder="Select genres" multiple options={genreAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => option.name_bn ? `${option.name} / ${option.name_bn}` : option.name} isOptionEqualToValue={(option, value) => option.id === value.id} /></Grid>
               <Grid item xs={12} md={6}><Field.Autocomplete name="talents" label="Cast and crew" placeholder="Select people" multiple options={talentAssignmentOptions} getOptionDisabled={(option) => !option.status} getOptionLabel={(option) => `${option.name}${option.type ? ` · ${humanize(option.type)}` : ''}`} isOptionEqualToValue={(option, value) => option.id === value.id} /></Grid>
-              <Grid item xs={12} md={4}><Field.Text name="poster_url" label="Poster URL" /></Grid>
-              <Grid item xs={12} md={4}><Field.Text name="thumbnail_url" label="Thumbnail URL" /></Grid>
-              {canAttachMedia && <Grid item xs={12} md={4}><Field.Select name="media_asset_id" label="Source media asset"><MenuItem value="">No source asset</MenuItem>{watchedEntMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedEntMediaAssetId)) && <MenuItem value={String(watchedEntMediaAssetId)}>Currently linked asset #{watchedEntMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Field.Select></Grid>}
+              <ArtworkField label="Poster" value={watchedEntPoster} onChange={(value) => entMethods.setValue('poster_url', value, { shouldDirty: true, shouldTouch: true })} onUpload={(file) => uploadEntertainmentArtwork('poster_url', file)} uploading={entArtworkUploading.poster_url} disabled={editingEnt ? !canUpdate : !canCreate} urlInput={<Field.Text name="poster_url" label="Poster URL" />} />
+              <ArtworkField label="Thumbnail" value={watchedEntThumbnail} onChange={(value) => entMethods.setValue('thumbnail_url', value, { shouldDirty: true, shouldTouch: true })} onUpload={(file) => uploadEntertainmentArtwork('thumbnail_url', file)} uploading={entArtworkUploading.thumbnail_url} disabled={editingEnt ? !canUpdate : !canCreate} urlInput={<Field.Text name="thumbnail_url" label="Thumbnail URL" />} />
+              {canAttachMedia && <Grid item xs={12} md={6}><Field.Select name="media_asset_id" label="Source media asset"><MenuItem value="">No source asset</MenuItem>{watchedEntMediaAssetId && !mediaAssets.some((asset) => String(asset.id) === String(watchedEntMediaAssetId)) && <MenuItem value={String(watchedEntMediaAssetId)}>Currently linked asset #{watchedEntMediaAssetId}</MenuItem>}{mediaAssets.map((asset) => <MenuItem key={asset.id} value={String(asset.id)}>{asset.display_name || asset.original_name} · #{asset.id}</MenuItem>)}</Field.Select></Grid>}
               <Grid item xs={12} md={4}><Field.Text name="trailer_url" label="Trailer URL" /></Grid>
               <Grid item xs={6} md={4}><Field.Text name="duration" label="Duration" placeholder="01:45:00" /></Grid>
               <Grid item xs={6} md={4}><Field.Text name="IMDb_rating" type="number" label="IMDb rating" inputProps={{ min: 0, max: 10, step: '0.1' }} /></Grid>
@@ -1475,8 +1519,8 @@ export function CatalogManagementPage() {
             </Grid>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
-            <Button onClick={() => setEntDialogOpen(false)} disabled={entSaving}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={entSaving}>{entSaving ? 'Saving…' : 'Save'}</Button>
+            <Button onClick={() => setEntDialogOpen(false)} disabled={entSaving || entArtworkBusy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={entSaving || entArtworkBusy}>{entArtworkBusy ? 'Uploading image…' : entSaving ? 'Saving…' : 'Save'}</Button>
           </DialogActions>
         </Form>
       </Dialog>
@@ -1518,7 +1562,7 @@ export function CatalogManagementPage() {
               </Grid>
               <Grid item xs={12} md={6}>
                 <Field.Select name="season_id" label="Season *">
-                  {seasonRows.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+                  {episodeFormSeasonOptions.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
                 </Field.Select>
               </Grid>
               <Grid item xs={12} md={6}><Field.Text name="name" label="Episode title *" /></Grid>
@@ -1667,6 +1711,11 @@ export function CatalogManagementPage() {
         entityType={analyticsEntity?.type}
         entityId={analyticsEntity?.id}
         title={analyticsEntity?.title}
+      />
+      <CatalogVideoPreviewDialog
+        open={Boolean(previewItem)}
+        item={previewItem}
+        onClose={() => setPreviewItem(null)}
       />
     </DashboardContent>
   );

@@ -35,11 +35,78 @@ final class ContentWorkflowRepository implements ContentWorkflowRepositoryInterf
             ->get($columns);
     }
 
-    public function paginateSubmissions(string $contentType, string $status, int $perPage): LengthAwarePaginator
+    public function paginateSubmissions(string $contentType, string $status, int $perPage, string $search = ''): LengthAwarePaginator
     {
+        $matchingContentIds = [];
+        if ($search !== '') {
+            $model = $this->contentModel($contentType);
+            $matchingContentIds = $model::query()
+                ->where(function ($query) use ($search): void {
+                    $query->where('name', 'like', '%'.$search.'%')
+                        ->orWhere('name_bn', 'like', '%'.$search.'%');
+                    if (ctype_digit($search)) {
+                        $query->orWhere('id', $search);
+                    }
+                })
+                ->pluck('id')
+                ->map(fn ($id): string => (string) $id)
+                ->all();
+        }
+
         return AdminContentReviewSubmission::query()
             ->where('content_type', $contentType)
             ->where('status', $status)
+            ->when($search !== '', function ($query) use ($search, $matchingContentIds): void {
+                $query->where(function ($query) use ($search, $matchingContentIds): void {
+                    $query->where('content_id', $search);
+                    if (ctype_digit($search)) {
+                        $query->orWhere('id', $search);
+                    }
+                    $query->orWhere('submission_reason', 'like', '%'.$search.'%');
+                    if ($matchingContentIds !== []) {
+                        $query->orWhereIn('content_id', $matchingContentIds);
+                    }
+                });
+            })
+            ->with(['submitter:id,first_name,last_name,email'])
+            ->latest('submitted_at')
+            ->paginate($perPage);
+    }
+
+    public function paginateAllSubmissions(string $status, int $perPage, string $search = ''): LengthAwarePaginator
+    {
+        $matchingIds = [];
+        if ($search !== '') {
+            foreach (['entertainment', 'video', 'episode'] as $contentType) {
+                $matchingIds[$contentType] = $this->contentModel($contentType)::query()
+                    ->where(function ($query) use ($search): void {
+                        $query->where('name', 'like', '%'.$search.'%')
+                            ->orWhere('name_bn', 'like', '%'.$search.'%');
+                        if (ctype_digit($search)) {
+                            $query->orWhere('id', $search);
+                        }
+                    })
+                    ->pluck('id')->map(fn ($id): string => (string) $id)->all();
+            }
+        }
+
+        return AdminContentReviewSubmission::query()
+            ->where('status', $status)
+            ->when($search !== '', function ($query) use ($search, $matchingIds): void {
+                $query->where(function ($query) use ($search, $matchingIds): void {
+                    $query->where('submission_reason', 'like', '%'.$search.'%');
+                    if (ctype_digit($search)) {
+                        $query->orWhere('id', $search)->orWhere('content_id', $search);
+                    }
+                    foreach ($matchingIds as $contentType => $ids) {
+                        if ($ids !== []) {
+                            $query->orWhere(function ($query) use ($contentType, $ids): void {
+                                $query->where('content_type', $contentType)->whereIn('content_id', $ids);
+                            });
+                        }
+                    }
+                });
+            })
             ->with(['submitter:id,first_name,last_name,email'])
             ->latest('submitted_at')
             ->paginate($perPage);

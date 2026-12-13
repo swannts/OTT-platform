@@ -126,9 +126,9 @@ class SettingController extends Controller
         $response['tax'] = $taxes;
 
         $response['currency'] = $currencyData;
-        $response['google_login_status'] = (int)$settings['is_google_login'] ?? 0;
-        $response['apple_login_status'] = (int)$settings['is_apple_login'] ?? 0;
-        $response['otp_login_status'] = (int)$settings['is_otp_login'] ?? 0;
+        $response['google_login_status'] = (int) ($settings['is_google_login'] ?? 0);
+        $response['apple_login_status'] = (int) ($settings['is_apple_login'] ?? 0);
+        $response['otp_login_status'] = (int) ($settings['is_otp_login'] ?? 0);
         $response['site_description'] = $settings['site_description'] ?? null;
         $response['enable_social_login'] = isset($settings['is_social_login']) ? ($settings['is_social_login'] == '1') : false;
         // Add locale language to the response
@@ -258,9 +258,9 @@ class SettingController extends Controller
         $response['tax'] = $taxes;
 
         $response['currency'] = $currencyData;
-        $response['google_login_status'] = (int)$settings['is_google_login'] ?? 0;
-        $response['apple_login_status'] = (int)$settings['is_apple_login'] ?? 0;
-        $response['otp_login_status'] = (int)$settings['is_otp_login'] ?? 0;
+        $response['google_login_status'] = (int) ($settings['is_google_login'] ?? 0);
+        $response['apple_login_status'] = (int) ($settings['is_apple_login'] ?? 0);
+        $response['otp_login_status'] = (int) ($settings['is_otp_login'] ?? 0);
         $response['site_description'] = $settings['site_description'] ?? null;
         $response['enable_social_login'] = isset($settings['is_social_login']) && ($settings['is_social_login'] == '1') ? 1 : 0;
         // Add locale language to the response

@@ -7,6 +7,7 @@ use App\Contracts\Services\AdminMediaQualityServiceInterface;
 use App\Models\MediaAsset;
 use App\Models\User;
 use App\Support\Rbac\AdminAuditLogger;
+use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -70,7 +71,11 @@ class AdminMediaQualityService implements AdminMediaQualityServiceInterface
         DB::transaction(function () use ($actor, $asset, $data, $decision): void {
             $locked = $this->repository->findAssetForUpdateOrFail($asset->id);
             abort_unless($locked->status === 'ready', 409, 'Quality decisions require a ready asset.');
-            abort_unless((int) $locked->uploaded_by !== (int) $actor->id, 409, 'A different administrator must perform the quality review.');
+            abort_unless(
+                (int) $locked->uploaded_by !== (int) $actor->id || ExplicitPermission::isSuperAdmin($actor),
+                409,
+                'A different administrator must perform the quality review.'
+            );
             $snapshot = $this->readiness->inspect($locked);
             if ($data['decision'] === 'approve') {
                 abort_unless($snapshot['ready'], 409, 'Technical validation must pass before manual approval.');

@@ -63,7 +63,7 @@ export interface MediaItem {
   rating?: number;
   access?: 'free' | 'paid' | 'pay-per-view' | 'unlock';
   plan_level?: number;
-  genres?: string[] | { id: string | number; name: string }[];
+  genres?: string[] | { id: string | number; name: string; name_bn?: string }[];
   genre_data?: string[];
   is_watchlist?: boolean;
   has_content_access?: boolean;

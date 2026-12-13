@@ -33,6 +33,7 @@ import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearSliceErrors, fetchDepartments, selectRbac } from 'src/store/slices/rbacSlice';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const blank = { name: '', slug: '', description: '', parent_id: '', status: 'active', staff: [], reason: '' };
 const slugify = (value) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -196,7 +197,7 @@ export function DepartmentManagementPage() {
             {!loading && rows.map((row) => <TableRow hover key={row.id}>
               <TableCell><Typography variant="subtitle2">{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.slug}</Typography></TableCell>
               <TableCell>{row.parent_name || 'Top level'}</TableCell><TableCell>{row.staff_count}</TableCell><TableCell><StatusChip status={row.is_active ? 'active' : 'inactive'} /></TableCell>
-              {canManage && <TableCell align="right"><ActionButton action="edit" onClick={() => openEdit(row)}>Edit</ActionButton></TableCell>}
+              {canManage && <TableCell align="right"><RowActionsMenu><ActionButton action="edit" onClick={() => openEdit(row)}>Edit</ActionButton></RowActionsMenu></TableCell>}
             </TableRow>)}
             {!loading && rows.length === 0 && <TableRow><TableCell colSpan={canManage ? 5 : 4} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No departments found.</Typography></TableCell></TableRow>}
           </TableBody>

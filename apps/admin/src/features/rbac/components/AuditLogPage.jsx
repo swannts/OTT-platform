@@ -41,6 +41,7 @@ import { fetchAuditLogs, selectRbac } from 'src/store/slices/rbacSlice';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 // ----------------------------------------------------------------------
 
@@ -385,7 +386,7 @@ export function AuditLogPage() {
                             </Typography>
                           </TableCell>
 
-                          <TableCell align="right">
+                          <TableCell align="right"><RowActionsMenu>
                             <ActionButton
                               action="view"
                               startIcon={<Iconify icon="solar:eye-bold" width={16} />}
@@ -397,7 +398,7 @@ export function AuditLogPage() {
                             >
                               View
                             </ActionButton>
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       );
                     })}

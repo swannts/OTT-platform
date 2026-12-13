@@ -61,6 +61,11 @@ class VideoResource extends JsonResource
             'is_watch_list' => $isInWatchList,
             'thumbnail_image' => setBaseUrlWithFileName($this->thumbnail_url,'image','video'),
             'poster_tv_image' => setBaseUrlWithFileName($this->poster_tv_url,'image','video'),
+            'genres' => $this->whenLoaded('genres', fn () => $this->genres->map(fn ($genre): array => [
+                'id' => (string) $genre->getKey(),
+                'name' => $genre->getRawOriginal('name'),
+                'name_bn' => $genre->getRawOriginal('name_bn'),
+            ])->values()),
             'price' => (float)$this->price,
             'discounted_price' => round((float)$this->price - ($this->price * ($this->discount / 100)), 2),
             'purchase_type' => $this->purchase_type,

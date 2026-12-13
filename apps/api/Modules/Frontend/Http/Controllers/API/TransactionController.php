@@ -17,7 +17,7 @@ class TransactionController extends Controller
      */
     public function transactionHistory(Request $request)
     {
-        $payPerViews = PayPerView::where('user_id', $request->user_id)
+        $payPerViews = PayPerView::where('user_id', $request->user()->id)
             ->with(['movie', 'episode', 'video','PayperviewTransaction'])
             ->orderBy('created_at', 'desc')
             ->paginate($request->per_page ?? 10);
@@ -38,4 +38,4 @@ class TransactionController extends Controller
             ]
         );
     }
-} 
+}

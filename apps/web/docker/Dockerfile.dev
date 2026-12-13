@@ -1,11 +1,12 @@
-FROM node:24-alpine AS development
+FROM node:24-slim AS development
 
 WORKDIR /app
 
 ENV NODE_ENV=development \
     NEXT_TELEMETRY_DISABLED=1 \
     CYPRESS_INSTALL_BINARY=0 \
-    WATCHPACK_POLLING=true
+    NODE_OPTIONS=--max-old-space-size=4096 \
+    WATCHPACK_POLLING=false
 
 COPY package.json package-lock.json ./
 RUN npm ci --legacy-peer-deps

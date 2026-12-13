@@ -31,6 +31,7 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { StatusChip, ActionButton } from 'src/components/status';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchTechnicalOpsOverview, selectOperations } from 'src/store/slices/operationsSlice';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const serviceLabels = {
   application: 'Laravel API', database: 'Database', redis: 'Redis', rabbitmq: 'RabbitMQ', rabbitmq_management: 'RabbitMQ management', go_worker: 'Go worker', backups: 'Backups', media_processing: 'Media processing', playback_geo: 'Playback geo trust',
@@ -336,7 +337,7 @@ export function TechnicalOperationsPage() {
       <Typography variant="h6" sx={{ mb: 2 }}>Failed Laravel jobs</Typography>
       <Table size="small"><TableHead><TableRow><TableCell>Job</TableCell><TableCell>Queue</TableCell><TableCell>Failed at</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
         <TableBody>{jobs.map((job) => <TableRow key={job.id}><TableCell>{job.job_type}</TableCell><TableCell>{job.queue}</TableCell><TableCell>{job.failed_at}</TableCell>
-          <TableCell align="right">{canRetry && job.retry_allowed && <ActionButton action="retry" disabled={busy} onClick={() => runAction(() => rbacApi.retryOperationsJob(job.id))}>Retry</ActionButton>}</TableCell>
+          <TableCell align="right"><RowActionsMenu>{canRetry && job.retry_allowed && <ActionButton action="retry" disabled={busy} onClick={() => runAction(() => rbacApi.retryOperationsJob(job.id))}>Retry</ActionButton>}</RowActionsMenu></TableCell>
         </TableRow>)}{jobs.length === 0 && <TableRow><TableCell colSpan={4} align="center">No failed Laravel jobs.</TableCell></TableRow>}</TableBody>
       </Table>
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Payloads and exception traces are not exposed. Only explicitly idempotent campaign delivery jobs can be retried here.</Typography>

@@ -13,6 +13,14 @@ use Illuminate\Support\Facades\Log;
 
 class CustomAdsSettingController extends Controller
 {
+    /**
+     * Backwards-compatible endpoint retained for existing clients.
+     */
+    public function customadsList(Request $request)
+    {
+        return $this->getActiveAds($request);
+    }
+
     public function getActiveAds(Request $request)
     {
         try {

@@ -27,7 +27,7 @@ class VideosController extends Controller
                   ->orWhereNull('release_date');
         })
         ->where('status', 1)
-        ->with('VideoStreamContentMappings', 'plan');
+        ->with('VideoStreamContentMappings', 'plan', 'genres');
 
         isset($request->is_restricted) && $videoList = $videoList->where('is_restricted', $request->is_restricted);
 
@@ -88,7 +88,8 @@ class VideosController extends Controller
             ->whereNull('deleted_at');
 
         $videoList->with([
-            'plan:id,level'
+            'plan:id,level',
+            'genres:id,name,name_bn',
         ]);
 
         if ($user_id && $profile_id) {
@@ -187,8 +188,11 @@ class VideosController extends Controller
 
 
   public function videoDetails(Request $request){
-
-            $video = Video::with('VideoStreamContentMappings','plan','subtitles')->where('id', $request->video_id)->first();
+            $validated = $request->validate(['video_id' => 'required|string']);
+            $video = Video::with('VideoStreamContentMappings','plan','subtitles','genres')->where('id', $validated['video_id'])->first();
+            if (! $video) {
+                return ApiResponse::error('Video not found.', 404);
+            }
 
             if($request->has('user_id')){
                 $user_id = $request->user_id;

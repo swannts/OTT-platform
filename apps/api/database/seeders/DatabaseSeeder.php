@@ -13,6 +13,8 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
+        $this->call(IslamicVideoCategoriesSeeder::class);
+
         if (! app()->environment(['local', 'testing'])) {
             $this->call(ProductionAdminBootstrapSeeder::class);
 

@@ -26,10 +26,15 @@ class MediaReadinessService
         $disk = $asset->disk === 'private' ? Storage::disk('private') : null;
         $base = trim((string) $asset->rendition_path, '/');
         $metadata = $asset->metadata ?? [];
-        $streams = is_array($metadata['Streams'] ?? null) ? $metadata['Streams'] : [];
+        // FFprobe-style metadata may be stored with capitalized keys, while the
+        // Go worker and existing local assets store normalized lowercase keys.
+        $streams = $metadata['Streams'] ?? $metadata['streams'] ?? [];
+        $streams = is_array($streams) ? $streams : [];
         $hasVideo = collect($streams)->contains(fn ($stream): bool => ($stream['codec_type'] ?? null) === 'video'
             && (int) ($stream['width'] ?? 0) > 0 && (int) ($stream['height'] ?? 0) > 0);
-        $hasDuration = is_numeric($metadata['Format']['duration'] ?? null) && (float) $metadata['Format']['duration'] > 0;
+        $format = $metadata['Format'] ?? $metadata['format'] ?? [];
+        $duration = is_array($format) ? ($format['duration'] ?? $format['Duration'] ?? null) : null;
+        $hasDuration = is_numeric($duration) && (float) $duration > 0;
         $tracksAvailable = $disk !== null && $asset->assetTracks()->get()->every(
             fn ($track): bool => $track->disk === 'private' && $disk->exists($track->path),
         );

@@ -34,6 +34,7 @@ import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearCmsErrors, fetchNotificationTemplates, selectCms } from 'src/store/slices/cmsSlice';
 import { notificationTemplatesApi } from './notificationTemplates.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyMapping = { subject: '', template_detail: '', notification_subject: '', notification_template_detail: '', notification_message: '', notification_link: '', status: true };
 const emptyEditorValues = {
@@ -209,7 +210,7 @@ export function NotificationTemplatesPage() {
             <TableCell>{readable(template.type)}</TableCell><TableCell><StatusChip status={template.status ? 'enabled' : 'disabled'} /></TableCell>
             <TableCell>{Object.entries(template.channels || {}).filter(([, enabled]) => Boolean(enabled)).map(([channel]) => readable(channel)).join(', ') || 'None enabled'}</TableCell>
             <TableCell>{[...new Set((template.mappings || []).map((item) => item.language))].map((locale) => locale.toUpperCase()).join(', ') || 'No content mappings'}</TableCell>
-            <TableCell align="right"><ActionButton action="edit" onClick={() => openEditor(template)}>Edit template</ActionButton></TableCell>
+            <TableCell align="right"><RowActionsMenu><ActionButton action="edit" onClick={() => openEditor(template)}>Edit template</ActionButton></RowActionsMenu></TableCell>
           </TableRow>)}
         </TableBody>
       </Table><TablePagination component="div" count={meta.total} page={page} rowsPerPage={pageSize} onPageChange={(_event, nextPage) => setPage(nextPage)} onRowsPerPageChange={(event) => { setPage(0); setPageSize(Number(event.target.value)); }} rowsPerPageOptions={[10, 25, 50, 100]} /></TableContainer>

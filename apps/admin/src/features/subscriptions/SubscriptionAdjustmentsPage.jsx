@@ -33,6 +33,7 @@ import { PERMISSIONS, hasPermission } from 'src/features/rbac/permissions';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchSubscriptionAdjustments, selectSubscriptions } from 'src/store/slices/subscriptionsSlice';
 import { subscriptionOpsApi } from './subscriptionOps.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const defaultAdjustmentValues = {
   user_id: '',
@@ -178,7 +179,7 @@ export function SubscriptionAdjustmentsPage() {
                       <TableCell>{r.days}</TableCell>
                       <TableCell>{r.reason}</TableCell>
                       <TableCell><StatusChip status={r.status} /></TableCell>
-                      <TableCell>
+                      <TableCell><RowActionsMenu>
                         <Stack direction="row" spacing={1}>
                           {r.status === 'pending_approval' && canApprove && Number(r.submitted_by) !== Number(user?.id) && (
                             <>
@@ -193,7 +194,7 @@ export function SubscriptionAdjustmentsPage() {
                             <ActionButton action="reconcile" onClick={() => handleReconcile(r.user_id)}>Reconcile</ActionButton>
                           )}
                         </Stack>
-                      </TableCell>
+                      </RowActionsMenu></TableCell>
                     </TableRow>
                   ))}
                   {rows.length === 0 && <TableRow><TableCell colSpan={6} align="center">No adjustment requests.</TableCell></TableRow>}

@@ -15,7 +15,9 @@ interface ContentWorkflowRepositoryInterface
      */
     public function searchPublished(string $contentType, string $search, int $limit = 20): EloquentCollection;
 
-    public function paginateSubmissions(string $contentType, string $status, int $perPage): LengthAwarePaginator;
+    public function paginateSubmissions(string $contentType, string $status, int $perPage, string $search = ''): LengthAwarePaginator;
+
+    public function paginateAllSubmissions(string $status, int $perPage, string $search = ''): LengthAwarePaginator;
 
     /**
      * @param list<string|int> $ids

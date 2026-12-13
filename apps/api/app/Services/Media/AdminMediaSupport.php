@@ -4,6 +4,7 @@ namespace App\Services\Media;
 
 use App\Models\MediaAsset;
 use App\Models\MediaAssetTrack;
+use App\Models\MediaProcessingJob;
 use App\Models\MediaUploadSession;
 use App\Support\Rbac\AdminAuditLogger;
 use Illuminate\Support\Facades\DB;
@@ -17,9 +18,11 @@ final class AdminMediaSupport
 {
     public function previewUrl(MediaAsset $asset, string $file): string
     {
-        return \Illuminate\Support\Facades\URL::temporarySignedRoute(
-            'admin.media.preview.file', now()->addSeconds(120), ['asset' => $asset->id, 'file' => $file]
+        $path = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'admin.media.preview.file', now()->addSeconds(120), ['asset' => $asset->id, 'file' => $file], false
         );
+
+        return rtrim((string) config('app.url'), '/').$path;
     }
 
     public function normalizePreviewPath(string $file): string
@@ -145,8 +148,8 @@ final class AdminMediaSupport
             'description' => $asset->description, 'original_name' => $asset->original_name, 'mime_type' => $asset->mime_type,
             'extension' => $asset->extension, 'size_bytes' => $asset->size_bytes, 'status' => $asset->status,
             'thumbnail_url' => $includePreview && $asset->processing_provider === 'bunny'
-                ? $this->support->bunnyThumbnailUrl($asset) : ($includePreview && $asset->disk === 'private' && filled($asset->rendition_path)
-                    ? $this->support->previewUrl($asset, 'poster.jpg') : null),
+                ? $this->bunnyThumbnailUrl($asset) : ($includePreview && $asset->disk === 'private' && filled($asset->rendition_path)
+                    ? $this->previewUrl($asset, 'poster.jpg') : null),
             'version' => $asset->version, 'metadata' => $metadata, 'tracks' => $asset->tracks,
             'duration_seconds' => is_numeric($metadata['Format']['duration'] ?? null) ? (float) $metadata['Format']['duration'] : (is_numeric($providerMetadata['duration'] ?? null) ? (float) $providerMetadata['duration'] : null),
             'resolution' => $width > 0 && $height > 0 ? $width.'x'.$height : null,
@@ -158,10 +161,18 @@ final class AdminMediaSupport
             'quality_status' => $asset->quality_status,
             'quality_notes' => $asset->quality_notes,
             'quality_reviewed_at' => $asset->quality_reviewed_at?->toIso8601String(),
-            'quality_reviewer' => $asset->relationLoaded('qualityReviewer') ? $asset->qualityReviewer?->only(['id', 'name', 'email']) : null,
+            'quality_reviewer' => $asset->relationLoaded('qualityReviewer') && $asset->qualityReviewer ? [
+                'id' => $asset->qualityReviewer->id,
+                'name' => trim((string) $asset->qualityReviewer->full_name) ?: ($asset->qualityReviewer->username ?: 'Unknown'),
+                'email' => $asset->qualityReviewer->email,
+            ] : null,
             'updated_at' => $asset->updated_at?->toIso8601String(),
             'archived_at' => $asset->archived_at?->toIso8601String(),
-            'archived_by' => $asset->relationLoaded('archiver') ? $asset->archiver?->only(['id', 'name', 'email']) : null,
+            'archived_by' => $asset->relationLoaded('archiver') && $asset->archiver ? [
+                'id' => $asset->archiver->id,
+                'name' => trim((string) $asset->archiver->full_name) ?: ($asset->archiver->username ?: 'Unknown'),
+                'email' => $asset->archiver->email,
+            ] : null,
             'archive_reason' => $asset->archive_reason, 'is_active_version' => (bool) $asset->is_active_version,
             'previous_asset_id' => $asset->replaces_asset_id,
             'failure_code' => $asset->failure_code, 'ready_at' => $asset->ready_at?->toIso8601String(),
@@ -183,7 +194,7 @@ final class AdminMediaSupport
                 'worker_name' => $job->worker_name, 'failure_code' => $job->failure_code, 'failure_message' => $job->failure_message,
                 'started_at' => $job->started_at?->toIso8601String(), 'completed_at' => $job->completed_at?->toIso8601String(),
             ])->values() : [],
-            'asset_tracks' => $asset->relationLoaded('assetTracks') ? $asset->assetTracks->map(fn (MediaAssetTrack $track): array => $this->support->trackPayload($track))->values() : [],
+            'asset_tracks' => $asset->relationLoaded('assetTracks') ? $asset->assetTracks->map(fn (MediaAssetTrack $track): array => $this->trackPayload($track))->values() : [],
         ];
     }
 
@@ -221,7 +232,9 @@ final class AdminMediaSupport
             'replacement:'.implode(',', $replacementColumns),
             'replacements:'.implode(',', $replacementsColumns),
         ];
-        if (Schema::hasColumn('media_assets', 'quality_reviewed_by')) $relations[] = 'qualityReviewer:id,name,email';
+        if (Schema::hasColumn('media_assets', 'quality_reviewed_by')) {
+            $relations[] = 'qualityReviewer:id,username,first_name,last_name,email';
+        }
 
         return $relations;
     }

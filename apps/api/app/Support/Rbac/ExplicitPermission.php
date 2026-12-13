@@ -32,6 +32,18 @@ final class ExplicitPermission
             ->exists();
     }
 
+    public static function isSuperAdmin(User $user): bool
+    {
+        if (! self::isAccountEligible($user)) {
+            return false;
+        }
+
+        return $user->roles()
+            ->where('roles.name', 'super-admin')
+            ->where('roles.is_active', true)
+            ->exists();
+    }
+
     public static function allows(User $user, string $name, ?string $resourceDepartment = null): bool
     {
         if (! self::isAccountEligible($user)) {

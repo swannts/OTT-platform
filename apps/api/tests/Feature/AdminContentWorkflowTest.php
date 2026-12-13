@@ -20,6 +20,24 @@ class AdminContentWorkflowTest extends TestCase
         $this->seed(RbacFoundationSeeder::class);
     }
 
+    public function test_review_queue_can_show_all_catalog_types_together(): void
+    {
+        $editor = User::factory()->create();
+        $editor->assignRole('content_editor');
+        $reviewer = User::factory()->create();
+        $reviewer->assignRole('content_reviewer');
+        $contentId = $this->createContent();
+
+        $this->actingAs($editor, 'sanctum')->postJson("/api/admin/content/{$contentId}/submit")->assertCreated();
+
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/admin/content/review-queue?content_type=all')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.content_id', $contentId)
+            ->assertJsonPath('data.0.content.name', 'Reviewable film')
+            ->assertJsonPath('data.0.content.type', 'movie');
+    }
+
     public function test_submission_requires_review_and_separates_approval_from_publication(): void
     {
         $editor = User::factory()->create();
@@ -108,6 +126,55 @@ class AdminContentWorkflowTest extends TestCase
 
         $this->actingAs($reviewer, 'sanctum')->postJson("/api/admin/content/reviews/{$submissionId}/approve", [])->assertStatus(409);
         $this->approveWithAssessment($reviewer, $submissionId)->assertOk();
+    }
+
+    public function test_super_admin_can_assess_and_approve_own_submission(): void
+    {
+        $reviewerAuthor = User::factory()->create();
+        $reviewerAuthor->assignRole('content_reviewer');
+        $reviewerAuthor->assignRole('content_editor');
+        $reviewerSubmissionId = $this->actingAs($reviewerAuthor, 'sanctum')
+            ->postJson('/api/admin/content/'.$this->createContent().'/submit')
+            ->assertCreated()
+            ->json('data.id');
+        $reviewerChecklist = $this->getJson("/api/admin/content/reviews/{$reviewerSubmissionId}/suitability")
+            ->assertOk()
+            ->json('data');
+        $reviewerAnswers = collect($reviewerChecklist['criteria'])->map(fn (array $criterion): array => [
+            'criterion_id' => $criterion['id'], 'level' => 'none', 'notes' => null,
+        ])->all();
+        $this->putJson("/api/admin/content/reviews/{$reviewerSubmissionId}/suitability", [
+            'criteria_hash' => $reviewerChecklist['criteria_hash'], 'answers' => $reviewerAnswers,
+        ])->assertForbidden();
+
+        $superAdmin = User::factory()->create();
+        $superAdmin->assignRole('super-admin');
+        $contentId = $this->createContent();
+        $submissionId = $this->actingAs($superAdmin, 'sanctum')
+            ->postJson("/api/admin/content/{$contentId}/submit")
+            ->assertCreated()
+            ->json('data.id');
+
+        $checklist = $this->getJson("/api/admin/content/reviews/{$submissionId}/suitability")
+            ->assertOk()
+            ->json('data');
+        $answers = collect($checklist['criteria'])->map(fn (array $criterion): array => [
+            'criterion_id' => $criterion['id'], 'level' => 'none', 'notes' => null,
+        ])->all();
+
+        $this->putJson("/api/admin/content/reviews/{$submissionId}/suitability", [
+            'criteria_hash' => $checklist['criteria_hash'], 'answers' => $answers,
+        ])->assertOk()->assertJsonPath('data.assessed_by', (string) $superAdmin->getKey());
+
+        $this->postJson("/api/admin/content/reviews/{$submissionId}/approve", [])
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+
+        $rejectionSubmissionId = $this->postJson('/api/admin/content/'.$this->createContent().'/submit')
+            ->assertCreated()
+            ->json('data.id');
+        $this->postJson("/api/admin/content/reviews/{$rejectionSubmissionId}/reject", [
+            'note' => 'Please revise this title before publication.',
+        ])->assertOk()->assertJsonPath('data.status', 'rejected');
     }
 
     public function test_duplicate_title_search_is_permission_gated_and_can_exclude_the_current_record(): void
@@ -241,6 +308,9 @@ class AdminContentWorkflowTest extends TestCase
             ->postJson("/api/admin/content/{$selfReviewContentId}/submit")
             ->assertCreated()->json('data.id');
         $this->postJson("/api/admin/content/reviews/{$submissionId}/approve", [])->assertForbidden();
+        $this->postJson("/api/admin/content/reviews/{$submissionId}/reject", [
+            'note' => 'A different reviewer must provide this decision.',
+        ])->assertForbidden();
 
         $editor = User::factory()->create();
         $editor->assignRole('content_editor');

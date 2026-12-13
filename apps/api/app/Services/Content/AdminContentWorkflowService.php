@@ -9,6 +9,7 @@ use App\Models\AdminContentReviewSubmission;
 use App\Models\User;
 use App\Support\Content\AdminContentSnapshot;
 use App\Support\Content\PublishedContentRevisionData;
+use App\Support\Rbac\ExplicitPermission;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -34,9 +35,21 @@ final class AdminContentWorkflowService implements AdminContentWorkflowServiceIn
         $contentType = $filters['content_type'] ?? 'entertainment';
         $perPage = min(max((int) ($filters['per_page'] ?? 25), 1), 100);
 
-        $submissions = $this->repository->paginateSubmissions($contentType, $status, $perPage);
-        $contentIds = collect($submissions->items())->pluck('content_id')->unique()->all();
-        $contentMap = $this->repository->findContentMapByIds($contentType, $contentIds);
+        $search = trim((string) ($filters['search'] ?? ''));
+        $submissions = $contentType === 'all'
+            ? $this->repository->paginateAllSubmissions($status, $perPage, $search)
+            : $this->repository->paginateSubmissions($contentType, $status, $perPage, $search);
+
+        if ($contentType === 'all') {
+            $contentMap = collect();
+            foreach (collect($submissions->items())->groupBy('content_type') as $type => $items) {
+                $contentIds = $items->pluck('content_id')->unique()->all();
+                $contentMap->put($type, $this->repository->findContentMapByIds($type, $contentIds));
+            }
+        } else {
+            $contentIds = collect($submissions->items())->pluck('content_id')->unique()->all();
+            $contentMap = $this->repository->findContentMapByIds($contentType, $contentIds);
+        }
 
         return [
             'submissions' => $submissions,
@@ -138,11 +151,24 @@ final class AdminContentWorkflowService implements AdminContentWorkflowServiceIn
         [$record, $item] = DB::transaction(function () use ($actor, $submissionId, $note, $requestId): array {
             $record = $this->repository->findSubmissionOrFail($submissionId, true);
             abort_if($record->status !== 'in_review', 409, 'Only pending submissions can be approved.');
-            abort_if((string) $record->submitted_by === (string) $actor->getKey(), 403, 'Reviewers cannot approve their own submission.');
+            abort_if(
+                (string) $record->submitted_by === (string) $actor->getKey()
+                    && ! ExplicitPermission::isSuperAdmin($actor),
+                403,
+                'Reviewers cannot approve their own submission.'
+            );
 
             $criteria = $this->suitability->activeCriteria(true);
             $this->suitability->assertAssessmentCurrent($record->suitability_assessment, $criteria);
-            abort_if((string) ($record->suitability_assessment['assessed_by'] ?? '') === (string) $record->submitted_by, 409, 'The suitability assessment must be completed by a reviewer independent of the submitter.');
+            $assessmentWasSelfCompleted = (string) ($record->suitability_assessment['assessed_by'] ?? '') === (string) $record->submitted_by;
+            if ($assessmentWasSelfCompleted) {
+                $submitter = User::query()->find($record->submitted_by);
+                abort_unless(
+                    $submitter !== null && ExplicitPermission::isSuperAdmin($submitter),
+                    409,
+                    'The suitability assessment must be completed by a reviewer independent of the submitter.'
+                );
+            }
 
             $item = $this->repository->findContentOrFail($record->content_type, (string) $record->content_id, true);
             $currentSnapshot = $this->snapshot($item, $record->content_type);
@@ -187,7 +213,12 @@ final class AdminContentWorkflowService implements AdminContentWorkflowServiceIn
             $record = $this->repository->findSubmissionOrFail($submissionId, true);
             $previousStatus = $record->status;
             abort_unless(in_array($previousStatus, ['in_review', 'approved'], true), 409, 'Only pending or approved submissions awaiting publication can be returned for changes.');
-            abort_if((string) $record->submitted_by === (string) $actor->getKey(), 403, 'Reviewers cannot reject their own submission.');
+            abort_if(
+                (string) $record->submitted_by === (string) $actor->getKey()
+                    && ! ExplicitPermission::isSuperAdmin($actor),
+                403,
+                'Reviewers cannot reject their own submission.'
+            );
 
             $item = $this->repository->findContentOrFail($record->content_type, (string) $record->content_id, true);
             $record->forceFill([

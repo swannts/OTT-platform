@@ -35,18 +35,32 @@ class MovieDetailDataResourceV2  extends JsonResource
         }
 
 
-        $genre_ids =  !empty($this->genre_ids) ? explode(",",$this->genre_ids) : NULL;
+        $genre_ids = !empty($this->genre_ids)
+            ? array_values(array_filter(explode(',', $this->genre_ids)))
+            : [];
 
-        $entertaintment_ids = EntertainmentGenerMapping::whereIn('genre_id', $genre_ids)->pluck('entertainment_id')->toArray();
-        $more_items = Entertainment::whereIn('id', $entertaintment_ids)
-        ->where('type','movie');
-        isset(request()->is_restricted) && $more_items = $more_items->where('is_restricted', request()->is_restricted);
-            (!empty(getCurrentProfileSession('is_child_profile')) && getCurrentProfileSession('is_child_profile') != 0) &&
-                $more_items = $more_items->where('is_restricted',0);
+        $more_items = collect();
+        if ($genre_ids !== []) {
+            $entertainmentIds = EntertainmentGenerMapping::whereIn('genre_id', $genre_ids)
+                ->pluck('entertainment_id')
+                ->toArray();
 
-        $more_items = $more_items->where('status',1)
-            ->limit(5)
-            ->get()->except($this->id);
+            $moreItemsQuery = Entertainment::whereIn('id', $entertainmentIds)
+                ->where('type', 'movie');
+
+            if (request()->has('is_restricted')) {
+                $moreItemsQuery->where('is_restricted', request()->is_restricted);
+            }
+
+            if (!empty(getCurrentProfileSession('is_child_profile')) && getCurrentProfileSession('is_child_profile') != 0) {
+                $moreItemsQuery->where('is_restricted', 0);
+            }
+
+            $more_items = $moreItemsQuery->where('status', 1)
+                ->limit(5)
+                ->get()
+                ->except($this->id);
+        }
 
         $downloadMappings = $this->entertainmentDownloadMappings ? $this->entertainmentDownloadMappings->toArray() : [];
 

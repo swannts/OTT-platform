@@ -34,6 +34,7 @@ import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchAdCampaigns, fetchAdRevisions, selectMarketing } from 'src/store/slices/marketingSlice';
 import { advertisingApi } from './advertising.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyForm = {
   name: '', type: 'pre-roll', url: '', duration: '', target_type: 'movie', target_selection: [],
@@ -257,7 +258,7 @@ export function AdvertisingCampaignsPage() {
                           <TableCell>{campaign.target_type}</TableCell>
                           <TableCell>{campaign.start_date || 'Open'} – {campaign.end_date || 'Open'}</TableCell>
                           <TableCell><StatusChip status={campaign.status ? 'active' : 'paused'} /></TableCell>
-                          <TableCell align="right">
+                          <TableCell align="right"><RowActionsMenu>
                             {canManage && (
                               <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                                 <ActionButton action="edit" onClick={() => openCampaign(campaign)}>Propose edit</ActionButton>
@@ -266,7 +267,7 @@ export function AdvertisingCampaignsPage() {
                                 )}
                               </Stack>
                             )}
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))
                     )}
@@ -304,7 +305,7 @@ export function AdvertisingCampaignsPage() {
                           <TableCell><StatusChip status={revision.status} /></TableCell>
                           <TableCell>{timeLabel(revision.submitted_at)}</TableCell>
                           <TableCell>{revision.review_note || revision.change_reason}</TableCell>
-                          <TableCell align="right">
+                          <TableCell align="right"><RowActionsMenu>
                             <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                               {canManage && ['draft', 'rejected'].includes(revision.status) && (
                                 <>
@@ -319,7 +320,7 @@ export function AdvertisingCampaignsPage() {
                                 </>
                               )}
                             </Stack>
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))
                     )}

@@ -407,8 +407,8 @@ class ApiClient {
     return this.request<CastDetails>(`/v3/cast-details?id=${id}&type=${type}`);
   }
 
-  async getVideos(page: number = 1): Promise<{ data?: MediaItem[]; current_page?: number; last_page?: number }> {
-    return this.request<{ data?: MediaItem[]; current_page?: number; last_page?: number }>(`/v3/video-list?page=${page}`);
+  async getVideos(page: number = 1, perPage: number = 10): Promise<{ data?: MediaItem[]; current_page?: number; last_page?: number }> {
+    return this.request<{ data?: MediaItem[]; current_page?: number; last_page?: number }>(`/v3/video-list?page=${page}&per_page=${perPage}`);
   }
 
   // ── Blog & Articles ────────────────────────────────────────────────────────

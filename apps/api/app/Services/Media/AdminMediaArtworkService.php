@@ -110,6 +110,9 @@ class AdminMediaArtworkService implements AdminMediaArtworkServiceInterface
         if ($extension === 'm3u8') {
             $manifest = file_get_contents($fullPath);
             abort_unless(is_string($manifest), 404);
+            // HLS requires #EXTM3U to be the first line; tolerate BOM/whitespace
+            // that may be introduced by an encoder or storage adapter.
+            $manifest = ltrim($manifest, "\xEF\xBB\xBF \t\r\n");
             $base = trim(dirname($relativeFile), '.');
             $manifest = preg_replace_callback('/URI="([^"]+)"/', function (array $match) use ($asset, $base): string {
                 return 'URI="'.$this->support->previewUrl($asset, $this->support->normalizePreviewPath(($base ? $base.'/' : '').$match[1])).'"';

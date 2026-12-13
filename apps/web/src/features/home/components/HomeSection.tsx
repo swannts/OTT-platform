@@ -23,7 +23,7 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
       items: section.items ?? [],
     }));
 
-  const hasCatalogContent = initialContent.banners.length > 0 || sections.some((section) => section.items.length > 0);
+  const hasCatalogContent = initialContent.banners.length > 0 || initialContent.standaloneVideos.length > 0 || sections.some((section) => section.items.length > 0);
 
   if (!hasCatalogContent) {
     return (
@@ -75,6 +75,14 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
             />
           );
         })}
+        {initialContent.standaloneVideos.length > 0 && (
+          <MediaRow
+            title={locale === 'bn' ? 'ভিডিওসমূহ' : 'Videos'}
+            items={initialContent.standaloneVideos}
+            moreHref="/videos"
+            aspectRatio="backdrop"
+          />
+        )}
       </div>
     </div>
   );

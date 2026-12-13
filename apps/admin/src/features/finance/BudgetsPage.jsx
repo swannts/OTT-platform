@@ -32,6 +32,7 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchBudgets, selectFinance } from 'src/store/slices/financeSlice';
 import { budgetsApi } from './budgets.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const categories = [['content_acquisition', 'Content acquisition'], ['infrastructure', 'Infrastructure'], ['marketing', 'Marketing'], ['operations', 'Operations']];
 const errorText = (error) => error?.response?.data?.message || 'The budget operation could not be completed.';
@@ -145,7 +146,7 @@ export function BudgetsPage() {
               <TableCell>{row.approved_claims_minor}</TableCell><TableCell>{row.pending_claims_minor}</TableCell>
               <TableCell><StatusChip status={row.status} />{row.decision_reason && <Typography display="block" variant="caption">{row.decision_reason}</Typography>}</TableCell>
               <TableCell>{row.submitter_name || `Staff ${row.submitted_by}`}</TableCell>
-              <TableCell>{canApprove && row.status === 'pending_approval' && Number(row.submitted_by) !== Number(user?.id) && <Stack direction="row" spacing={0.5}><ActionButton action="reject" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'reject', label: `${row.period} · ${row.category}` }); }}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'approve', label: `${row.period} · ${row.category}` }); }}>Approve</ActionButton></Stack>}</TableCell>
+              <TableCell><RowActionsMenu>{canApprove && row.status === 'pending_approval' && Number(row.submitted_by) !== Number(user?.id) && <Stack direction="row" spacing={0.5}><ActionButton action="reject" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'reject', label: `${row.period} · ${row.category}` }); }}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => { reviewMethods.reset({ reason: '' }); setTarget({ id: row.id, decision: 'approve', label: `${row.period} · ${row.category}` }); }}>Approve</ActionButton></Stack>}</RowActionsMenu></TableCell>
             </TableRow>)
           )}
         </TableBody></Table>

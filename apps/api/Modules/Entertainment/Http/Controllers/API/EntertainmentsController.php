@@ -76,6 +76,15 @@ class EntertainmentsController extends Controller
         $this->recommendationService = $recommendationService;
     }
 
+    /**
+     * Keep the original unversioned endpoint working with the current v2
+     * response contract. New clients should use the versioned endpoint.
+     */
+    public function tvshowList(Request $request)
+    {
+        return $this->tvshowListV2($request);
+    }
+
     public function movieListV3(Request $request)
     {
         $perPage = $request->input('per_page', 10);
@@ -387,14 +396,16 @@ class EntertainmentsController extends Controller
 
     public function movieDetails(Request $request)
     {
-
-
-        $movieId = $request->movie_id;
+        $validated = $request->validate(['movie_id' => 'required|string']);
+        $movieId = $validated['movie_id'];
 
         $cacheKey = 'movie_' . $movieId . '_'.$request->profile_id;
 
 
             $movie = Entertainment::where('id', $movieId)->with('entertainmentGenerMappings', 'plan', 'entertainmentReviews', 'entertainmentTalentMappings', 'entertainmentStreamContentMappings', 'entertainmentDownloadMappings', 'entertainmentSubtitleMappings')->first();
+            if (! $movie) {
+                return ApiResponse::error('Movie not found.', 404);
+            }
             $movie['reviews'] = $movie->entertainmentReviews ?? null;
 
             if ($request->has('user_id')) {
@@ -423,11 +434,14 @@ class EntertainmentsController extends Controller
 
     public function tvshowDetails(Request $request)
     {
-
-        $tvshow_id = $request->tvshow_id;
+        $validated = $request->validate(['tvshow_id' => 'required|string']);
+        $tvshow_id = $validated['tvshow_id'];
 
 
             $tvshow = Entertainment::where('id', $tvshow_id)->with('entertainmentGenerMappings', 'plan', 'entertainmentReviews', 'entertainmentTalentMappings', 'season', 'episode')->first();
+            if (! $tvshow) {
+                return ApiResponse::error('TV show not found.', 404);
+            }
             $tvshow['reviews'] = $tvshow->entertainmentReviews ?? null;
 
             if ($request->has('user_id')) {
@@ -759,11 +773,15 @@ class EntertainmentsController extends Controller
 
     public function episodeDetails(Request $request)
     {
+        $validated = $request->validate(['episode_id' => 'required|string']);
         $user_id = $request->user_id;
-        $episode_id = $request->episode_id;
+        $episode_id = $validated['episode_id'];
 
 
             $episode = Episode::where('id', $episode_id)->with('entertainmentdata', 'plan', 'EpisodeStreamContentMapping', 'episodeDownloadMappings','subtitles')->first();
+            if (! $episode) {
+                return ApiResponse::error('Episode not found.', 404);
+            }
 
             if ($request->has('user_id')) {
                 $continueWatch = ContinueWatch::where('episode_id', $episode->id)->where('user_id', $user_id)->where('profile_id', $request->profile_id)->where('entertainment_type', 'tvshow')->first();
@@ -2136,8 +2154,9 @@ class EntertainmentsController extends Controller
 
     public function episodeDetailsV2(Request $request)
     {
+        $validated = $request->validate(['episode_id' => 'required|string']);
         $user_id = $request->user_id;
-        $episode_id = $request->episode_id;
+        $episode_id = $validated['episode_id'];
 
         $cacheKey = app(\App\Services\Cache\ApiCacheInvalidationService::class)->contentDetailCacheKey('episode', $episode_id, $request->profile_id);
         $responseData = Cache::get($cacheKey);
@@ -2165,6 +2184,10 @@ class EntertainmentsController extends Controller
             $episode = $episode->where('episodes.id', $episode_id)
                 ->with('EpisodeStreamContentMapping')
                 ->first();
+
+            if (! $episode) {
+                return ApiResponse::error('Episode not found.', 404);
+            }
 
             if ($request->has('user_id')) {
                 $continueWatch = ContinueWatch::where('episode_id', $episode->id)
@@ -2198,8 +2221,8 @@ class EntertainmentsController extends Controller
 
     public function tvshowDetailsV2(Request $request)
     {
-
-        $tvshow_id = $request->tvshow_id;
+        $validated = $request->validate(['tvshow_id' => 'required|string']);
+        $tvshow_id = $validated['tvshow_id'];
 
         $cacheKey = app(\App\Services\Cache\ApiCacheInvalidationService::class)->contentDetailCacheKey('entertainment', $tvshow_id, $request->profile_id);
 
@@ -2212,9 +2235,10 @@ class EntertainmentsController extends Controller
             $profile_id = isset($request->user_id) ? $request->profile_id : 0;
 
             $tvshow = Entertainment::get_first_tvshow($tvshow_id,$user_id,$profile_id);
-            if ($tvshow) {
-                $tvshow->load('entertainmentGenerMappings.genre', 'entertainmentTalentMappings.talentprofile', 'season');
+            if (! $tvshow) {
+                return ApiResponse::error('TV show not found.', 404);
             }
+            $tvshow->load('entertainmentGenerMappings.genre', 'entertainmentTalentMappings.talentprofile', 'season');
            
             $tvshow['reviews'] = $tvshow->entertainmentReviews ?? null;
 
@@ -2238,8 +2262,8 @@ class EntertainmentsController extends Controller
 
     public function movieDetailsV2(Request $request)
     {
-
-        $movieId = $request->movie_id;
+        $validated = $request->validate(['movie_id' => 'required|string']);
+        $movieId = $validated['movie_id'];
 
         $cacheKey = app(\App\Services\Cache\ApiCacheInvalidationService::class)->contentDetailCacheKey('entertainment', $movieId, $request->profile_id);
 
@@ -2252,6 +2276,10 @@ class EntertainmentsController extends Controller
             $device_id = isset($request->device_id) ? $request->device_id : 0;
 
             $movie = Entertainment::get_movie($movieId,$user_id,$profile_id,$device_id)->first();
+
+            if (! $movie) {
+                return ApiResponse::error('Movie not found.', 404);
+            }
 
             $movie['reviews'] = $movie->entertainmentReviews ?? null;
 
@@ -2673,8 +2701,11 @@ class EntertainmentsController extends Controller
 
     public function contentDetailsV3(Request $request, ContentMediaMetadataService $mediaMetadata)
     {
-
-        $id = $request->id;
+        $validated = $request->validate([
+            'id' => 'required|string',
+            'type' => 'required|in:movie,tvshow,episode,video,actor,director',
+        ]);
+        $id = $validated['id'];
         $device_type = getDeviceType($request);
 
         // Create unique cache key based on all relevant parameters including user_id and locale

@@ -30,6 +30,7 @@ import { SectionAnalyticsSummary } from 'src/features/analytics/components/Secti
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchAdCommercialsOverview, selectMarketing } from 'src/store/slices/marketingSlice';
 import { advertisingOpsApi } from './advertisingOps.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const ADVERTISING_TABS = ['agencies', 'campaigns', 'experiments'];
 const NameSchema = zod.object({
@@ -125,7 +126,7 @@ export function AdvertisingCommercialsPage() {
                     <TableHead><TableRow><TableCell>ID</TableCell><TableCell>Name</TableCell><TableCell>Currency</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                     <TableBody>
                       {(data?.advertisers || []).map((a) => (
-                        <TableRow key={a.id}><TableCell>{a.id}</TableCell><TableCell>{a.name}</TableCell><TableCell>{a.currency}</TableCell><TableCell><StatusChip status={a.status} /></TableCell><TableCell><ActionButton action="analytics" onClick={() => setAnalyticsTarget({ type: 'advertiser', id: a.id, title: a.name })}>Analytics</ActionButton></TableCell></TableRow>
+                        <TableRow key={a.id}><TableCell>{a.id}</TableCell><TableCell>{a.name}</TableCell><TableCell>{a.currency}</TableCell><TableCell><StatusChip status={a.status} /></TableCell><TableCell><RowActionsMenu><ActionButton action="analytics" onClick={() => setAnalyticsTarget({ type: 'advertiser', id: a.id, title: a.name })}>Analytics</ActionButton></RowActionsMenu></TableCell></TableRow>
                       ))}
                       {(data?.advertisers || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No advertisers.</TableCell></TableRow>}
                     </TableBody>
@@ -151,7 +152,7 @@ export function AdvertisingCommercialsPage() {
                           <TableCell>{c.format}</TableCell>
                           <TableCell>{c.budget_minor} {c.currency}</TableCell>
                           <TableCell><StatusChip status={c.status} /></TableCell>
-                          <TableCell>
+                          <TableCell><RowActionsMenu>
                             <Stack direction="row" spacing={1}>
                               {c.status === 'draft' && <ActionButton action="approve" onClick={async () => { await advertisingOpsApi.approveDisplayCampaign(c.id); await load(); }}>Approve</ActionButton>}
                               <ActionButton
@@ -169,7 +170,7 @@ export function AdvertisingCommercialsPage() {
                                 Verified Metrics
                               </ActionButton>
                             </Stack>
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {(data?.display_campaigns || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No display campaigns.</TableCell></TableRow>}
@@ -191,7 +192,7 @@ export function AdvertisingCommercialsPage() {
                           <TableCell>{inv.amount_minor} {inv.currency}</TableCell>
                           <TableCell>{inv.verified_impressions ?? 0} imp · {inv.verified_clicks ?? 0} clk · {inv.verified_completions ?? 0} cmp</TableCell>
                           <TableCell><StatusChip status={inv.status} /></TableCell>
-                          <TableCell>
+                          <TableCell><RowActionsMenu>
                             {inv.status === 'issued' && (
                               <ActionButton
                                 action="pay"
@@ -210,7 +211,7 @@ export function AdvertisingCommercialsPage() {
                                 Mark Paid
                               </ActionButton>
                             )}
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {(data?.invoices || []).length === 0 && <TableRow><TableCell colSpan={5} align="center">No advertisement invoices.</TableCell></TableRow>}
@@ -236,7 +237,7 @@ export function AdvertisingCommercialsPage() {
                         <TableCell>{e.target_device}</TableCell>
                         <TableCell>{e.traffic_split_pct}%</TableCell>
                         <TableCell><StatusChip status={e.status} /></TableCell>
-                        <TableCell>
+                        <TableCell><RowActionsMenu>
                           {e.status === 'draft' && (
                             <ActionButton
                               action="approve"
@@ -253,7 +254,7 @@ export function AdvertisingCommercialsPage() {
                               Approve
                             </ActionButton>
                           )}
-                        </TableCell>
+                        </RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {(data?.homepage_experiments || []).length === 0 && <TableRow><TableCell colSpan={6} align="center">No homepage experiments.</TableCell></TableRow>}

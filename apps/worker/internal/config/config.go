@@ -11,6 +11,7 @@ const maxMediaConcurrency = 4
 
 type Config struct {
 	MediaConcurrency   int
+	SchedulerEnabled   bool
 	AppEnv             string
 	RabbitMQURL        string
 	DBDSN              string
@@ -61,6 +62,7 @@ func Load() (*Config, error) {
 
 	return &Config{
 		MediaConcurrency:    mediaConcurrency,
+		SchedulerEnabled:    parseBoolEnv(getEnv("WORKER_SCHEDULER_ENABLED", "true"), true),
 		AppEnv:              getEnv("APP_ENV", "development"),
 		RabbitMQURL:         getEnv("RABBITMQ_URL", "amqp://guest:guest@rabbitmq:5672/"),
 		DBDSN:               getEnv("DB_DSN", "root:@tcp(mysql:3306)/swann?charset=utf8mb4&parseTime=True&loc=Local"),

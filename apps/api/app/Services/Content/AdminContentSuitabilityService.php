@@ -101,7 +101,12 @@ final class AdminContentSuitabilityService implements AdminContentSuitabilitySer
         return DB::transaction(function () use ($actor, $submissionId, $data): array {
             $record = $this->repository->findSubmissionForUpdate($submissionId);
             abort_if($record->status !== 'in_review', 409, 'Only pending submissions can be assessed.');
-            abort_if((string) $record->submitted_by === (string) $actor->getKey(), 403, 'Reviewers cannot assess their own submission.');
+            abort_if(
+                (string) $record->submitted_by === (string) $actor->getKey()
+                    && ! ExplicitPermission::isSuperAdmin($actor),
+                403,
+                'Reviewers cannot assess their own submission.'
+            );
 
             $criteria = $this->suitability->activeCriteria(true);
             $hash = $this->suitability->criteriaHash($criteria);

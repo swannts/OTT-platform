@@ -8,6 +8,7 @@ use App\Models\Scopes\VideoScope;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 use Modules\Subscriptions\Models\Plan;
+use Modules\Genres\Models\Genres;
 use Modules\Entertainment\Models\Subtitle;
 use Modules\Entertainment\Models\EntertainmentView;
 use Modules\Entertainment\Models\Like;
@@ -15,6 +16,7 @@ use Modules\Entertainment\Models\Watchlist;
 use Modules\Entertainment\Models\UserReminder;
 use Modules\Entertainment\Models\EntertainmentDownload;
 use Modules\Entertainment\Models\Review;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 class Video extends BaseModel
 {
 
@@ -173,6 +175,12 @@ class Video extends BaseModel
     public function VideoStreamContentMappings()
     {
         return $this->hasMany(VideoStreamContentMapping::class,'video_id','id');
+    }
+
+    public function genres(): BelongsToMany
+    {
+        return $this->belongsToMany(Genres::class, 'video_genre_mapping', 'video_id', 'genre_id')
+            ->withTimestamps();
     }
 
     public function plan()

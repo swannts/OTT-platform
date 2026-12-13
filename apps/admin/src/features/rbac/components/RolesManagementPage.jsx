@@ -28,6 +28,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 import { TableSkeletonRows } from 'src/components/skeletons';
 import { StatusChip } from 'src/components/status';
 
@@ -296,6 +297,7 @@ export function RolesManagementPage() {
                     <TableCell>{role.permissions?.length || 0}</TableCell>
                     <TableCell>{role.staff_count}</TableCell>
                     <TableCell align="right">
+                      <RowActionsMenu>
                       <IconButton
                         aria-label={`View ${role.title} history`}
                         onClick={() => showHistory(role)}
@@ -319,6 +321,7 @@ export function RolesManagementPage() {
                           <Iconify icon="solar:trash-bin-trash-outline" />
                         </IconButton>
                       )}
+                      </RowActionsMenu>
                     </TableCell>
                   </TableRow>
                 ))}

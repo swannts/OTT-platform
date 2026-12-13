@@ -13,6 +13,11 @@ are message contracts and remain unchanged. The worker retains its existing
 retry behavior, dead-letter exchange, FFmpeg processing, database integration,
 and Docker build files.
 
+The integrated maintenance scheduler can be controlled with
+`WORKER_SCHEDULER_ENABLED` (enabled by default). The local Compose override
+disables it so starting the media consumer does not also run session cleanup or
+subscription checks against the development database.
+
 ## Verification status
 
 Source inspection confirms the expected `cmd/worker` and `internal` layout.

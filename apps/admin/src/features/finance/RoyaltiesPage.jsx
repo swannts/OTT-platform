@@ -31,6 +31,7 @@ import { fetchRoyaltiesOverview, selectFinance } from 'src/store/slices/financeS
 import { royaltiesApi } from './royalties.api';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 function formatMinor(minor, currency = 'BDT') {
   const amount = Number(minor || 0) / 100;
@@ -179,7 +180,7 @@ export function RoyaltiesPage() {
                           <TableCell>{r.percentage_bps !== null ? `${(r.percentage_bps / 100).toFixed(2)}%` : '—'}</TableCell>
                           <TableCell>{r.effective_from} – {r.effective_to || 'open'}</TableCell>
                           <TableCell><StatusChip status={r.status} /></TableCell>
-                          <TableCell>
+                          <TableCell><RowActionsMenu>
                             {r.status === 'draft' && <ActionButton action="approve" onClick={async () => { await royaltiesApi.approveRule(r.id); await loadAll(); }}>Approve</ActionButton>}
                             {['approved', 'superseded'].includes(r.status) && (
                               <GenerateStatementForm
@@ -196,7 +197,7 @@ export function RoyaltiesPage() {
                                 }}
                               />
                             )}
-                          </TableCell>
+                          </RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {rules.length === 0 && <TableRow><TableCell colSpan={7} align="center">No royalty rules configured.</TableCell></TableRow>}
@@ -224,13 +225,13 @@ export function RoyaltiesPage() {
                         <TableCell>{formatMinor(s.adjustments_minor, s.currency)}</TableCell>
                         <TableCell>{formatMinor(s.net_payable_minor, s.currency)}</TableCell>
                         <TableCell><StatusChip status={s.status} /></TableCell>
-                        <TableCell>
+                        <TableCell><RowActionsMenu>
                           <Stack direction="row" spacing={0.5}>
                             <ActionButton action="analytics" onClick={() => setAnalyticsPartner({ id: s.partner_id, title: s.partner_name || s.partner_id })}>Analytics</ActionButton>
                             {s.status === 'pending_approval' && <ActionButton action="approve" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'approve' }); await loadAll(); }}>Approve</ActionButton>}
                             {s.status === 'approved' && <ActionButton action="settle" onClick={async () => { await royaltiesApi.decideStatement(s.id, { action: 'settle', settlement_reference: `SETTLE-${s.period}` }); await loadAll(); }}>Settle</ActionButton>}
                           </Stack>
-                        </TableCell>
+                        </RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {statements.length === 0 && <TableRow><TableCell colSpan={8} align="center">No royalty statements generated.</TableCell></TableRow>}
@@ -254,7 +255,7 @@ export function RoyaltiesPage() {
                         <TableCell>{d.summary}</TableCell>
                         <TableCell><StatusChip status={d.status} /></TableCell>
                         <TableCell>{d.created_at}</TableCell>
-                        <TableCell>
+                        <TableCell><RowActionsMenu>
                           {d.status === 'open' && (
                             <Stack direction="row" spacing={1}>
                               <ActionButton
@@ -291,7 +292,7 @@ export function RoyaltiesPage() {
                               </ActionButton>
                             </Stack>
                           )}
-                        </TableCell>
+                        </RowActionsMenu></TableCell>
                       </TableRow>
                     ))}
                     {disputes.length === 0 && <TableRow><TableCell colSpan={5} align="center">No partner disputes.</TableCell></TableRow>}

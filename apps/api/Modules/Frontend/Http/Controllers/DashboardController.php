@@ -8,15 +8,46 @@ use Modules\Entertainment\Models\ContinueWatch;
 use Modules\Entertainment\Transformers\ContinueWatchResource;
 use Modules\Entertainment\Models\Entertainment;
 use Modules\Entertainment\Transformers\Backend\CommonContentResourceV3;
+use Modules\Entertainment\Transformers\MoviesResource;
 use Modules\Video\Transformers\Backend\VideoResourceV3;
 use Modules\Video\Models\Video;
 use Modules\Episode\Models\Episode;
 use Modules\Entertainment\Transformers\Backend\EpisodeResourceV3;
 use Auth;
 use Illuminate\Support\Facades\Cache;
+use App\Models\MobileSetting;
+use App\Http\Responses\ApiResponse;
 
 class DashboardController extends Controller
 {
+
+    /**
+     * Legacy HTML continue-watching endpoint; the V2 handler owns the response
+     * shape and data filtering used by existing web clients.
+     */
+    public function ContinuewatchList(Request $request)
+    {
+        return $this->ContinuewatchListV2($request);
+    }
+
+    /** Return the currently curated Top 10 list using the legacy resource shape. */
+    public function Top10MoviesV2(Request $request)
+    {
+        $setting = MobileSetting::getNameAndValueBySlug('top-10');
+        $configuredIds = $setting && empty($setting['type'])
+            ? json_decode((string) $setting['value'], true)
+            : null;
+
+        $movies = is_array($configuredIds) && $configuredIds !== []
+            ? Entertainment::get_top_movie($configuredIds)
+            : collect();
+
+        return ApiResponse::success(
+            MoviesResource::collection($movies)->toArray($request),
+            __('messages.dashboard_detail'),
+            200
+        );
+    }
 
 
     public function getPinpopup(int $id)
@@ -239,7 +270,6 @@ function moviePayperview(Request $request){
 
 
 }
-
 
 
 

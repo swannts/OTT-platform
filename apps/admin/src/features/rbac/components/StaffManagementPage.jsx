@@ -42,6 +42,7 @@ import {
 import { rbacApi } from '../api/rbac.api';
 import { PERMISSIONS, hasPermission } from '../permissions';
 import { RbacPageHeader } from './RbacPageHeader';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const InviteSchema = zod.object({
   email: zod.string().trim().min(1, 'Work email is required.').email('Enter a valid email address.'),
@@ -286,7 +287,7 @@ export function StaffManagementPage() {
                     <TableCell>
                       <StatusChip status={person.active ? 'active' : 'inactive'} />
                     </TableCell>
-                    <TableCell align="right">
+                    <TableCell align="right"><RowActionsMenu>
                       <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
                         <IconButton
                           aria-label={`View effective permissions for ${person.name}`}
@@ -313,7 +314,7 @@ export function StaffManagementPage() {
                           </ActionButton>
                         )}
                       </Stack>
-                    </TableCell>
+                    </RowActionsMenu></TableCell>
                   </TableRow>
                 ))}
                 {!loading && staff.length === 0 && (

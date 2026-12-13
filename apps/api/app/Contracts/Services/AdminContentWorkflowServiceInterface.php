@@ -17,7 +17,7 @@ interface AdminContentWorkflowServiceInterface
     public function searchPublished(string $contentType, string $search): EloquentCollection;
 
     /**
-     * @return array{submissions: LengthAwarePaginator, content_map: Collection<string, Model>, content_type: string}
+     * @return array{submissions: LengthAwarePaginator, content_map: Collection<string, Collection<string, Model>|Model>, content_type: string}
      */
     public function queue(array $filters): array;
 

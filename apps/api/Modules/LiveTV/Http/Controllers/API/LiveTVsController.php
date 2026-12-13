@@ -57,8 +57,11 @@ class LiveTVsController extends Controller
     }
 
     public function liveTvDetails(Request $request){
-
-        $channelData = LiveTvChannel::where('id', $request->channel_id)->with('TvCategory','plan','TvChannelStreamContentMappings')->first();
+        $validated = $request->validate(['channel_id' => 'required|string']);
+        $channelData = LiveTvChannel::where('id', $validated['channel_id'])->with('TvCategory','plan','TvChannelStreamContentMappings')->first();
+        if (! $channelData) {
+            return ApiResponse::error('Live TV channel not found.', 404);
+        }
 
         $responseData = new LiveTvChannelDetailsResource($channelData);
 
@@ -67,10 +70,14 @@ class LiveTVsController extends Controller
 
 
     public function liveTvDetailsV3(Request $request){
+        $validated = $request->validate(['channel_id' => 'required|string']);
 
         $device_type = getDeviceType($request);
 
-        $channelId = $request->channel_id;
+        $channelId = $validated['channel_id'];
+        if (! LiveTvChannel::whereKey($channelId)->exists()) {
+            return ApiResponse::error('Live TV channel not found.', 404);
+        }
         $userId = auth()->id();
 
         $cacheKey = 'livetv_details_v3_'. md5(json_encode([

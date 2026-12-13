@@ -40,6 +40,7 @@ import {
   PresetWindowSelect,
 } from './components/AnalyticsWidgets';
 import { ContentAutocompleteSelector } from './components/ContentAutocompleteSelector';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const TABS = ['overview', 'retention', 'series', 'profitability'];
 
@@ -289,7 +290,7 @@ export function ContentIntelligencePage() {
                             <TableCell>{row.watch_hours}</TableCell>
                             <TableCell>{row.completion_rate_pct !== null ? `${row.completion_rate_pct}%` : '—'}</TableCell>
                             <TableCell>{row.playback_errors}</TableCell>
-                            <TableCell>
+                            <TableCell><RowActionsMenu>
                               <ActionButton
                                 action="analytics"
                                 onClick={() => {
@@ -301,7 +302,7 @@ export function ContentIntelligencePage() {
                               >
                                 Retention
                               </ActionButton>
-                            </TableCell>
+                            </RowActionsMenu></TableCell>
                           </TableRow>
                         ))
                       )}
@@ -457,7 +458,7 @@ export function ContentIntelligencePage() {
                             <TableCell>{b.replay_count}</TableCell>
                             <TableCell>{b.seek_forward_count} / {b.seek_backward_count}</TableCell>
                             <TableCell>{b.abandonment_count}</TableCell>
-                            <TableCell>
+                            <TableCell><RowActionsMenu>
                               <ActionButton
                                 action="preview"
                                 onClick={async () => {
@@ -471,7 +472,7 @@ export function ContentIntelligencePage() {
                               >
                                 Preview
                               </ActionButton>
-                            </TableCell>
+                            </RowActionsMenu></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>

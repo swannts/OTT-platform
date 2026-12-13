@@ -35,6 +35,7 @@ import { TableSkeletonRows, DetailDrawerSkeleton } from 'src/components/skeleton
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchCustomers, selectCustomers } from 'src/store/slices/customersSlice';
 import { customersApi } from './customers.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const errorMessage = (error) => error?.response?.data?.message || 'The customer operation could not be completed.';
 const displayName = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ') || customer.username || 'Unnamed customer';
@@ -203,7 +204,7 @@ export function CustomerManagementPage() {
                   <TableCell><Typography variant="subtitle2">{displayName(customer)}</Typography><Typography variant="caption" color="text.secondary">Customer #{customer.id}</Typography></TableCell>
                   <TableCell>{customer.email || '—'}</TableCell><TableCell>{customer.mobile || '—'}</TableCell>
                   <TableCell><StatusChip status={customer.is_banned ? 'banned' : customer.status ? 'active' : 'suspended'} /></TableCell>
-                  <TableCell>{formatDate(customer.created_at)}</TableCell><TableCell><Stack direction="row" spacing={0.5}><ActionButton action="details" onClick={() => openDetails(customer)}>Customer 360°</ActionButton><ActionButton action="analytics" onClick={() => setAnalyticsCustomer(customer)}>Analytics</ActionButton></Stack></TableCell>
+                  <TableCell>{formatDate(customer.created_at)}</TableCell><TableCell><RowActionsMenu><Stack direction="row" spacing={0.5}><ActionButton action="details" onClick={() => openDetails(customer)}>Customer 360°</ActionButton><ActionButton action="analytics" onClick={() => setAnalyticsCustomer(customer)}>Analytics</ActionButton></Stack></RowActionsMenu></TableCell>
                 </TableRow>)}
               </>
             )}

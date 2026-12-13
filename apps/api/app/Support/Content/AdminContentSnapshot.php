@@ -45,6 +45,11 @@ final class AdminContentSnapshot
             $value = $attributes[$field] ?? null;
             $snapshot[$field.'_sha256'] = $value ? hash('sha256', (string) $value) : null;
         }
+        $snapshot['genre_ids'] = DB::table('video_genre_mapping')
+            ->where('video_id', $item->getKey())
+            ->orderBy('genre_id')
+            ->pluck('genre_id')
+            ->all();
         ksort($snapshot);
 
         return $snapshot;

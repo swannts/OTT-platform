@@ -31,6 +31,7 @@ import { DashboardContent } from 'src/layouts/dashboard';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchPlatformConfigOverview, selectSettings } from 'src/store/slices/settingsSlice';
 import { platformConfigApi } from './platformConfig.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const PLATFORM_CONFIG_TABS = ['feature-flags', 'translations', 'transcode-profiles', 'approval-policies'];
 const FlagSchema = zod.object({
@@ -204,7 +205,7 @@ export function PlatformConfigPage() {
                           <TableCell>{f.flag_key}</TableCell>
                           <TableCell>{f.description || '—'}</TableCell>
                           <TableCell><StatusChip status={f.is_enabled ? 'enabled' : 'disabled'} /></TableCell>
-                          <TableCell><ActionButton action={f.is_enabled ? 'disable' : 'enable'} onClick={async () => { await platformConfigApi.saveFeatureFlag({ flag_key: f.flag_key, description: f.description, is_enabled: !f.is_enabled }); await load(); }}>Toggle</ActionButton></TableCell>
+                          <TableCell><RowActionsMenu><ActionButton action={f.is_enabled ? 'disable' : 'enable'} onClick={async () => { await platformConfigApi.saveFeatureFlag({ flag_key: f.flag_key, description: f.description, is_enabled: !f.is_enabled }); await load(); }}>Toggle</ActionButton></RowActionsMenu></TableCell>
                         </TableRow>
                       ))}
                       {(data?.feature_flags || []).length === 0 && <TableRow><TableCell colSpan={4} align="center">No feature flags configured.</TableCell></TableRow>}

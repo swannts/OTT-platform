@@ -34,3 +34,14 @@ func TestLoadMediaConcurrency(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadSchedulerEnabled(t *testing.T) {
+	t.Setenv("WORKER_SCHEDULER_ENABLED", "false")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SchedulerEnabled {
+		t.Fatal("scheduler should be disabled when WORKER_SCHEDULER_ENABLED=false")
+	}
+}

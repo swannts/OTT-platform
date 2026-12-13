@@ -35,6 +35,7 @@ import { TableSkeletonRows } from 'src/components/skeletons';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { fetchCmsPages, selectCms } from 'src/store/slices/cmsSlice';
 import { cmsPagesApi } from './cmsPages.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const emptyDraft = { slug: '', name: '', name_bn: '', description: '', description_bn: '', reason: '' };
 const PageDraftSchema = zod.object({
@@ -228,7 +229,7 @@ export function CmsPagesPage() {
                       {pages.map((page) => <TableRow key={page.slug} hover>
                         <TableCell><Typography variant="subtitle2">{page.name}</Typography><Typography variant="caption" color="text.secondary">{page.name_bn || 'Bangla title not set'}</Typography></TableCell>
                         <TableCell>{page.slug}</TableCell><TableCell><StatusChip status={page.status ? 'published' : 'inactive'} /></TableCell><TableCell>{page.updated_at ? new Date(page.updated_at).toLocaleString() : '—'}</TableCell>
-                        <TableCell align="right">{canManage && page.status && <ActionButton action="edit" onClick={() => openNew(page)}>Create revision</ActionButton>}</TableCell>
+                        <TableCell align="right"><RowActionsMenu>{canManage && page.status && <ActionButton action="edit" onClick={() => openNew(page)}>Create revision</ActionButton>}</RowActionsMenu></TableCell>
                       </TableRow>)}
                       {!pages.length && <TableRow><TableCell colSpan={5} align="center">No pages found.</TableCell></TableRow>}
                     </>
@@ -249,10 +250,10 @@ export function CmsPagesPage() {
                       {revisions.map((revision) => <TableRow key={revision.id} hover>
                         <TableCell><Typography variant="subtitle2">{revision.name}</Typography><Typography variant="caption" color="text.secondary">/{revision.slug}</Typography></TableCell>
                         <TableCell>{revision.operation}</TableCell><TableCell><StatusChip status={revision.status} /></TableCell><TableCell>{revision.change_reason}</TableCell>
-                        <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                        <TableCell align="right"><RowActionsMenu><Stack direction="row" spacing={0.5} justifyContent="flex-end">
                           {canManage && ['draft', 'rejected'].includes(revision.status) && <><ActionButton action="edit" onClick={() => editRevision(revision)}>Edit</ActionButton><ActionButton action="submit" onClick={() => submitRevision(revision.id)}>Submit</ActionButton></>}
                           {canApprove && revision.status === 'pending_approval' && <><ActionButton action="reject" onClick={() => { setRejecting(revision); rejectMethods.reset({ review_note: '' }); }}>Reject</ActionButton><ActionButton action="approve" onClick={() => approveRevision(revision.id)}>Approve & publish</ActionButton></>}
-                        </Stack></TableCell>
+                        </Stack></RowActionsMenu></TableCell>
                       </TableRow>)}
                       {!revisions.length && <TableRow><TableCell colSpan={5} align="center">No revisions found.</TableCell></TableRow>}
                     </>

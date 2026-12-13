@@ -42,6 +42,12 @@ export default function MediaCard({
     DEFAULT_FALLBACK_IMAGE;
 
   const type = item.type || 'movie';
+  const topicLabels = type === 'video' && Array.isArray(item.genres)
+    ? item.genres
+        .map((genre) => typeof genre === 'string' ? genre : (locale === 'bn' ? genre.name_bn || genre.name : genre.name))
+        .filter(Boolean)
+        .slice(0, 2)
+    : [];
   const watchUrl = `/watch/${type}/${item.id}`;
   const detailUrl =
     type === 'movie'
@@ -153,6 +159,11 @@ export default function MediaCard({
               <Badge variant="rating" rating={item.imdb_rating || item.rating} />
             )}
           </div>
+          {topicLabels.length > 0 && (
+            <p className="mt-1 truncate text-[10px] leading-4 text-[#E5B869] sm:text-[11px]" title={topicLabels.join(' · ')}>
+              {topicLabels.join(' · ')}
+            </p>
+          )}
         </div>
       </Card>
     </div>

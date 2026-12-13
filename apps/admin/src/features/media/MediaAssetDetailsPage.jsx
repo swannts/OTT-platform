@@ -37,6 +37,7 @@ import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { clearMediaErrors, fetchMediaAssetDetail, selectMedia } from 'src/store/slices/mediaSlice';
 import { MediaUploadManager } from './components/MediaUploadManager';
 import { mediaApi } from './media.api';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const TRACK_ROLES = ['main', 'dub', 'commentary', 'description', 'captions', 'forced', 'other'];
 const CATEGORIES = ['movie', 'episode', 'trailer', 'teaser', 'standalone_video', 'promotional_video', 'video', 'audio', 'subtitle', 'poster', 'backdrop', 'thumbnail', 'artwork', 'other'];
@@ -67,6 +68,32 @@ const formatBytes = (value) => {
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+};
+const normalizeRenditions = (value) => {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object') return [];
+
+  if (Array.isArray(value.variants)) {
+    return value.variants.map((variant) => ({
+      ...variant,
+      format: variant.format || 'HLS',
+      profile: variant.profile || variant.name,
+      segment_count: variant.segment_count,
+      bytes: variant.bytes ?? variant.playlist_bytes,
+    }));
+  }
+
+  if (Array.isArray(value.available_resolutions)) {
+    return value.available_resolutions.map((resolution) => ({
+      format: 'HLS',
+      profile: typeof resolution === 'string' ? resolution : resolution?.label || resolution?.resolution,
+      bitrate: typeof resolution === 'object' ? resolution?.bitrate : null,
+      bytes: typeof resolution === 'object' ? resolution?.bytes ?? resolution?.size_bytes : null,
+      segment_count: typeof resolution === 'object' ? resolution?.segment_count : null,
+    })).filter((rendition) => rendition.profile);
+  }
+
+  return [];
 };
 
 export function MediaAssetDetailsPage() {
@@ -147,7 +174,7 @@ export function MediaAssetDetailsPage() {
         category: assetResponse?.data?.category || 'video',
       });
       setVersions(versionsResponse.data || []);
-      setRenditions(renditionsResponse.data || []);
+      setRenditions(normalizeRenditions(renditionsResponse?.data));
       setHistory(historyResponse.data || []);
     } catch (cause) {
       setLocalError(typeof cause === 'string' ? cause : cause?.response?.data?.message || 'Asset details could not be loaded.');
@@ -519,7 +546,7 @@ export function MediaAssetDetailsPage() {
           <Table size="small"><TableHead><TableRow><TableCell>Version</TableCell><TableCell>Filename</TableCell><TableCell>Status</TableCell><TableCell>Quality</TableCell><TableCell>Uploaded</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
             <TableBody>{versions.map((version) => <TableRow key={version.id} selected={version.is_active}>
               <TableCell>v{version.version}{version.is_active && <StatusChip sx={{ ml: 1 }} status="active" label="Active" />}</TableCell><TableCell>{version.original_name}</TableCell><TableCell>{humanize(version.status)}</TableCell><TableCell>{humanize(version.quality_status)}</TableCell><TableCell>{version.created_at ? new Date(version.created_at).toLocaleString() : '—'}</TableCell>
-              <TableCell align="right">{permissions.has('media.version.rollback') && !version.is_active && <ActionButton action="activate" disabled={busy || version.status !== 'ready' || version.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.rollbackVersion(asset.id, version.id), `Version ${version.version} activated for draft content.`)}>Activate / rollback</ActionButton>}</TableCell>
+              <TableCell align="right"><RowActionsMenu>{permissions.has('media.version.rollback') && !version.is_active && <ActionButton action="activate" disabled={busy || version.status !== 'ready' || version.quality_status !== 'approved'} onClick={() => perform(() => mediaApi.rollbackVersion(asset.id, version.id), `Version ${version.version} activated for draft content.`)}>Activate / rollback</ActionButton>}</RowActionsMenu></TableCell>
             </TableRow>)}{!versions.length && <TableRow><TableCell colSpan={6}>No replacement versions are recorded.</TableCell></TableRow>}</TableBody>
           </Table>
         </CardContent></Card>
@@ -626,7 +653,7 @@ export function MediaAssetDetailsPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {renditions.map((rendition, index) => (
+              {(Array.isArray(renditions) ? renditions : []).map((rendition, index) => (
                 <TableRow key={rendition.id || `${rendition.format}-${rendition.profile}-${index}`}>
                   <TableCell><Chip size="small" variant="outlined" label={String(rendition.format || rendition.protocol || 'HLS').toUpperCase()} /></TableCell>
                   <TableCell>{rendition.profile || rendition.resolution || rendition.label || '—'}</TableCell>

@@ -39,6 +39,7 @@ import { rbacApi } from '../api/rbac.api';
 import { RbacPageHeader } from './RbacPageHeader';
 import { SectionAnalyticsSummary } from 'src/features/analytics/components/SectionAnalyticsSummary';
 import { EntityAnalyticsDrawer } from 'src/features/analytics/components/EntityAnalyticsDrawer';
+import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const TYPES = ['content', 'production', 'distributor', 'advertising', 'affiliate', 'corporate', 'institutional', 'promotional', 'other'];
 const blankContact = () => ({ name: '', role_title: '', email: '', phone: '', is_primary: true });
@@ -266,13 +267,13 @@ export function PartnerDirectoryPage() {
             <TableCell><Typography variant="subtitle2">{partner.display_name || partner.legal_name}</Typography><Typography variant="caption" color="text.secondary">{partner.legal_name}</Typography></TableCell>
             <TableCell>{humanize(partner.partner_type)}</TableCell><TableCell>{partner.country_code || '—'}</TableCell><TableCell>{partner.contact_count ?? 0}</TableCell>
             <TableCell><StatusChip status={partner.status} /></TableCell>
-            <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
+            <TableCell align="right"><RowActionsMenu><Stack direction="row" spacing={0.5} justifyContent="flex-end">
               <ActionButton action="analytics" onClick={() => setAnalyticsTarget(partner)}>Analytics</ActionButton>
               <ActionButton action="details" onClick={() => openDetails(partner)}>Details</ActionButton>
               {canManage && partner.status !== 'in_review' && <ActionButton action="edit" onClick={() => openEdit(partner)}>Edit</ActionButton>}
               {canManage && ['draft', 'rejected'].includes(partner.status) && <ActionButton action="submit" onClick={() => { setSubmitTarget(partner); submitMethods.reset({ reason: '' }); }}>Submit</ActionButton>}
               {canApprove && partner.status === 'in_review' && <ActionButton action="review" onClick={() => { setReviewTarget(partner); reviewMethods.reset({ decision: 'active', reason: '' }); }}>Review</ActionButton>}
-            </Stack></TableCell>
+            </Stack></RowActionsMenu></TableCell>
           </TableRow>)}
           {!loading && rows.length === 0 && <TableRow><TableCell colSpan={6} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>No partner records match these filters.</Typography></TableCell></TableRow>}
         </TableBody>
