@@ -332,7 +332,7 @@ fn parse_legacy_video_id(raw: &str) -> Option<i64> {
     raw.parse::<i64>().ok().filter(|id| *id > 0)
 }
 
-pub(super) fn is_tv_device(user_agent: &str) -> bool {
+pub(crate) fn is_tv_device(user_agent: &str) -> bool {
     let normalized = user_agent.to_ascii_lowercase();
     !normalized.contains("mobile")
         && ["smart-tv", "tv", "hbbtv"]
@@ -340,7 +340,7 @@ pub(super) fn is_tv_device(user_agent: &str) -> bool {
             .any(|needle| normalized.contains(needle))
 }
 
-pub(super) fn device_supported(plan_type: Option<&str>, user_agent: &str) -> i32 {
+pub(crate) fn device_supported(plan_type: Option<&str>, user_agent: &str) -> i32 {
     let Some(plan_type) = plan_type else { return 1 };
     let Ok(plan_type) = serde_json::from_str::<Value>(plan_type) else {
         return 1;

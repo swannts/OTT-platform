@@ -1,9 +1,7 @@
 use laravel::http::middleware::Throttle;
 use laravel::prelude::Router;
 
-use crate::http::handlers::{
-    customer_billing, customer_invoices, customer_payment_status,
-};
+use super::handlers::{customer_billing, customer_invoices, customer_payment_status};
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/user/billing-history", customer_billing::history);

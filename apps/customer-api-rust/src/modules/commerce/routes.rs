@@ -1,12 +1,13 @@
 use laravel::http::middleware::Throttle;
 use laravel::prelude::Router;
 
-use crate::http::handlers::{
+use crate::http::handlers::commercial;
+
+use super::handlers::{
     coupon_listing, customer_mobile_payments, customer_mobile_subscription_sync,
     customer_subscription, pay_per_view_catalog, pay_per_view_checkout,
     pay_per_view_verification, rented_content, subscription_cancellation,
     subscription_checkout, subscription_pricing, trial_eligibility, tvshow_plan_level,
-    commercial,
 };
 
 pub(crate) fn routes(route: &mut Router) {

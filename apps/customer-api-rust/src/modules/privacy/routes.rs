@@ -1,7 +1,7 @@
 use laravel::http::middleware::Throttle;
 use laravel::prelude::Router;
 
-use crate::http::handlers::{customer_privacy_export, customer_privacy_requests};
+use super::handlers::{customer_privacy_export, customer_privacy_requests};
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/me/privacy-requests", customer_privacy_requests::index);

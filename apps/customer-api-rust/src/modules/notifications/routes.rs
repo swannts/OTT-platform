@@ -1,6 +1,6 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::customer_notifications;
+use super::handlers::customer_notifications;
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/notification-count", customer_notifications::unread_count);

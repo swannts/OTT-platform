@@ -1,6 +1,6 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::{customer_marketing_consent, marketing};
+use super::handlers::{customer_marketing_consent, marketing};
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/marketing/featured-collections", marketing::featured_collections);

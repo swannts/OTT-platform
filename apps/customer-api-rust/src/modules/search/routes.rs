@@ -1,6 +1,7 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::{search, search_history};
+use super::handlers::search_history;
+use crate::http::handlers::search;
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/get-search-data", search::index);

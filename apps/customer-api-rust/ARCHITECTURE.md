@@ -14,21 +14,40 @@ Small features should stay small; do not add empty layers or pass-through
 wrappers. Keep implementation items private and expose only the route entry
 point or cross-module contract that callers require.
 
-Current module route groups:
+Module-owned implementations:
 
 - `authentication` owns login, registration, password reset, social login,
   Sanctum token identity resolution, customer eligibility, ability checks, and
-  its route group. TV pairing still uses a narrow compatibility export for
-  login session creation.
-- `catalog::genres` owns the public genre endpoint's route, query DTO, row
-  persistence query, service mapping, and response resource.
-- `catalog`, `customer`, `engagement`, `search`, `homepage`, `playback`,
-  `live_tv`, `commerce`, `billing`, `privacy`, `marketing`, `advertising`,
-  `analytics`, and `platform` own endpoint registration and middleware.
+  its route group. Its repository contract and database adapter are separate
+  from authentication-service policy. TV pairing calls the shared token/session
+  issuer.
+- `customer::handlers` owns account, profile, security, device-session, and TV
+  pairing handlers.
+- `engagement::handlers` owns ratings, reminders, likes, viewing history,
+  continue watching, and watchlist handlers.
+- `search::handlers::search_history` owns customer search history; public
+  catalog search remains in the legacy handler directory.
+- `notifications`, `advertising`, and `analytics` own their customer handlers.
+- `commerce::handlers` owns subscriptions, trials, coupons, mobile payment intents,
+  PPV, rentals, and subscription pricing/checkout. Payment-provider policy is
+  still coupled to legacy `commercial` code.
+- `privacy` owns customer privacy request and export handlers.
+- `marketing` owns public campaign and customer consent handlers.
+- `platform` owns FAQs, pages, blogs, onboarding, branding/configuration,
+  blurhash, and short-drama configuration handlers.
+- `catalog::genres` owns the public genre endpoint's route, request DTO, row
+  projection, query, mapping service, and response resource.
 
-Most endpoint implementations are still in `src/http/handlers/` and are
-referenced by their module route files. Migrate implementation by domain into
-`src/modules/<domain>/<feature>` next. Keep all legacy paths, aliases,
+`catalog`, `customer`, `engagement`, `search`, `homepage`, `playback`,
+`live_tv`, `commerce`, `billing`, `privacy`, `marketing`, `advertising`,
+`analytics`, and `platform` also own route registration and middleware.
+
+Legacy controller implementations for catalog, public search, home, playback,
+live TV, and the shared `commercial` endpoints remain in
+`src/http/handlers/`. Continue migrating those implementations by domain into
+`src/modules/<domain>/<feature>`. Many module handlers still contain
+database and workflow logic; separate services, repositories, DTOs, and
+resources when doing so creates a real boundary. Keep all legacy paths, aliases,
 throttles, auth requirements, response envelopes, SQL/schema contracts, and
 status codes intact unless an explicitly approved compatibility fix changes
 them. Remove a legacy handler only after the module implementation and tests

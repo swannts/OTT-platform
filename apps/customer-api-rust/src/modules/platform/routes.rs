@@ -1,9 +1,7 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::{
-    banners, blogs, coming_soon, content_details, faqs, image_blurhash, onboarding, pages,
-    short_drama, site_config,
-};
+use super::handlers::{banners, blogs, faqs, image_blurhash, onboarding, pages, short_drama, site_config};
+use crate::http::handlers::{coming_soon, content_details};
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/banner-data", banners::index);

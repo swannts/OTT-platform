@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::http::assets::public_asset_url;
-use crate::http::handlers::customer_auth::resolve_customer_viewer;
+use super::resolve_customer_viewer;
 
 #[laravel::input]
 #[derive(Default)]

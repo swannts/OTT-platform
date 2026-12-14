@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use uuid::Uuid;
 
-use crate::http::handlers::customer_auth::resolve_customer_viewer;
+use crate::modules::authentication::resolve_customer_viewer;
 
 #[derive(db::FromRow)]
 struct PlaybackSession {
@@ -745,7 +745,7 @@ pub(super) async fn territory_policy_allows(
     if policies.is_empty() {
         return Ok(true);
     }
-    let Some(country) = super::trial_eligibility::trusted_country(request).await? else {
+    let Some(country) = crate::modules::commerce::handlers::trial_eligibility::trusted_country(request).await? else {
         return Ok(false);
     };
     Ok(policies
@@ -953,7 +953,7 @@ fn signed_bunny_manifest_url(request: &Request, asset_id: i64, session_id: &str)
 /// Start the rental viewing window only after verifying the customer's valid
 /// PPV entitlement, matching PHP's start-date endpoint and ownership checks.
 pub async fn start_ppv_window(request: Request) -> laravel::Result<Response> {
-    let Some(user_id) = crate::http::handlers::customer_auth::resolve_authenticated_customer(&request).await? else {
+    let Some(user_id) = crate::modules::authentication::resolve_authenticated_customer(&request).await? else {
         return Ok(error_response(StatusCode::UNAUTHORIZED, "Unauthenticated."));
     };
     let input: StartPpvInput = request.parse()?;

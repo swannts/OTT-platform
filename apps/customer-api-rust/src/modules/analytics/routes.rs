@@ -1,7 +1,7 @@
 use laravel::http::middleware::Throttle;
 use laravel::prelude::Router;
 
-use crate::http::handlers::{analytics_batch, analytics_identity, visitor_analytics};
+use super::handlers::{analytics_batch, analytics_identity, visitor_analytics};
 
 pub(crate) fn routes(route: &mut Router) {
     route
