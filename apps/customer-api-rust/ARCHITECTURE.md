@@ -31,6 +31,9 @@ Module-owned implementations:
 - `commerce::handlers` owns subscriptions, trials, coupons, mobile payment intents,
   PPV, rentals, and subscription pricing/checkout. Payment-provider policy is
   still coupled to legacy `commercial` code.
+- `playback::handlers` owns session, media-delivery, purchase-check, and
+  diagnostic endpoints; its entitlement and persistence logic still needs
+  extraction into focused services and repositories.
 - `privacy` owns customer privacy request and export handlers.
 - `marketing` owns public campaign and customer consent handlers.
 - `platform` owns FAQs, pages, blogs, onboarding, branding/configuration,
@@ -42,8 +45,8 @@ Module-owned implementations:
 `live_tv`, `commerce`, `billing`, `privacy`, `marketing`, `advertising`,
 `analytics`, and `platform` also own route registration and middleware.
 
-Legacy controller implementations for catalog, public search, home, playback,
-live TV, and the shared `commercial` endpoints remain in
+Legacy controller implementations for catalog, public search, home, live TV,
+and the shared `commercial` endpoints remain in
 `src/http/handlers/`. Continue migrating those implementations by domain into
 `src/modules/<domain>/<feature>`. Many module handlers still contain
 database and workflow logic; separate services, repositories, DTOs, and

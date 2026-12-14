@@ -3,7 +3,7 @@ use laravel::http::StatusCode;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::customer_auth::resolve_customer_viewer;
+use crate::modules::authentication::resolve_customer_viewer;
 
 #[laravel::input]
 #[derive(Default)]

@@ -1,9 +1,7 @@
 use laravel::http::middleware::Throttle;
 use laravel::prelude::Router;
 
-use crate::http::handlers::{
-    playback_diagnostics, playback_media, playback_sessions, purchase_checks,
-};
+use super::handlers::{playback_diagnostics, playback_media, playback_sessions, purchase_checks};
 
 pub(crate) fn routes(route: &mut Router) {
     route
