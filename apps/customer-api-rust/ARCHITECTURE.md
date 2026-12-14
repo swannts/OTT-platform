@@ -14,20 +14,25 @@ Small features should stay small; do not add empty layers or pass-through
 wrappers. Keep implementation items private and expose only the route entry
 point or cross-module contract that callers require.
 
-Current module-owned features:
+Current module route groups:
 
 - `authentication` owns login, registration, password reset, social login,
   Sanctum token identity resolution, customer eligibility, ability checks, and
-  its route group. Identity and login functions are temporarily re-exported
-  under `http::handlers` for features still awaiting migration.
-- `catalog::genres` owns the public genre route, query DTO, row projection,
+  its route group. TV pairing still uses a narrow compatibility export for
+  login session creation.
+- `catalog::genres` owns the public genre endpoint's route, query DTO, row
   persistence query, service mapping, and response resource.
+- `catalog`, `customer`, `engagement`, `search`, `homepage`, `playback`,
+  `live_tv`, `commerce`, `billing`, `privacy`, `marketing`, `advertising`,
+  `analytics`, and `platform` own endpoint registration and middleware.
 
-Other endpoints are still in `src/routes/api.rs` and
-`src/http/handlers/`. Migrate them incrementally by domain. Keep all legacy
-paths, aliases, throttles, auth requirements, response envelopes, and status
-codes unless an explicitly approved compatibility fix changes them. Remove a
-legacy handler only after the module route and tests replace it.
+Most endpoint implementations are still in `src/http/handlers/` and are
+referenced by their module route files. Migrate implementation by domain into
+`src/modules/<domain>/<feature>` next. Keep all legacy paths, aliases,
+throttles, auth requirements, response envelopes, SQL/schema contracts, and
+status codes intact unless an explicitly approved compatibility fix changes
+them. Remove a legacy handler only after the module implementation and tests
+replace it.
 
 ## Request and business flow
 
