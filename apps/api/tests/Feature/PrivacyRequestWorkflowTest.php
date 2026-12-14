@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Database\Seeders\RbacFoundationSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PrivacyRequestWorkflowTest extends TestCase
@@ -74,5 +75,42 @@ class PrivacyRequestWorkflowTest extends TestCase
         $this->getJson('/api/admin/privacy/requests?search='.$requestId)
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $requestId);
         $this->getJson('/api/admin/privacy/requests?search[]=bad')->assertUnprocessable();
+    }
+
+    public function test_access_export_requests_are_generated_and_downloadable_after_resolution(): void
+    {
+        Storage::fake('local');
+        $customer = User::factory()->create(['email_verified_at' => now()]);
+        $reviewer = User::factory()->create();
+        $approver = User::factory()->create();
+        $resolver = User::factory()->create();
+        $reviewer->assignRole('super-admin');
+        $approver->assignRole('platform_admin');
+        $resolver->assignRole('super-admin');
+
+        $requestId = $this->actingAs($customer, 'sanctum')
+            ->postJson('/api/me/privacy-requests', ['request_type' => 'access_export'])
+            ->assertCreated()->json('data.id');
+        $this->actingAs($reviewer, 'sanctum')
+            ->postJson("/api/admin/privacy/requests/{$requestId}/start-review")
+            ->assertOk();
+        $this->actingAs($approver, 'sanctum')
+            ->postJson("/api/admin/privacy/requests/{$requestId}/decision", [
+                'decision' => 'approve',
+                'note' => 'Customer identity verified.',
+            ])->assertOk();
+        $this->actingAs($resolver, 'sanctum')
+            ->postJson("/api/admin/privacy/requests/{$requestId}/resolve", [
+                'summary' => 'Customer export generated.',
+                'evidence_reference' => 'CASE-EXPORT-001',
+            ])->assertOk()->assertJsonPath('data.execution_status', 'completed');
+
+        $this->assertDatabaseHas('admin_privacy_requests', [
+            'id' => $requestId,
+            'request_type' => 'access_export',
+            'execution_status' => 'completed',
+            'export_path' => "privacy-exports/{$requestId}.json",
+        ]);
+        Storage::disk('local')->assertExists("privacy-exports/{$requestId}.json");
     }
 }

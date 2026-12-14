@@ -5,7 +5,7 @@ namespace App\Services\Governance;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\Analytics\AnalyticsProcessingLease;
-use App\Services\Subscriptions\SubscriptionEntitlementCache;
+use App\Services\Cache\SubscriptionEntitlementCache;
 use App\Support\Rbac\AdminAuditLogger;
 use App\Support\Rbac\ExplicitPermission;
 use App\Support\Rbac\Permissions;
@@ -102,7 +102,7 @@ final class PrivacyRequestService
     {
         $row = DB::table('admin_privacy_requests')->where('id', $id)->first(['request_type']);
         $lease = null;
-        if ($row && $row->request_type === 'deletion') {
+        if ($row && $row->request_type === 'account_deletion') {
             $leaseService = app(AnalyticsProcessingLease::class);
             $lease = $leaseService->acquireWithWait('privacy_account_deletion', 10, 3000);
             abort_if($lease === null, 409, 'Analytics processing is currently active; retry privacy account deletion shortly.');
@@ -129,12 +129,12 @@ final class PrivacyRequestService
                     'active_key' => null,
                 ];
 
-                if ($request->request_type === 'export') {
+                if ($request->request_type === 'access_export') {
                     $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
                     $exportPath = $this->executeDataExport($request->id, $userId);
                     $extra['export_path'] = $exportPath;
                     $extra['export_expires_at'] = $now->copy()->addDays($retentionDays);
-                } elseif ($request->request_type === 'deletion') {
+                } elseif ($request->request_type === 'account_deletion') {
                     $this->executeAccountDeletion($userId, $now);
                 }
 
@@ -151,7 +151,7 @@ final class PrivacyRequestService
     {
         $row = DB::table('admin_privacy_requests')->where('id', $id)->first(['request_type']);
         $lease = null;
-        if ($row && $row->request_type === 'deletion') {
+        if ($row && $row->request_type === 'account_deletion') {
             $leaseService = app(AnalyticsProcessingLease::class);
             $lease = $leaseService->acquireWithWait('privacy_account_deletion', 10, 3000);
             abort_if($lease === null, 409, 'Analytics processing is currently active; retry privacy account deletion shortly.');
@@ -174,11 +174,11 @@ final class PrivacyRequestService
                     'updated_at' => $now,
                 ];
 
-                if ($request->request_type === 'export') {
+                if ($request->request_type === 'access_export') {
                     $retentionDays = max(1, min(365, (int) Setting::get('privacy_export_retention_days', '14')));
                     $updates['export_path'] = $this->executeDataExport($request->id, $userId);
                     $updates['export_expires_at'] = $now->copy()->addDays($retentionDays);
-                } elseif ($request->request_type === 'deletion') {
+                } elseif ($request->request_type === 'account_deletion') {
                     $this->executeAccountDeletion($userId, $now);
                 }
 
@@ -204,7 +204,7 @@ final class PrivacyRequestService
         } else {
             abort_unless(ExplicitPermission::allows($actor, Permissions::PRIVACY_REQUESTS_VIEW), 403);
         }
-        abort_unless($row->request_type === 'export' && $row->status === 'resolved' && ($row->execution_status ?? 'completed') === 'completed', 409, 'Export is not completed.');
+        abort_unless($row->request_type === 'access_export' && $row->status === 'resolved' && ($row->execution_status ?? 'completed') === 'completed', 409, 'Export is not completed.');
         abort_unless(! empty($row->export_path), 404, 'Export archive is not available.');
         if (! empty($row->export_expires_at) && now('UTC')->gt(Carbon::parse((string) $row->export_expires_at, 'UTC'))) {
             abort(410, 'This privacy export has expired under the configured retention policy.');
