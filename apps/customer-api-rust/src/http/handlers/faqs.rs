@@ -18,7 +18,13 @@ struct FaqItem {
     answer: Option<String>,
 }
 
-pub async fn index(request: Request) -> laravel::Result<Json<serde_json::Value>> {
+#[laravel::query]
+pub struct FaqFilters {
+    pub per_page: Option<u32>,
+}
+
+pub async fn index(Query(filters): Query<FaqFilters>, request: Request) -> laravel::Result<Json<serde_json::Value>> {
+    let per_page = u64::from(filters.per_page.unwrap_or(100).clamp(1, 100));
     let locale = request
         .header("app-locale")
         .or_else(|| request.header("accept-language"))
@@ -31,9 +37,9 @@ pub async fn index(request: Request) -> laravel::Result<Json<serde_json::Value>>
         .filter(col("status").eq(true))
         .filter(col("deleted_at").is_null())
         .order_by(col("id").asc())
-        .limit(100)
-        .get()
-        .await?;
+        .paginate::<FaqRecord>(per_page)
+        .await?
+        .into_items();
 
     let data: Vec<FaqItem> = records
         .into_iter()

@@ -82,6 +82,7 @@ jobs:
           API_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-api:${{ steps.meta.outputs.tag }}
           ADMIN_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-admin:${{ steps.meta.outputs.tag }}
           WEB_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-web:${{ steps.meta.outputs.tag }}
+          CUSTOMER_API_RUST_BUILD_IMAGE: ${{ steps.meta.outputs.prefix }}/ott-customer-api-rust:${{ steps.meta.outputs.tag }}
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'https://api.example.com/api' }}
           NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME || 'NOOR Islamic Cinema' }}
         run: |

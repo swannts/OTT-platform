@@ -27,11 +27,19 @@ const bool CONSUMPTION_ONLY_MODE = true;
 ///DO NOT ADD SLASH HERE
 String DOMAIN_URL = const String.fromEnvironment('DOMAIN_URL', defaultValue: "YOUR_DOMAIN_URL");
 
+/// Optional API-only override for deployments where the customer API is hosted
+/// separately from media, account links, and other assets on DOMAIN_URL.
+const String CUSTOMER_API_URL = String.fromEnvironment('CUSTOMER_API_URL');
+
 bool isInReview = false;
 
 String get baseUrlKeyName => Platform.isAndroid ? 'developingBaseUrl' : 'developingBaseUrl';
 
-String get BASE_URL => '$DOMAIN_URL/api/';
+String get BASE_URL {
+  final apiUrl = CUSTOMER_API_URL.trim();
+  if (apiUrl.isEmpty) return '$DOMAIN_URL/api/';
+  return apiUrl.endsWith('/') ? apiUrl : '$apiUrl/';
+}
 
 const APP_APPSTORE_URL = '';
 const APP_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.swann.ott';

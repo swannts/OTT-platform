@@ -695,13 +695,13 @@ class ApiClient {
   }
 
   async heartbeatPlaybackSession(sessionId: string): Promise<{ media_url?: string }> {
-    return this.request<{ media_url?: string }>(`/playback/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
+    return this.request<{ media_url?: string; expires_at?: string }>(`/v3/playback/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
       method: 'POST',
     });
   }
 
   async endPlaybackSession(sessionId: string): Promise<void> {
-    await this.request(`/playback/sessions/${encodeURIComponent(sessionId)}/end`, {
+    await this.request(`/v3/playback/sessions/${encodeURIComponent(sessionId)}/end`, {
       method: 'POST',
     });
   }

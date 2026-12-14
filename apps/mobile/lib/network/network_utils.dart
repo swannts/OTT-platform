@@ -126,6 +126,9 @@ Future<void> apiPrint({
   dio_package.FormData? multipartRequest,
 }) async {
   if (kReleaseMode || kDebugMode) return;
+  headers = _redactSensitiveJson(headers);
+  request = _redactSensitiveJson(request);
+  responseBody = _redactSensitiveJson(responseBody);
   final logFunc = fullLog ? dev.log : log;
   logFunc("┌─────────────────────────────────────────────────────────────");
   logFunc("\u001b[93m Url: \u001B[39m $url");
@@ -152,6 +155,36 @@ Future<void> apiPrint({
   logFunc('Response ($methodType) $statusCode: $formattedResponse');
   logFunc("\u001B[0m");
   logFunc("└─────────────────────────────────────────────────────────────");
+}
+
+String _redactSensitiveJson(String source) {
+  try {
+    final decoded = jsonDecode(source);
+    const sensitiveKeys = {
+      'authorization',
+      'password',
+      'identity_token',
+      'api_token',
+      'access_token',
+      'refresh_token',
+      'device_management_token',
+      'secret',
+    };
+    dynamic redact(dynamic value) {
+      if (value is Map) {
+        return value.map((key, item) {
+          final name = key.toString();
+          return MapEntry(name, sensitiveKeys.contains(name.toLowerCase()) ? '[REDACTED]' : redact(item));
+        });
+      }
+      if (value is List) return value.map(redact).toList();
+      return value;
+    }
+
+    return jsonEncode(redact(decoded));
+  } catch (_) {
+    return source;
+  }
 }
 
 //endregion

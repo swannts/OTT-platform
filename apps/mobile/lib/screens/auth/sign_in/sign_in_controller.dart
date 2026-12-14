@@ -286,6 +286,12 @@ class SignInController extends BaseController {
 
   Future<void> phoneSignIn() async {
     setLoading(true);
+    final identityToken = await FirebaseAuth.instance.currentUser?.getIdToken(true);
+    if (identityToken == null || identityToken.isEmpty) {
+      setLoading(false);
+      errorSnackBar(error: 'Phone sign-in could not be verified. Please try again.');
+      return;
+    }
     final Map<String, dynamic> request = {
       ApiRequestKeys.username: "+${countryCode.value}${phoneCont.text.trim()}",
       ApiRequestKeys.password: "+${countryCode.value}${phoneCont.text.trim()}",
@@ -295,6 +301,7 @@ class SignInController extends BaseController {
       ApiRequestKeys.deviceNameKey: currentDevice.value.deviceName,
       ApiRequestKeys.platformKey: currentDevice.value.platform,
       ApiRequestKeys.loginType: LoginTypeConst.loginTypeOTP,
+      'identity_token': identityToken,
     };
 
     Get.back();
@@ -355,8 +362,10 @@ class SignInController extends BaseController {
           ApiRequestKeys.deviceNameKey: currentDevice.value.deviceName,
           ApiRequestKeys.platformKey: currentDevice.value.platform,
           ApiRequestKeys.loginType: LoginTypeConst.loginTypeGoogle,
+          'identity_token': await FirebaseAuth.instance.currentUser?.getIdToken(true),
         };
-        log('signInWithGoogle REQUEST: $request');
+        if (request['identity_token'] == null) throw StateError('Google identity token is unavailable.');
+        log('Google social login request prepared.');
 
         await loginAPICall(request: request, isSocialLogin: true);
       }
@@ -404,8 +413,10 @@ class SignInController extends BaseController {
         ApiRequestKeys.deviceNameKey: currentDevice.value.deviceName,
         ApiRequestKeys.platformKey: currentDevice.value.platform,
         ApiRequestKeys.loginType: LoginTypeConst.loginTypeApple,
+        'identity_token': await FirebaseAuth.instance.currentUser?.getIdToken(true),
       };
-      log('signInWithGoogle REQUEST: $request');
+      if (request['identity_token'] == null) throw StateError('Apple identity token is unavailable.');
+      log('Apple social login request prepared.');
 
       /// Social Login Api
       await loginAPICall(request: request, isSocialLogin: true);

@@ -16,7 +16,7 @@ pub struct VideoFilters {
 
 #[derive(db::FromRow)]
 struct VideoRecord {
-    id: String,
+    id: i64,
     name: Option<String>,
     name_bn: Option<String>,
     slug: Option<String>,
@@ -26,7 +26,7 @@ struct VideoRecord {
     trailer_url_type: Option<String>,
     trailer_url: Option<String>,
     access: Option<String>,
-    imdb_rating: Option<String>,
+    imdb_rating: Option<i64>,
     plan_id: Option<i64>,
     plan_level: Option<i64>,
     duration: Option<String>,
@@ -38,22 +38,22 @@ struct VideoRecord {
 
 #[derive(db::FromRow)]
 struct VideoGenreRecord {
-    video_id: String,
-    id: String,
+    video_id: i64,
+    id: i64,
     name: Option<String>,
     name_bn: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
 struct VideoGenre {
-    id: String,
+    id: i64,
     name: Option<String>,
     name_bn: Option<String>,
 }
 
 #[derive(Serialize)]
 struct VideoItem {
-    id: String,
+    id: i64,
     name: Option<String>,
     title: Option<String>,
     name_bn: Option<String>,
@@ -135,8 +135,8 @@ pub async fn index(Query(filters): Query<VideoFilters>) -> laravel::Result<Json<
         records.truncate(per_page as usize);
     }
 
-    let video_ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
-    let mut genres_by_video: HashMap<String, Vec<VideoGenre>> = HashMap::new();
+    let video_ids: Vec<i64> = records.iter().map(|record| record.id).collect();
+    let mut genres_by_video: HashMap<i64, Vec<VideoGenre>> = HashMap::new();
     if !video_ids.is_empty() {
         let genre_rows: Vec<VideoGenreRecord> = db::table("video_genre_mapping")
             .join("genres", col("genres.id").eq(col("video_genre_mapping.genre_id")))
@@ -199,7 +199,7 @@ fn map_video_item(record: VideoRecord, genres: Vec<VideoGenre>) -> VideoItem {
         trailer_url_type: record.trailer_url_type,
         trailer_url: record.trailer_url,
         access: record.access,
-        imdb_rating: record.imdb_rating,
+        imdb_rating: record.imdb_rating.map(|rating| rating.to_string()),
         plan_id: record.plan_id,
         plan_level: record.plan_level.unwrap_or(0),
         duration: record.duration,
@@ -224,7 +224,7 @@ mod tests {
     fn video_item_sets_public_access_flags_and_hides_user_state() {
         let item = map_video_item(
             VideoRecord {
-                id: "019a7c11-2d72-7a20-a65f-11aa22334455".into(),
+                id: 201,
                 name: Some("Moral Reflections #1".into()),
                 name_bn: Some("নৈতিক ভাবনা #1".into()),
                 slug: Some("moral-reflections-1".into()),
@@ -234,7 +234,7 @@ mod tests {
                 trailer_url_type: None,
                 trailer_url: None,
                 access: Some("paid".into()),
-                imdb_rating: None,
+                imdb_rating: Some(8),
                 plan_id: Some(2),
                 plan_level: Some(1),
                 duration: Some("00:15".into()),
@@ -252,6 +252,8 @@ mod tests {
         assert_eq!(json["show_premium_badge"], true);
         assert_eq!(json["is_purchased"], false);
         assert_eq!(json["is_watch_list"], false);
+        assert_eq!(json["id"], 201);
+        assert_eq!(json["imdb_rating"], "8");
         assert_eq!(json["poster_image"], "https://cdn.example.test/poster.jpg");
         assert!(json["poster_tv_image"].is_null());
     }

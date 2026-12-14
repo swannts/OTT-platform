@@ -285,14 +285,14 @@ async fn load_section_items(key: &str, configured: &Value) -> laravel::Result<Ve
                     "live_tv_category as category",
                     col("category.id").eq(col("channel.category_id")),
                 )
-                .select([
-                    "CAST(channel.id AS CHAR) as id",
+                .select((
+                    db::raw!("CAST(channel.id AS CHAR)").alias("id"),
                     "channel.name",
                     "channel.name_bn",
                     "category.name as category_name",
                     "channel.poster_url",
                     "channel.thumb_url",
-                ])
+                ))
                 .filter(col("channel.status").eq(1))
                 .filter(col("channel.deleted_at").is_null())
                 .order_by(col("channel.updated_at").desc())
@@ -443,9 +443,19 @@ async fn ppv_items(configured: &Value) -> laravel::Result<Vec<Value>> {
     for (table, access_column, kind, localized) in sources {
         let query = db::table(table);
         let mut query = if localized {
-            query.select(["CAST(id AS CHAR) as id", "name", "name_bn", "poster_url"])
+            query.select((
+                db::raw!("CAST(id AS CHAR)").alias("id"),
+                "name",
+                "name_bn",
+                "poster_url",
+            ))
         } else {
-            query.select(["CAST(id AS CHAR) as id", "name", "NULL as name_bn", "poster_url"])
+            query.select((
+                db::raw!("CAST(id AS CHAR)").alias("id"),
+                "name",
+                db::raw!("NULL").alias("name_bn"),
+                "poster_url",
+            ))
         }
         .filter(col(access_column).eq("pay-per-view"))
         .filter(col("status").eq(1))

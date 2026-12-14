@@ -24,6 +24,50 @@ struct PageDetail {
     url: String,
 }
 
+#[derive(Serialize)]
+struct PageListItem {
+    id: i64,
+    slug: String,
+    name: Option<String>,
+    url: String,
+}
+
+#[laravel::query]
+pub struct PageFilters {
+    #[default = 10]
+    pub per_page: u32,
+}
+
+pub async fn index(Query(filters): Query<PageFilters>) -> laravel::Result<Json<serde_json::Value>> {
+    let per_page = u64::from(filters.per_page.clamp(1, 100));
+    let frontend_url = std::env::var("FRONTEND_URL").unwrap_or_default();
+    let items = db::table("pages")
+        .select(["id", "slug", "name", "name_bn", "description", "description_bn"])
+        .filter(col("status").eq(1))
+        .filter(col("deleted_at").is_null())
+        .order_by(col("id").asc())
+        .paginate::<PageRecord>(per_page)
+        .await?
+        .into_items()
+        .into_iter()
+        .map(|page| {
+            let url = format!("{}/pages/{}", frontend_url.trim_end_matches('/'), page.slug);
+            PageListItem {
+                id: page.id,
+                slug: page.slug,
+                name: page.name,
+                url,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    Ok(Json(serde_json::json!({
+        "status": true,
+        "message": "Page List",
+        "data": items,
+    })))
+}
+
 pub async fn show(Params(slug): Params<String>) -> laravel::Result<Response> {
     let trimmed = slug.trim();
     if trimmed.is_empty() {

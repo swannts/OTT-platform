@@ -11,15 +11,27 @@ name = "app"
 
 [dependencies]
 ammonia = "4.1"
+aes = "0.9"
+argon2 = "0.5"
+base64 = "0.22"
+bcrypt = "0.19"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 crc32fast = "1.5"
 laravel-rust = { version = "=0.3.0", default-features = false, features = ["database-mysql"] }
 mimalloc = "0.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+sha2 = "0.11"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 futures-util = "0.3"
+hex = "0.4"
+hmac = "0.13"
+jiff = "0.2"
+regex = "1"
+rand = "0.9"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "fs", "io-util"] }
+uuid = { version = "1", features = ["v4"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

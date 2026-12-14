@@ -133,6 +133,85 @@ services:
       retries: 5
       start_period: 30s
 
+  customer-api-rust:
+    image: ${CUSTOMER_API_RUST_IMAGE:-ott-customer-api-rust:production}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${CUSTOMER_API_RUST_PORT:-8001}:8000"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${CUSTOMER_API_RUST_APP_NAME:-OTT Customer API (Rust)}
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:?Set APP_KEY in the protected production environment}
+      APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8000
+      APP_URL: ${APP_URL:-https://api.example.com}
+      CUSTOMER_PASSWORD_RESET_BASE_URL: ${CUSTOMER_PASSWORD_RESET_BASE_URL:-${FRONTEND_URL:-https://watch.example.com}}
+      FIREBASE_WEB_API_KEY: ${ADMIN_PUBLIC_FIREBASE_API_KEY:-}
+      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-NOOR Islamic Cinema}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      ANALYTICS_ANONYMOUS_TOKEN_TTL_DAYS: ${ANALYTICS_ANONYMOUS_TOKEN_TTL_DAYS:-90}
+      ANALYTICS_ANONYMOUS_TOKEN_GRACE_DAYS: ${ANALYTICS_ANONYMOUS_TOKEN_GRACE_DAYS:-7}
+      ANALYTICS_ALLOW_LEGACY_V1_ANON_TOKENS: ${ANALYTICS_ALLOW_LEGACY_V1_ANON_TOKENS:-false}
+      PLAYBACK_GEO_COUNTRY_HEADER: ${PLAYBACK_GEO_COUNTRY_HEADER:-CF-IPCountry}
+      PLAYBACK_GEO_TRUSTED_PROXY_CIDRS: ${PLAYBACK_GEO_TRUSTED_PROXY_CIDRS:-}
+      PLAYBACK_GEO_DEVELOPMENT_COUNTRY: ${PLAYBACK_GEO_DEVELOPMENT_COUNTRY:-BD}
+      DB_CONNECTION: mysql
+      DATABASE_URL: ${CUSTOMER_API_RUST_DATABASE_URL:?Set a dedicated read-only Rust API database URL}
+      DB_WRITE_URL: ${CUSTOMER_API_RUST_WRITE_DATABASE_URL:?Set a dedicated least-privilege Rust API writer database URL}
+      CUSTOMER_API_DEVICE_LIMIT: ${CUSTOMER_API_DEVICE_LIMIT:-1}
+      SSLCOMMERZ_ENABLED: ${SSLCOMMERZ_ENABLED:-true}
+      SSLCOMMERZ_SANDBOX: ${SSLCOMMERZ_SANDBOX:-false}
+      SSLCOMMERZ_STORE_ID: ${SSLCOMMERZ_STORE_ID:-}
+      SSLCOMMERZ_STORE_PASSWORD: ${SSLCOMMERZ_STORE_PASSWORD:-}
+      SSLCOMMERZ_SANDBOX_STORE_ID: ${SSLCOMMERZ_SANDBOX_STORE_ID:-}
+      SSLCOMMERZ_SANDBOX_STORE_PASSWORD: ${SSLCOMMERZ_SANDBOX_STORE_PASSWORD:-}
+      SSLCOMMERZ_LIVE_STORE_ID: ${SSLCOMMERZ_LIVE_STORE_ID:-}
+      SSLCOMMERZ_LIVE_STORE_PASSWORD: ${SSLCOMMERZ_LIVE_STORE_PASSWORD:-}
+      SSLCOMMERZ_CURRENCY: ${SSLCOMMERZ_CURRENCY:-BDT}
+      STRIPE_SECRET: ${STRIPE_SECRET:-}
+      RAZORPAY_KEY: ${RAZORPAY_KEY:-}
+      RAZORPAY_SECRET: ${RAZORPAY_SECRET:-}
+      PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}
+      REVENUECAT_API_KEY: ${REVENUECAT_API_KEY:-}
+      OTT_DISPLAY_TIMEZONE: ${OTT_DISPLAY_TIMEZONE:-Asia/Dhaka}
+      ACTIVE_STORAGE: ${ACTIVE_STORAGE:-local}
+      BUNNY_PULL_ZONE: ${BUNNY_PULL_ZONE:-}
+      BUNNY_CDN_HOSTNAME: ${BUNNY_CDN_HOSTNAME:-}
+      BUNNY_STREAM_TOKEN_AUTH_KEY: ${BUNNY_STREAM_TOKEN_AUTH_KEY:-}
+      DO_SPACES_URL: ${DO_SPACES_URL:-}
+      AWS_URL: ${AWS_URL:-}
+      PUBLIC_STORAGE_PATH: /var/www/html/storage/app/public
+      PRIVATE_STORAGE_PATH: /var/www/html/storage/app/private
+      CUSTOMER_API_PREPARE_STORAGE: "true"
+      PUBLIC_ASSET_BASE_URL: ${PUBLIC_ASSET_BASE_URL:-${APP_URL:-https://api.example.com}}
+      PHP_API_PUBLIC_URL: ${PHP_API_PUBLIC_URL:-${APP_URL:-https://api.example.com}}
+      PHP_MODULES_STATUS_FILE: /var/www/html/modules_statuses.json
+      PHP_SHORT_DRAMA_MODULE_FILE: /var/www/html/Modules/ShortDrama/module.json
+    volumes:
+      - api_storage:/var/www/html/storage/app/public
+      - api_private_storage:/var/www/html/storage/app/private:ro
+    networks:
+      - ott_internal
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/up"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   queue:
     extends:
       service: api
@@ -191,12 +270,12 @@ services:
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
-      api:
+      customer-api-rust:
         condition: service_healthy
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
-      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:8000/api}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://customer-api-rust:8000/api}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.example.com/api}
       NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
       NEXT_PUBLIC_SITE_URL: ${FRONTEND_URL:-https://watch.example.com}

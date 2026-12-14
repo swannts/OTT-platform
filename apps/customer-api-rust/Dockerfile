@@ -14,12 +14,14 @@ RUN cargo build --locked --release
 FROM debian:trixie-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app --create-home customer-api
 
 WORKDIR /app
 COPY --from=builder --chown=customer-api:customer-api /app/target/release/customer-api-rust /app/customer-api-rust
-USER customer-api
+COPY docker/entrypoint.sh /usr/local/bin/customer-api-entrypoint
+RUN chmod 0755 /usr/local/bin/customer-api-entrypoint
 EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/customer-api-entrypoint"]
 CMD ["/app/customer-api-rust"]

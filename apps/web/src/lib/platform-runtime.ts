@@ -1,4 +1,6 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api';
+// Keep browser requests on the customer BFF so they use the configured Rust
+// upstream without exposing or depending on a cross-origin API host.
+const API_BASE = '/api/backend';
 
 export interface PlatformRuntimeConfig {
   locale: 'en' | 'bn';

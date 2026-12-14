@@ -14,7 +14,19 @@ const BRANDING_SETTING_KEYS: [&str; 6] = [
     "helpline_number",
     "copyright_text",
 ];
-const APP_CONFIG_SETTING_KEYS: [&str; 35] = [
+const APP_CONFIG_SETTING_KEYS: [&str; 47] = [
+    "app_name",
+    "footer_text",
+    "primary",
+    "onesignal_app_id",
+    "onesignal_channel_id",
+    "helpline_number",
+    "copyright",
+    "inquriy_email",
+    "customer_app_play_store",
+    "customer_app_app_store",
+    "isForceUpdate",
+    "version_code",
     "android_minimum_required_version",
     "android_latest_version",
     "ios_minimum_required_version",
@@ -328,7 +340,7 @@ pub async fn app_configuration(request: Request) -> laravel::Result<Json<serde_j
         .map(|row| (row.translation_key, row.translation_value))
         .collect();
 
-    Ok(Json(serde_json::json!({
+    let mut response = serde_json::json!({
         "status": true,
         "tax": taxes,
         "currency": currency,
@@ -372,7 +384,39 @@ pub async fn app_configuration(request: Request) -> laravel::Result<Json<serde_j
             "feature_flags": feature_flags,
             "translations": translations,
         },
-    })))
+    });
+    append_legacy_app_settings(&mut response, &settings);
+    Ok(Json(response))
+}
+
+fn append_legacy_app_settings(response: &mut serde_json::Value, settings: &HashMap<String, Option<String>>) {
+    let Some(object) = response.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "app_name",
+        "footer_text",
+        "primary",
+        "onesignal_app_id",
+        "onesignal_channel_id",
+        "helpline_number",
+        "copyright",
+        "inquriy_email",
+        "customer_app_play_store",
+        "customer_app_app_store",
+        "isForceUpdate",
+        "version_code",
+    ] {
+        if let Some(value) = settings.get(key) {
+            object.insert(
+                key.to_owned(),
+                value
+                    .as_ref()
+                    .map(|value| serde_json::Value::String(value.clone()))
+                    .unwrap_or(serde_json::Value::Null),
+            );
+        }
+    }
 }
 
 #[laravel::query]
@@ -553,7 +597,10 @@ fn build_default_seo_data(settings: &HashMap<String, Option<String>>) -> SeoData
 mod tests {
     use std::collections::HashMap;
 
-    use super::{SeoRecord, build_branding, build_default_seo_data, build_runtime_config, build_seo_data};
+    use super::{
+        SeoRecord, append_legacy_app_settings, build_branding, build_default_seo_data, build_runtime_config,
+        build_seo_data,
+    };
 
     #[test]
     fn branding_strips_html_validates_email_and_falls_back_to_default_name() {
@@ -603,5 +650,20 @@ mod tests {
         assert_eq!(config["maintenance_message"], "");
         assert_eq!(config["branding"]["default_currency"], "BDT");
         assert_eq!(config["app_config"]["mobile_min_version"], "");
+    }
+
+    #[test]
+    fn legacy_app_configuration_includes_configured_keys_and_preserves_null_values() {
+        let settings = HashMap::from([
+            ("app_name".into(), Some("NOOR".into())),
+            ("onesignal_app_id".into(), None),
+        ]);
+        let mut response = serde_json::json!({ "status": true });
+
+        append_legacy_app_settings(&mut response, &settings);
+
+        assert_eq!(response["app_name"], "NOOR");
+        assert!(response["onesignal_app_id"].is_null());
+        assert!(response.get("footer_text").is_none());
     }
 }

@@ -16,6 +16,13 @@ pub struct ChannelDetailsFilters {
     pub channel_id: Option<String>,
 }
 
+#[laravel::query]
+pub struct ChannelListFilters {
+    pub category_id: Option<i64>,
+    #[default = 10]
+    pub per_page: u32,
+}
+
 #[derive(db::FromRow)]
 struct CategoryRecord {
     id: i64,
@@ -75,6 +82,33 @@ struct ChannelItem {
     poster_tv_image: Option<String>,
     is_paid: bool,
     show_premium_badge: bool,
+}
+
+#[derive(Serialize)]
+struct ChannelListDetails {
+    name: Option<String>,
+    title: Option<String>,
+    name_bn: Option<String>,
+    name_en: Option<String>,
+    description: String,
+    description_bn: Option<String>,
+    description_en: String,
+    #[serde(rename = "type")]
+    content_type: &'static str,
+    access: Option<String>,
+    is_device_supported: Option<i32>,
+    has_content_access: i32,
+    required_plan_level: i64,
+    is_restricted: i32,
+    category: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ChannelListItem {
+    id: i64,
+    poster_image: Option<String>,
+    poster_tv_image: Option<String>,
+    details: ChannelListDetails,
 }
 
 #[derive(Serialize)]
@@ -171,6 +205,50 @@ pub async fn dashboard() -> laravel::Result<Json<serde_json::Value>> {
             "category_data": category_groups,
             "all_channels": channel_items,
         },
+    })))
+}
+
+pub async fn channel_list(Query(filters): Query<ChannelListFilters>) -> laravel::Result<Json<serde_json::Value>> {
+    let mut query = db::table("live_tv_channel")
+        .left_join("plan", col("plan.id").eq(col("live_tv_channel.plan_id")))
+        .left_join(
+            "live_tv_category",
+            col("live_tv_category.id").eq(col("live_tv_channel.category_id")),
+        )
+        .select([
+            "live_tv_channel.id",
+            "live_tv_channel.category_id",
+            "live_tv_category.name as category_name",
+            "live_tv_channel.name",
+            "live_tv_channel.name_bn",
+            "live_tv_channel.plan_id",
+            "plan.level as plan_level",
+            "live_tv_channel.slug",
+            "live_tv_channel.description",
+            "live_tv_channel.description_bn",
+            "live_tv_channel.status",
+            "live_tv_channel.access",
+            "live_tv_channel.poster_url",
+            "live_tv_channel.poster_tv_url",
+        ])
+        .filter(col("live_tv_channel.status").eq(1))
+        .filter(col("live_tv_channel.deleted_at").is_null());
+
+    if let Some(category_id) = filters.category_id {
+        query = query.filter(col("live_tv_channel.category_id").eq(category_id));
+    }
+
+    let records = query
+        .order_by(col("live_tv_channel.id").desc())
+        .paginate::<ChannelRecord>(u64::from(filters.per_page.clamp(1, 100)))
+        .await?
+        .into_items();
+    let channels: Vec<ChannelListItem> = records.into_iter().map(map_channel_list_item).collect();
+
+    Ok(Json(serde_json::json!({
+        "status": true,
+        "message": "Live TV channels retrieved successfully",
+        "data": { "channel": channels },
     })))
 }
 
@@ -367,9 +445,39 @@ fn map_channel(record: ChannelRecord) -> ChannelItem {
     }
 }
 
+fn map_channel_list_item(record: ChannelRecord) -> ChannelListItem {
+    let access = record.access.as_deref().unwrap_or("free").to_ascii_lowercase();
+    let has_content_access = if access == "free" { 1 } else { 0 };
+    let required_plan_level = record.plan_level.unwrap_or_default();
+    let name = record.name;
+    let description = record.description.unwrap_or_default();
+
+    ChannelListItem {
+        id: record.id,
+        poster_image: public_asset_url(record.poster_url, "livetv", "image"),
+        poster_tv_image: public_asset_url(record.poster_tv_url, "livetv", "image"),
+        details: ChannelListDetails {
+            name: name.clone(),
+            title: name.clone(),
+            name_en: name,
+            name_bn: record.name_bn,
+            description: ammonia::clean(&description),
+            description_en: ammonia::clean(&description),
+            description_bn: record.description_bn.as_deref().map(ammonia::clean),
+            content_type: "livetv",
+            access: record.access,
+            is_device_supported: None,
+            has_content_access,
+            required_plan_level,
+            is_restricted: 0,
+            category: record.category_name,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ChannelRecord, map_channel};
+    use super::{ChannelRecord, map_channel, map_channel_list_item};
 
     #[test]
     fn live_tv_channel_maps_public_metadata_without_stream_urls() {
@@ -395,5 +503,31 @@ mod tests {
         assert_eq!(json["is_paid"], false);
         assert!(json.get("stream_url").is_none());
         assert!(json.get("server_url").is_none());
+    }
+
+    #[test]
+    fn channel_list_keeps_flutter_nested_details_and_does_not_grant_paid_access() {
+        let item = map_channel_list_item(ChannelRecord {
+            id: 3,
+            category_id: Some(1),
+            category_name: Some("Sacred Broadcasts".into()),
+            name: Some("Makkah Live".into()),
+            name_bn: Some("মক্কা লাইভ".into()),
+            plan_id: Some(2),
+            plan_level: Some(3),
+            slug: Some("makkah-live".into()),
+            description: Some("24/7 broadcast".into()),
+            description_bn: None,
+            status: 1,
+            access: Some("paid".into()),
+            poster_url: None,
+            poster_tv_url: None,
+        });
+
+        let json = serde_json::to_value(item).unwrap();
+        assert_eq!(json["details"]["type"], "livetv");
+        assert_eq!(json["details"]["has_content_access"], 0);
+        assert_eq!(json["details"]["required_plan_level"], 3);
+        assert!(json.get("stream_url").is_none());
     }
 }
