@@ -7,8 +7,9 @@ identity, entitlement, publishing, media, or playback authorization behavior.
 ## Project Layout
 
 - `src/app.rs` — API application configuration and routing.
-- `src/routes/api.rs` — Stateless customer API routes.
-- `src/http/handlers/` — Request handlers organized by resource as endpoints are added.
+- `src/routes/api.rs` — API composition and cross-cutting routes.
+- `src/modules/` — Business-owned route groups and feature implementations.
+- `src/http/handlers/` — Existing handlers being migrated; do not add new feature behavior here.
 - `src/config/` — Application configuration, including database connections.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
@@ -25,8 +26,11 @@ identity, entitlement, publishing, media, or playback authorization behavior.
 ## Conventions
 
 - Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or other Rust frameworks—use the `writing-laravel-rust-apps` skill to locate and read the exact Markdown docs for the installed `laravel-rust` version.
-- Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
+- Check sibling files before adding new code and match the application's existing patterns. Put new endpoints in the owning `src/modules/<domain>/<feature>` module; create only files that represent real separations of responsibility. Do not create factories, policies, or abstractions that have no current behavior to own.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
+- Keep route paths and middleware in each feature module's `routes.rs`; compose module route functions from `src/routes/api.rs`. Preserve legacy routes and aliases until replacement routes have regression coverage.
+- Separate transport DTOs, application behavior, persistence, and response resources when that separation is useful. Do not create generic CRUD repositories or singleton wrappers around stateless functions.
+- The PHP Laravel application owns the shared schema and migrations. Match its actual column and key semantics, and coordinate API method changes with web and Flutter callers.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
 

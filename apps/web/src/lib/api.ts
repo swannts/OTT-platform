@@ -360,7 +360,7 @@ class ApiClient {
   }
 
   async deleteAccount(): Promise<{ message?: string; status?: boolean }> {
-    return this.request<{ message?: string; status?: boolean }>('/delete-account');
+    return this.request<{ message?: string; status?: boolean }>('/delete-account', { method: 'POST' });
   }
 
   async getPrivacyRequests(): Promise<{ data?: Array<{ id: string; request_type: string; status: string; customer_note?: string | null; created_at: string; resolution_summary?: string | null }> }> {

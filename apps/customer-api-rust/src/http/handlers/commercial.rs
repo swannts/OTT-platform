@@ -666,22 +666,15 @@ fn calculate_pay_per_view_total(
 }
 
 pub(crate) fn parse_content_id(value: &Value, content_type: &str) -> Option<String> {
+    if !matches!(content_type, "movie" | "tvshow" | "video" | "episode" | "season") {
+        return None;
+    }
     let raw = match value {
         Value::String(value) => value.trim().to_owned(),
         Value::Number(value) => value.as_i64()?.to_string(),
         _ => return None,
     };
-    if raw.is_empty() || raw.len() > 36 {
-        return None;
-    }
-    if content_type == "video" {
-        return raw.parse::<i64>().ok().filter(|id| *id > 0).map(|_| raw);
-    }
-    if raw.parse::<i64>().is_ok_and(|id| id > 0) || Uuid::parse_str(&raw).is_ok() {
-        Some(raw)
-    } else {
-        None
-    }
+    raw.parse::<i64>().ok().filter(|id| *id > 0).map(|_| raw)
 }
 
 fn round_currency(amount: f64) -> f64 {
@@ -1025,14 +1018,14 @@ mod tests {
     }
 
     #[test]
-    fn pay_per_view_ids_accept_catalog_uuids_and_legacy_numeric_video_ids() {
+    fn pay_per_view_ids_match_the_shared_numeric_catalog_foreign_keys() {
         let uuid = json!("0194a91b-2fe4-7d1c-a152-1ed811872153");
-        assert!(parse_content_id(&uuid, "movie").is_some());
-        assert!(parse_content_id(&uuid, "episode").is_some());
-        assert!(parse_content_id(&uuid, "season").is_some());
-        assert_eq!(parse_content_id(&json!(27), "video").as_deref(), Some("27"));
-        assert!(parse_content_id(&uuid, "video").is_none());
+        for content_type in ["movie", "tvshow", "episode", "season", "video"] {
+            assert!(parse_content_id(&uuid, content_type).is_none());
+            assert_eq!(parse_content_id(&json!(27), content_type).as_deref(), Some("27"));
+        }
         assert!(parse_content_id(&json!(0), "movie").is_none());
+        assert!(parse_content_id(&json!(27), "unknown").is_none());
     }
 
     #[test]

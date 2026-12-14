@@ -131,7 +131,10 @@ function PaymentSuccessContent() {
           await Promise.all([refreshSubscription(), refreshUser()]);
           if (cancelled) return;
 
-          const isPpv = statusRes.purchase_type === 'ppv' || statusRes.purchase_type === 'rental';
+          const isPpv =
+            statusRes.purchase_type === 'ppv' ||
+            statusRes.purchase_type === 'rental' ||
+            statusRes.purchase_type === 'pay_per_view';
           setConfirmed({
             kind: isPpv ? 'ppv' : 'subscription',
             tranId: statusRes.tran_id,

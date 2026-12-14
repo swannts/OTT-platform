@@ -462,12 +462,6 @@ pub async fn document() -> Json<Value> {
                 }
             },
             "/api/delete-account": {
-                "get": {
-                    "tags": ["Account"],
-                    "summary": "Delete the authenticated customer's account for legacy web clients",
-                    "description": "Preserves the customer web client's existing GET contract while applying the native account-scoped deletion safeguards and DB_WRITE_URL requirement.",
-                    "responses": { "200": json_response("The authenticated customer account was deleted.", json!({ "$ref": "#/components/schemas/SuccessEnvelope" })), "401": error_response("A valid customer Sanctum token bound to a device is required."), "503": error_response("The scoped customer write database is not configured.") }
-                },
                 "post": {
                     "tags": ["Account"],
                     "summary": "Permanently delete the authenticated customer account",

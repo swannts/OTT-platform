@@ -2,16 +2,16 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    analytics_batch, analytics_identity, banners, blogs, cast_crew, catalog, coming_soon, commercial, content_details,
+    analytics_batch, analytics_identity, banners, blogs, coming_soon, commercial, content_details,
     continue_watch, coupon_listing, customer_account, customer_account_delete, customer_ads, customer_billing,
-    customer_device_sessions, customer_engagement, customer_invoices, customer_login, customer_marketing_consent,
-    customer_mobile_payments, customer_mobile_subscription_sync, customer_notifications, customer_password_reset, customer_payment_status,
+    customer_device_sessions, customer_engagement, customer_invoices, customer_marketing_consent,
+    customer_mobile_payments, customer_mobile_subscription_sync, customer_notifications, customer_payment_status,
     customer_privacy_export, customer_privacy_requests, customer_profile_update, customer_profiles, customer_reminders, customer_security,
-    customer_sessions, customer_social_login, customer_subscription, customer_tv_sessions, dashboard, episodes, faqs,
-    genres, homepage, homepage_experiments, image_blurhash, live_tv, marketing, onboarding, pages,
+    customer_sessions, customer_subscription, customer_tv_sessions, dashboard, faqs,
+    homepage, homepage_experiments, image_blurhash, live_tv, marketing, onboarding, pages,
     pay_per_view_catalog, pay_per_view_checkout, pay_per_view_verification, playback_diagnostics, playback_media,
     playback_sessions, purchase_checks, rented_content, reviews, search, search_history, short_drama, site_config,
-    subscription_cancellation, subscription_checkout, subscription_pricing, trial_eligibility, tvshow_plan_level, videos, viewer_lists,
+    subscription_cancellation, subscription_checkout, subscription_pricing, trial_eligibility, tvshow_plan_level, viewer_lists,
     visitor_analytics, watch_history, watchlist_mutations,
 };
 use crate::http::openapi;
@@ -19,28 +19,10 @@ use crate::http::openapi;
 pub fn routes(route: &mut Router) {
     route.get("/openapi.json", openapi::document);
     route.get("/docs", openapi::swagger_ui);
-    route
-        .post("/login", customer_login::login)
-        .middleware(Throttle::per_minute(5));
-    route
-        .post("/register", customer_login::register)
-        .middleware(Throttle::per_minute(10));
-    route.post("/check-mobile-exists", customer_login::check_mobile_exists);
-    route
-        .post("/change-password", customer_login::change_password)
-        .middleware(Throttle::per_minute(5));
-    route
-        .post("/forgot-password", customer_password_reset::send_link)
-        .middleware(Throttle::per_minute(5));
-    route
-        .post("/social-login", customer_social_login::login)
-        .middleware(Throttle::per_minute(10));
-    route.get("/v3/movie-list", catalog::movies);
-    route.get("/v3/tvshow-list", catalog::tv_shows);
-    route.get("/v3/content-list", catalog::content_list);
+    crate::modules::authentication::routes::routes(route);
+    crate::modules::catalog::routes::routes(route);
     route.get("/v3/pay-per-view-list", pay_per_view_catalog::index);
     route.get("/v3/rented-content-list", rented_content::index);
-    route.get("/v3/video-list", videos::index);
     route.get("/v3/banner-data", banners::index);
     route.get("/v3/coming-soon", coming_soon::index);
     // The Flutter client still requests this legacy unversioned route.
@@ -60,10 +42,6 @@ pub fn routes(route: &mut Router) {
     route.post("/save-entertainment-views", customer_engagement::save_view);
     route.post("/save-download", customer_engagement::save_download);
     route.post("/delete-download", customer_engagement::delete_download);
-    route.get("/genre-list", genres::index);
-    route.get("/castcrew-list", cast_crew::index);
-    route.get("/v3/cast-details", cast_crew::show);
-    route.get("/v3/episode-list", episodes::index);
     route.get("/v3/faqs", faqs::index);
     route.get("/faq-list", faqs::index);
     route.get("/v3/pages/{slug}", pages::show);
@@ -124,9 +102,6 @@ pub fn routes(route: &mut Router) {
     route.get("/user-profile-list", customer_profiles::index);
     route.get("/account-setting", customer_account::show);
     route.post("/update-profile", customer_profile_update::update);
-    // Keep the existing web client's GET call native while the legacy PHP API
-    // transitions to the same account-scoped deletion handler.
-    route.get("/delete-account", customer_account_delete::delete);
     route.post("/delete-account", customer_account_delete::delete);
     route.post("/change-pin", customer_security::change_pin);
     route

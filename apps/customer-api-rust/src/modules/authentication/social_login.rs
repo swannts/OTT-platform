@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::config::firebase_auth::FirebaseAuth;
-use crate::http::handlers::customer_login;
+use super::login::complete_tv_login;
 
 #[laravel::input]
 #[derive(Default)]
@@ -202,7 +202,7 @@ pub async fn login(config: Section<FirebaseAuth>, request: Request) -> laravel::
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("unknown");
-    customer_login::complete_tv_login(user_id, &Uuid::new_v4().to_string(), device_name, platform).await
+    complete_tv_login(user_id, &Uuid::new_v4().to_string(), device_name, platform).await
 }
 
 #[derive(Clone, Debug)]

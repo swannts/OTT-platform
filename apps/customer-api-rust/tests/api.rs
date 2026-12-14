@@ -472,7 +472,7 @@ async fn native_profile_details_require_a_server_authenticated_device(app: Appli
 
 #[laravel::test]
 async fn native_account_deletion_requires_a_server_authenticated_device(app: Application) {
-    app.get("/api/delete-account").await.assert_status(401);
+    app.get("/api/delete-account").await.assert_status(405);
     app.post("/api/delete-account").await.assert_status(401);
 }
 
@@ -849,6 +849,10 @@ async fn the_openapi_document_and_swagger_ui_are_available(app: Application) {
         .assert_json_path(
             "paths./api/social-login.post.summary",
             "Sign in with a Firebase-verified Google, Apple, or phone account",
+        )
+        .assert_json_path(
+            "paths./api/delete-account.post.summary",
+            "Permanently delete the authenticated customer account",
         )
         .assert_json_path(
             "paths./api/app-configuration.get.summary",

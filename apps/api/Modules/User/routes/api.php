@@ -17,7 +17,6 @@ Route::group(['middleware' => ['auth:sanctum', 'checkApiDevice']], function () {
     Route::get('account-setting', [UserController::class, 'accountSetting'])->name('api.account-setting');
     Route::get('device-logout', [UserController::class, 'deviceLogout']);
     Route::get('logout-all', [UserController::class, 'logoutAll']);
-    Route::get('delete-account', [UserController::class, 'deleteAccount']);
 
     Route::get('user-profile-list', [UserMultiProfileController::class, 'profileList']);
     Route::post('save-userprofile', [UserMultiProfileController::class, 'saveProfile']);

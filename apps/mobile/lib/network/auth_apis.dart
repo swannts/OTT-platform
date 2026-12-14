@@ -158,7 +158,10 @@ class AuthServiceApis {
   }
 
   static Future<BaseResponseModel> deleteAccountCompletely() async {
-    return BaseResponseModel.fromJson(await getApiResponse(APIEndPoints.deleteUserAccount));
+    return BaseResponseModel.fromJson(await getApiResponse(
+      APIEndPoints.deleteUserAccount,
+      method: HttpMethodType.POST,
+    ));
   }
 
   static Future<BaseResponseModel> revokeAllDeviceSessions({String? managementToken}) async {
