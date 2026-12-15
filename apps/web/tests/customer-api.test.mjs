@@ -147,3 +147,27 @@ test('every Flutter endpoint constant has a matching Rust route or dynamic prefi
       route === candidate || route.startsWith(candidate + '/{'))), path);
   }
 });
+
+test('provider configuration pins the proxy, requires FairPlay certificates and refreshes DASH tokens', async () => {
+  const { licenseSystems, dashProtection } = await import('../src/features/player/utils/licenseSystems.ts');
+  const base = { enabled: true, license_url: 'https://example.org/api/v3/playback/drm-license', entitlement_token: 'first' };
+  for (const [provider, key] of [['widevine', 'com.widevine.alpha'], ['playready', 'com.microsoft.playready']]) {
+    const config = { ...base, provider };
+    assert.equal(licenseSystems(config)[key].licenseUrl, '/api/backend/v3/playback/drm-license');
+    const next = dashProtection({ ...config, entitlement_token: 'second' });
+    assert.equal(next[key].httpRequestHeaders['X-DRM-Entitlement-Token'], 'second');
+  }
+  const fairplay = { ...base, provider: 'fairplay', certificate_url: 'https://media.example.org/fps.cer' };
+  assert.equal(licenseSystems(fairplay)['com.apple.fps'].serverCertificateUrl, fairplay.certificate_url);
+  assert.equal(licenseSystems({ ...fairplay, certificate_url: 'http://media.example.org/cert' }), null);
+  assert.equal(licenseSystems({ ...base, provider: 'fairplay' }), null);
+  assert.equal(dashProtection(fairplay), null);
+  assert.equal(licenseSystems({ ...base, provider: 'unknown' }), null);
+});
+
+test('DASH authorization and renewal both send the format', async () => {
+  const { api, requests } = await customerClient({status: true, data: {video_qualities: []}});
+  await api.getPlaybackDetails('42', 'movie', 'dash');
+  await api.heartbeatPlaybackSession('s1', 'dash');
+  assert.deepEqual(requests.map(r => r.body.format), ['dash', 'dash']);
+});
