@@ -28,7 +28,7 @@ struct EpisodeItem {
     description: Option<String>,
     description_bn: Option<String>,
     duration: Option<String>,
-    release_date: Option<String>,
+    release_date: Option<laravel::time::civil::Date>,
     is_restricted: Option<i64>,
     blurhash: Option<String>,
 }

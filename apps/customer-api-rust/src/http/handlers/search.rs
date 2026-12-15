@@ -28,7 +28,7 @@ struct EntertainmentSearchRow {
     language: Option<String>,
     imdb_rating: Option<String>,
     duration: Option<String>,
-    release_date: Option<String>,
+    release_date: Option<laravel::time::civil::Date>,
     poster_url: Option<String>,
     thumbnail_url: Option<String>,
     is_restricted: Option<i64>,
@@ -44,7 +44,7 @@ struct VideoSearchRow {
     description_bn: Option<String>,
     access: Option<String>,
     duration: Option<String>,
-    release_date: Option<String>,
+    release_date: Option<laravel::time::civil::Date>,
     poster_url: Option<String>,
     is_restricted: Option<i64>,
 }
@@ -61,7 +61,7 @@ struct EpisodeSearchRow {
     description_bn: Option<String>,
     access: Option<String>,
     duration: Option<String>,
-    release_date: Option<String>,
+    release_date: Option<laravel::time::civil::Date>,
     poster_url: Option<String>,
     is_restricted: Option<i64>,
 }
@@ -84,7 +84,7 @@ struct PersonSearchRow {
 
 #[derive(db::FromRow)]
 struct ChannelSearchRow {
-    id: i64,
+    id: String,
     name: Option<String>,
     name_bn: Option<String>,
     slug: Option<String>,
@@ -359,7 +359,7 @@ async fn search_entertainments(
             language: row.language,
             imdb_rating: row.imdb_rating,
             duration: row.duration,
-            release_date: row.release_date,
+            release_date: row.release_date.map(|date| date.to_string()),
             poster_image: public_asset_url(row.poster_url, kind, "image"),
             thumbnail_image: public_asset_url(row.thumbnail_url, kind, "image"),
             is_restricted: row.is_restricted.unwrap_or(0) != 0,
@@ -423,7 +423,7 @@ async fn search_videos(
             language: None,
             imdb_rating: None,
             duration: row.duration,
-            release_date: row.release_date,
+            release_date: row.release_date.map(|date| date.to_string()),
             poster_image: public_asset_url(row.poster_url, "video", "image"),
             thumbnail_image: None,
             is_restricted: row.is_restricted.unwrap_or(0) != 0,
@@ -489,7 +489,7 @@ async fn search_episodes(
             language: None,
             imdb_rating: None,
             duration: row.duration,
-            release_date: row.release_date,
+            release_date: row.release_date.map(|date| date.to_string()),
             poster_image: public_asset_url(row.poster_url, "episode", "image"),
             thumbnail_image: None,
             is_restricted: row.is_restricted.unwrap_or(0) != 0,
@@ -535,7 +535,7 @@ async fn search_channels(
     Ok(rows
         .into_iter()
         .map(|row| SearchResultItem {
-            id: row.id.to_string(),
+            id: row.id,
             title: row.name.clone(),
             name_en: row.name.clone(),
             name: row.name,

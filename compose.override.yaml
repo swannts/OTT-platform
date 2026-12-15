@@ -198,21 +198,21 @@ services:
       service: api
     command: ["php", "artisan", "queue:work", "--queue=default,notifications", "--sleep=1", "--tries=3", "--timeout=120"]
     restart: unless-stopped
-    ports: []
+    ports: !reset []
 
   media-queue:
     extends:
       service: api
     command: ["php", "artisan", "queue:work", "media", "--queue=media-high,media,media-low", "--sleep=1", "--tries=1", "--timeout=21600"]
     restart: unless-stopped
-    ports: []
+    ports: !reset []
 
   scheduler:
     extends:
       service: api
     command: ["php", "artisan", "schedule:work"]
     restart: unless-stopped
-    ports: []
+    ports: !reset []
 
   mysql:
     ports:

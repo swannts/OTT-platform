@@ -18,14 +18,14 @@ pub struct ChannelDetailsFilters {
 
 #[laravel::query]
 pub struct ChannelListFilters {
-    pub category_id: Option<i64>,
+    pub category_id: Option<String>,
     #[default = 10]
     pub per_page: u32,
 }
 
 #[derive(db::FromRow)]
 struct CategoryRecord {
-    id: i64,
+    id: String,
     name: Option<String>,
     file_url: Option<String>,
     status: i64,
@@ -33,8 +33,8 @@ struct CategoryRecord {
 
 #[derive(db::FromRow)]
 struct ChannelRecord {
-    id: i64,
-    category_id: Option<i64>,
+    id: String,
+    category_id: Option<String>,
     category_name: Option<String>,
     name: Option<String>,
     name_bn: Option<String>,
@@ -52,7 +52,7 @@ struct ChannelRecord {
 #[derive(db::FromRow)]
 struct ScheduleRecord {
     id: i64,
-    channel_id: i64,
+    channel_id: String,
     channel_name: Option<String>,
     title: Option<String>,
     title_bn: Option<String>,
@@ -66,8 +66,8 @@ struct ScheduleRecord {
 
 #[derive(Clone, Serialize)]
 struct ChannelItem {
-    id: i64,
-    category_id: Option<i64>,
+    id: String,
+    category_id: Option<String>,
     category: Option<String>,
     name: Option<String>,
     name_bn: Option<String>,
@@ -105,7 +105,7 @@ struct ChannelListDetails {
 
 #[derive(Serialize)]
 struct ChannelListItem {
-    id: i64,
+    id: String,
     poster_image: Option<String>,
     poster_tv_image: Option<String>,
     details: ChannelListDetails,
@@ -113,7 +113,7 @@ struct ChannelListItem {
 
 #[derive(Serialize)]
 struct CategoryGroup {
-    id: i64,
+    id: String,
     name: Option<String>,
     category_image: Option<String>,
     status: i64,
@@ -123,7 +123,7 @@ struct CategoryGroup {
 #[derive(Serialize)]
 struct ScheduleItem {
     id: i64,
-    channel_id: i64,
+    channel_id: String,
     channel_name: Option<String>,
     title: Option<String>,
     title_bn: Option<String>,
@@ -177,10 +177,10 @@ pub async fn dashboard() -> laravel::Result<Json<serde_json::Value>> {
         .await?;
 
     let channel_items: Vec<ChannelItem> = channels.into_iter().map(map_channel).collect();
-    let mut by_category: HashMap<i64, Vec<ChannelItem>> = HashMap::new();
+    let mut by_category: HashMap<String, Vec<ChannelItem>> = HashMap::new();
     for channel in &channel_items {
-        if let Some(category_id) = channel.category_id {
-            by_category.entry(category_id).or_default().push(channel.clone());
+        if let Some(category_id) = channel.category_id.as_ref() {
+            by_category.entry(category_id.clone()).or_default().push(channel.clone());
         }
     }
 
@@ -283,7 +283,6 @@ pub async fn schedules(Query(filters): Query<ScheduleFilters>) -> laravel::Resul
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .and_then(|value| value.parse::<i64>().ok())
     {
         query = query.filter(col("live_tv_program_schedules.channel_id").eq(channel_id));
     }
@@ -398,7 +397,7 @@ pub async fn show(Query(filters): Query<ChannelDetailsFilters>) -> laravel::Resu
             "live_tv_channel.poster_tv_url",
         ])
         .filter(col("live_tv_channel.category_id").eq(record.category_id.unwrap_or_default()))
-        .filter(col("live_tv_channel.id").ne(id))
+        .filter(col("live_tv_channel.id").ne(id.as_str()))
         .filter(col("live_tv_channel.status").eq(1))
         .filter(col("live_tv_channel.deleted_at").is_null())
         .order_by(col("live_tv_channel.updated_at").desc())
@@ -482,8 +481,8 @@ mod tests {
     #[test]
     fn live_tv_channel_maps_public_metadata_without_stream_urls() {
         let item = map_channel(ChannelRecord {
-            id: 3,
-            category_id: Some(1),
+            id: "019a7c11-2d72-7a20-a65f-11aa22334455".into(),
+            category_id: Some("019a7c11-2d72-7a20-a65f-000000000001".into()),
             category_name: Some("Sacred Broadcasts".into()),
             name: Some("Makkah Live".into()),
             name_bn: Some("মক্কা লাইভ".into()),
@@ -508,8 +507,8 @@ mod tests {
     #[test]
     fn channel_list_keeps_flutter_nested_details_and_does_not_grant_paid_access() {
         let item = map_channel_list_item(ChannelRecord {
-            id: 3,
-            category_id: Some(1),
+            id: "019a7c11-2d72-7a20-a65f-11aa22334455".into(),
+            category_id: Some("019a7c11-2d72-7a20-a65f-000000000001".into()),
             category_name: Some("Sacred Broadcasts".into()),
             name: Some("Makkah Live".into()),
             name_bn: Some("মক্কা লাইভ".into()),

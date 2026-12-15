@@ -205,7 +205,7 @@ pub async fn plans(Query(filters): Query<PlanFilters>, request: Request) -> lara
     let mut limitations_by_plan: HashMap<i64, Vec<PlanLimitationItem>> = HashMap::new();
     if !plan_ids.is_empty() {
         let rows: Vec<PlanLimitationRecord> = db::table("planlimitation_mapping")
-            .select(["plan_id", "limitation_slug", "`limit`", "limitation_value"])
+            .select(["plan_id", "limitation_slug", "limit", "limitation_value"])
             .filter(col("plan_id").is_in(plan_ids))
             .filter(col("deleted_at").is_null())
             .order_by(col("id").asc())
@@ -269,7 +269,7 @@ pub async fn snapshot_for_plan(plan_id: i64, locale: &str) -> laravel::Result<Op
         return Ok(None);
     };
     let rows: Vec<PlanLimitationRecord> = db::table("planlimitation_mapping")
-        .select(["plan_id", "limitation_slug", "`limit`", "limitation_value"])
+        .select(["plan_id", "limitation_slug", "limit", "limitation_value"])
         .filter(col("plan_id").eq(plan_id))
         .filter(col("deleted_at").is_null())
         .order_by(col("id").asc())

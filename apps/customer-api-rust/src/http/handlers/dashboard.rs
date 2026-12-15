@@ -43,7 +43,7 @@ struct MediaRow {
     thumbnail_url: Option<String>,
     poster_tv_url: Option<String>,
     duration: Option<String>,
-    release_date: Option<String>,
+    release_date: Option<laravel::time::civil::Date>,
     access: Option<String>,
 }
 
@@ -346,7 +346,7 @@ fn media_item(row: MediaRow, kind: &str) -> Value {
         "poster_url": public_asset_url(row.poster_url, kind, "image"),
         "thumbnail_url": public_asset_url(row.thumbnail_url, kind, "image"),
         "poster_tv_url": public_asset_url(row.poster_tv_url, kind, "image"),
-        "duration": row.duration, "release_date": row.release_date, "access": row.access,
+        "duration": row.duration, "release_date": row.release_date.map(|date| date.to_string()), "access": row.access,
         "is_watch_list": false, "is_purchased": false,
     })
 }

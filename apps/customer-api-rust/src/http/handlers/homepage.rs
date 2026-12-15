@@ -44,7 +44,7 @@ struct EntertainmentItemRow {
     poster_url: Option<String>,
     thumbnail_url: Option<String>,
     poster_tv_url: Option<String>,
-    release_date: Option<String>,
+    release_date: Option<laravel::time::civil::Date>,
     imdb_rating: Option<String>,
     access: Option<String>,
 }
@@ -424,7 +424,7 @@ fn entertainment_item(row: EntertainmentItemRow, kind: &str) -> Value {
         "poster_url": public_asset_url(row.poster_url, kind, "image"),
         "thumbnail_url": public_asset_url(row.thumbnail_url, kind, "image"),
         "poster_tv_url": public_asset_url(row.poster_tv_url, kind, "image"),
-        "release_date": row.release_date,
+        "release_date": row.release_date.map(|date| date.to_string()),
         "imdb_rating": row.imdb_rating,
         "access": row.access,
     })
