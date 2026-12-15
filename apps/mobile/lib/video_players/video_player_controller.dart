@@ -65,6 +65,17 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
   bool _isRefreshingPlayback = false;
   DateTime? _rebufferStartTime;
   Worker? _bufferingWorker;
+  Worker? _watchWorker;
+  final _watchClock = Stopwatch();
+  int _reportedSeconds = 0;
+
+  void _syncWatchClock() {
+    if (_playbackSessionId != null && playerManager.isPlaying.value && !playerManager.isBuffering.value) {
+      _watchClock.start();
+    } else {
+      _watchClock.stop();
+    }
+  }
 
   //endregion
 
@@ -93,7 +104,11 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     // Assign callbacks
     playerManager.onProgress = _onProgress;
     playerManager.onEvent = _onPlayerEvent;
-    _bufferingWorker = ever<bool>(playerManager.isBuffering, _handleBufferingChanged);
+    _bufferingWorker = ever<bool>(playerManager.isBuffering, (buffering) {
+      _syncWatchClock();
+      _handleBufferingChanged(buffering);
+    });
+    _watchWorker = ever<bool>(playerManager.isPlaying, (_) => _syncWatchClock());
 
     // Get arguments
     if (Get.arguments is ContentModel) {
@@ -292,6 +307,9 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     videoModel.videoQualities = authorization.videoQualities
         .map(VideoData.fromQualityJson)
         .toList(growable: false);
+    if (authorization.subtitles.isNotEmpty) {
+      videoModel.subtitleList = authorization.subtitles.map(SubtitleModel.fromJson).toList();
+    }
     _playbackSessionId = authorization.sessionId;
     _mediaVersion = authorization.mediaVersion;
     _drmConfig = authorization.drm;
@@ -338,9 +356,15 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
 
   void _startPlaybackHeartbeat() {
     _playbackHeartbeat?.cancel();
-    _playbackHeartbeat = Timer.periodic(const Duration(seconds: 15), (_) {
+    _watchClock.reset();
+    _reportedSeconds = 0;
+    _syncWatchClock();
+    _playbackHeartbeat = Timer.periodic(const Duration(seconds: 15), (timer) {
       final sessionId = _playbackSessionId;
-      if (sessionId != null && playerManager.isPlaying.value) {
+      final elapsed = _watchClock.elapsed.inSeconds;
+      final played = elapsed - _reportedSeconds;
+      if (sessionId != null && played > 0) {
+        _reportedSeconds = elapsed;
         AnalyticsTelemetryService.instance.track(
           category: 'playback',
           type: 'playback_heartbeat',
@@ -352,10 +376,10 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
           mediaVersion: _mediaVersion ?? 'v1',
           playbackSpeed: 1.0,
           positionSeconds: playerManager.currentPosition.value.inSeconds,
-          watchedSeconds: 15,
+          watchedSeconds: played.clamp(0, 300).toInt(),
         );
       }
-      if (DateTime.now().second % 45 < 15) {
+      if (timer.tick % 3 == 0) {
         unawaited(_refreshPlaybackSession());
       }
     });
@@ -366,23 +390,39 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
     if (sessionId == null || _isRefreshingPlayback || isClosed) return;
     _isRefreshingPlayback = true;
     try {
-      final mediaUrl = await CoreServiceApis.refreshPlaybackSession(sessionId);
+      final mediaUrl = await CoreServiceApis.refreshPlaybackSession(
+        sessionId,
+        onDrmRenewed: (drm) {
+          if (!isClosed && _playbackSessionId == sessionId) _drmConfig = drm;
+        },
+      );
+      if (isClosed || _playbackSessionId != sessionId) return;
       if (mediaUrl != null && mediaUrl.isNotEmpty && mediaUrl != currentVideoUrl.value && !isClosed && isInitialized.value) {
+        final wasPlaying = playerManager.isPlaying.value;
+        final format = currentVideoType.value.toLowerCase() == 'dash' ||
+                Uri.tryParse(mediaUrl)?.path.toLowerCase().endsWith('.mpd') == true
+            ? 'dash'
+            : 'hls';
         currentVideoUrl(mediaUrl);
-        currentVideoType('hls');
-        currentQuality(VideoData(urlType: 'HLS', url: mediaUrl, quality: 'Auto'));
+        currentVideoType(format);
+        currentQuality(VideoData(urlType: format.toUpperCase(), url: mediaUrl, quality: 'Auto'));
         await playerManager.initialize(
           url: mediaUrl,
-          type: 'hls',
+          type: format,
           startAt: playerManager.currentPosition.value,
           thumbnail: videoModel.details.thumbnailImage,
           adBreaks: getAllAdBreaks(),
           drmConfig: _drmConfig,
         );
-        await playerManager.play();
+        if (isClosed || _playbackSessionId != sessionId) return;
+        if (wasPlaying) {
+          await playerManager.play();
+        } else {
+          await playerManager.pause();
+        }
       }
     } catch (error) {
-      if (!isClosed) {
+      if (!isClosed && _playbackSessionId == sessionId) {
         _playbackHeartbeat?.cancel();
         await playerManager.stop();
         hasError(true);
@@ -888,6 +928,8 @@ class VideoPlayersController extends GetxController with WidgetsBindingObserver 
 
     await _endPlaybackSession();
 
+    _watchWorker?.dispose();
+    _watchClock.stop();
     _bufferingWorker?.dispose();
     playerManager.dispose();
     adManager.dispose();

@@ -96,6 +96,7 @@ export interface DrmConfig {
   enabled: boolean;
   provider?: string | null;
   license_url?: string | null;
+  certificate_url?: string | null;
   entitlement_token?: string;
   expires_at?: string;
   drm_systems?: {

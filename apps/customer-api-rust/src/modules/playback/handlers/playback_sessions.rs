@@ -268,7 +268,7 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
             }
         }
         if drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref()) {
-            license = drm::Widevine::configured(asset.metadata.as_deref(), requested_format, asset.processing_provider.as_deref());
+            license = drm::LicenseConfig::configured(asset.metadata.as_deref(), requested_format, asset.processing_provider.as_deref());
             if license.is_none() {
                 return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected packaging or license configuration unavailable."));
             }
@@ -555,7 +555,7 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
             ));
         }
         if drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref()) {
-            license = drm::Widevine::configured(asset.metadata.as_deref(), format, asset.processing_provider.as_deref());
+            license = drm::LicenseConfig::configured(asset.metadata.as_deref(), format, asset.processing_provider.as_deref());
             if license.is_none() {
                 return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected packaging or license configuration unavailable."));
             }
@@ -848,7 +848,9 @@ fn signed_playback_media_url(
         .map_err(|_| laravel::Error::msg("The system clock is unavailable."))?
         .as_secs();
     let expires = now + 110;
-    let file = if protected {
+    let file = if protected && format == "dash" {
+        "drm_manifest.mpd"
+    } else if protected {
         "drm_master.m3u8"
     } else if format == "dash" {
         "manifest.mpd"

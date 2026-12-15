@@ -645,7 +645,7 @@ class ApiClient {
     };
   }
 
-  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession; media_version?: string; subtitles?: SubtitleTrack[]; drm?: DrmConfig }> {
+  async getPlaybackDetails(id: number | string, type: 'movie' | 'tvshow' | 'episode' | 'video', format: 'dash' | 'hls' = 'hls'): Promise<{ video_qualities: VideoQuality[]; playback_session?: PlaybackSession; media_version?: string; subtitles?: SubtitleTrack[]; drm?: DrmConfig }> {
     if (typeof window === 'undefined') {
       throw new Error('Playback authorization is available only in the browser.');
     }
@@ -677,6 +677,7 @@ class ApiClient {
       }
     }
     const payload: Record<string, unknown> = { id: String(id), type };
+    if (format === 'dash') payload.format = format;
     if (profileId) {
       const numericProfileId = Number(profileId);
       if (!Number.isSafeInteger(numericProfileId) || numericProfileId <= 0) {

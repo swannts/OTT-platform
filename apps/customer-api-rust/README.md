@@ -154,12 +154,20 @@ API's administrative credentials.
 
 The customer API authorizes playback and renewals. The existing Laravel
 license endpoint remains responsible for the device and provider checks.
-The web player currently supports **Widevine HLS** with a protected
-`drm_master.m3u8` in private storage. Set the asset metadata fields
-`drm.protected=true` and `drm.manifest=drm_master.m3u8` only after encrypted
-packaging is complete. Unsupported protected packages are rejected.
+The web player selects Widevine or PlayReady for HLS and DASH, or
+FairPlay for HLS, according to the configured provider. Device support, codec,
+encryption scheme and the license provider must match. Flutter uses native
+Widevine or Apple FairPlay. Its current player has no PlayReady adapter.
 
-- Set `MEDIA_DRM_PROVIDER=widevine` and the same private `MEDIA_DRM_SECRET`
+- Set `MEDIA_DRM_PROVIDER` to `widevine`, `playready` or `fairplay`. The
+  deployment uses one provider at a time. For FairPlay set
+  `MEDIA_DRM_CERTIFICATE_URL` to an HTTPS application certificate accessible
+  to the player. The license broker must support binary challenges and replies.
+- For encrypted private assets set `drm.protected=true` and the corresponding
+  metadata entry `drm.manifest=drm_master.m3u8` or
+  `drm.dash_manifest=drm_manifest.mpd` only after packaging. Unsupported
+  protected packages fail closed.
+- Configure the same private `MEDIA_DRM_SECRET`
   on Rust and Laravel. Configure the provider URL and allowed hosts in Laravel.
   Keep secrets out of client builds. Set the same `MEDIA_DRM_POLICY` on both
   servers. Supported values are `explicit`, `paid_only` and `always`.
@@ -168,11 +176,16 @@ packaging is complete. Unsupported protected packages are rejected.
   the server-only `DRM_LICENSE_API_BASE` to the trusted Laravel API base
   including `/api`. The web proxy sends binary challenges with the session
   cookie converted to a bearer credential. It does not follow license redirects.
-- Non-DRM local DASH requires static SegmentList manifests with explicit
-  relative MP4 initialization and M4S or MP4 media paths. SegmentTemplate
-  and BaseURL packages are unsupported. For a capped plan the manifest
-  must contain resolution metadata and fit the cap. Use HLS for adaptive
-  variant filtering.
+- Local DASH supports SegmentList and SegmentTemplate with relative MP4
+  initialization and M4S or MP4 media paths. Supported substitutions are
+  `$RepresentationID$`, `$Bandwidth$`, `$Number$`, `$Time$` and zero-padded
+  number/time formats such as `$Number%05d$`. Use simple alphanumeric IDs
+  with hyphens or underscores. Signed URLs expire after 110 seconds. Keep
+  session renewal enabled. BaseURL and SegmentBase are unsupported. A capped
+  plan requires measured representations within its quality limit.
+- Run `node apps/web/tests/verify-customer-stack.mjs` from a full checkout
+  with dependencies installed, development SDKs and a dedicated test database.
+  The runner reports failures for missing tools and does not deploy anything.
 - Playback responses include movie and show subtitles. The session analytics
   metric uses client heartbeat samples. It can be null without telemetry.
   Do not use client reports as proof of royalty entitlement.

@@ -1,3 +1,4 @@
+use crate::modules::playback::dash;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
@@ -69,7 +70,7 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
     let Some(relative_file) = normalize_relative_path(&file) else {
         return Ok(error_response(StatusCode::NOT_FOUND, "Not found."));
     };
-    let Some(session_id) = verify_temporary_signature(&request) else {
+    let Some(session_id) = verify_temporary_signature(&request, Some((asset_id, &relative_file))) else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "The protected media URL is invalid or expired.",
@@ -253,8 +254,9 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
             return Ok(error_response(StatusCode::NOT_FOUND, "Media manifest is invalid."));
         };
         let (rewritten, mime) = if suffix == "mpd" {
-            let Some(xml) = sign_segment_list(&manifest, maximum_quality, |file| {
-                sign_media_url(&request, asset_id, file, &session_id).ok()
+            let Some(xml) = sign_mpd(&manifest, maximum_quality, |file| {
+                let scope = if file.contains('$') { Some(dash::descriptor(&manifest, file)?) } else { None };
+                sign_scoped_url(&request, asset_id, file, &session_id, scope.as_deref()).ok()
             }) else {
                 return Ok(error_response(StatusCode::UNPROCESSABLE_ENTITY, "Unsupported DASH package or quality."));
             };
@@ -299,7 +301,7 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
 /// Fetch and filter a Bunny master playlist only after validating the same signed
 /// playback session, account, device, profile, title, and entitlement as local media.
 pub async fn bunny_manifest(Params((asset_id,)): Params<(i64,)>, request: Request) -> laravel::Result<Response> {
-    let Some(session_id) = verify_temporary_signature(&request) else {
+    let Some(session_id) = verify_temporary_signature(&request, None) else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "The protected media URL is invalid or expired.",
@@ -517,17 +519,19 @@ pub async fn bunny_manifest(Params((asset_id,)): Params<(i64,)>, request: Reques
     Ok(response)
 }
 
-fn verify_temporary_signature(request: &Request) -> Option<String> {
+fn verify_temporary_signature(request: &Request, media: Option<(i64, &str)>) -> Option<String> {
     let query = request.uri().query()?;
     let mut expires = None;
     let mut session_id = None;
     let mut signature = None;
+    let mut template = None;
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=')?;
         match key {
             "expires" => expires = value.parse::<u64>().ok(),
             "sessionId" => session_id = Some(value.to_owned()),
             "signature" => signature = Some(value.to_owned()),
+            "dash" if template.is_none() && value.len() <= 4096 => template = Some(value),
             _ => return None,
         }
     }
@@ -553,12 +557,21 @@ fn verify_temporary_signature(request: &Request) -> Option<String> {
         .filter(|value| matches!(*value, "http" | "https"))
         .unwrap_or("http");
     let path = request.uri().path();
-    let payload = format!("{scheme}://{host}{path}?expires={expires}&sessionId={session_id}");
+    let payload = if let Some(encoded) = template {
+        let (asset_id, _) = media?;
+        format!("dash-v1:{scheme}://{host}/api/v3/playback/media/{asset_id}?expires={expires}&sessionId={session_id}&dash={encoded}")
+    } else {
+        format!("{scheme}://{host}{path}?expires={expires}&sessionId={session_id}")
+    };
     let key = std::env::var("APP_KEY").ok()?;
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;
     mac.update(payload.as_bytes());
     let provided = hex::decode(signature).ok()?;
     mac.verify_slice(&provided).ok()?;
+    if let Some(encoded) = template {
+        let (_, file) = media?;
+        if !dash::accepts(encoded, file) { return None; }
+    }
     Some(session_id)
 }
 
@@ -793,15 +806,14 @@ fn percent_encode(value: &[u8]) -> String {
         .collect::<String>()
 }
 
-// Only static, local SegmentList renditions are supported. Never sign arbitrary
-// manifest templates or grant access to an entire storage prefix.
-fn sign_segment_list(
+// Local MPD paths only. Keep timeline and format placeholders intact.
+fn sign_mpd(
     xml: &str,
     limit: Option<i64>,
     mut sign: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
-    if !xml.contains("<SegmentList") || !xml.contains("<SegmentURL")
-        || ["<BaseURL", "<SegmentTemplate", "<SegmentBase", "<!DOCTYPE", "xlink:", "<Location", "index="]
+    if !(xml.contains("<SegmentTemplate") || (xml.contains("<SegmentList") && xml.contains("<SegmentURL")))
+        || ["<BaseURL", "<SegmentBase", "<!DOCTYPE", "xlink:", "<Location", "index="]
             .iter().any(|tag| xml.contains(*tag))
     {
         return None;
@@ -814,13 +826,13 @@ fn sign_segment_list(
             return None;
         }
     }
-    let attr = regex::Regex::new(r#"\b(?:sourceURL|media)\s*=\s*["']([^"']+)["']"#).ok()?;
+    let attr = regex::Regex::new(r#"\b(?:sourceURL|media|initialization)\s*=\s*["']([^"']+)["']"#).ok()?;
     let mut output = String::new();
     let mut cursor = 0;
     for caps in attr.captures_iter(xml) {
         let value = caps.get(1)?;
         let file = normalize_relative_path(value.as_str())?;
-        if !file.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+        if (!file.contains('$') && !file.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b)))
             || !file.ends_with(".m4s") && !file.ends_with(".mp4")
         {
             return None;
@@ -836,16 +848,29 @@ fn sign_segment_list(
 
 #[cfg(test)]
 mod segment_tests {
-    use super::sign_segment_list;
+    use super::sign_mpd;
+
+    #[test]
+    fn preserves_segment_timeline_and_templates() {
+        let xml = r#"<MPD type="dynamic"><Representation id="v1" height="720"><SegmentTemplate initialization="init-$RepresentationID$.mp4" media="s-$Time$.m4s"><SegmentTimeline><S t="1" d="2"/></SegmentTimeline></SegmentTemplate></Representation></MPD>"#;
+        let out = sign_mpd(xml, Some(720), |file| {
+            let encoded = super::dash::descriptor(xml, file)?;
+            Some(format!("{file}?dash={encoded}&sig=x"))
+        }).unwrap();
+        assert!(out.contains("init-$RepresentationID$.mp4?dash="));
+        assert!(out.contains("s-$Time$.m4s?dash="));
+        assert!(out.contains("<SegmentTimeline>"));
+        assert_eq!(out.matches("&amp;sig=x").count(), 2);
+    }
 
     #[test]
     fn signs_explicit_local_segments_and_rejects_unsupported_packages() {
         let xml = r#"<Representation height="720"><SegmentList><Initialization sourceURL="init.mp4"/><SegmentURL media="a/1.m4s"/></SegmentList></Representation>"#;
-        let signed = sign_segment_list(xml, Some(720), |f| Some(format!("{f}?id=1&sig=x"))).unwrap();
+        let signed = sign_mpd(xml, Some(720), |f| Some(format!("{f}?id=1&sig=x"))).unwrap();
         assert_eq!(signed.matches("&amp;sig=x").count(), 2);
-        assert!(sign_segment_list(xml, Some(480), |_| Some(String::new())).is_none());
-        assert!(sign_segment_list(&xml.replace("a/", "../"), None, |_| Some(String::new())).is_none());
-        assert!(sign_segment_list("<SegmentTemplate/>", None, |_| Some(String::new())).is_none());
+        assert!(sign_mpd(xml, Some(480), |_| Some(String::new())).is_none());
+        assert!(sign_mpd(&xml.replace("a/", "../"), None, |_| Some(String::new())).is_none());
+        assert!(sign_mpd("<SegmentTemplate/>", None, |_| Some(String::new())).is_none());
     }
 }
 
@@ -921,9 +946,9 @@ fn rewrite_uri_attribute(
         return Ok(line.to_owned());
     };
     let value_end = value_start + relative_end;
-    // Widevine initialization data is inline and must not be signed as a media path.
+    // Leave inline initialization data and FairPlay key identifiers unchanged.
     if (line.starts_with("#EXT-X-KEY:") || line.starts_with("#EXT-X-SESSION-KEY:"))
-        && line[value_start..value_end].starts_with("data:")
+        && (line[value_start..value_end].starts_with("data:") || line[value_start..value_end].starts_with("skd://"))
     {
         return Ok(line.to_owned());
     }
@@ -967,6 +992,10 @@ fn normalize_relative_path(path: &str) -> Option<String> {
 }
 
 fn sign_media_url(request: &Request, asset_id: i64, file: &str, session_id: &str) -> laravel::Result<String> {
+    sign_scoped_url(request, asset_id, file, session_id, None)
+}
+
+fn sign_scoped_url(request: &Request, asset_id: i64, file: &str, session_id: &str, scope: Option<&str>) -> laravel::Result<String> {
     let key = std::env::var("APP_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -987,8 +1016,14 @@ fn sign_media_url(request: &Request, asset_id: i64, file: &str, session_id: &str
         .as_secs()
         + 110;
     let path = format!("/api/v3/playback/media/{asset_id}/{file}");
-    let query = format!("expires={expires}&sessionId={session_id}");
-    let payload = format!("{scheme}://{host}{path}?{query}");
+    let mut query = format!("expires={expires}&sessionId={session_id}");
+    let payload = if let Some(encoded) = scope {
+        query.push_str("&dash=");
+        query.push_str(encoded);
+        format!("dash-v1:{scheme}://{host}/api/v3/playback/media/{asset_id}?{query}")
+    } else {
+        format!("{scheme}://{host}{path}?{query}")
+    };
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes())
         .map_err(|_| laravel::Error::msg("Playback signing key is invalid."))?;
     mac.update(payload.as_bytes());

@@ -126,7 +126,9 @@ class PlayerManager {
   bool _shouldUseDrmPlayer(DrmConfig? drmConfig, String type) {
     if (drmConfig == null || !drmConfig.enabled) return false;
     final licenseUrl = drmConfig.licenseUrl ?? '';
-    if (licenseUrl.isEmpty) return false;
+    if (Uri.tryParse(licenseUrl)?.scheme != 'https' || (drmConfig.entitlementToken ?? '').isEmpty) {
+      throw StateError('Missing protected playback credentials.');
+    }
     return type != URLTypes.file;
   }
 
@@ -149,7 +151,16 @@ class PlayerManager {
       if (apiToken.isNotEmpty) 'Authorization': 'Bearer $apiToken',
     };
 
-    final useFairPlay = Platform.isIOS || Platform.isMacOS;
+    final apple = Platform.isIOS || Platform.isMacOS;
+    final provider = drmConfig.provider?.toLowerCase();
+    final useFairPlay = provider == 'fairplay';
+    if (useFairPlay && (!apple || type.toLowerCase() != 'hls' ||
+        Uri.tryParse(drmConfig.certificateUrl ?? '')?.scheme != 'https')) {
+      throw UnsupportedError('FairPlay requires Apple HLS playback and an HTTPS certificate.');
+    }
+    if (!useFairPlay && (provider != 'widevine' || apple)) {
+      throw UnsupportedError('This device cannot play the configured DRM provider.');
+    }
     final drmType =
         useFairPlay ? BetterPlayerDrmType.fairplay : BetterPlayerDrmType.widevine;
 

@@ -28,6 +28,7 @@ import {
   clearPlaybackProgress,
   getSavedProgress,
 } from '../utils/playbackProgress';
+import { dashProtection, licenseSystems } from '../utils/licenseSystems';
 import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
 import { extractYouTubeId, isYouTubeVideo } from '@/lib/youtube';
 import { useLocaleText } from '@/providers';
@@ -762,6 +763,9 @@ export default function VidstackPlayer({
       const canonicalYtUrl = ytId ? `https://www.youtube.com/watch?v=${ytId}` : videoUrl;
       return { src: canonicalYtUrl, type: 'video/youtube' as const };
     }
+    if (urlType.toLowerCase() === 'dash' || /\.mpd(?:[?#]|$)/i.test(videoUrl)) {
+      return { src: videoUrl, type: 'application/dash+xml' as const };
+    }
     const isHls = urlType?.toLowerCase() === 'hls' || videoUrl.includes('.m3u8');
     if (isHls) {
       return { src: videoUrl, type: 'application/x-mpegurl' as const };
@@ -799,6 +803,11 @@ export default function VidstackPlayer({
   }, [subtitles, tracks]);
 
 
+  const dashLicense = useRef<((config: DrmConfig) => void) | null>(null);
+  useEffect(() => {
+    if (drm?.enabled) dashLicense.current?.(drm);
+  }, [drm]);
+
   const entitlementRef = useRef(drm?.entitlement_token);
   useEffect(() => {
     entitlementRef.current = drm?.entitlement_token;
@@ -806,17 +815,26 @@ export default function VidstackPlayer({
 
   const handleProviderSetup = useCallback(
     (provider: MediaProviderAdapter) => {
+      dashLicense.current = null;
+      if (provider.type === 'dash' && drm?.enabled) {
+        const instance = (provider as MediaProviderAdapter & {
+          instance?: { setProtectionData: (data: NonNullable<ReturnType<typeof dashProtection>>) => void };
+        }).instance;
+        if (!instance?.setProtectionData) throw new Error('DASH license support is unavailable');
+        dashLicense.current = config => {
+          const protection = dashProtection(config);
+          if (!protection) throw new Error('Unsupported DASH license configuration');
+          instance.setProtectionData(protection);
+        };
+        dashLicense.current(drm);
+      }
       if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = '/api/backend/v3/playback/drm-license';
-
+        const drmSystems = licenseSystems(drm);
+        if (!drmSystems) throw new Error('Unsupported or incomplete DRM configuration');
         provider.config = {
           ...provider.config,
           emeEnabled: true,
-          drmSystems: {
-            'com.widevine.alpha': {
-              licenseUrl,
-            },
-          },
+          drmSystems,
           licenseXhrSetup: (xhr: XMLHttpRequest) => {
             xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementRef.current ?? '');
             xhr.setRequestHeader('Content-Type', 'application/octet-stream');
