@@ -694,9 +694,10 @@ class ApiClient {
     };
   }
 
-  async heartbeatPlaybackSession(sessionId: string): Promise<{ media_url?: string }> {
+  async heartbeatPlaybackSession(sessionId: string, format: 'hls' | 'dash' = 'hls'): Promise<{ media_url?: string }> {
     return this.request<{ media_url?: string; expires_at?: string }>(`/v3/playback/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
       method: 'POST',
+      body: JSON.stringify({ format }),
     });
   }
 

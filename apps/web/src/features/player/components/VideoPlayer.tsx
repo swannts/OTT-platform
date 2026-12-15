@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { ApiRequestError } from '@/lib/http/api-client';
+import { holdSession, manifestFormat, retryDelay, watchClock } from '../utils/session';
 import VidstackPlayer from './VidstackPlayer';
 import LockedPlayer from './LockedPlayer';
 import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
@@ -72,6 +74,11 @@ export default function VideoPlayer({
   const playbackStartTimeRef = useRef<number | null>(null);
   const lastRebufferReportedAtRef = useRef(0);
   const bufferingStartedAtRef = useRef<number | null>(null);
+  const clock = useRef(watchClock());
+  const formatRef = useRef(manifestFormat(selectedQualityType, selectedQualityUrl));
+  useEffect(() => {
+    formatRef.current = manifestFormat(selectedQualityType, selectedQualityUrl);
+  }, [selectedQualityType, selectedQualityUrl]);
   const isPausedRef = useRef(false);
   const playbackRateRef = useRef(1);
   const reportedProgressRef = useRef<Set<number>>(new Set());
@@ -80,6 +87,9 @@ export default function VideoPlayer({
     playbackStartTimeRef.current = performance.now();
     lastReportedErrorRef.current = null;
     hasReportedStartupFailureRef.current = false;
+    clock.current = watchClock();
+    bufferingStartedAtRef.current = null;
+    isPausedRef.current = false;
     hasStartedPlaybackRef.current = false;
     lastRebufferReportedAtRef.current = 0;
     reportedProgressRef.current.clear();
@@ -121,6 +131,7 @@ export default function VideoPlayer({
   const reportPlaybackStarted = useCallback(() => {
     if (!playbackSessionId || hasStartedPlaybackRef.current) return;
     hasStartedPlaybackRef.current = true;
+    clock.current.update(!isPausedRef.current && bufferingStartedAtRef.current === null);
     const durationMs = Math.min(120_000, Math.max(0, Math.round(performance.now() - (playbackStartTimeRef.current ?? performance.now()))));
     void api.recordPlaybackEvent(playbackSessionId, 'started', durationMs).catch(() => undefined);
     trackAnalyticsEvent({
@@ -139,6 +150,7 @@ export default function VideoPlayer({
 
   const reportPauseStateChange = useCallback((isPaused: boolean, position: number) => {
     isPausedRef.current = isPaused;
+    clock.current.update(hasStartedPlaybackRef.current && !isPaused && bufferingStartedAtRef.current === null);
     if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
     trackAnalyticsEvent({
       event_category: 'playback',
@@ -170,6 +182,7 @@ export default function VideoPlayer({
     if (!playbackSessionId || bufferingStartedAtRef.current === null) return;
     const bufferMs = Math.min(120_000, Math.max(0, Math.round(Date.now() - bufferingStartedAtRef.current)));
     bufferingStartedAtRef.current = null;
+    clock.current.update(hasStartedPlaybackRef.current && !isPausedRef.current);
     trackAnalyticsEvent({
       event_category: 'playback',
       event_type: 'playback_buffering_ended',
@@ -241,6 +254,7 @@ export default function VideoPlayer({
   const reportRebuffer = useCallback(() => {
     if (!playbackSessionId || !hasStartedPlaybackRef.current) return;
     const now = Date.now();
+    clock.current.update(false);
     bufferingStartedAtRef.current = bufferingStartedAtRef.current ?? now;
     if (now - lastRebufferReportedAtRef.current < 10_000) return;
     lastRebufferReportedAtRef.current = now;
@@ -258,18 +272,38 @@ export default function VideoPlayer({
 
   useEffect(() => {
     if (!playbackSessionId) return;
-    const timer = window.setInterval(() => {
-      void api.heartbeatPlaybackSession(playbackSessionId).then((refreshed) => {
-        if (refreshed.media_url && refreshed.media_url !== selectedQualityUrlRef.current) {
+    const release = holdSession(playbackSessionId, () => api.endPlaybackSession(playbackSessionId));
+    let closed = false;
+    let failures = 0;
+    let timer = window.setTimeout(renew, 45_000);
+    async function renew() {
+      if (closed || !playbackSessionId) return;
+      const format = formatRef.current;
+      try {
+        const refreshed = await api.heartbeatPlaybackSession(playbackSessionId, format);
+        if (closed) return;
+        failures = 0;
+        if (format === formatRef.current && refreshed.media_url && refreshed.media_url !== selectedQualityUrlRef.current) {
           selectedQualityUrlRef.current = refreshed.media_url;
           setResumeTime(currentTimeRef.current);
           setIsQualitySwitch(true);
-          setQualityOverride({ sourceVideoUrl: videoUrl, sourceUrlType: urlType, videoUrl: refreshed.media_url, urlType: 'HLS' });
+          setQualityOverride({ sourceVideoUrl: videoUrl, sourceUrlType: urlType, videoUrl: refreshed.media_url, urlType: format.toUpperCase() });
         }
-      }).catch(() => setSessionState({ playbackSessionId, valid: false }));
-    }, 45_000);
-    const heartbeatTimer = window.setInterval(() => {
-      if (!hasStartedPlaybackRef.current || isPausedRef.current || bufferingStartedAtRef.current !== null) return;
+        timer = window.setTimeout(renew, 45_000);
+      } catch (error) {
+        if (closed) return;
+        const delay = retryDelay(error instanceof ApiRequestError ? error.status : undefined, failures++);
+        if (delay !== null) {
+          timer = window.setTimeout(renew, delay);
+          return;
+        }
+        clock.current.update(false);
+        setSessionState({ playbackSessionId, valid: false });
+      }
+    }
+    const reportWatch = () => {
+      const seconds = clock.current.take();
+      if (!seconds) return;
       trackAnalyticsEvent({
         event_category: 'playback',
         event_type: 'playback_heartbeat',
@@ -278,12 +312,15 @@ export default function VideoPlayer({
         content_id: String(contentId),
         media_version: mediaVersion,
         position_seconds: Math.floor(currentTimeRef.current || 0),
-        watched_seconds: 15,
+        watched_seconds: seconds,
         metadata: { playback_speed: playbackRateRef.current },
       });
-    }, 15_000);
+    };
+    const heartbeatTimer = window.setInterval(reportWatch, 15_000);
     return () => {
-      window.clearInterval(timer);
+      closed = true;
+      reportWatch();
+      window.clearTimeout(timer);
       window.clearInterval(heartbeatTimer);
       trackAnalyticsEvent({
         event_category: 'playback',
@@ -295,7 +332,7 @@ export default function VideoPlayer({
         position_seconds: Math.floor(currentTimeRef.current || 0),
       });
       void flushAnalyticsQueue();
-      void api.endPlaybackSession(playbackSessionId).catch(() => undefined);
+      release();
     };
   }, [contentId, contentType, mediaVersion, playbackSessionId, urlType, videoUrl]);
 

@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:country_picker/country_picker.dart';
 import 'package:swann_ott/generated/assets.dart';
 
@@ -37,6 +38,13 @@ String get baseUrlKeyName => Platform.isAndroid ? 'developingBaseUrl' : 'develop
 
 String get BASE_URL {
   final apiUrl = CUSTOMER_API_URL.trim();
+  if (kReleaseMode) {
+    final uri = Uri.tryParse(apiUrl);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+        uri.hasQuery || uri.hasFragment || uri.userInfo.isNotEmpty) {
+      throw StateError('Release builds require an HTTPS CUSTOMER_API_URL including the API base path.');
+    }
+  }
   if (apiUrl.isEmpty) return '$DOMAIN_URL/api/';
   return apiUrl.endsWith('/') ? apiUrl : '$apiUrl/';
 }

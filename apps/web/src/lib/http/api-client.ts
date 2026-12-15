@@ -3,7 +3,11 @@ import axios from 'axios';
 function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') return '/api/backend';
 
-  return process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+  const configured = process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV !== 'production') return 'http://localhost:8000/api';
+  // Defer failure until a request so static builds can import the client.
+  return '';
 }
 
 export const apiHttpClient = axios.create({
@@ -13,6 +17,11 @@ export const apiHttpClient = axios.create({
   headers: {
     Accept: 'application/json',
   },
+});
+
+apiHttpClient.interceptors.request.use(config => {
+  if (!config.baseURL) throw new Error('Missing customer API URL');
+  return config;
 });
 
 export const sessionHttpClient = axios.create({

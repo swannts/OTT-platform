@@ -1,3 +1,4 @@
+use crate::modules::playback::stream_policy::stream_limit;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::db::{self, col};
 use laravel::http::StatusCode;
@@ -423,33 +424,6 @@ async fn start_ppv_playback_window(user_id: i64, content_id: &str, content_type:
         }
         Ok(false)
     }).await
-}
-
-fn stream_limit(plan_type: Option<String>) -> Option<i64> {
-    fn find(value: &Value) -> Option<i64> {
-        match value {
-            Value::Object(object) => {
-                if object
-                    .get("slug")
-                    .and_then(Value::as_str)
-                    .is_some_and(|slug| matches!(slug, "simultaneous-streams" | "concurrent-streams"))
-                {
-                    let enabled = object
-                        .get("limitation_value")
-                        .is_some_and(|v| v == true || v.as_i64() == Some(1) || v.as_str() == Some("1"));
-                    if enabled {
-                        let raw = object.get("limit")?;
-                        let raw = raw.get("value").unwrap_or(raw);
-                        return raw.as_i64().or_else(|| raw.as_str()?.parse().ok());
-                    }
-                }
-                object.values().find_map(find)
-            }
-            Value::Array(items) => items.iter().find_map(find),
-            _ => None,
-        }
-    }
-    find(&serde_json::from_str(&plan_type?).ok()?)
 }
 
 #[laravel::input]

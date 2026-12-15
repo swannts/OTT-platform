@@ -1203,7 +1203,10 @@ class CoreServiceApis {
     return Map<String, dynamic>.from(response['data'] as Map);
   }
 
+  static final Set<String> _dashSessions = {};
+
   static Future<PlaybackAuthorization> authorizePlayback({
+    bool preferDash = false,
     required String contentId,
     required String type,
     required int profileId,
@@ -1211,6 +1214,7 @@ class CoreServiceApis {
     final response = Map<String, dynamic>.from(await getApiResponse(
       APIEndPoints.playbackDetails,
       request: {
+        'format': preferDash ? 'dash' : 'hls',
         ApiRequestKeys.idKey: contentId,
         ApiRequestKeys.typeKey: type,
         ApiRequestKeys.profileIdKey: profileId,
@@ -1222,13 +1226,24 @@ class CoreServiceApis {
     if (payload is! Map) {
       throw const FormatException('Playback authorization response is incomplete.');
     }
-    return PlaybackAuthorization.fromJson(Map<String, dynamic>.from(payload));
+    final authorization = PlaybackAuthorization.fromJson(Map<String, dynamic>.from(payload));
+    final session = payload['playback_session'];
+    final id = session is Map ? session['session_id'] : null;
+    final qualities = payload['video_qualities'];
+    if (id is String) {
+      _dashSessions.remove(id);
+      if (qualities is List && qualities.isNotEmpty && qualities.first is Map &&
+          qualities.first['url_type']?.toString().toLowerCase() == 'dash') {
+        _dashSessions.add(id);
+      }
+    }
+    return authorization;
   }
 
   static Future<String?> refreshPlaybackSession(String sessionId) async {
     final response = Map<String, dynamic>.from(await getApiResponse(
       '${APIEndPoints.playbackSessions}/$sessionId/heartbeat',
-      request: const {},
+      request: {'format': _dashSessions.contains(sessionId) ? 'dash' : 'hls'},
       method: HttpMethodType.POST,
       manageApiVersion: true,
     ) as Map);
@@ -1238,6 +1253,7 @@ class CoreServiceApis {
   }
 
   static Future<void> endPlaybackSession(String sessionId) async {
+    _dashSessions.remove(sessionId);
     await getApiResponse(
       '${APIEndPoints.playbackSessions}/$sessionId/end',
       request: const {},

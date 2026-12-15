@@ -76,13 +76,13 @@ To customize the application for your environment, please follow these configura
 ### 1. Domain & API Configuration
 - Open `lib/configs.dart`.
 - Update `DOMAIN_URL` with your backend domain (e.g., `https://your-domain.com`).
-- `BASE_URL` defaults to `<DOMAIN_URL>/api/`.
+- `BASE_URL` in debug and profile builds defaults to `<DOMAIN_URL>/api/`.
 - For Rust-only customer API requests in release builds, provide
   `--dart-define=CUSTOMER_API_URL=https://api.example.com/api/`. This public
   endpoint must route customer API paths to the Rust service; keep media and
   account links on `DOMAIN_URL`. Do not use the Docker-only service name in a
-  mobile build. Omitting this define retains the legacy `DOMAIN_URL/api`
-  fallback for local compatibility.
+  mobile build. Release builds require this HTTPS URL. Only debug and profile builds retain the
+  `DOMAIN_URL/api` fallback for local compatibility.
 
 ### 2. Payment Gateways
 - **Stripe**: In `lib/configs.dart`, update `STRIPE_merchantIdentifier`, `STRIPE_MERCHANT_COUNTRY_CODE`, and `STRIPE_CURRENCY_CODE`.

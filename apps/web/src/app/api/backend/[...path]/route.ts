@@ -56,7 +56,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   if (path.length === 0 || path.some((segment) => !/^[A-Za-z0-9._~-]+$/.test(segment) || segment === '.' || segment === '..')) {
     return NextResponse.json({ message: 'Invalid API path.' }, { status: 400 });
   }
-  const apiBase = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+  const apiBase = process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim()
+    || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:8000/api');
+  if (!apiBase) return NextResponse.json({ message: 'Customer API unavailable.' }, { status: 503 });
   const normalizedBase = apiBase.replace(/\/$/, '');
   const encodedPath = path.map((segment) => encodeURIComponent(segment)).join('/');
   const target = new URL(`${normalizedBase}/${encodedPath}${request.nextUrl.search}`);
