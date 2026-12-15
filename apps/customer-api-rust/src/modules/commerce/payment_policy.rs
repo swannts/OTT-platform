@@ -16,7 +16,9 @@ pub(super) enum PaymentState {
 pub(super) fn payment_state(metadata: &serde_json::Map<String, Value>, has_receipt: bool) -> PaymentState {
     let status = metadata.get("status").and_then(Value::as_str);
     match status {
-        _ if status == Some("refunded") || metadata.get("entitlement_revoked_at").is_some_and(|v| !v.is_null()) => PaymentState::Revoked,
+        _ if status == Some("refunded") || metadata.get("entitlement_revoked_at").is_some_and(|v| !v.is_null()) => {
+            PaymentState::Revoked
+        }
         Some("risk_rejected") => PaymentState::Rejected,
         Some("risk_held") => PaymentState::Held,
         _ if has_receipt => PaymentState::Fulfilled,
@@ -53,9 +55,15 @@ mod tests {
             ("refunded", PaymentState::Revoked),
             ("fulfilled", PaymentState::Fulfilled),
         ] {
-            assert_eq!(payment_state(json!({"status":status}).as_object().unwrap(), true), expected);
+            assert_eq!(
+                payment_state(json!({"status":status}).as_object().unwrap(), true),
+                expected
+            );
         }
-        assert_eq!(payment_state(json!({"status":"future"}).as_object().unwrap(), false), PaymentState::Other);
+        assert_eq!(
+            payment_state(json!({"status":"future"}).as_object().unwrap(), false),
+            PaymentState::Other
+        );
     }
 
     #[test]

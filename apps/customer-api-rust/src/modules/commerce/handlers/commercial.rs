@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::http::handlers::customer_auth::resolve_authenticated_customer;
+use crate::modules::authentication::resolve_authenticated_customer;
 
 const SSLCOMMERZ_SETTING_KEYS: [&str; 8] = [
     "sslcommerz_payment_method",
@@ -674,7 +674,11 @@ pub(crate) fn parse_content_id(value: &Value, content_type: &str) -> Option<Stri
         Value::Number(value) => value.as_i64()?.to_string(),
         _ => return None,
     };
-    raw.parse::<i64>().ok().filter(|id| *id > 0).map(|_| raw)
+    if raw.parse::<i64>().ok().is_some_and(|id| id > 0) || uuid::Uuid::parse_str(&raw).is_ok() {
+        Some(raw)
+    } else {
+        None
+    }
 }
 
 fn round_currency(amount: f64) -> f64 {
@@ -1018,13 +1022,17 @@ mod tests {
     }
 
     #[test]
-    fn pay_per_view_ids_match_the_shared_numeric_catalog_foreign_keys() {
+    fn pay_per_view_ids_accept_numeric_and_uuid_catalog_identifiers() {
         let uuid = json!("0194a91b-2fe4-7d1c-a152-1ed811872153");
         for content_type in ["movie", "tvshow", "episode", "season", "video"] {
-            assert!(parse_content_id(&uuid, content_type).is_none());
+            assert_eq!(
+                parse_content_id(&uuid, content_type).as_deref(),
+                Some("0194a91b-2fe4-7d1c-a152-1ed811872153")
+            );
             assert_eq!(parse_content_id(&json!(27), content_type).as_deref(), Some("27"));
         }
         assert!(parse_content_id(&json!(0), "movie").is_none());
+        assert!(parse_content_id(&json!("not-an-id"), "movie").is_none());
         assert!(parse_content_id(&json!(27), "unknown").is_none());
     }
 

@@ -1,14 +1,17 @@
-use crate::modules::playback::{
-    access::{playback_content, has_playback_entitlement, legacy_playback_source, license_window_allows, territory_policy_allows},
-    rentals::{start_exact_window, start_ppv_playback_window},
-    media_urls::{signed_playback_media_url, signed_bunny_manifest_url},
-};
-use serde_json::json;
-use crate::modules::playback::{drm, session_repository};
+use crate::modules::authentication::resolve_customer_viewer;
 use crate::modules::playback::delivery::{self, Unavailable};
+use crate::modules::playback::{
+    access::{
+        has_playback_entitlement, legacy_playback_source, license_window_allows, playback_content,
+        territory_policy_allows,
+    },
+    media_urls::{signed_bunny_manifest_url, signed_playback_media_url},
+    rentals::{start_exact_window, start_ppv_playback_window},
+};
+use crate::modules::playback::{drm, session_repository};
 use laravel::http::StatusCode;
 use laravel::prelude::*;
-use crate::modules::authentication::resolve_customer_viewer;
+use serde_json::json;
 
 #[laravel::input]
 #[derive(Default)]
@@ -126,7 +129,10 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
     };
     let mut license = None;
     if content.media_asset_id.is_none() && drm::required(false, content.access.as_deref()) {
-        return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected media is unavailable."));
+        return Ok(error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Protected media is unavailable.",
+        ));
     }
     let mut bunny_playback = false;
     let media_version = if let Some(asset_id) = content.media_asset_id {
@@ -166,9 +172,16 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
         Vec::new()
     };
     let session = session_repository::start(
-        viewer.user_id, viewer.sanctum_token_id, profile_id, content_id, content_type,
-        media_version.clone(), now, expires_at,
-    ).await?;
+        viewer.user_id,
+        viewer.sanctum_token_id,
+        profile_id,
+        content_id,
+        content_type,
+        media_version.clone(),
+        now,
+        expires_at,
+    )
+    .await?;
     let Some(session_id) = session else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
@@ -255,9 +268,9 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
     } else {
         "hls"
     };
-    let Some(session) = session_repository::active_session(
-        &session_id, viewer.user_id, viewer.sanctum_token_id,
-    ).await? else {
+    let Some(session) =
+        session_repository::active_session(&session_id, viewer.user_id, viewer.sanctum_token_id).await?
+    else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "Playback session has expired or was revoked.",
@@ -326,7 +339,10 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
 
     let mut license = None;
     if content.media_asset_id.is_none() && drm::required(false, content.access.as_deref()) {
-        return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected media is unavailable."));
+        return Ok(error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Protected media is unavailable.",
+        ));
     }
     let media_url = if let Some(asset_id) = content.media_asset_id {
         let delivery = match delivery::resolve(asset_id, content.access.as_deref(), format).await? {
@@ -337,15 +353,27 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         if delivery.bunny {
             Some(signed_bunny_manifest_url(&request, asset_id, &session_id)?)
         } else {
-            Some(signed_playback_media_url(&request, asset_id, format, &session_id, license.is_some())?)
+            Some(signed_playback_media_url(
+                &request,
+                asset_id,
+                format,
+                &session_id,
+                license.is_some(),
+            )?)
         }
     } else {
         legacy_playback_source(&session.content_id, &session.content_type).await?
     };
 
     let renewed = session_repository::renew(
-        &session_id, viewer.user_id, viewer.sanctum_token_id, &session, active_profile_id, expires_at,
-    ).await?;
+        &session_id,
+        viewer.user_id,
+        viewer.sanctum_token_id,
+        &session,
+        active_profile_id,
+        expires_at,
+    )
+    .await?;
     if !renewed {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
@@ -353,7 +381,9 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         ));
     }
 
-    let renewal = license.map(|config| config.issue(viewer.user_id, &session.content_type, &session.content_id, &session_id)).transpose()?;
+    let renewal = license
+        .map(|config| config.issue(viewer.user_id, &session.content_type, &session.content_id, &session_id))
+        .transpose()?;
     Ok(Json(json!({
         "status": true,
         "message": "Playback session refreshed.",

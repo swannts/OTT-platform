@@ -142,13 +142,8 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
     }
     if !access::license_window_allows(&session.content_id, &session.content_type).await?
         || !access::territory_policy_allows(&request, &session.content_id, &session.content_type).await?
-        || !access::has_playback_entitlement(
-            session.user_id,
-            &session.content_id,
-            &session.content_type,
-            &content,
-        )
-        .await?
+        || !access::has_playback_entitlement(session.user_id, &session.content_id, &session.content_type, &content)
+            .await?
     {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
@@ -243,21 +238,35 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
         };
         let (rewritten, mime) = if suffix == "mpd" {
             let Some(xml) = sign_mpd(&manifest, maximum_quality, |file| {
-                let scope = if file.contains('$') { Some(dash::descriptor(&manifest, file)?) } else { None };
+                let scope = if file.contains('$') {
+                    Some(dash::descriptor(&manifest, file)?)
+                } else {
+                    None
+                };
                 sign_scoped_url(&request, asset_id, file, &session_id, scope.as_deref()).ok()
             }) else {
-                return Ok(error_response(StatusCode::UNPROCESSABLE_ENTITY, "Unsupported DASH package or quality."));
+                return Ok(error_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Unsupported DASH package or quality.",
+                ));
             };
             (xml, "application/dash+xml")
         } else {
-            (rewrite_hls_manifest(&request, &manifest, &relative_file, asset_id, &session_id, maximum_quality)?,
-                "application/vnd.apple.mpegurl")
+            (
+                rewrite_hls_manifest(
+                    &request,
+                    &manifest,
+                    &relative_file,
+                    asset_id,
+                    &session_id,
+                    maximum_quality,
+                )?,
+                "application/vnd.apple.mpegurl",
+            )
         };
         let mut response = Response::new(laravel::axum::body::Body::from(rewritten));
         *response.status_mut() = StatusCode::OK;
-        response
-            .headers_mut()
-            .insert("content-type", mime.parse().unwrap());
+        response.headers_mut().insert("content-type", mime.parse().unwrap());
         response
             .headers_mut()
             .insert("cache-control", "private, no-store, max-age=0".parse().unwrap());
@@ -373,13 +382,8 @@ pub async fn bunny_manifest(Params((asset_id,)): Params<(i64,)>, request: Reques
     }
     if !access::license_window_allows(&session.content_id, &session.content_type).await?
         || !access::territory_policy_allows(&request, &session.content_id, &session.content_type).await?
-        || !access::has_playback_entitlement(
-            session.user_id,
-            &session.content_id,
-            &session.content_type,
-            &content,
-        )
-        .await?
+        || !access::has_playback_entitlement(session.user_id, &session.content_id, &session.content_type, &content)
+            .await?
     {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
@@ -547,7 +551,9 @@ fn verify_temporary_signature(request: &Request, media: Option<(i64, &str)>) -> 
     let path = request.uri().path();
     let payload = if let Some(encoded) = template {
         let (asset_id, _) = media?;
-        format!("dash-v1:{scheme}://{host}/api/v3/playback/media/{asset_id}?expires={expires}&sessionId={session_id}&dash={encoded}")
+        format!(
+            "dash-v1:{scheme}://{host}/api/v3/playback/media/{asset_id}?expires={expires}&sessionId={session_id}&dash={encoded}"
+        )
     } else {
         format!("{scheme}://{host}{path}?expires={expires}&sessionId={session_id}")
     };
@@ -558,7 +564,9 @@ fn verify_temporary_signature(request: &Request, media: Option<(i64, &str)>) -> 
     mac.verify_slice(&provided).ok()?;
     if let Some(encoded) = template {
         let (_, file) = media?;
-        if !dash::accepts(encoded, file) { return None; }
+        if !dash::accepts(encoded, file) {
+            return None;
+        }
     }
     Some(session_id)
 }
@@ -726,22 +734,21 @@ fn percent_encode(value: &[u8]) -> String {
 }
 
 // Local MPD paths only. Keep timeline and format placeholders intact.
-fn sign_mpd(
-    xml: &str,
-    limit: Option<i64>,
-    mut sign: impl FnMut(&str) -> Option<String>,
-) -> Option<String> {
+fn sign_mpd(xml: &str, limit: Option<i64>, mut sign: impl FnMut(&str) -> Option<String>) -> Option<String> {
     if !(xml.contains("<SegmentTemplate") || (xml.contains("<SegmentList") && xml.contains("<SegmentURL")))
         || ["<BaseURL", "<SegmentBase", "<!DOCTYPE", "xlink:", "<Location", "index="]
-            .iter().any(|tag| xml.contains(*tag))
+            .iter()
+            .any(|tag| xml.contains(*tag))
     {
         return None;
     }
     if let Some(max) = limit {
         let heights = regex::Regex::new(r#"\bheight\s*=\s*["']([0-9]+)["']"#).ok()?;
-        if !heights.is_match(xml) || heights.captures_iter(xml).any(|m| {
-            m[1].parse::<i64>().map_or(true, |h| h > max)
-        }) {
+        if !heights.is_match(xml)
+            || heights
+                .captures_iter(xml)
+                .any(|m| m[1].parse::<i64>().map_or(true, |h| h > max))
+        {
             return None;
         }
     }
@@ -760,7 +767,9 @@ fn sign_mpd(
         output.push_str(&sign(&file)?.replace('&', "&amp;"));
         cursor = value.end();
     }
-    if cursor == 0 { return None; }
+    if cursor == 0 {
+        return None;
+    }
     output.push_str(&xml[cursor..]);
     Some(output)
 }
@@ -775,7 +784,8 @@ mod segment_tests {
         let out = sign_mpd(xml, Some(720), |file| {
             let encoded = super::dash::descriptor(xml, file)?;
             Some(format!("{file}?dash={encoded}&sig=x"))
-        }).unwrap();
+        })
+        .unwrap();
         assert!(out.contains("init-$RepresentationID$.mp4?dash="));
         assert!(out.contains("s-$Time$.m4s?dash="));
         assert!(out.contains("<SegmentTimeline>"));
@@ -914,7 +924,13 @@ fn sign_media_url(request: &Request, asset_id: i64, file: &str, session_id: &str
     sign_scoped_url(request, asset_id, file, session_id, None)
 }
 
-fn sign_scoped_url(request: &Request, asset_id: i64, file: &str, session_id: &str, scope: Option<&str>) -> laravel::Result<String> {
+fn sign_scoped_url(
+    request: &Request,
+    asset_id: i64,
+    file: &str,
+    session_id: &str,
+    scope: Option<&str>,
+) -> laravel::Result<String> {
     let key = std::env::var("APP_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty())

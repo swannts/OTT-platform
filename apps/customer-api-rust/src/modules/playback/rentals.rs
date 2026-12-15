@@ -1,4 +1,5 @@
 use laravel::db::{self, col};
+use laravel::prelude::Dates;
 use serde_json::Value;
 
 #[derive(db::FromRow)]
@@ -23,7 +24,11 @@ struct VerifiedPpvPayment {
     gateway_metadata: Option<String>,
 }
 
-pub(super) async fn start_ppv_playback_window(user_id: i64, content_id: &str, content_type: &str) -> laravel::Result<bool> {
+pub(super) async fn start_ppv_playback_window(
+    user_id: i64,
+    content_id: &str,
+    content_type: &str,
+) -> laravel::Result<bool> {
     let mut types = vec![content_type.to_owned()];
     if content_type == "episode" {
         types.push("tvshow".to_owned());

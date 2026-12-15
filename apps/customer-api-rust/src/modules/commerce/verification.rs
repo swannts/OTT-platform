@@ -1,10 +1,10 @@
-use serde_json::Value;
 use super::{
+    fulfillment::{FulfillmentOutcome, fulfill},
     payment_policy::{PaymentState, payment_state},
-    payment_repository::{find_payment, load_fulfilled_purchase, record_provider_state, decode_metadata},
-    fulfillment::{fulfill, FulfillmentOutcome},
+    payment_repository::{decode_metadata, find_payment, load_fulfilled_purchase, record_provider_state},
     sslcommerz::{fetch_provider_validation, normalize_provider_validation, resolve_transaction_credentials},
 };
+use serde_json::Value;
 
 pub(super) enum Verification {
     Outcome(FulfillmentOutcome),
@@ -21,7 +21,10 @@ pub(super) enum Verification {
 }
 
 pub(super) async fn verify_payment(
-    user_id: i64, purchase_type: &str, tran_id: &str, validation_id: Option<&str>,
+    user_id: i64,
+    purchase_type: &str,
+    tran_id: &str,
+    validation_id: Option<&str>,
 ) -> laravel::Result<Verification> {
     let payment = find_payment(user_id, purchase_type, tran_id).await?;
     let Some(payment) = payment else {

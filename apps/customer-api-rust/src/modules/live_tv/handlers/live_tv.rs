@@ -180,7 +180,10 @@ pub async fn dashboard() -> laravel::Result<Json<serde_json::Value>> {
     let mut by_category: HashMap<String, Vec<ChannelItem>> = HashMap::new();
     for channel in &channel_items {
         if let Some(category_id) = channel.category_id.as_ref() {
-            by_category.entry(category_id.clone()).or_default().push(channel.clone());
+            by_category
+                .entry(category_id.clone())
+                .or_default()
+                .push(channel.clone());
         }
     }
 

@@ -17,52 +17,53 @@ point or cross-module contract that callers require.
 Module-owned implementations:
 
 - `authentication` owns login, registration, password reset, social login,
-  Sanctum token identity resolution, customer eligibility, ability checks, and
+  Sanctum token identity resolution, customer eligibility, ability checks,
+  transport requests (`requests.rs`), response resources (`resources.rs`), and
   its route group. Its repository contract and database adapter are separate
   from authentication-service policy. TV pairing calls the shared token/session
   issuer.
-- `customer::handlers` owns account, profile, security, device-session, and TV
-  pairing handlers.
-- `engagement::handlers` owns ratings, reminders, likes, viewing history,
-  continue watching, and watchlist handlers.
-- `search::handlers::search_history` owns customer search history; public
-  catalog search remains in the legacy handler directory.
+- `customer` owns account, profile, security, device-session, and TV pairing
+  handlers, with separated `profile_policy.rs`, `profile_repository.rs`,
+  `security_service.rs`, and `account_retirement.rs`. Account retirement
+  soft-deletes and redacts PII while preserving `users.id`, `verified_payments`,
+  `subscriptions`, `pay_per_views`, and audit records.
+- `engagement` owns ratings, reminders, likes, viewing history, continue
+  watching, viewer lists, and watchlist handlers.
+- `search` owns public catalog search and customer search history handlers.
+- `homepage` owns dashboard and homepage layout/experiment handlers.
+- `live_tv` owns public Live TV dashboard, channel list, details, and schedule
+  handlers.
 - `notifications` and `advertising` own their customer handlers.
 - `analytics::events` parses client data. The audience and content repositories
   load consent, session ownership, profile IDs and durations. The batch handler
-  still coordinates filtering and insertion.
-- `commerce::verification` coordinates payment checks and returns typed outcomes.
-  Keep provider calls in `sslcommerz` outside the transaction. Apply
-  `payment_policy` both before the call and after locking the payment in
-  `fulfillment`. Keep subscription writes and coupon consumption in that
-  transaction. The HTTP handler maps outcomes to responses using `resources`.
-  Checkout and subscription calculations still use legacy commercial code.
+  coordinates filtering and insertion.
+- `commerce::verification` and `commerce::checkout_service` coordinate payment
+  initiation, verification, and typed outcomes. Provider calls stay in
+  `sslcommerz` outside database transactions. `payment_policy` runs before the
+  provider call and after locking the payment in `fulfillment`. Subscription
+  writes, PPV fulfillment (supporting both numeric and UUID `purchase_id`
+  identifiers), and coupon consumption share that transaction.
 - `playback::access` and `rentals` own entitlement and rental rules. Both
   session start and heartbeat use `delivery` for asset readiness and DRM
-  configuration. Keep account locking, stream counting and session creation
+  configuration. Account locking, stream counting and session creation stay
   together in `session_repository`. Catalog and playback share
   `catalog::subtitles`.
-- `privacy` owns customer privacy request and export handlers.
+- `privacy` owns customer privacy request and export handlers, separated into
+  `requests.rs`, `repository.rs`, and `resources.rs`.
 - `marketing` owns public campaign and customer consent handlers.
 - `platform` owns FAQs, pages, blogs, onboarding, branding/configuration,
   blurhash, and short-drama configuration handlers.
-- `catalog::genres` owns the public genre endpoint's route, request DTO, row
-  projection, query, mapping service, and response resource.
+- `catalog` owns public movie/TV/video/episode/cast-crew/coming-soon/content-
+  details handlers and `catalog::genres` (route, request DTO, row projection,
+  query, mapping service, and response resource).
+- `billing` owns customer billing history, invoices, and payment status
+  handlers.
 
-`catalog`, `customer`, `engagement`, `search`, `homepage`, `playback`,
-`live_tv`, `commerce`, `billing`, `privacy`, `marketing`, `advertising`,
-`analytics`, and `platform` also own route registration and middleware.
-
-Legacy controller implementations for catalog, public search, home, live TV,
-and the shared `commercial` endpoints remain in
-`src/http/handlers/`. Continue migrating those implementations by domain into
-`src/modules/<domain>/<feature>`. Many module handlers still contain
-database and workflow logic; separate services, repositories, DTOs, and
-resources when doing so creates a real boundary. Keep all legacy paths, aliases,
-throttles, auth requirements, response envelopes, SQL/schema contracts, and
-status codes intact unless an explicitly approved compatibility fix changes
-them. Remove a legacy handler only after the module implementation and tests
-replace it.
+All 15 domain modules own their route registration, middleware, and handlers;
+the legacy `src/http/handlers/` directory has been retired. Keep all legacy
+paths, aliases, throttles, auth requirements, response envelopes, SQL/schema
+contracts, and status codes intact unless an explicitly approved compatibility
+fix changes them.
 
 ## Request and business flow
 

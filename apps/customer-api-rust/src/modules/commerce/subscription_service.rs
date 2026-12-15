@@ -1,13 +1,8 @@
+use super::{coupons, payment_policy::decimal_amount, payment_repository::VerifiedPaymentRecord};
+use crate::modules::commerce::handlers::commercial;
 use laravel::db::{self, col};
-use laravel::prelude::*;
-use serde_json::{Value, json};
 use serde_json::Map;
-use crate::http::handlers::commercial;
-use super::{
-    coupons,
-    payment_policy::decimal_amount,
-    payment_repository::VerifiedPaymentRecord,
-};
+use serde_json::{Value, json};
 
 #[derive(db::FromRow)]
 struct CurrentSubscription {
@@ -40,9 +35,13 @@ pub(super) async fn fulfill_subscription(
     now: &str,
 ) -> laravel::Result<Option<Value>> {
     #[derive(db::FromRow)]
-    struct CustomerLock { id: i64 }
+    struct CustomerLock {
+        id: i64,
+    }
     #[derive(db::FromRow)]
-    struct ActivePlan { id: i64 }
+    struct ActivePlan {
+        id: i64,
+    }
 
     let user: Option<CustomerLock> = db::table("users")
         .select(["id"])
@@ -53,17 +52,20 @@ pub(super) async fn fulfill_subscription(
     if user.as_ref().is_none_or(|user| user.id != payment.user_id) {
         return Ok(None);
     }
-    let Some(plan_snapshot) = commercial::snapshot_for_plan(payment.purchase_id, "en").await? else {
+    let Some(plan_id) = payment.purchase_id.parse::<i64>().ok().filter(|id| *id > 0) else {
+        return Ok(None);
+    };
+    let Some(plan_snapshot) = commercial::snapshot_for_plan(plan_id, "en").await? else {
         return Ok(None);
     };
     let active_plan: Option<ActivePlan> = db::table("plan")
         .select(["id"])
-        .filter(col("id").eq(payment.purchase_id))
+        .filter(col("id").eq(plan_id))
         .filter(col("status").eq(1))
         .filter(col("deleted_at").is_null())
         .first()
         .await?;
-    if active_plan.as_ref().is_none_or(|plan| plan.id != payment.purchase_id) {
+    if active_plan.as_ref().is_none_or(|plan| plan.id != plan_id) {
         return Ok(None);
     }
     let duration_value = plan_snapshot
@@ -99,12 +101,15 @@ pub(super) async fn fulfill_subscription(
     let same_plan_renewal = current.as_ref().is_some_and(|current| {
         has_paid_history
             && payment.amount_minor > 0
-            && current.plan_id == Some(payment.purchase_id)
+            && current.plan_id == Some(plan_id)
             && current.is_trial.unwrap_or(0) == 0
             && current.end_date.is_some()
     });
     let start_date = if same_plan_renewal {
-        current.as_ref().and_then(|current| current.end_date.as_deref()).unwrap_or(now)
+        current
+            .as_ref()
+            .and_then(|current| current.end_date.as_deref())
+            .unwrap_or(now)
     } else {
         now
     };
@@ -140,7 +145,9 @@ pub(super) async fn fulfill_subscription(
             .await?;
         let previous = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", previous_end)
             .and_then(|date| date.to_zoned(jiff::tz::TimeZone::UTC))
-            .map_err(|error| laravel::Error::msg(format!("Subscription renewal boundary could not be parsed: {error}")))?;
+            .map_err(|error| {
+                laravel::Error::msg(format!("Subscription renewal boundary could not be parsed: {error}"))
+            })?;
         let extension_seconds = end_zoned.timestamp().as_second() - previous.timestamp().as_second();
         if extension_seconds > 0 {
             shift_governed_grants(payment.user_id, previous_end, extension_seconds, now_zoned.clone()).await?;
@@ -156,7 +163,9 @@ pub(super) async fn fulfill_subscription(
             .get()
             .await?;
         for row in active.into_iter().filter(|row| {
-            !row.identifier.as_deref().is_some_and(|identifier| identifier.starts_with("governed:"))
+            !row.identifier
+                .as_deref()
+                .is_some_and(|identifier| identifier.starts_with("governed:"))
         }) {
             db::table("subscriptions")
                 .filter(col("id").eq(row.id))
@@ -166,7 +175,7 @@ pub(super) async fn fulfill_subscription(
         let snapshot = json!([plan_snapshot]);
         db::table("subscriptions")
             .insert_get_id(db::values! {
-                plan_id: payment.purchase_id,
+                plan_id: plan_id,
                 user_id: payment.user_id,
                 start_date: start_text.clone(),
                 end_date: end_text.clone(),
@@ -244,18 +253,42 @@ async fn preserve_governed_grants(user_id: i64, paid_end: &jiff::Zoned, now: jif
         let start = parse_zoned(&grant.period_start_at)?;
         let end = parse_zoned(&grant.period_end_at)?;
         if start.timestamp() < paid_end.timestamp() {
-            let effective = if start.timestamp() > now.timestamp() { start } else { now.clone() };
+            let effective = if start.timestamp() > now.timestamp() {
+                start
+            } else {
+                now.clone()
+            };
             let seconds = (end.timestamp().as_second() - effective.timestamp().as_second()).max(0);
-            if seconds == 0 { continue; }
-            let next_end = cursor.checked_add(jiff::SignedDuration::from_secs(seconds))
-                .map_err(|error| laravel::Error::msg(format!("Governed entitlement could not be rescheduled: {error}")))?;
-            update_governed_grant(&grant, &cursor, &next_end, now.strftime("%Y-%m-%d %H:%M:%S").to_string()).await?;
+            if seconds == 0 {
+                continue;
+            }
+            let next_end = cursor
+                .checked_add(jiff::SignedDuration::from_secs(seconds))
+                .map_err(|error| {
+                    laravel::Error::msg(format!("Governed entitlement could not be rescheduled: {error}"))
+                })?;
+            update_governed_grant(
+                &grant,
+                &cursor,
+                &next_end,
+                now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+            )
+            .await?;
             cursor = next_end;
         } else if start.timestamp() < cursor.timestamp() {
             let seconds = (end.timestamp().as_second() - start.timestamp().as_second()).max(0);
-            let next_end = cursor.checked_add(jiff::SignedDuration::from_secs(seconds))
-                .map_err(|error| laravel::Error::msg(format!("Governed entitlement could not be rescheduled: {error}")))?;
-            update_governed_grant(&grant, &cursor, &next_end, now.strftime("%Y-%m-%d %H:%M:%S").to_string()).await?;
+            let next_end = cursor
+                .checked_add(jiff::SignedDuration::from_secs(seconds))
+                .map_err(|error| {
+                    laravel::Error::msg(format!("Governed entitlement could not be rescheduled: {error}"))
+                })?;
+            update_governed_grant(
+                &grant,
+                &cursor,
+                &next_end,
+                now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+            )
+            .await?;
             cursor = next_end;
         } else {
             cursor = end;
@@ -277,11 +310,19 @@ async fn shift_governed_grants(user_id: i64, boundary: &str, seconds: i64, now: 
     for grant in grants {
         let start = parse_zoned(&grant.period_start_at)?;
         let end = parse_zoned(&grant.period_end_at)?;
-        let shifted_start = start.checked_add(jiff::SignedDuration::from_secs(seconds))
+        let shifted_start = start
+            .checked_add(jiff::SignedDuration::from_secs(seconds))
             .map_err(|error| laravel::Error::msg(format!("Governed entitlement could not be shifted: {error}")))?;
-        let shifted_end = end.checked_add(jiff::SignedDuration::from_secs(seconds))
+        let shifted_end = end
+            .checked_add(jiff::SignedDuration::from_secs(seconds))
             .map_err(|error| laravel::Error::msg(format!("Governed entitlement could not be shifted: {error}")))?;
-        update_governed_grant(&grant, &shifted_start, &shifted_end, now.strftime("%Y-%m-%d %H:%M:%S").to_string()).await?;
+        update_governed_grant(
+            &grant,
+            &shifted_start,
+            &shifted_end,
+            now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -294,7 +335,11 @@ async fn update_governed_grant(
 ) -> laravel::Result<()> {
     let start_text = start.strftime("%Y-%m-%d %H:%M:%S").to_string();
     let end_text = end.strftime("%Y-%m-%d %H:%M:%S").to_string();
-    let status = if start.timestamp() <= parse_zoned(&now)?.timestamp() { "active" } else { "scheduled" };
+    let status = if start.timestamp() <= parse_zoned(&now)?.timestamp() {
+        "active"
+    } else {
+        "scheduled"
+    };
     db::table("governed_entitlement_periods")
         .filter(col("id").eq(&grant.id))
         .update(db::values! { period_start_at: start_text.clone(), period_end_at: end_text.clone(), updated_at: now.clone() })

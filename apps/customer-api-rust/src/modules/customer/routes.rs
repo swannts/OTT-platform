@@ -2,8 +2,8 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::Router;
 
 use super::handlers::{
-    customer_account, customer_account_delete, customer_device_sessions, customer_profile_update,
-    customer_profiles, customer_security, customer_sessions, customer_tv_sessions,
+    customer_account, customer_account_delete, customer_device_sessions, customer_profile_update, customer_profiles,
+    customer_security, customer_sessions, customer_tv_sessions,
 };
 
 pub(crate) fn routes(route: &mut Router) {

@@ -1,10 +1,10 @@
-use crate::modules::analytics::{
-    events::{AnalyticsEvent, parse_event, is_allowed_event, is_uuid},
-    content_repository::load_content_durations,
-    audience_repository::{self, PlaybackSession, Audience},
-};
 #[cfg(test)]
 use crate::modules::analytics::content_repository::parse_duration;
+use crate::modules::analytics::{
+    audience_repository::{self, Audience, PlaybackSession},
+    content_repository::load_content_durations,
+    events::{AnalyticsEvent, is_allowed_event, is_uuid, parse_event},
+};
 use std::str::FromStr;
 
 use jiff::{
@@ -89,15 +89,15 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
             "consent_blocked": true,
         })));
     }
-    if let Some(user_id) = actor {
-        if audience_repository::consent_blocked(user_id).await? {
-            return Ok(accepted_response(json!({
-                "accepted": 0,
-                "deduplicated": 0,
-                "rejected": parsed.len(),
-                "consent_blocked": true,
-            })));
-        }
+    if let Some(user_id) = actor
+        && audience_repository::consent_blocked(user_id).await?
+    {
+        return Ok(accepted_response(json!({
+            "accepted": 0,
+            "deduplicated": 0,
+            "rejected": parsed.len(),
+            "consent_blocked": true,
+        })));
     }
 
     let Audience { profile_ids, sessions } = audience_repository::load(actor, &parsed).await?;

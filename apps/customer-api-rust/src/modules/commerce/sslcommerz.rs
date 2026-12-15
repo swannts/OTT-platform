@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use laravel::db::{self, col};
 use serde_json::Value;
+use std::collections::HashMap;
 
 #[derive(db::FromRow)]
 struct PaymentSetting {

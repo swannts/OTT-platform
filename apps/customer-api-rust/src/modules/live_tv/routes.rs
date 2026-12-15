@@ -1,6 +1,6 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::live_tv;
+use crate::modules::live_tv::handlers::live_tv;
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/livetv-dashboard", live_tv::dashboard);

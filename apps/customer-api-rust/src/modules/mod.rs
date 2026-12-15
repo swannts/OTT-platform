@@ -1,10 +1,10 @@
 //! Business modules. Each module owns its route composition and feature logic.
 
-pub mod catalog;
-pub(crate) mod authentication;
 pub(crate) mod advertising;
 pub(crate) mod analytics;
+pub(crate) mod authentication;
 pub(crate) mod billing;
+pub mod catalog;
 pub(crate) mod commerce;
 pub(crate) mod customer;
 pub(crate) mod engagement;

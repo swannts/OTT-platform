@@ -122,7 +122,9 @@ pub async fn index(Query(filters): Query<RentedContentFilters>, request: Request
         None => false,
     };
 
-    let is_tv = crate::http::handlers::viewer_lists::is_tv_device(request.header("user-agent").unwrap_or_default());
+    let is_tv = crate::modules::engagement::handlers::viewer_lists::is_tv_device(
+        request.header("user-agent").unwrap_or_default(),
+    );
     let plan: Option<DevicePlan> = db::table("subscriptions")
         .select(["plan_type"])
         .filter(col("user_id").eq(viewer.user_id))
@@ -131,7 +133,7 @@ pub async fn index(Query(filters): Query<RentedContentFilters>, request: Request
         .order_by(col("id").desc())
         .first()
         .await?;
-    let supported = crate::http::handlers::viewer_lists::device_supported(
+    let supported = crate::modules::engagement::handlers::viewer_lists::device_supported(
         plan.as_ref().and_then(|value| value.plan_type.as_deref()),
         request.header("user-agent").unwrap_or_default(),
     );

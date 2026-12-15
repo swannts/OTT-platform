@@ -1,6 +1,7 @@
+use laravel::db::{self, col};
+use laravel::prelude::Dates;
 use serde_json::Value;
 use uuid::Uuid;
-use laravel::db::{self, col};
 #[derive(db::FromRow)]
 struct CouponReservation {
     id: i64,
@@ -33,19 +34,26 @@ pub(super) async fn consume_coupon(
             return Err(laravel::Error::msg("Coupon checkout reservation is missing."));
         };
         if reservation.user_id != user_id || (coupon_id > 0 && reservation.coupon_id != coupon_id) {
-            return Err(laravel::Error::msg("Coupon checkout reservation does not match this customer."));
+            return Err(laravel::Error::msg(
+                "Coupon checkout reservation does not match this customer.",
+            ));
         }
         if reservation.status == "redeemed" && reservation.subscription_id == Some(subscription_id) {
             return Ok(());
         }
         if reservation.status != "pending" {
-            return Err(laravel::Error::msg("Coupon checkout reservation is no longer available."));
+            return Err(laravel::Error::msg(
+                "Coupon checkout reservation is no longer available.",
+            ));
         }
         Some(reservation)
     } else {
         None
     };
-    let coupon_id = reservation.as_ref().map(|reservation| reservation.coupon_id).unwrap_or(coupon_id);
+    let coupon_id = reservation
+        .as_ref()
+        .map(|reservation| reservation.coupon_id)
+        .unwrap_or(coupon_id);
     if coupon_id <= 0 {
         return Ok(());
     }
@@ -56,7 +64,9 @@ pub(super) async fn consume_coupon(
         .first()
         .await?;
     let Some(coupon) = coupon else {
-        return Err(laravel::Error::msg("The coupon associated with this checkout no longer exists."));
+        return Err(laravel::Error::msg(
+            "The coupon associated with this checkout no longer exists.",
+        ));
     };
     db::table("user_coupon_redeem")
         .insert(db::values! {
@@ -87,7 +97,14 @@ pub(super) async fn reserve_coupon(coupon_id: i64, user_id: i64) -> laravel::Res
     let token = Uuid::new_v4().to_string();
     db::transaction(async |_| {
         let coupon: Option<Value> = db::table("coupons")
-            .select(["id", "max_redemptions", "per_user_limit", "status", "start_date", "expire_date"])
+            .select([
+                "id",
+                "max_redemptions",
+                "per_user_limit",
+                "status",
+                "start_date",
+                "expire_date",
+            ])
             .filter(col("id").eq(coupon_id))
             .filter(col("deleted_at").is_null())
             .lock_for_update()
@@ -138,7 +155,11 @@ pub(super) async fn reserve_coupon(coupon_id: i64, user_id: i64) -> laravel::Res
         }
         let expires_at = laravel::now()
             .checked_add(laravel::time::SignedDuration::from_secs(86_400))
-            .map_err(|error| laravel::Error::msg(format!("Coupon reservation expiration could not be calculated: {error}")))?
+            .map_err(|error| {
+                laravel::Error::msg(format!(
+                    "Coupon reservation expiration could not be calculated: {error}"
+                ))
+            })?
             .format("%Y-%m-%d %H:%M:%S")
             .to_string();
         db::table("subscription_coupon_reservations")

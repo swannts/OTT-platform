@@ -30,9 +30,15 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
         return Ok(error_response(StatusCode::UNAUTHORIZED, "Authentication is required."));
     };
     if !std::env::var("DB_WRITE_URL").is_ok_and(|value| !value.trim().is_empty()) {
-        return Ok(api_error(StatusCode::SERVICE_UNAVAILABLE, "Subscription synchronization is not configured."));
+        return Ok(api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Subscription synchronization is not configured.",
+        ));
     }
-    let Some(api_key) = std::env::var("REVENUECAT_API_KEY").ok().filter(|value| !value.trim().is_empty()) else {
+    let Some(api_key) = std::env::var("REVENUECAT_API_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    else {
         return Ok(sync_failed());
     };
     let Some(entitlement_id) = db::table("settings")
@@ -63,7 +69,9 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
     };
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         let data = deactivate(user_id).await?;
-        return Ok(success_response(json!({ "has_active_subscription": data.is_some(), "subscription": data })));
+        return Ok(success_response(
+            json!({ "has_active_subscription": data.is_some(), "subscription": data }),
+        ));
     }
     if !response.status().is_success() {
         return Ok(sync_failed());
@@ -77,9 +85,15 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
         .and_then(|value| value.get(&entitlement_id));
     let Some(entitlement) = entitlement else {
         let data = deactivate(user_id).await?;
-        return Ok(success_response(json!({ "has_active_subscription": data.is_some(), "subscription": data })));
+        return Ok(success_response(
+            json!({ "has_active_subscription": data.is_some(), "subscription": data }),
+        ));
     };
-    let product = entitlement.get("product_identifier").and_then(Value::as_str).unwrap_or("").trim();
+    let product = entitlement
+        .get("product_identifier")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     if product.is_empty() {
         return Ok(sync_failed());
     }
@@ -88,7 +102,9 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
             Some((db_value, timestamp)) if timestamp > jiff::Timestamp::now() => Some((db_value, timestamp)),
             Some(_) => {
                 let data = deactivate(user_id).await?;
-                return Ok(success_response(json!({ "has_active_subscription": data.is_some(), "subscription": data })));
+                return Ok(success_response(
+                    json!({ "has_active_subscription": data.is_some(), "subscription": data }),
+                ));
             }
             None => return Ok(sync_failed()),
         },
@@ -114,7 +130,10 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
         return Ok(sync_failed());
     };
 
-    let expires_key = expiration.as_ref().map(|(date, _)| date.replace(['-', ':', ' '], "")).unwrap_or_else(|| "lifetime".into());
+    let expires_key = expiration
+        .as_ref()
+        .map(|(date, _)| date.replace(['-', ':', ' '], ""))
+        .unwrap_or_else(|| "lifetime".into());
     let digest = hex::encode(Sha256::digest(format!("{product}|{expires_key}").as_bytes()));
     let provider_reference = format!("rc_{user_id}_{}", &digest[..32]);
     let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -147,7 +166,7 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
                     provider_reference: provider_reference.clone(),
                     user_id: user_id,
                     purchase_type: "subscription",
-                    purchase_id: plan.id,
+                    purchase_id: plan.id.to_string(),
                     amount_minor: 0_i64,
                     currency: "USD",
                     gateway_metadata: metadata.clone(),
@@ -162,7 +181,7 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
                 .await?
                 .ok_or_else(|| laravel::Error::msg("RevenueCat payment record could not be loaded."))?
         };
-        if payment.purchase_type != "subscription" || payment.purchase_id != plan.id {
+        if payment.purchase_type != "subscription" || payment.purchase_id != plan.id.to_string() {
             return Ok(None);
         }
         let subscription_id = if payment.fulfilled_at.is_some() {
@@ -209,12 +228,22 @@ pub async fn sync(request: Request) -> laravel::Result<Response> {
     let Some(subscription) = result else {
         return Ok(sync_failed());
     };
-    Ok(success_response(json!({ "has_active_subscription": true, "subscription": subscription })))
+    Ok(success_response(
+        json!({ "has_active_subscription": true, "subscription": subscription }),
+    ))
 }
 
-async fn apply_store_dates(id: i64, user_id: i64, start: Option<&str>, end: Option<&str>, now: &str) -> laravel::Result<()> {
+async fn apply_store_dates(
+    id: i64,
+    user_id: i64,
+    start: Option<&str>,
+    end: Option<&str>,
+    now: &str,
+) -> laravel::Result<()> {
     let mut values = db::values! { updated_at: now.to_owned() };
-    if let Some(start) = start { values = values.set("start_date", start.to_owned()); }
+    if let Some(start) = start {
+        values = values.set("start_date", start.to_owned());
+    }
     values = values.set("end_date", end.map(str::to_owned));
     db::table("subscriptions")
         .filter(col("id").eq(id))
@@ -242,12 +271,12 @@ async fn deactivate(user_id: i64) -> laravel::Result<Option<Value>> {
         mobile_subscription_ids.extend(legacy_mobile_subscription_ids);
         for row in mobile_subscription_ids {
             db::table("subscriptions")
-            .filter(col("user_id").eq(user_id))
-            .filter(col("id").eq(row.id))
-            .filter(col("status").eq("active"))
-            .filter(col("deleted_at").is_null())
-            .update(db::values! { status: "inactive", updated_at: now.clone() })
-            .await?;
+                .filter(col("user_id").eq(user_id))
+                .filter(col("id").eq(row.id))
+                .filter(col("status").eq("active"))
+                .filter(col("deleted_at").is_null())
+                .update(db::values! { status: "inactive", updated_at: now.clone() })
+                .await?;
         }
         let active = db::table("subscriptions")
             .select(["*"])
@@ -261,8 +290,12 @@ async fn deactivate(user_id: i64) -> laravel::Result<Option<Value>> {
             .filter(col("id").eq(user_id))
             .update(db::values! { is_subscribe: i64::from(active.is_some()), updated_at: now })
             .await?;
-        Ok(active.map(|mut subscription| { pay_per_view_verification::add_subscription_resource_fields(&mut subscription); subscription }))
-    }).await
+        Ok(active.map(|mut subscription| {
+            pay_per_view_verification::add_subscription_resource_fields(&mut subscription);
+            subscription
+        }))
+    })
+    .await
 }
 
 fn parse_store_date(value: &str) -> Option<(String, jiff::Timestamp)> {
@@ -272,10 +305,16 @@ fn parse_store_date(value: &str) -> Option<(String, jiff::Timestamp)> {
 }
 
 #[derive(db::FromRow)]
-struct IdRow { id: i64 }
+struct IdRow {
+    id: i64,
+}
 
 fn api_error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "status": false, "message": message, "code": status.as_u16() }))).into_response()
+    (
+        status,
+        Json(json!({ "status": false, "message": message, "code": status.as_u16() })),
+    )
+        .into_response()
 }
 
 fn success_response(data: Value) -> Response {
@@ -283,11 +322,18 @@ fn success_response(data: Value) -> Response {
 }
 
 fn error_response(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "status": false, "message": message, "code": status.as_u16() }))).into_response()
+    (
+        status,
+        Json(json!({ "status": false, "message": message, "code": status.as_u16() })),
+    )
+        .into_response()
 }
 
 fn sync_failed() -> Response {
-    api_error(StatusCode::BAD_GATEWAY, "Unable to verify the current store subscription.")
+    api_error(
+        StatusCode::BAD_GATEWAY,
+        "Unable to verify the current store subscription.",
+    )
 }
 
 #[cfg(test)]

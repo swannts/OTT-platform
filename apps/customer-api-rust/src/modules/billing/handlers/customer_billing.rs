@@ -220,7 +220,9 @@ pub async fn rental_history(
             let expiry = row
                 .view_expiry_date
                 .as_deref()
-                .map(|value| crate::modules::commerce::handlers::customer_subscription::format_date(value, &date_format))
+                .map(|value| {
+                    crate::modules::commerce::handlers::customer_subscription::format_date(value, &date_format)
+                })
                 .unwrap_or_else(|| "N/A".to_owned());
             json!({
                 "id": row.id,

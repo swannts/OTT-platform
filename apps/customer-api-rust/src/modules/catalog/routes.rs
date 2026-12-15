@@ -1,6 +1,6 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::{cast_crew, catalog, episodes, videos};
+use crate::modules::catalog::handlers::{cast_crew, catalog, episodes, videos};
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/movie-list", catalog::movies);

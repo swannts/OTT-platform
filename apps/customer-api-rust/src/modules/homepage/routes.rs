@@ -1,8 +1,6 @@
 use laravel::prelude::Router;
 
-use crate::http::handlers::{
-    dashboard, homepage, homepage_experiments,
-};
+use crate::modules::homepage::handlers::{dashboard, homepage, homepage_experiments};
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/v3/homepage-config", homepage::show);

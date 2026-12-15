@@ -4,9 +4,7 @@ use laravel::prelude::Router;
 use super::{login, password_reset, social_login};
 
 pub(crate) fn routes(route: &mut Router) {
-    route
-        .post("/login", login::login)
-        .middleware(Throttle::per_minute(5));
+    route.post("/login", login::login).middleware(Throttle::per_minute(5));
     route
         .post("/register", login::register)
         .middleware(Throttle::per_minute(10));

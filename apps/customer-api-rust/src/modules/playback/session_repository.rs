@@ -22,9 +22,16 @@ struct ExistingPlaybackSession {
 }
 
 // Keep the lock, plan lookup, count and insert on one transaction.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn start(
-    user_id: i64, device_token_id: i64, profile_id: i64, content_id: &str,
-    content_type: &str, media_version: String, now: String, expires_at: String,
+    user_id: i64,
+    device_token_id: i64,
+    profile_id: i64,
+    content_id: &str,
+    content_type: &str,
+    media_version: String,
+    now: String,
+    expires_at: String,
 ) -> laravel::Result<Option<String>> {
     db::transaction(async |_| {
         // Locking the account serializes concurrent starts, preventing stream-limit races.
@@ -118,7 +125,9 @@ pub(super) async fn owned_profile(user_id: i64, profile_id: i64) -> laravel::Res
 }
 
 pub(super) async fn active_session(
-    session_id: &str, user_id: i64, device_token_id: i64,
+    session_id: &str,
+    user_id: i64,
+    device_token_id: i64,
 ) -> laravel::Result<Option<PlaybackHeartbeatSession>> {
     db::table("playback_sessions")
         .select(["id", "profile_id", "content_id", "content_type"])
@@ -144,8 +153,12 @@ pub(super) async fn cancel_start(session_id: &str, user_id: i64, device_token_id
 }
 
 pub(super) async fn renew(
-    session_id: &str, user_id: i64, device_token_id: i64, session: &PlaybackHeartbeatSession,
-    active_profile_id: i64, expires_at: String,
+    session_id: &str,
+    user_id: i64,
+    device_token_id: i64,
+    session: &PlaybackHeartbeatSession,
+    active_profile_id: i64,
+    expires_at: String,
 ) -> laravel::Result<bool> {
     let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
     db::transaction(async |_| {

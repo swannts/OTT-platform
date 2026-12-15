@@ -5,8 +5,8 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::config::firebase_auth::FirebaseAuth;
 use super::login::complete_tv_login;
+use crate::config::firebase_auth::FirebaseAuth;
 
 #[laravel::input]
 #[derive(Default)]

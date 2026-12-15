@@ -174,7 +174,7 @@ pub async fn index(Query(filters): Query<PayPerViewCatalogFilters>, request: Req
 
     let user_agent = request.header("user-agent").unwrap_or_default();
     let output_date_format = ppv_date_format(&configured_date_format, user_agent);
-    let is_tv = crate::http::handlers::viewer_lists::is_tv_device(user_agent);
+    let is_tv = crate::modules::engagement::handlers::viewer_lists::is_tv_device(user_agent);
     let subscription = match user_id {
         Some(user_id) => {
             db::table("subscriptions")
@@ -188,7 +188,7 @@ pub async fn index(Query(filters): Query<PayPerViewCatalogFilters>, request: Req
         }
         None => None,
     };
-    let is_device_supported = crate::http::handlers::viewer_lists::device_supported(
+    let is_device_supported = crate::modules::engagement::handlers::viewer_lists::device_supported(
         subscription
             .as_ref()
             .and_then(|subscription| subscription.plan_type.as_deref()),

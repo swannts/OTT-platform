@@ -19,14 +19,21 @@ struct Pattern {
 }
 
 fn alternatives(values: &[String]) -> Option<String> {
-    if values.is_empty() { return None; }
-    Some(format!("(?:{})", values.iter().map(|v| regex::escape(v)).collect::<Vec<_>>().join("|")))
+    if values.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "(?:{})",
+        values.iter().map(|v| regex::escape(v)).collect::<Vec<_>>().join("|")
+    ))
 }
 
 impl Pattern {
     fn matcher(&self) -> Option<Regex> {
         let parts: Vec<_> = self.file.split('$').collect();
-        if parts.len() < 3 || parts.len() > 17 || parts.len() % 2 == 0 { return None; }
+        if parts.len() < 3 || parts.len() > 17 || parts.len() % 2 == 0 {
+            return None;
+        }
         let mut pattern = String::from("^");
         for (index, part) in parts.iter().enumerate() {
             if index % 2 == 0 {
@@ -52,7 +59,11 @@ impl Pattern {
 }
 
 pub(super) fn descriptor(xml: &str, file: &str) -> Option<String> {
-    let mut pattern = Pattern { file: file.into(), ids: vec![], rates: vec![] };
+    let mut pattern = Pattern {
+        file: file.into(),
+        ids: vec![],
+        rates: vec![],
+    };
     for tag in REPRESENTATION.find_iter(xml) {
         if file.contains("$RepresentationID$") {
             pattern.ids.push(ID.captures(tag.as_str())?[1].to_owned());
@@ -68,8 +79,12 @@ pub(super) fn descriptor(xml: &str, file: &str) -> Option<String> {
 
 // Call only after the HMAC over the descriptor has been verified.
 pub(super) fn accepts(encoded: &str, file: &str) -> bool {
-    let Some(bytes) = URL_SAFE_NO_PAD.decode(encoded).ok() else { return false; };
-    let Ok(pattern) = serde_json::from_slice::<Pattern>(&bytes) else { return false; };
+    let Some(bytes) = URL_SAFE_NO_PAD.decode(encoded).ok() else {
+        return false;
+    };
+    let Ok(pattern) = serde_json::from_slice::<Pattern>(&bytes) else {
+        return false;
+    };
     pattern.matcher().is_some_and(|re| re.is_match(file))
 }
 

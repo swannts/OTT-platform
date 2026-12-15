@@ -2,9 +2,7 @@ use laravel::prelude::*;
 
 use super::{requests::GenreFilters, services};
 
-pub(super) async fn index(
-    Query(filters): Query<GenreFilters>,
-) -> laravel::Result<Json<serde_json::Value>> {
+pub(super) async fn index(Query(filters): Query<GenreFilters>) -> laravel::Result<Json<serde_json::Value>> {
     let data = services::list(&filters).await?;
 
     Ok(Json(serde_json::json!({

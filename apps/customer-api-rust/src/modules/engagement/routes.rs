@@ -1,10 +1,9 @@
 use laravel::prelude::Router;
 
 use super::handlers::{
-    continue_watch, customer_engagement, customer_reminders, reviews, watch_history,
-    watchlist_mutations,
+    continue_watch, customer_engagement, customer_reminders, reviews, watch_history, watchlist_mutations,
 };
-use crate::http::handlers::viewer_lists;
+use crate::modules::engagement::handlers::viewer_lists;
 
 pub(crate) fn routes(route: &mut Router) {
     route.get("/get-rating", reviews::index);

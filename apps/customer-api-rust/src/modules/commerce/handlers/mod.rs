@@ -1,7 +1,8 @@
-pub(crate) mod customer_subscription;
+pub(crate) mod commercial;
 pub(crate) mod coupon_listing;
 pub(crate) mod customer_mobile_payments;
 pub(crate) mod customer_mobile_subscription_sync;
+pub(crate) mod customer_subscription;
 pub(crate) mod pay_per_view_catalog;
 pub(crate) mod pay_per_view_checkout;
 pub(crate) mod pay_per_view_verification;

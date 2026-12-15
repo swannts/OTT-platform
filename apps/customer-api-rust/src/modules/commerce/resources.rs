@@ -15,17 +15,13 @@ pub(super) fn add_subscription_resource_fields(subscription: &mut Value) {
         return;
     };
     let amount = fields.get("amount").and_then(number_as_f64).unwrap_or(0.0);
-    let discount_percentage = fields
-        .get("discount_percentage")
-        .and_then(number_as_f64)
-        .unwrap_or(0.0);
+    let discount_percentage = fields.get("discount_percentage").and_then(number_as_f64).unwrap_or(0.0);
     fields.insert("discount_amount".into(), json!((amount / 100.0) * discount_percentage));
 }
 
 fn number_as_f64(value: &Value) -> Option<f64> {
     value.as_f64().or_else(|| value.as_str()?.parse::<f64>().ok())
 }
-
 
 #[cfg(test)]
 mod tests {

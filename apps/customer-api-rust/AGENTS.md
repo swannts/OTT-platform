@@ -8,8 +8,8 @@ identity, entitlement, publishing, media, or playback authorization behavior.
 
 - `src/app.rs` — API application configuration and routing.
 - `src/routes/api.rs` — API composition and cross-cutting routes.
-- `src/modules/` — Business-owned route groups and feature implementations.
-- `src/http/handlers/` — Existing handlers being migrated; do not add new feature behavior here.
+- `src/modules/` — Business-owned route groups and feature implementations across all 15 domain modules.
+- `src/http/` — Shared HTTP assets, OpenAPI specification, and Swagger UI.
 - `src/config/` — Application configuration, including database connections.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.

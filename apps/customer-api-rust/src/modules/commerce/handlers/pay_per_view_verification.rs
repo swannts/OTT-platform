@@ -5,16 +5,15 @@ use serde_json::json;
 use crate::modules::authentication::resolve_authenticated_customer;
 
 use crate::modules::commerce::{
-    verification::{verify_payment, Verification},
-    payment_repository::purchase_kind,
     fulfillment::FulfillmentOutcome,
+    payment_repository::purchase_kind,
     resources::verified_purchase,
+    verification::{Verification, verify_payment},
 };
 
 // Preserve callers that import these operations through the existing module.
 pub(super) use crate::modules::commerce::{
-    payment_repository::VerifiedPaymentRecord,
-    resources::add_subscription_resource_fields,
+    payment_repository::VerifiedPaymentRecord, resources::add_subscription_resource_fields,
     subscription_service::fulfill_subscription,
 };
 
@@ -102,36 +101,56 @@ async fn verify_for_purchase(
     let decision = verify_payment(user_id, purchase_type, tran_id, input.val_id.as_deref()).await?;
     let outcome = match decision {
         Verification::Outcome(outcome) => outcome,
-        Verification::ProviderFailure(state) => return Ok(error(
-            StatusCode::BAD_REQUEST, &format!("SSLCOMMERZ reported transaction {state}."),
-        )),
-        Verification::NotFound => return Ok(error(
-            StatusCode::NOT_FOUND, "SSLCOMMERZ transaction record not found for this account.",
-        )),
-        Verification::Revoked => return Ok(error(
-            StatusCode::CONFLICT, "The payment has been refunded or revoked.",
-        )),
-        Verification::Review => return Ok(error(
-            StatusCode::CONFLICT, "Payment requires authorized administrative resolution.",
-        )),
-        Verification::MissingPurchase => return Ok(error(
-            StatusCode::NOT_FOUND, "The fulfilled purchase could not be found.",
-        )),
-        Verification::Held => return Ok(error(
-            StatusCode::CONFLICT, "Payment is held for risk verification.",
-        )),
-        Verification::ProviderUnavailable => return Ok(error(
-            StatusCode::INTERNAL_SERVER_ERROR, "Payment verification failed. Please contact support if you were charged.",
-        )),
-        Verification::Changed => return Ok(error(
-            StatusCode::CONFLICT, "Payment transaction state changed during verification.",
-        )),
-        Verification::Unattempted => return Ok(error(
-            StatusCode::BAD_REQUEST, "SSLCOMMERZ checkout has not been attempted yet.",
-        )),
-        Verification::InvalidEvidence => return Ok(error(
-            StatusCode::BAD_REQUEST, "SSLCOMMERZ payment has not been validated.",
-        )),
+        Verification::ProviderFailure(state) => {
+            return Ok(error(
+                StatusCode::BAD_REQUEST,
+                &format!("SSLCOMMERZ reported transaction {state}."),
+            ));
+        }
+        Verification::NotFound => {
+            return Ok(error(
+                StatusCode::NOT_FOUND,
+                "SSLCOMMERZ transaction record not found for this account.",
+            ));
+        }
+        Verification::Revoked => return Ok(error(StatusCode::CONFLICT, "The payment has been refunded or revoked.")),
+        Verification::Review => {
+            return Ok(error(
+                StatusCode::CONFLICT,
+                "Payment requires authorized administrative resolution.",
+            ));
+        }
+        Verification::MissingPurchase => {
+            return Ok(error(
+                StatusCode::NOT_FOUND,
+                "The fulfilled purchase could not be found.",
+            ));
+        }
+        Verification::Held => return Ok(error(StatusCode::CONFLICT, "Payment is held for risk verification.")),
+        Verification::ProviderUnavailable => {
+            return Ok(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Payment verification failed. Please contact support if you were charged.",
+            ));
+        }
+        Verification::Changed => {
+            return Ok(error(
+                StatusCode::CONFLICT,
+                "Payment transaction state changed during verification.",
+            ));
+        }
+        Verification::Unattempted => {
+            return Ok(error(
+                StatusCode::BAD_REQUEST,
+                "SSLCOMMERZ checkout has not been attempted yet.",
+            ));
+        }
+        Verification::InvalidEvidence => {
+            return Ok(error(
+                StatusCode::BAD_REQUEST,
+                "SSLCOMMERZ payment has not been validated.",
+            ));
+        }
     };
     match outcome {
         FulfillmentOutcome::Paid(fulfillment) => {

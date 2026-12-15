@@ -6,7 +6,10 @@ use super::{models::GenreRecord, requests::GenreFilters};
 pub(super) struct GenreRepository;
 
 impl GenreRepository {
-    pub async fn published(&self, filters: &GenreFilters) -> laravel::Result<laravel::pagination::Paginator<GenreRecord>> {
+    pub async fn published(
+        &self,
+        filters: &GenreFilters,
+    ) -> laravel::Result<laravel::pagination::Paginator<GenreRecord>> {
         let per_page = u64::from(filters.per_page.clamp(1, 100));
         let search = filters.search.as_deref().map(str::trim).filter(|term| !term.is_empty());
 
@@ -19,10 +22,10 @@ impl GenreRepository {
             query = query.filter(col("name").like(format!("%{search}%")));
         }
 
-        Ok(query
+        query
             .order_by(col("updated_at").desc())
             .order_by(col("id").desc())
             .paginate::<GenreRecord>(per_page)
-            .await?)
+            .await
     }
 }

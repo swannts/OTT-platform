@@ -1,5 +1,5 @@
-use laravel::db::{self, col};
 use super::{bunny, drm};
+use laravel::db::{self, col};
 
 #[derive(db::FromRow)]
 struct PlaybackAsset {
@@ -23,10 +23,18 @@ pub(super) enum Unavailable {
 }
 
 pub(super) async fn resolve(
-    asset_id: i64, access: Option<&str>, format: &str,
+    asset_id: i64,
+    access: Option<&str>,
+    format: &str,
 ) -> laravel::Result<Result<Delivery, Unavailable>> {
     let Some(asset) = db::table("media_assets")
-        .select(["status", "quality_status", "processing_provider", "drm_required", "CAST(metadata AS CHAR) as metadata"])
+        .select([
+            "status",
+            "quality_status",
+            "processing_provider",
+            "drm_required",
+            "CAST(metadata AS CHAR) as metadata",
+        ])
         .filter(col("id").eq(asset_id))
         .filter(col("deleted_at").is_null())
         .first::<PlaybackAsset>()

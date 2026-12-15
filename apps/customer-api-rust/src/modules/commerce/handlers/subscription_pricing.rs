@@ -173,7 +173,7 @@ pub async fn quote_for_checkout(
     }
 
     let coupon = if coupon_code.is_some() || coupon_id.is_some() {
-        find_active_coupon(coupon_code.as_deref(), coupon_id, plan.id).await?
+        find_active_coupon(coupon_code, coupon_id, plan.id).await?
     } else {
         None
     };
@@ -422,7 +422,7 @@ async fn coupon_usage_available(coupon: &ActiveCoupon, user_id: Option<i64>) -> 
     Ok(true)
 }
 
-pub(super) fn parse_plan_identifier(value: &Value) -> Option<String> {
+pub(crate) fn parse_plan_identifier(value: &Value) -> Option<String> {
     match value {
         Value::Number(_) => positive_integer(value).map(|id| id.to_string()),
         Value::String(value) => {

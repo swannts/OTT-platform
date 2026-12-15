@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::http::assets::public_asset_url;
-use crate::http::handlers::customer_auth::resolve_customer_viewer;
+use crate::modules::authentication::resolve_customer_viewer;
 
 #[laravel::query]
 pub struct ViewerListFilters {

@@ -1,15 +1,15 @@
+use super::resources::add_subscription_resource_fields;
 use laravel::db::{self, col};
 use laravel::prelude::*;
-use serde_json::{Value, json};
 use serde_json::Map;
-use super::resources::add_subscription_resource_fields;
+use serde_json::{Value, json};
 
 #[derive(db::FromRow, Clone)]
 pub(super) struct VerifiedPaymentRecord {
     pub(super) id: i64,
     pub(super) user_id: i64,
     pub(super) purchase_type: String,
-    pub(super) purchase_id: i64,
+    pub(super) purchase_id: String,
     pub(super) amount_minor: i64,
     pub(super) currency: String,
     pub(super) fulfillment_id: Option<i64>,
@@ -21,7 +21,9 @@ pub(super) struct VerifiedPaymentRecord {
 }
 
 pub(super) async fn find_payment(
-    user_id: i64, purchase_type: &str, tran_id: &str,
+    user_id: i64,
+    purchase_type: &str,
+    tran_id: &str,
 ) -> laravel::Result<Option<VerifiedPaymentRecord>> {
     db::table("verified_payments")
         .select([
@@ -47,16 +49,26 @@ pub(super) async fn find_payment(
 }
 
 pub(super) async fn lock_payment(id: i64, user_id: i64) -> laravel::Result<Option<VerifiedPaymentRecord>> {
-        db::table("verified_payments")
-            .select([
-                "id", "user_id", "purchase_type", "purchase_id", "amount_minor", "currency",
-                "fulfillment_id", "fulfilled_at", "val_id", "bank_tran_id", "risk_level", "gateway_metadata",
-            ])
-            .filter(col("id").eq(id))
-            .filter(col("user_id").eq(user_id))
-            .lock_for_update()
-            .first()
-            .await
+    db::table("verified_payments")
+        .select([
+            "id",
+            "user_id",
+            "purchase_type",
+            "purchase_id",
+            "amount_minor",
+            "currency",
+            "fulfillment_id",
+            "fulfilled_at",
+            "val_id",
+            "bank_tran_id",
+            "risk_level",
+            "gateway_metadata",
+        ])
+        .filter(col("id").eq(id))
+        .filter(col("user_id").eq(user_id))
+        .lock_for_update()
+        .first()
+        .await
 }
 
 pub(super) async fn load_fulfilled_purchase(
@@ -65,7 +77,9 @@ pub(super) async fn load_fulfilled_purchase(
     user_id: i64,
 ) -> laravel::Result<Option<Value>> {
     if purchase_type == "subscription" {
-        let Some(id) = id else { return Ok(None); };
+        let Some(id) = id else {
+            return Ok(None);
+        };
         return load_subscription(id, user_id).await;
     }
     load_fulfilled_rental(id, user_id).await
@@ -177,7 +191,10 @@ pub(super) async fn record_provider_state(
     .await
 }
 
-pub(super) async fn fetch_content_terms(content_id: i64, kind: &str) -> laravel::Result<Option<(f64, i64, Option<i64>)>> {
+pub(super) async fn fetch_content_terms(
+    content_id: &str,
+    kind: &str,
+) -> laravel::Result<Option<(f64, i64, Option<i64>)>> {
     #[derive(db::FromRow)]
     struct Terms {
         price: Option<f64>,
@@ -217,9 +234,10 @@ pub(super) async fn load_subscription(id: i64, user_id: i64) -> laravel::Result<
         .filter(col("id").eq(id))
         .filter(col("user_id").eq(user_id))
         .first::<Value>()
-        .await? else {
-            return Ok(None);
-        };
+        .await?
+    else {
+        return Ok(None);
+    };
     add_subscription_resource_fields(&mut subscription);
     Ok(Some(subscription))
 }
@@ -237,6 +255,33 @@ pub(super) async fn purchase_kind(user_id: i64, tran_id: &str) -> laravel::Resul
         .first::<PurchaseKind>()
         .await?;
     Ok(row.map(|row| row.purchase_type))
+}
+
+pub(super) async fn insert_initiated_payment(
+    provider_reference: &str,
+    user_id: i64,
+    purchase_type: &str,
+    purchase_id: &str,
+    amount_minor: i64,
+    currency: &str,
+    gateway_metadata: Value,
+) -> laravel::Result<()> {
+    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    db::table("verified_payments")
+        .insert(db::values! {
+            gateway: "sslcommerz",
+            provider_reference: provider_reference,
+            user_id: user_id,
+            purchase_type: purchase_type,
+            purchase_id: purchase_id,
+            amount_minor: amount_minor,
+            currency: currency,
+            gateway_metadata: gateway_metadata,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn update_payment_state(transaction_id: &str, metadata: Value) -> laravel::Result<()> {

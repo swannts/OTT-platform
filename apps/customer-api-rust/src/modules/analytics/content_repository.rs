@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet};
-use laravel::db::{self, col};
 use super::events::AnalyticsEvent;
+use laravel::db::{self, col};
+use std::collections::{HashMap, HashSet};
 
 #[derive(db::FromRow)]
 struct DurationRecord {

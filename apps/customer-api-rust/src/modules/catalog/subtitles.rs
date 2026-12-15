@@ -1,6 +1,6 @@
+use crate::http::assets::public_asset_url;
 use laravel::db::{self, col};
 use serde_json::{Value, json};
-use crate::http::assets::public_asset_url;
 
 pub(crate) async fn load_subtitles(content_id: &str) -> laravel::Result<Vec<Value>> {
     #[derive(db::FromRow)]

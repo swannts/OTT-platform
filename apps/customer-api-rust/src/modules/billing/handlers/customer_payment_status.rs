@@ -65,9 +65,7 @@ pub async fn show(Path(tran_id): Path<String>, request: Request) -> laravel::Res
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .unwrap_or_else(|| json!({}));
     let stored_status = metadata.get("status").and_then(Value::as_str).unwrap_or("pending");
-    if payment.fulfilled_at.is_none()
-        && matches!(stored_status, "initiated" | "pending" | "pending_verification")
-    {
+    if payment.fulfilled_at.is_none() && matches!(stored_status, "initiated" | "pending" | "pending_verification") {
         // Match PHP's status endpoint behavior: revalidate a pending transaction
         // with SSLCOMMERZ, but still return the last saved state if the provider
         // is temporarily unavailable.

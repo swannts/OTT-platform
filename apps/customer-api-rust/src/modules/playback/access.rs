@@ -1,6 +1,7 @@
-use laravel::db::{self, col};
-use laravel::prelude::Request;
 use super::rentals::{PpvWindow, has_verified_ppv_payment, rental_window_available};
+use laravel::db::{self, col};
+use laravel::prelude::Dates;
+use laravel::prelude::Request;
 
 #[derive(db::FromRow)]
 pub(super) struct PlaybackContent {

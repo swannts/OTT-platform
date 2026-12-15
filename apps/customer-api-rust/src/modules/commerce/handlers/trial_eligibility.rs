@@ -75,7 +75,7 @@ pub async fn show(Query(query): Query<TrialEligibilityQuery>, request: Request) 
     .into_response())
 }
 
-pub(super) async fn evaluate_for_checkout(
+pub(crate) async fn evaluate_for_checkout(
     plan_id: i64,
     plan_price: f64,
     trial_days: i64,

@@ -1,6 +1,6 @@
+use super::{content_repository::IdRecord, events::AnalyticsEvent};
 use laravel::db::{self, col};
 use std::collections::{HashMap, HashSet};
-use super::{content_repository::IdRecord, events::AnalyticsEvent};
 
 #[derive(db::FromRow)]
 pub(super) struct PlaybackSession {

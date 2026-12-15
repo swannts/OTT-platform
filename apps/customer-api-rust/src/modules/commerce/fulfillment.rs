@@ -1,12 +1,14 @@
+use super::{
+    payment_policy::{PaymentState, decimal_amount, payment_state},
+    payment_repository::{
+        VerifiedPaymentRecord, decode_metadata, fetch_content_terms, load_fulfilled_purchase, lock_payment,
+    },
+    sslcommerz::ProviderValidation,
+    subscription_service::fulfill_subscription,
+};
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Value, json};
-use super::{
-    payment_policy::{PaymentState, payment_state, decimal_amount},
-    payment_repository::{VerifiedPaymentRecord, lock_payment, decode_metadata, load_fulfilled_purchase, fetch_content_terms},
-    subscription_service::fulfill_subscription,
-    sslcommerz::ProviderValidation,
-};
 
 pub(super) enum FulfillmentOutcome {
     Paid(Value),
@@ -106,7 +108,7 @@ pub(super) async fn fulfill(
         }
 
         let content_type = transaction_metadata.get("content_type").and_then(Value::as_str).unwrap_or("").to_owned();
-        let Some((content_price, available_for, access_duration)) = fetch_content_terms(locked.purchase_id, &content_type).await? else {
+        let Some((content_price, available_for, access_duration)) = fetch_content_terms(&locked.purchase_id, &content_type).await? else {
             return Ok(FulfillmentOutcome::MissingContent);
         };
         let availability_days = available_for.max(1);
@@ -119,7 +121,7 @@ pub(super) async fn fulfill(
         let rental_id = db::table("pay_per_views")
             .insert_get_id(db::values! {
                 user_id: user_id,
-                movie_id: locked.purchase_id.to_string(),
+                movie_id: locked.purchase_id.clone(),
                 r#type: content_type.clone(),
                 content_price: content_price,
                 price: decimal_amount(locked.amount_minor),
