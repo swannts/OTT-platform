@@ -218,7 +218,7 @@ async fn load_cast(content_id: &str, person_type: &str) -> laravel::Result<Vec<V
         .collect())
 }
 
-async fn load_subtitles(content_id: &str) -> laravel::Result<Vec<Value>> {
+pub(crate) async fn load_subtitles(content_id: &str) -> laravel::Result<Vec<Value>> {
     #[derive(db::FromRow)]
     struct SubtitleRecord {
         id: i64,

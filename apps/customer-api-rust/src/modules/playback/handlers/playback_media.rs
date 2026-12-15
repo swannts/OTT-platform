@@ -206,6 +206,11 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
     if asset.processing_provider.as_deref() == Some("bunny") {
         return Ok(error_response(StatusCode::NOT_FOUND, "Not found."));
     }
+    if crate::modules::playback::drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref())
+        && matches!(relative_file.as_str(), "master.m3u8" | "manifest.mpd")
+    {
+        return Ok(error_response(StatusCode::FORBIDDEN, "Protected manifest required."));
+    }
     if asset.disk != "private" {
         return Ok(error_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -235,7 +240,7 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if suffix == "m3u8" {
+    if matches!(suffix.as_str(), "m3u8" | "mpd") {
         let object_path = format!("{root}/{relative_file}");
         let bytes = match laravel::storage::disk("private")?
             .get_with_limit(&object_path, 8 * 1024 * 1024)
@@ -247,19 +252,22 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
         let Ok(manifest) = String::from_utf8(bytes.to_vec()) else {
             return Ok(error_response(StatusCode::NOT_FOUND, "Media manifest is invalid."));
         };
-        let rewritten = rewrite_hls_manifest(
-            &request,
-            &manifest,
-            &relative_file,
-            asset_id,
-            &session_id,
-            maximum_quality,
-        )?;
+        let (rewritten, mime) = if suffix == "mpd" {
+            let Some(xml) = sign_segment_list(&manifest, maximum_quality, |file| {
+                sign_media_url(&request, asset_id, file, &session_id).ok()
+            }) else {
+                return Ok(error_response(StatusCode::UNPROCESSABLE_ENTITY, "Unsupported DASH package or quality."));
+            };
+            (xml, "application/dash+xml")
+        } else {
+            (rewrite_hls_manifest(&request, &manifest, &relative_file, asset_id, &session_id, maximum_quality)?,
+                "application/vnd.apple.mpegurl")
+        };
         let mut response = Response::new(laravel::axum::body::Body::from(rewritten));
         *response.status_mut() = StatusCode::OK;
         response
             .headers_mut()
-            .insert("content-type", "application/vnd.apple.mpegurl".parse().unwrap());
+            .insert("content-type", mime.parse().unwrap());
         response
             .headers_mut()
             .insert("cache-control", "private, no-store, max-age=0".parse().unwrap());
@@ -267,12 +275,6 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
             .headers_mut()
             .insert("x-content-type-options", "nosniff".parse().unwrap());
         return Ok(response);
-    }
-    if suffix == "mpd" {
-        return Ok(error_response(
-            StatusCode::NOT_IMPLEMENTED,
-            "DASH segment signing is not yet supported by the Rust media route.",
-        ));
     }
 
     let object_path = format!("{root}/{relative_file}");
@@ -791,6 +793,62 @@ fn percent_encode(value: &[u8]) -> String {
         .collect::<String>()
 }
 
+// Only static, local SegmentList renditions are supported. Never sign arbitrary
+// manifest templates or grant access to an entire storage prefix.
+fn sign_segment_list(
+    xml: &str,
+    limit: Option<i64>,
+    mut sign: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    if !xml.contains("<SegmentList") || !xml.contains("<SegmentURL")
+        || ["<BaseURL", "<SegmentTemplate", "<SegmentBase", "<!DOCTYPE", "xlink:", "<Location", "index="]
+            .iter().any(|tag| xml.contains(*tag))
+    {
+        return None;
+    }
+    if let Some(max) = limit {
+        let heights = regex::Regex::new(r#"\bheight\s*=\s*["']([0-9]+)["']"#).ok()?;
+        if !heights.is_match(xml) || heights.captures_iter(xml).any(|m| {
+            m[1].parse::<i64>().map_or(true, |h| h > max)
+        }) {
+            return None;
+        }
+    }
+    let attr = regex::Regex::new(r#"\b(?:sourceURL|media)\s*=\s*["']([^"']+)["']"#).ok()?;
+    let mut output = String::new();
+    let mut cursor = 0;
+    for caps in attr.captures_iter(xml) {
+        let value = caps.get(1)?;
+        let file = normalize_relative_path(value.as_str())?;
+        if !file.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+            || !file.ends_with(".m4s") && !file.ends_with(".mp4")
+        {
+            return None;
+        }
+        output.push_str(&xml[cursor..value.start()]);
+        output.push_str(&sign(&file)?.replace('&', "&amp;"));
+        cursor = value.end();
+    }
+    if cursor == 0 { return None; }
+    output.push_str(&xml[cursor..]);
+    Some(output)
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::sign_segment_list;
+
+    #[test]
+    fn signs_explicit_local_segments_and_rejects_unsupported_packages() {
+        let xml = r#"<Representation height="720"><SegmentList><Initialization sourceURL="init.mp4"/><SegmentURL media="a/1.m4s"/></SegmentList></Representation>"#;
+        let signed = sign_segment_list(xml, Some(720), |f| Some(format!("{f}?id=1&sig=x"))).unwrap();
+        assert_eq!(signed.matches("&amp;sig=x").count(), 2);
+        assert!(sign_segment_list(xml, Some(480), |_| Some(String::new())).is_none());
+        assert!(sign_segment_list(&xml.replace("a/", "../"), None, |_| Some(String::new())).is_none());
+        assert!(sign_segment_list("<SegmentTemplate/>", None, |_| Some(String::new())).is_none());
+    }
+}
+
 fn rewrite_hls_manifest(
     request: &Request,
     manifest: &str,
@@ -863,6 +921,12 @@ fn rewrite_uri_attribute(
         return Ok(line.to_owned());
     };
     let value_end = value_start + relative_end;
+    // Widevine initialization data is inline and must not be signed as a media path.
+    if (line.starts_with("#EXT-X-KEY:") || line.starts_with("#EXT-X-SESSION-KEY:"))
+        && line[value_start..value_end].starts_with("data:")
+    {
+        return Ok(line.to_owned());
+    }
     let child = join_relative(base, &line[value_start..value_end])
         .ok_or_else(|| laravel::Error::msg("Invalid HLS URI path."))?;
     let signed = sign_media_url(request, asset_id, &child, session_id)?;

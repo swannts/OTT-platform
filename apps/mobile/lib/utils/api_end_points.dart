@@ -41,8 +41,6 @@ class APIEndPoints {
   static const String liveTvDetails = 'livetv-details';
   static const String liveTvSchedules = 'live-tv/schedules';
   static const String episodeList = 'episode-list';
-  @Deprecated('Use the versioned content-details API for new callers.')
-  static const String movieDetails = 'movie-details';
   static const String saveRating = 'save-rating';
   static const String deleteRating = 'delete-rating';
   static const String saveDownload = 'save-download';

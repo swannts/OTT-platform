@@ -38,8 +38,9 @@ final class AdminAnalyticsService
     public function realtime(): array
     {
         $now = now();
-        $activeViewers = DB::table('playback_sessions')->whereIn('user_id', $this->customerIdsQuery())->whereNull('ended_at')
-            ->where('expires_at', '>', $now)->where('last_heartbeat_at', '>=', $now->copy()->subMinutes(2))->count();
+        $activeStreams = DB::table('playback_sessions')->whereIn('user_id', $this->customerIdsQuery())->whereNull('ended_at')
+            ->where('expires_at', '>', $now)->where('last_heartbeat_at', '>=', $now->copy()->subMinutes(2));
+        $activeViewers = (clone $activeStreams)->distinct()->count('user_id');
         $activeVisitors = Schema::hasTable('visitor_analytics_events')
             ? DB::table('visitor_analytics_events')->where('event_name', 'page_view')
                 ->where('occurred_at', '>=', $now->copy()->subMinutes(5))->distinct('visitor_id')->count('visitor_id')
@@ -68,6 +69,7 @@ final class AdminAnalyticsService
 
         return [
             'active_viewers' => $activeViewers,
+            'active_streams' => $activeStreams->count(),
             'active_visitor_sessions' => $activeVisitors,
             'measured_at' => $now->toIso8601String(),
             'viewer_window_seconds' => 120,
@@ -204,18 +206,31 @@ final class AdminAnalyticsService
             ->when($filters['content_id'] ?? null, fn ($query, $value) => $query->where('content.id', $value))
             ->selectRaw('content.id, content.name, content.type, COUNT(*) as view_count')->groupBy('content.id', 'content.name', 'content.type')
             ->orderByDesc('view_count')->limit(10)->get()->map(fn ($row): array => ['content_id' => (int) $row->id, 'title' => $row->name, 'type' => $row->type, 'views' => (int) $row->view_count])->all();
+        // A session lease can outlive playback. Count only reported playing intervals.
+        $heartbeats = DB::table('analytics_events')
+            ->where('event_type', 'playback_heartbeat')
+            ->whereBetween('occurred_at', [$from, $to->endOfDay()])
+            ->whereNotNull('playback_session_id')->whereNotNull('watched_seconds')
+            ->selectRaw('playback_session_id, user_id, SUM(watched_seconds) as played')
+            ->groupBy('playback_session_id', 'user_id');
+        $durationSeconds = "CAST(JSON_UNQUOTE(JSON_EXTRACT(assets.metadata, '$.Format.duration')) AS DECIMAL(12, 6))";
         $sessions = DB::table('playback_sessions as sessions')
-            ->join('entertainments as content', 'content.id', '=', 'sessions.content_id')
-            ->join('media_assets as assets', 'assets.id', '=', 'content.media_asset_id')
+            ->joinSub($heartbeats, 'activity', function ($join) {
+                $join->on('activity.playback_session_id', '=', 'sessions.session_id')
+                    ->on('activity.user_id', '=', 'sessions.user_id');
+            })
+            ->join('entertainments as content', function ($join) {
+                $join->on('content.id', '=', 'sessions.content_id')->on('content.type', '=', 'sessions.content_type');
+            })
+            ->leftJoin('media_assets as assets', 'assets.id', '=', 'content.media_asset_id')
             ->whereIn('sessions.user_id', $this->customerIdsQuery())
-            ->whereNotNull('sessions.ended_at')->whereBetween('sessions.ended_at', [$from, $to->endOfDay()])
             ->whereNull('content.deleted_at')
             ->when($filters['content_type'] ?? null, fn ($query, $value) => $query->where('content.type', $value))
-            ->when($filters['content_id'] ?? null, fn ($query, $value) => $query->where('content.id', $value))
-            ->whereRaw('TIMESTAMPDIFF(SECOND, sessions.created_at, sessions.ended_at) > 0')
-            ->whereRaw("CAST(JSON_UNQUOTE(JSON_EXTRACT(assets.metadata, '$.Format.duration')) AS DECIMAL(12, 6)) > 0")
-            ->whereRaw("TIMESTAMPDIFF(SECOND, sessions.created_at, sessions.ended_at) <= CAST(JSON_UNQUOTE(JSON_EXTRACT(assets.metadata, '$.Format.duration')) AS DECIMAL(12, 6))");
-        $sessionStats = (clone $sessions)->selectRaw("COUNT(*) as session_count, SUM(TIMESTAMPDIFF(SECOND, sessions.created_at, sessions.ended_at)) as watched_seconds, SUM(CASE WHEN TIMESTAMPDIFF(SECOND, sessions.created_at, sessions.ended_at) / NULLIF(CAST(JSON_UNQUOTE(JSON_EXTRACT(assets.metadata, '$.Format.duration')) AS DECIMAL(12, 6)), 0) >= 0.8 THEN 1 ELSE 0 END) as completed_sessions")->first();
+            ->when($filters['content_id'] ?? null, fn ($query, $value) => $query->where('content.id', $value));
+        $sessionStats = (clone $sessions)->selectRaw("COUNT(*) as session_count, SUM(activity.played) as watched_seconds,
+            SUM(CASE WHEN $durationSeconds > 0 THEN 1 ELSE 0 END) as eligible,
+            SUM(CASE WHEN $durationSeconds > 0 AND activity.played >= 0.8 * $durationSeconds THEN 1 ELSE 0 END) as completed_sessions")->first();
+        $eligible = (int) ($sessionStats->eligible ?? 0);
         $sessionCount = (int) ($sessionStats->session_count ?? 0);
         $popularPlaybackContent = (clone $sessions)
             ->selectRaw('content.id, content.name, content.type, COUNT(*) as session_count')
@@ -225,8 +240,8 @@ final class AdminAnalyticsService
         return [
             'watch_hours' => round((float) ($watch->watched_seconds ?? 0) / 3600, 2),
             'playback_session_count' => $sessionCount,
-            'session_watch_hours' => round((float) ($sessionStats->watched_seconds ?? 0) / 3600, 2),
-            'session_completion_rate_percent' => $sessionCount > 0 ? round((int) $sessionStats->completed_sessions / $sessionCount * 100, 2) : null,
+            'session_watch_hours' => $sessionCount ? round((float) $sessionStats->watched_seconds / 3600, 2) : null,
+            'session_completion_rate_percent' => $eligible > 0 ? round((int) $sessionStats->completed_sessions / $eligible * 100, 2) : null,
             'popular_playback_content' => $popularPlaybackContent,
             'continue_watch_records' => $records,
             'completion_rate_percent' => $records > 0 ? round((int) $watch->completed_records / $records * 100, 2) : 0.0,
@@ -412,10 +427,10 @@ final class AdminAnalyticsService
         return [
             'active_accounts' => 'Distinct registered accounts with a playback session or catalog view during the selected period.',
             'watch_hours' => 'Sum of continue-watch watched_time, parsed as seconds or HH:MM:SS, divided by 3,600.',
-            'playback_session_count' => 'Ended customer playback sessions with a matching title and measured media duration in the selected period.',
-            'session_watch_hours' => 'Sum of ended playback-session elapsed seconds divided by 3,600; sessions exceeding measured media duration are excluded.',
-            'session_completion_rate_percent' => 'Ended playback sessions reaching at least 80 percent of the measured media duration.',
-            'popular_playback_content' => 'Titles ranked by valid ended customer playback-session count; UUID content identifiers remain strings.',
+            'playback_session_count' => 'Customer sessions with matching entertainment titles and reported play time during the selected period.',
+            'session_watch_hours' => 'Reported playback heartbeat seconds divided by 3,600. Missing samples produce null.',
+            'session_completion_rate_percent' => 'Share of measured sessions with reported play time reaching 80 percent of known duration in the selected period.',
+            'popular_playback_content' => 'Titles ranked by sessions with playback heartbeat samples.',
             'completion_rate_percent' => 'Continue-watch records where watched_time / total_watched_time is at least 80 percent.',
             'audience_retention_percent' => 'Completion proxy using the same 80 percent continue-watch threshold; this is not second-by-second cohort retention.',
             'mrr_by_currency' => 'Active subscription amount normalized to one month using plan duration and the most recent paid transaction currency; unknown currencies stay separate.',

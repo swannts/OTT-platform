@@ -676,9 +676,13 @@ class ApiClient {
         // Guest or unauthenticated customer; defer access check to backend playback authorization
       }
     }
-    const payload: Record<string, unknown> = { id, type };
+    const payload: Record<string, unknown> = { id: String(id), type };
     if (profileId) {
-      payload.profile_id = profileId;
+      const numericProfileId = Number(profileId);
+      if (!Number.isSafeInteger(numericProfileId) || numericProfileId <= 0) {
+        throw new ApiRequestError('Select a valid playback profile');
+      }
+      payload.profile_id = numericProfileId;
     }
     const result = await this.request<{ video_qualities?: VideoQuality[]; playback_session?: PlaybackSession; media_version?: string; subtitles?: SubtitleTrack[]; tracks?: SubtitleTrack[]; subtitle_info?: SubtitleTrack[]; drm?: DrmConfig }>('/v3/playback/details', {
       method: 'POST',
@@ -694,8 +698,8 @@ class ApiClient {
     };
   }
 
-  async heartbeatPlaybackSession(sessionId: string, format: 'hls' | 'dash' = 'hls'): Promise<{ media_url?: string }> {
-    return this.request<{ media_url?: string; expires_at?: string }>(`/v3/playback/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
+  async heartbeatPlaybackSession(sessionId: string, format: 'hls' | 'dash' = 'hls'): Promise<{ media_url?: string; drm?: DrmConfig }> {
+    return this.request<{ media_url?: string; expires_at?: string; drm?: DrmConfig }>(`/v3/playback/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
       method: 'POST',
       body: JSON.stringify({ format }),
     });
@@ -926,6 +930,7 @@ class ApiClient {
     setup_intent_id?: string;
   }): Promise<{
     redirect_url?: string;
+    tran_id?: string;
     session_id?: string;
     order_id?: string;
     key?: string;
@@ -942,16 +947,24 @@ class ApiClient {
 
   async verifySubscriptionPayment(params: {
     gateway: string;
+    tran_id?: string;
+    val_id?: string;
     session_id?: string;
     payment_id?: string;
     order_id?: string;
     signature?: string;
     reference?: string;
   }): Promise<{ status: boolean; message?: string; [key: string]: unknown }> {
-    return this.request('/v3/subscription/verify-payment', {
+    const payload = await this.request<Record<string, unknown>>('/v3/subscription/verify-payment', {
       method: 'POST',
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        gateway: params.gateway,
+        tran_id: params.tran_id ?? params.reference ?? params.session_id,
+        val_id: params.val_id,
+      }),
     });
+    if (!payload?.subscription) throw new ApiRequestError('Missing verified subscription');
+    return { ...payload, status: true };
   }
 
   async getUserSubscription(): Promise<SubscriptionStatus> {
@@ -998,11 +1011,13 @@ class ApiClient {
     });
   }
 
-  async verifyPayPerViewPayment(gateway: string, sessionId: string): Promise<{ status: boolean; message?: string; [key: string]: unknown }> {
-    return this.request('/v3/pay-per-view/verify-payment', {
+  async verifyPayPerViewPayment(gateway: string, sessionId: string, validationId?: string): Promise<{ status: boolean; message?: string; [key: string]: unknown }> {
+    const payload = await this.request<Record<string, unknown>>('/v3/pay-per-view/verify-payment', {
       method: 'POST',
-      body: JSON.stringify({ gateway, session_id: sessionId }),
+      body: JSON.stringify({ gateway, tran_id: sessionId, val_id: validationId }),
     });
+    if (!payload?.ppv) throw new ApiRequestError('Missing verified rental');
+    return { ...payload, status: true };
   }
 
   // ── Payment Methods & Gateways ───────────────────────────────────────────

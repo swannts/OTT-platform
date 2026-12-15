@@ -105,6 +105,11 @@ pub async fn reconcile_for_status(request: Request, tran_id: &str) -> laravel::R
     Ok(())
 }
 
+fn revoked(metadata: &Value) -> bool {
+    metadata.get("status").and_then(Value::as_str) == Some("refunded")
+        || metadata.get("entitlement_revoked_at").is_some_and(|v| !v.is_null())
+}
+
 async fn verify_for_purchase(
     request: Request,
     purchase_type: &str,
@@ -173,10 +178,13 @@ async fn verify_for_purchase(
 
     let metadata = decode_metadata(payment.gateway_metadata.as_deref());
     let state = metadata.get("status").and_then(Value::as_str).unwrap_or("pending");
-    if state == "risk_rejected" {
+    if revoked(&metadata) {
+        return Ok(error(StatusCode::CONFLICT, "The payment has been refunded or revoked."));
+    }
+    if matches!(state, "risk_rejected" | "risk_held") {
         return Ok(error(
             StatusCode::CONFLICT,
-            "Payment was risk-rejected and requires authorized administrative resolution.",
+            "Payment requires authorized administrative resolution.",
         ));
     }
     if payment.fulfilled_at.is_some() || state == "fulfilled" {
@@ -200,12 +208,6 @@ async fn verify_for_purchase(
     }
     if payment.risk_level.is_some_and(|level| level >= 1) {
         return Ok(error(StatusCode::CONFLICT, "Payment is held for risk verification."));
-    }
-    if state == "refunded" {
-        return Ok(error(
-            StatusCode::BAD_REQUEST,
-            "SSLCOMMERZ payment has not been validated.",
-        ));
     }
 
     let Some(sandbox) = metadata.get("sandbox").and_then(Value::as_bool) else {
@@ -347,14 +349,17 @@ async fn verify_for_purchase(
         }
         let latest_metadata = decode_metadata(locked.gateway_metadata.as_deref());
         let latest_state = latest_metadata.get("status").and_then(Value::as_str).unwrap_or("pending");
-        if locked.fulfilled_at.is_some() || matches!(latest_state, "fulfilled" | "refunded") {
+        if revoked(&latest_metadata) || latest_state == "risk_rejected" {
+            return Ok(FulfillmentOutcome::Refused);
+        }
+        if latest_state == "risk_held" {
+            return Ok(FulfillmentOutcome::Held);
+        }
+        if locked.fulfilled_at.is_some() || latest_state == "fulfilled" {
             return match load_fulfilled_purchase(purchase_type, locked.fulfillment_id, user_id).await? {
                 Some(fulfillment) => Ok(FulfillmentOutcome::Paid(fulfillment)),
                 None => Ok(FulfillmentOutcome::Refused),
             };
-        }
-        if matches!(latest_state, "risk_held" | "risk_rejected") {
-            return Ok(FulfillmentOutcome::Held);
         }
         if matches!(latest_state, "failed" | "cancelled") {
             return Ok(FulfillmentOutcome::Failed);
@@ -1270,6 +1275,13 @@ fn error(status: StatusCode, message: &str) -> Response {
 mod tests {
     use super::{normalize_provider_validation, parse_decimal_minor};
     use serde_json::json;
+
+    #[test]
+    fn revocation_overrides_fulfillment() {
+        assert!(super::revoked(&json!({"status":"refunded"})));
+        assert!(super::revoked(&json!({"status":"fulfilled","entitlement_revoked_at":"2026-01-01"})));
+        assert!(!super::revoked(&json!({"status":"fulfilled","entitlement_revoked_at":null})));
+    }
 
     #[test]
     fn provider_amounts_are_parsed_without_float_rounding() {

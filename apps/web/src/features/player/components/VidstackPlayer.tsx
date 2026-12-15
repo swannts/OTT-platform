@@ -30,7 +30,6 @@ import {
 } from '../utils/playbackProgress';
 import { DrmConfig, SubtitleTrack, VideoQuality } from '@/types';
 import { extractYouTubeId, isYouTubeVideo } from '@/lib/youtube';
-import { api } from '@/lib/api';
 import { useLocaleText } from '@/providers';
 
 interface SavedPlaybackPreferences {
@@ -800,11 +799,16 @@ export default function VidstackPlayer({
   }, [subtitles, tracks]);
 
 
+  const entitlementRef = useRef(drm?.entitlement_token);
+  useEffect(() => {
+    entitlementRef.current = drm?.entitlement_token;
+  }, [drm?.entitlement_token]);
+
   const handleProviderSetup = useCallback(
     (provider: MediaProviderAdapter) => {
       if (isHLSProvider(provider) && drm?.enabled && drm.license_url && drm.entitlement_token) {
-        const licenseUrl = drm.license_url;
-        const entitlementToken = drm.entitlement_token;
+        const licenseUrl = '/api/backend/v3/playback/drm-license';
+
         provider.config = {
           ...provider.config,
           emeEnabled: true,
@@ -814,11 +818,8 @@ export default function VidstackPlayer({
             },
           },
           licenseXhrSetup: (xhr: XMLHttpRequest) => {
-            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementToken);
-            const token = api.getBearerToken();
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
+            xhr.setRequestHeader('X-DRM-Entitlement-Token', entitlementRef.current ?? '');
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
           },
         };
       }

@@ -56,7 +56,8 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   if (path.length === 0 || path.some((segment) => !/^[A-Za-z0-9._~-]+$/.test(segment) || segment === '.' || segment === '..')) {
     return NextResponse.json({ message: 'Invalid API path.' }, { status: 400 });
   }
-  const apiBase = process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim()
+  const isLicense = path.join('/') === 'v3/playback/drm-license';
+  const apiBase = isLicense ? process.env.DRM_LICENSE_API_BASE?.trim() : process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim()
     || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:8000/api');
   if (!apiBase) return NextResponse.json({ message: 'Customer API unavailable.' }, { status: 503 });
   const normalizedBase = apiBase.replace(/\/$/, '');
@@ -88,13 +89,27 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   if (contentType) headers.set('content-type', contentType);
   if (cookieToken && !isPublicVisitorAnalytics) headers.set('authorization', `Bearer ${cookieToken}`);
 
+  if (isLicense) {
+    const entitlement = request.headers.get('x-drm-entitlement-token');
+    if (request.method !== 'POST' || !cookieToken || !entitlement || entitlement.length > 4096) {
+      return NextResponse.json({ message: 'Invalid license request.' }, { status: 403 });
+    }
+    headers.set('x-drm-entitlement-token', entitlement);
+    headers.set('content-type', 'application/octet-stream');
+  }
+
   let body: ArrayBuffer | undefined;
   if (!['GET', 'HEAD'].includes(request.method)) body = await request.arrayBuffer();
+
+  if (isLicense && (!body?.byteLength || body.byteLength > 65536)) {
+    return NextResponse.json({ message: 'Invalid license challenge.' }, { status: 422 });
+  }
 
   let upstream: Response;
   try {
     upstream = await fetch(target, {
       method: request.method,
+      redirect: isLicense ? 'error' : 'follow',
       headers,
       body,
       cache: 'no-store',
@@ -136,10 +151,11 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
 
   const upstreamContentType = upstream.headers.get('content-type') || 'application/json';
   const isPlaybackRewriteTarget =
-    path.includes('playback') &&
+    !isLicense && path.includes('playback') &&
     Boolean(process.env.INTERNAL_API_URL) &&
     (upstreamContentType.includes('json') ||
       upstreamContentType.includes('mpegurl') ||
+      upstreamContentType.includes('dash+xml') ||
       upstreamContentType.includes('text/plain'));
 
   if (isPlaybackRewriteTarget) {

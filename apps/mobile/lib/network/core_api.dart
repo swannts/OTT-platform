@@ -1240,7 +1240,10 @@ class CoreServiceApis {
     return authorization;
   }
 
-  static Future<String?> refreshPlaybackSession(String sessionId) async {
+  static Future<String?> refreshPlaybackSession(
+    String sessionId, {
+    void Function(DrmConfig)? onDrmRenewed,
+  }) async {
     final response = Map<String, dynamic>.from(await getApiResponse(
       '${APIEndPoints.playbackSessions}/$sessionId/heartbeat',
       request: {'format': _dashSessions.contains(sessionId) ? 'dash' : 'hls'},
@@ -1249,6 +1252,10 @@ class CoreServiceApis {
     ) as Map);
     final payload = response['data'];
     if (payload is! Map) return null;
+    final drm = payload['drm'];
+    if (drm is Map && onDrmRenewed != null) {
+      onDrmRenewed(DrmConfig.fromJson(Map<String, dynamic>.from(drm)));
+    }
     return payload['media_url'] is String ? payload['media_url'] as String : null;
   }
 

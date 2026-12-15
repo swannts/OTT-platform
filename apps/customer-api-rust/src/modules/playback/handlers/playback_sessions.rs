@@ -1,11 +1,11 @@
-use crate::modules::playback::stream_policy::stream_limit;
+use crate::modules::playback::{drm, session_repository};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::db::{self, col};
 use laravel::http::StatusCode;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use uuid::Uuid;
+
 
 use crate::modules::authentication::resolve_customer_viewer;
 
@@ -85,6 +85,7 @@ struct PlaybackAsset {
     quality_status: Option<String>,
     processing_provider: Option<String>,
     drm_required: Option<i64>,
+    metadata: Option<String>,
 }
 
 #[derive(db::FromRow)]
@@ -110,18 +111,6 @@ struct PlaybackDetailsInput {
     r#type: Option<String>,
     profile_id: Option<i64>,
     format: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackSubscriptionLimit {
-    plan_type: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct ExistingPlaybackSession {
-    id: i64,
-    session_id: String,
-    media_version: Option<String>,
 }
 
 /// Authorize and start customer playback after enforcing the same account,
@@ -241,10 +230,14 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
     } else {
         "hls"
     };
+    let mut license = None;
+    if content.media_asset_id.is_none() && drm::required(false, content.access.as_deref()) {
+        return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected media is unavailable."));
+    }
     let mut bunny_playback = false;
     let media_version = if let Some(asset_id) = content.media_asset_id {
         let Some(asset) = db::table("media_assets")
-            .select(["status", "quality_status", "processing_provider", "drm_required"])
+            .select(["status", "quality_status", "processing_provider", "drm_required", "CAST(metadata AS CHAR) as metadata"])
             .filter(col("id").eq(asset_id))
             .filter(col("deleted_at").is_null())
             .first::<PlaybackAsset>()
@@ -274,11 +267,11 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
                 ));
             }
         }
-        if asset.drm_required.unwrap_or_default() != 0 {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Commercial DRM playback is not configured in the Rust service.",
-            ));
+        if drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref()) {
+            license = drm::Widevine::configured(asset.metadata.as_deref(), requested_format, asset.processing_provider.as_deref());
+            if license.is_none() {
+                return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected packaging or license configuration unavailable."));
+            }
         }
         format!("asset:{asset_id}")
     } else {
@@ -304,49 +297,15 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
         .map_err(|error| laravel::Error::msg(format!("Playback expiration could not be calculated: {error}")))?;
     let expires_at = expires.format("%Y-%m-%d %H:%M:%S").to_string();
     let expires_response = expires.to_string();
-    let session = db::transaction(async |_| {
-        // Locking the account serializes concurrent starts, preventing stream-limit races.
-        let locked: Option<PlaybackAccount> = db::table("users").select(["status", "is_banned"])
-            .filter(col("id").eq(viewer.user_id)).lock_for_update().first().await?;
-        if locked.as_ref().is_none_or(|row| row.status != 1 || row.is_banned != 0) { return Ok(None); }
-        db::table("playback_sessions").filter(col("user_id").eq(viewer.user_id))
-            .filter(col("ended_at").is_null()).filter(col("expires_at").le(now.clone()))
-            .update(db::values! { ended_at: now.clone(), updated_at: now.clone() }).await?;
-        let existing: Option<ExistingPlaybackSession> = db::table("playback_sessions")
-            .select(["id", "session_id", "media_version"])
-            .filter(col("user_id").eq(viewer.user_id)).filter(col("device_token_id").eq(viewer.sanctum_token_id))
-            .filter(col("profile_id").eq(profile_id)).filter(col("content_id").eq(content_id))
-            .filter(col("content_type").eq(content_type)).filter(col("ended_at").is_null())
-            .filter(col("expires_at").gt(now.clone())).lock_for_update().first().await?;
-        if let Some(existing) = existing {
-            if existing.media_version.as_deref().is_some_and(|version| version != media_version) {
-                db::table("playback_sessions").filter(col("id").eq(existing.id))
-                    .update(db::values! { ended_at: now.clone(), updated_at: now.clone() }).await?;
-            } else {
-                db::table("playback_sessions").filter(col("id").eq(existing.id))
-                    .update(db::values! { last_heartbeat_at: now.clone(), expires_at: expires_at.clone(), media_version: media_version.clone(), updated_at: now.clone() }).await?;
-                return Ok(Some(existing.session_id));
-            }
-        }
-        let plan: Option<PlaybackSubscriptionLimit> = db::table("subscriptions").select(["plan_type"])
-            .filter(col("user_id").eq(viewer.user_id)).filter(col("status").is_in(["active", "scheduled"]))
-            .filter(db::raw!("(start_date IS NULL OR start_date <= CURRENT_TIMESTAMP)"))
-            .filter(db::raw!("(end_date IS NULL OR end_date > CURRENT_TIMESTAMP)"))
-            .filter(col("deleted_at").is_null()).order_by(col("id").desc()).first().await?;
-        let limit = stream_limit(plan.and_then(|row| row.plan_type)).unwrap_or(1).clamp(1, 10);
-        let active: u64 = db::table("playback_sessions").filter(col("user_id").eq(viewer.user_id))
-            .filter(col("ended_at").is_null()).filter(col("expires_at").gt(now.clone())).count().await?;
-        if active >= limit as u64 { return Ok(None); }
-        let session_id = Uuid::new_v4().to_string();
-        db::table("playback_sessions").insert(db::values! {
-            session_id: session_id.clone(), user_id: viewer.user_id, device_token_id: viewer.sanctum_token_id,
-            profile_id: profile_id, content_id: content_id.to_owned(), content_type: content_type.to_owned(),
-            media_version: media_version.clone(), viewer_key: format!("user:{}", viewer.user_id),
-            last_heartbeat_at: now.clone(), expires_at: expires_at.clone(), ended_at: Option::<String>::None,
-            created_at: now.clone(), updated_at: now.clone(),
-        }).await?;
-        Ok(Some(session_id))
-    }).await?;
+    let subtitles = if matches!(content_type, "movie" | "tvshow") {
+        crate::http::handlers::content_details::load_subtitles(content_id).await?
+    } else {
+        Vec::new()
+    };
+    let session = session_repository::start(
+        viewer.user_id, viewer.sanctum_token_id, profile_id, content_id, content_type,
+        media_version.clone(), now, expires_at,
+    ).await?;
     let Some(session_id) = session else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
@@ -377,7 +336,7 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
             (signed_bunny_manifest_url(&request, asset_id, &session_id)?, "HLS")
         } else {
             (
-                signed_playback_media_url(&request, asset_id, requested_format, &session_id)?,
+                signed_playback_media_url(&request, asset_id, requested_format, &session_id, license.is_some())?,
                 if requested_format == "dash" { "DASH" } else { "HLS" },
             )
         }
@@ -391,12 +350,16 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
         (url, "HLS")
     };
     let qualities = json!([{ "quality": "Auto", "url_type": url_type, "url": url }]);
-    let drm = json!({ "enabled": false, "provider": null, "license_url": null, "certificate_url": null,
-        "drm_systems": { "widevine": false, "fairplay": false, "playready": false } });
+    let drm = if let Some(config) = license {
+        config.issue(viewer.user_id, content_type, content_id, &session_id)?
+    } else {
+        json!({ "enabled": false, "provider": null, "license_url": null, "certificate_url": null,
+        "drm_systems": { "widevine": false, "fairplay": false, "playready": false } })
+    };
     Ok(Json(json!({ "status": true, "message": "Playback authorized.", "data": {
         "content_id": content_id, "content_type": content_type, "profile_id": profile_id,
         "media_version": media_version, "playback_session": { "session_id": session_id, "expires_at": expires_response, "media_version": media_version, "viewer_key": format!("user:{}", viewer.user_id), "media_url": url },
-        "video_qualities": qualities, "drm": drm
+        "video_qualities": qualities, "subtitles": subtitles, "drm": drm
     }})).into_response())
 }
 
@@ -557,9 +520,13 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
     let expires_at = expires.format("%Y-%m-%d %H:%M:%S").to_string();
     let expires_response = expires.to_string();
 
+    let mut license = None;
+    if content.media_asset_id.is_none() && drm::required(false, content.access.as_deref()) {
+        return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected media is unavailable."));
+    }
     let media_url = if let Some(asset_id) = content.media_asset_id {
         let Some(asset) = db::table("media_assets")
-            .select(["status", "quality_status", "processing_provider", "drm_required"])
+            .select(["status", "quality_status", "processing_provider", "drm_required", "CAST(metadata AS CHAR) as metadata"])
             .filter(col("id").eq(asset_id))
             .filter(col("deleted_at").is_null())
             .first::<PlaybackAsset>()
@@ -587,11 +554,11 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
                 "Bunny playback authorization is not configured.",
             ));
         }
-        if asset.drm_required.unwrap_or_default() != 0 {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Commercial DRM playback renewal is not configured in the Rust service.",
-            ));
+        if drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref()) {
+            license = drm::Widevine::configured(asset.metadata.as_deref(), format, asset.processing_provider.as_deref());
+            if license.is_none() {
+                return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected packaging or license configuration unavailable."));
+            }
         }
         if asset
             .processing_provider
@@ -600,7 +567,7 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         {
             Some(signed_bunny_manifest_url(&request, asset_id, &session_id)?)
         } else {
-            Some(signed_playback_media_url(&request, asset_id, format, &session_id)?)
+            Some(signed_playback_media_url(&request, asset_id, format, &session_id, license.is_some())?)
         }
     } else {
         legacy_playback_source(&session.content_id, &session.content_type).await?
@@ -632,12 +599,14 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         ));
     }
 
+    let renewal = license.map(|config| config.issue(viewer.user_id, &session.content_type, &session.content_id, &session_id)).transpose()?;
     Ok(Json(json!({
         "status": true,
         "message": "Playback session refreshed.",
         "data": {
             "expires_at": expires_response,
             "media_url": media_url,
+            "drm": renewal,
         }
     }))
     .into_response())
@@ -858,6 +827,7 @@ fn signed_playback_media_url(
     asset_id: i64,
     format: &str,
     session_id: &str,
+    protected: bool,
 ) -> laravel::Result<String> {
     let key = std::env::var("APP_KEY")
         .ok()
@@ -878,7 +848,9 @@ fn signed_playback_media_url(
         .map_err(|_| laravel::Error::msg("The system clock is unavailable."))?
         .as_secs();
     let expires = now + 110;
-    let file = if format == "dash" {
+    let file = if protected {
+        "drm_master.m3u8"
+    } else if format == "dash" {
         "manifest.mpd"
     } else {
         "master.m3u8"
@@ -1095,7 +1067,7 @@ fn valid_verified_ppv_payment(payment: VerifiedPpvPayment) -> bool {
         && metadata
             .get("status")
             .and_then(Value::as_str)
-            .is_none_or(|status| !matches!(status, "refunded" | "risk_rejected"))
+            .is_none_or(|status| !matches!(status, "refunded" | "risk_rejected" | "risk_held"))
 }
 
 /// End only the session owned by the authenticated account and exact device token.

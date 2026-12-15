@@ -149,3 +149,37 @@ API's administrative credentials.
   media operations remain PHP-owned. Customer playback authorization and PPV
   verification are implemented in Rust against shared account/payment state.
 - Laravel Rust is pinned to `0.3.0` while it is pre-1.0.
+
+## Playback deployment and verification
+
+The customer API authorizes playback and renewals. The existing Laravel
+license endpoint remains responsible for the device and provider checks.
+The web player currently supports **Widevine HLS** with a protected
+`drm_master.m3u8` in private storage. Set the asset metadata fields
+`drm.protected=true` and `drm.manifest=drm_master.m3u8` only after encrypted
+packaging is complete. Unsupported protected packages are rejected.
+
+- Set `MEDIA_DRM_PROVIDER=widevine` and the same private `MEDIA_DRM_SECRET`
+  on Rust and Laravel. Configure the provider URL and allowed hosts in Laravel.
+  Keep secrets out of client builds. Set the same `MEDIA_DRM_POLICY` on both
+  servers. Supported values are `explicit`, `paid_only` and `always`.
+- On Rust, set `DRM_PUBLIC_LICENSE_URL` to the HTTPS gateway URL ending in
+  `/api/v3/playback/drm-license`. Route that POST to Laravel. On Next.js, set
+  the server-only `DRM_LICENSE_API_BASE` to the trusted Laravel API base
+  including `/api`. The web proxy sends binary challenges with the session
+  cookie converted to a bearer credential. It does not follow license redirects.
+- Non-DRM local DASH requires static SegmentList manifests with explicit
+  relative MP4 initialization and M4S or MP4 media paths. SegmentTemplate
+  and BaseURL packages are unsupported. For a capped plan the manifest
+  must contain resolution metadata and fit the cap. Use HLS for adaptive
+  variant filtering.
+- Playback responses include movie and show subtitles. The session analytics
+  metric uses client heartbeat samples. It can be null without telemetry.
+  Do not use client reports as proof of royalty entitlement.
+
+Run `node --test apps/web/tests/customer-api.test.mjs` at the repository root,
+`cargo test` here and `flutter test test/customer_playback_contract_test.dart`
+in apps/mobile. Before enabling protected titles, exercise a real encrypted
+fixture through license issuance and renewal with the staging broker.
+Verify a refunded SSLCOMMERZ sandbox transaction does not return a successful
+purchase on replay. Stripe mobile payment intents remain retired (HTTP 410).

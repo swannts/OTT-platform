@@ -56,6 +56,7 @@ class PlaybackAuthorization {
   final String mediaVersion;
   final String? mediaUrl;
   final List<Map<String, dynamic>> videoQualities;
+  final List<Map<String, dynamic>> subtitles;
   final DrmConfig? drm;
 
   const PlaybackAuthorization({
@@ -64,6 +65,7 @@ class PlaybackAuthorization {
     this.mediaVersion = 'v1',
     required this.videoQualities,
     this.mediaUrl,
+    this.subtitles = const [],
     this.drm,
   });
 
@@ -85,6 +87,7 @@ class PlaybackAuthorization {
       throw const FormatException(
           'Playback authorization response is incomplete.');
     }
+    final tracks = json['subtitles'] ?? json['subtitle_info'] ?? json['tracks'];
     final rawDrm = json['drm'] is Map
         ? Map<String, dynamic>.from(json['drm'] as Map)
         : null;
@@ -100,6 +103,13 @@ class PlaybackAuthorization {
           ? session['media_url'] as String
           : null,
       videoQualities: qualities,
+      subtitles: tracks is List
+          ? tracks.whereType<Map>().map((track) => Map<String, dynamic>.from(track))
+              .where((track) {
+                final source = track['src'] ?? track['subtitle_file'] ?? track['url'];
+                return source is String && source.trim().isNotEmpty;
+              }).toList(growable: false)
+          : const [],
       drm: rawDrm != null ? DrmConfig.fromJson(rawDrm) : null,
     );
   }

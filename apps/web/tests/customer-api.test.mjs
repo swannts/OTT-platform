@@ -83,3 +83,67 @@ test('Flutter versioned endpoints resolve to Rust routes', () => {
     assert.ok(routes.includes('.post("/v3/playback/sessions/{session_id}/' + action + '"'));
   }
 });
+
+// Run the real client methods with a deterministic HTTP transport and browser profile.
+async function customerClient(reply) {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+  const source = stripTypeScriptTypes(web.slice(web.indexOf('class ApiClient'))).replace(/^export /gm, '');
+  const requests = [];
+  const api = runInNewContext(source + '\napi;', {
+    Headers, FormData, ApiRequestError: Error,
+    window: { localStorage: { getItem: () => '17' } },
+    apiHttpClient: { request: async ({ url, method, data }) => {
+      requests.push({ url, method, body: JSON.parse(data) });
+      return { data: reply };
+    } },
+  });
+  return { api, requests };
+}
+
+test('playback serializes Rust input types and returns subtitles and quality', async () => {
+  const { api, requests } = await customerClient({ status: true, data: {
+    playback_session: { session_id: 's1', media_version: 'asset:42' },
+    video_qualities: [{ url_type: 'HLS', quality: 'Auto', url: 'master.m3u8' }],
+    subtitles: [{ subtitle_file: 'bn.vtt' }],
+  } });
+  const details = await api.getPlaybackDetails(42, 'movie');
+  assert.deepEqual(requests[0].body, { id: '42', type: 'movie', profile_id: 17 });
+  assert.equal(details.subtitles[0].subtitle_file, 'bn.vtt');
+  assert.equal(details.video_qualities[0].quality, 'Auto');
+  assert.equal(details.media_version, 'asset:42');
+});
+
+test('subscription and rental verification serialize SSLCOMMERZ identifiers', async () => {
+  const { api, requests } = await customerClient({ status: true, data: {
+    subscription: { id: 3 }, ppv: { id: 4 },
+  } });
+  const params = { gateway: 'sslcommerz', tran_id: 'order-42', val_id: 'validation' };
+  assert.equal((await api.verifySubscriptionPayment(params)).subscription.id, 3);
+  assert.equal((await api.verifyPayPerViewPayment(params.gateway, params.tran_id, params.val_id)).ppv.id, 4);
+  for (const request of requests) assert.deepEqual(request.body, params);
+});
+
+test('empty and rejected verification responses cannot mark a purchase as paid', async () => {
+  for (const reply of [{status: true, data: {}}, {status: false, message: 'Refunded'}]) {
+    const { api } = await customerClient(reply);
+    await assert.rejects(api.verifySubscriptionPayment({ gateway: 'sslcommerz', tran_id: '42' }));
+    await assert.rejects(api.verifyPayPerViewPayment('sslcommerz', '42'));
+  }
+});
+
+test('every Flutter endpoint constant has a matching Rust route or dynamic prefix', async () => {
+  const { readdirSync } = await import('node:fs');
+  const base = new URL('../../customer-api-rust/src/modules/', import.meta.url);
+  const rustPaths = readdirSync(base, { recursive: true })
+    .filter(file => file.endsWith('routes.rs'))
+    .flatMap(file => Array.from(readFileSync(new URL(file, base), 'utf8')
+      .matchAll(/\.(?:get|post|patch|put|delete)\(\s*"\/([^"]+)"/g), m => m[1]));
+  const constants = Array.from(endpoints.split('class ApiRequestKeys')[0]
+    .matchAll(/static const String \w+ = '([^']+)'/g), m => m[1]);
+  assert.ok(constants.length >= 88);
+  for (const path of constants) {
+    assert.ok(rustPaths.some(route => [path, 'v3/' + path].some(candidate =>
+      route === candidate || route.startsWith(candidate + '/{'))), path);
+  }
+});

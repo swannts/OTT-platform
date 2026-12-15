@@ -74,6 +74,7 @@ export default function VideoPlayer({
   const playbackStartTimeRef = useRef<number | null>(null);
   const lastRebufferReportedAtRef = useRef(0);
   const bufferingStartedAtRef = useRef<number | null>(null);
+  const [renewedDrm, setRenewedDrm] = useState<{ id: string; config: DrmConfig } | null>(null);
   const clock = useRef(watchClock());
   const formatRef = useRef(manifestFormat(selectedQualityType, selectedQualityUrl));
   useEffect(() => {
@@ -283,6 +284,7 @@ export default function VideoPlayer({
         const refreshed = await api.heartbeatPlaybackSession(playbackSessionId, format);
         if (closed) return;
         failures = 0;
+        if (refreshed.drm) setRenewedDrm({ id: playbackSessionId, config: refreshed.drm });
         if (format === formatRef.current && refreshed.media_url && refreshed.media_url !== selectedQualityUrlRef.current) {
           selectedQualityUrlRef.current = refreshed.media_url;
           setResumeTime(currentTimeRef.current);
@@ -406,7 +408,7 @@ export default function VideoPlayer({
         qualities={qualities}
         subtitles={subtitles}
         tracks={tracks}
-        drm={drm}
+        drm={renewedDrm && renewedDrm.id === playbackSessionId ? renewedDrm.config : drm}
         initialTime={resumeTime}
         isQualitySwitch={isQualitySwitch}
         poster={poster}
