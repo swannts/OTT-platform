@@ -163,7 +163,7 @@ class CheckoutPricingService
         ];
     }
 
-    public function resolveContentModel(string $type, int $id): ?object
+    public function resolveContentModel(string $type, int|string $id): ?object
     {
         return match ($type) {
             'movie', 'tvshow' => Entertainment::find($id),

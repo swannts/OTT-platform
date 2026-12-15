@@ -17,7 +17,7 @@ class ProcessPayPerViewPaymentRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'movie_id' => 'required|integer',
+            'movie_id' => ['required', 'string', 'max:64'],
             'type' => 'required|string|in:movie,tvshow,video,episode',
             'payment_method' => 'required|string|in:sslcommerz,free',
         ];

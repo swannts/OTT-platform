@@ -199,7 +199,7 @@ class SslcommerzValidationService
             if ($row->gateway !== 'sslcommerz' || (string) $row->provider_reference !== $tranId
                 || (int) $row->user_id !== (int) $payment->user_id
                 || (string) $row->purchase_type !== (string) $payment->purchase_type
-                || (int) $row->purchase_id !== (int) $payment->purchase_id
+                || (string) $row->purchase_id !== (string) $payment->purchase_id
                 || (int) $row->amount_minor !== (int) $payment->amount_minor
                 || strtoupper((string) $row->currency) !== strtoupper((string) $payment->currency)
                 || (string) ($row->bank_tran_id ?? '') !== (string) ($payment->bank_tran_id ?? '')
@@ -247,7 +247,7 @@ class SslcommerzValidationService
                 $tranId,
                 (int) $row->user_id,
                 (string) $row->purchase_type,
-                (int) $row->purchase_id,
+                (string) $row->purchase_id,
                 (int) $row->amount_minor,
                 strtoupper((string) $row->currency),
                 ! empty($updatedMeta['promotion_id']) ? (int) $updatedMeta['promotion_id'] : null,

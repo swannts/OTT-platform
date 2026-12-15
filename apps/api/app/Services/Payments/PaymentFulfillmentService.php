@@ -30,7 +30,7 @@ class PaymentFulfillmentService
         string $providerReference,
         int $userId,
         string $purchaseType,
-        int $purchaseId,
+        int|string $purchaseId,
         int $amountMinor,
         string $currency,
         ?int $promotionId = null,
@@ -54,7 +54,7 @@ class PaymentFulfillmentService
                 [
                     'user_id' => $userId,
                     'purchase_type' => $purchaseType,
-                    'purchase_id' => $purchaseId,
+                    'purchase_id' => (string) $purchaseId,
                     'amount_minor' => $amountMinor,
                     'currency' => strtoupper($currency),
                 ]
@@ -63,7 +63,7 @@ class PaymentFulfillmentService
 
             if ((int) $receipt->user_id !== $userId
                 || $receipt->purchase_type !== $purchaseType
-                || (int) $receipt->purchase_id !== $purchaseId
+                || (string) $receipt->purchase_id !== (string) $purchaseId
                 || (int) $receipt->amount_minor !== $amountMinor
                 || strtoupper((string) $receipt->currency) !== strtoupper($currency)) {
                 throw new RuntimeException('Provider transaction was already associated with a different purchase.');
@@ -85,7 +85,7 @@ class PaymentFulfillmentService
 
             $amount = $amountMinor / $this->checkoutPricing->currencyMultiplier($currency, $gateway);
             if ($purchaseType === 'subscription') {
-                $plan = Plan::where('id', $purchaseId)->where('status', 1)->firstOrFail();
+                $plan = Plan::where('id', (int) $purchaseId)->where('status', 1)->firstOrFail();
                 $fulfillment = $this->activateUserSubscription(
                     $userId,
                     $plan,
@@ -364,7 +364,7 @@ class PaymentFulfillmentService
                 (string) $locked->provider_reference,
                 (int) $locked->user_id,
                 (string) $locked->purchase_type,
-                (int) $locked->purchase_id,
+                (string) $locked->purchase_id,
                 (int) $locked->amount_minor,
                 strtoupper((string) $locked->currency),
                 ! empty($meta['promotion_id']) ? (int) $meta['promotion_id'] : null,

@@ -17,7 +17,7 @@ class CalculatePayPerViewPriceRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'movie_id' => 'required|integer',
+            'movie_id' => ['required', 'string', 'max:64'],
             'type' => 'required|string|in:movie,tvshow,video,episode,season',
             'coupon_code' => 'nullable|string',
         ];
