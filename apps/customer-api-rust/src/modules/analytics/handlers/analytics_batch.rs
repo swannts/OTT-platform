@@ -1,4 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use crate::modules::analytics::{
+    events::{AnalyticsEvent, parse_event, is_allowed_event, is_uuid},
+    content_repository::load_content_durations,
+    audience_repository::{self, PlaybackSession, Audience},
+};
+#[cfg(test)]
+use crate::modules::analytics::content_repository::parse_duration;
 use std::str::FromStr;
 
 use jiff::{
@@ -6,7 +12,7 @@ use jiff::{
     civil::DateTime,
     tz::{AmbiguousOffset, TimeZone},
 };
-use laravel::db::{self, col};
+use laravel::db;
 use laravel::http::StatusCode;
 use laravel::prelude::*;
 use regex::Regex;
@@ -34,29 +40,6 @@ const PLAYBACK_EVENTS_REQUIRING_SESSION: &[&str] = &[
 struct AnalyticsBatchInput {
     analytics_consent: Option<Value>,
     events: Option<Vec<Value>>,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackSession {
-    user_id: Option<i64>,
-    profile_id: Option<i64>,
-    content_id: String,
-    content_type: String,
-    viewer_key: Option<String>,
-    media_version: Option<String>,
-    created_at: Option<String>,
-    ended_at: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct ConsentRecord {
-    consented: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-struct DurationRecord {
-    id: String,
-    duration: Option<String>,
 }
 
 /// Ingest a bounded client event batch using the PHP service's validation and ownership rules.
@@ -107,13 +90,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         })));
     }
     if let Some(user_id) = actor {
-        let consent: Option<ConsentRecord> = db::table("marketing_consents")
-            .select(["consented"])
-            .filter(col("user_id").eq(user_id))
-            .filter(col("channel").eq("analytics"))
-            .first()
-            .await?;
-        if consent.is_some_and(|consent| consent.consented.unwrap_or(0) == 0) {
+        if audience_repository::consent_blocked(user_id).await? {
             return Ok(accepted_response(json!({
                 "accepted": 0,
                 "deduplicated": 0,
@@ -123,62 +100,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         }
     }
 
-    let profile_ids: HashSet<i64> = if let Some(user_id) = actor {
-        db::table("user_multi_profiles")
-            .select(["id"])
-            .filter(col("user_id").eq(user_id))
-            .filter(col("deleted_at").is_null())
-            .get::<IdRecord>()
-            .await?
-            .into_iter()
-            .filter_map(|record| record.id.parse::<i64>().ok())
-            .collect()
-    } else {
-        HashSet::new()
-    };
-
-    let session_ids: Vec<String> = parsed
-        .iter()
-        .filter_map(|event| event.playback_session_id.clone())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let sessions: HashMap<String, PlaybackSession> = if session_ids.is_empty() {
-        HashMap::new()
-    } else {
-        db::table("playback_sessions")
-            .select([
-                "session_id",
-                "user_id",
-                "profile_id",
-                "content_id",
-                "content_type",
-                "viewer_key",
-                "media_version",
-                "created_at",
-                "ended_at",
-            ])
-            .filter(col("session_id").is_in(&session_ids))
-            .get::<PlaybackSessionRecord>()
-            .await?
-            .into_iter()
-            .map(|row| {
-                (
-                    row.session_id,
-                    PlaybackSession {
-                        user_id: row.user_id,
-                        profile_id: row.profile_id,
-                        content_id: row.content_id,
-                        content_type: row.content_type,
-                        viewer_key: row.viewer_key,
-                        media_version: row.media_version,
-                        created_at: row.created_at,
-                        ended_at: row.ended_at,
-                    },
-                )
-            })
-            .collect()
-    };
+    let Audience { profile_ids, sessions } = audience_repository::load(actor, &parsed).await?;
     let durations = load_content_durations(&parsed).await?;
     let now = laravel::now();
     let now_ts = now.timestamp().as_second();
@@ -359,288 +281,6 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     })))
 }
 
-#[derive(db::FromRow)]
-struct IdRecord {
-    id: String,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackSessionRecord {
-    session_id: String,
-    user_id: Option<i64>,
-    profile_id: Option<i64>,
-    content_id: String,
-    content_type: String,
-    viewer_key: Option<String>,
-    media_version: Option<String>,
-    created_at: Option<String>,
-    ended_at: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-struct AnalyticsEvent {
-    event_id: String,
-    schema_version: String,
-    category: String,
-    event_type: String,
-    occurred_at: i64,
-    app_id: String,
-    app_version: Option<String>,
-    viewer_key: String,
-    profile_id: Option<i64>,
-    playback_session_id: Option<String>,
-    content_type: Option<String>,
-    content_id: Option<String>,
-    media_version: Option<String>,
-    device_class: Option<String>,
-    os_name: Option<String>,
-    browser_name: Option<String>,
-    country_code: Option<String>,
-    division_name: Option<String>,
-    search_query: Option<String>,
-    search_results_count: Option<i64>,
-    position_seconds: Option<i64>,
-    sequence_number: Option<i64>,
-    watched_seconds: Option<i64>,
-    buffer_ms: Option<i64>,
-    bitrate_kbps: Option<i64>,
-    resolution: Option<String>,
-    metadata: Option<Value>,
-}
-
-fn parse_event(value: &Value) -> Option<AnalyticsEvent> {
-    let event = value.as_object()?;
-    let event_id = string(event, "event_id")?;
-    let category = string(event, "event_category")?;
-    let event_type = string(event, "event_type")?;
-    let occurred = string(event, "occurred_at")?;
-    let viewer_key = string(event, "viewer_key")?;
-    if !is_uuid(&event_id)
-        || !matches!(category.as_str(), "content" | "playback" | "search" | "advertising")
-        || event_type.is_empty()
-        || event_type.len() > 48
-        || viewer_key.is_empty()
-        || viewer_key.len() > 128
-    {
-        return None;
-    }
-    if event.get("schema_version").is_some_and(Value::is_null) || event.get("app_id").is_some_and(Value::is_null) {
-        return None;
-    }
-    let occurred_at = Timestamp::from_str(&occurred).ok()?.as_second();
-    let optional_string = |key: &str, max: usize| -> Option<Option<String>> {
-        match event.get(key) {
-            None | Some(Value::Null) => Some(None),
-            Some(value) => {
-                let value = value.as_str()?;
-                (value.len() <= max).then(|| Some(value.to_owned()))
-            }
-        }
-    };
-    let app_id = optional_string("app_id", 32)?.unwrap_or_else(|| "web".into());
-    if !matches!(app_id.as_str(), "web" | "mobile" | "tv" | "admin") {
-        return None;
-    }
-    let content_id = match event.get("content_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) if value.is_empty() => None,
-        Some(Value::String(value)) if value.len() <= 64 => Some(value.clone()),
-        _ => return None,
-    };
-    let content_type = optional_string("content_type", 24)?;
-    if content_type.as_deref().is_some_and(|value| {
-        !matches!(
-            value,
-            "movie" | "tvshow" | "season" | "episode" | "video" | "livetv" | "trailer" | "clip"
-        )
-    }) {
-        return None;
-    }
-    let profile_id = optional_integer(event, "profile_id", 1, i64::MAX)?;
-    let playback_session_id = optional_string("playback_session_id", 36)?;
-    if playback_session_id.as_deref().is_some_and(|value| !is_uuid(value)) {
-        return None;
-    }
-    let country_code = optional_string("country_code", 2)?;
-    if country_code.as_deref().is_some_and(|value| value.len() != 2) {
-        return None;
-    }
-    let metadata = match event.get("metadata") {
-        None | Some(Value::Null) => None,
-        Some(value @ Value::Object(_)) | Some(value @ Value::Array(_)) => Some(value.clone()),
-        _ => return None,
-    };
-    Some(AnalyticsEvent {
-        event_id,
-        schema_version: optional_string("schema_version", 16)?.unwrap_or_else(|| "1.0".into()),
-        category,
-        event_type,
-        occurred_at,
-        app_id,
-        app_version: optional_string("app_version", 32)?,
-        viewer_key,
-        profile_id,
-        playback_session_id,
-        content_type,
-        content_id,
-        media_version: optional_string("media_version", 64)?,
-        device_class: optional_string("device_class", 32)?,
-        os_name: optional_string("os_name", 32)?,
-        browser_name: optional_string("browser_name", 32)?,
-        country_code: country_code.map(|value| value.to_ascii_uppercase()),
-        division_name: optional_string("division_name", 64)?,
-        search_query: optional_string("search_query", 160)?,
-        search_results_count: optional_integer(event, "search_results_count", 0, i64::MAX)?,
-        position_seconds: optional_integer(event, "position_seconds", 0, i64::MAX)?,
-        sequence_number: optional_integer(event, "sequence_number", 0, i64::MAX)?,
-        watched_seconds: optional_integer(event, "watched_seconds", 0, 300)?,
-        buffer_ms: optional_integer(event, "buffer_ms", 0, i64::MAX)?,
-        bitrate_kbps: optional_integer(event, "bitrate_kbps", 0, i64::MAX)?,
-        resolution: optional_string("resolution", 24)?,
-        metadata,
-    })
-}
-
-fn string(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
-    object.get(key)?.as_str().map(str::to_owned)
-}
-
-fn optional_integer(
-    object: &serde_json::Map<String, Value>,
-    key: &str,
-    minimum: i64,
-    maximum: i64,
-) -> Option<Option<i64>> {
-    match object.get(key) {
-        None | Some(Value::Null) => Some(None),
-        Some(value) => {
-            let number = value.as_i64().or_else(|| value.as_str()?.parse().ok())?;
-            (minimum..=maximum).contains(&number).then_some(Some(number))
-        }
-    }
-}
-
-fn is_allowed_event(category: &str, event_type: &str) -> bool {
-    match category {
-        "content" => matches!(
-            event_type,
-            "content_impression"
-                | "content_clicked"
-                | "content_detail_viewed"
-                | "content_watchlisted"
-                | "content_favorited"
-                | "recommendation_impression"
-                | "recommendation_clicked"
-        ),
-        "playback" => matches!(
-            event_type,
-            "playback_requested"
-                | "playback_started"
-                | "playback_heartbeat"
-                | "playback_paused"
-                | "playback_resumed"
-                | "playback_seeked"
-                | "playback_buffering_started"
-                | "playback_buffering_ended"
-                | "playback_quality_changed"
-                | "playback_completed"
-                | "playback_ended"
-                | "playback_error"
-        ),
-        "search" => event_type == "search_performed",
-        "advertising" => matches!(
-            event_type,
-            "advertisement_requested"
-                | "advertisement_delivery_authorized"
-                | "advertisement_impression"
-                | "advertisement_clicked"
-                | "advertisement_completed"
-                | "advertisement_skipped"
-        ),
-        _ => false,
-    }
-}
-
-async fn load_content_durations(events: &[AnalyticsEvent]) -> laravel::Result<HashMap<String, Option<i64>>> {
-    let mut ids_by_type: HashMap<&str, HashSet<String>> = HashMap::new();
-    for event in events {
-        if let (Some(kind), Some(id)) = (event.content_type.as_deref(), event.content_id.as_deref()) {
-            ids_by_type.entry(kind).or_default().insert(id.to_owned());
-        }
-    }
-    let mut durations = HashMap::new();
-    let entertainment_ids: Vec<String> = ["movie", "tvshow", "trailer", "clip"]
-        .iter()
-        .flat_map(|kind| ids_by_type.get(kind).into_iter().flatten().cloned())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    if !entertainment_ids.is_empty() {
-        let records: Vec<DurationRecord> = db::table("entertainments")
-            .select(["id", "duration"])
-            .filter(col("id").is_in(&entertainment_ids))
-            .filter(col("deleted_at").is_null())
-            .get()
-            .await?;
-        for record in records {
-            for kind in ["movie", "tvshow", "trailer", "clip"] {
-                durations.insert(
-                    format!("{kind}:{}", record.id),
-                    parse_duration(record.duration.as_deref()),
-                );
-            }
-        }
-    }
-    for (kind, table) in [("episode", "episodes"), ("video", "videos")] {
-        let ids: Vec<String> = ids_by_type.get(kind).into_iter().flatten().cloned().collect();
-        if !ids.is_empty() {
-            let records: Vec<DurationRecord> = db::table(table)
-                .select(["id", "duration"])
-                .filter(col("id").is_in(&ids))
-                .filter(col("deleted_at").is_null())
-                .get()
-                .await?;
-            for record in records {
-                durations.insert(
-                    format!("{kind}:{}", record.id),
-                    parse_duration(record.duration.as_deref()),
-                );
-            }
-        }
-    }
-    for (kind, table) in [("livetv", "live_tv_channel"), ("season", "seasons")] {
-        let ids: Vec<String> = ids_by_type.get(kind).into_iter().flatten().cloned().collect();
-        if !ids.is_empty() {
-            let records: Vec<IdRecord> = db::table(table)
-                .select(["id"])
-                .filter(col("id").is_in(&ids))
-                .filter(col("deleted_at").is_null())
-                .get()
-                .await?;
-            for record in records {
-                durations.insert(format!("{kind}:{}", record.id), None);
-            }
-        }
-    }
-    Ok(durations)
-}
-
-fn parse_duration(value: Option<&str>) -> Option<i64> {
-    let value = value?.trim();
-    if value.is_empty() {
-        return None;
-    }
-    if let Ok(seconds) = value.parse::<i64>() {
-        return (seconds > 0).then_some(if seconds > 600 { seconds } else { seconds * 60 });
-    }
-    let parts: Vec<i64> = value.split(':').map(str::parse).collect::<Result<_, _>>().ok()?;
-    match parts.as_slice() {
-        [hours, minutes, seconds] => Some(hours * 3600 + minutes * 60 + seconds),
-        [minutes, seconds] => Some(minutes * 60 + seconds),
-        _ => None,
-    }
-}
-
 fn resolve_anonymous_viewer_key(raw: &str) -> Option<String> {
     let secret = std::env::var("APP_KEY").ok().filter(|value| !value.trim().is_empty())?;
     resolve_anonymous_viewer_key_with_secret(raw, &secret, laravel::now().timestamp().as_second())
@@ -788,15 +428,6 @@ fn parse_env_boolean(value: &str) -> Option<bool> {
         "1" | "true" | "on" | "yes" => Some(true),
         _ => None,
     }
-}
-
-fn is_uuid(value: &str) -> bool {
-    value.len() == 36
-        && Uuid::parse_str(value).is_ok()
-        && value.bytes().enumerate().all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
 }
 
 fn validation_error(field: &str, message: &str) -> Response {

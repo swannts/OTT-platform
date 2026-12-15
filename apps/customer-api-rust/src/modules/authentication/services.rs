@@ -1,5 +1,3 @@
-use laravel::prelude::Request;
-
 use super::{
     contracts::CustomerAuthRepository,
     models::{CustomerManagementSession, CustomerViewer},
@@ -16,11 +14,11 @@ impl<R: CustomerAuthRepository> CustomerAuthenticationService<R> {
 
     pub(crate) async fn resolve_customer_viewer(
         &self,
-        request: &Request,
+        authorization: Option<&str>,
     ) -> laravel::Result<Option<CustomerViewer>> {
         let Some(identity) = self
             .repository
-            .find_token_identity(request.header("authorization"))
+            .find_token_identity(authorization)
             .await?
         else {
             return Ok(None);
@@ -49,11 +47,11 @@ impl<R: CustomerAuthRepository> CustomerAuthenticationService<R> {
 
     pub(crate) async fn resolve_authenticated_customer(
         &self,
-        request: &Request,
+        authorization: Option<&str>,
     ) -> laravel::Result<Option<i64>> {
         let Some(identity) = self
             .repository
-            .find_token_identity(request.header("authorization"))
+            .find_token_identity(authorization)
             .await?
         else {
             return Ok(None);
@@ -65,11 +63,11 @@ impl<R: CustomerAuthRepository> CustomerAuthenticationService<R> {
 
     pub(crate) async fn resolve_device_management_session(
         &self,
-        request: &Request,
+        authorization: Option<&str>,
     ) -> laravel::Result<Option<CustomerManagementSession>> {
         let Some(identity) = self
             .repository
-            .find_token_identity(request.header("authorization"))
+            .find_token_identity(authorization)
             .await?
         else {
             return Ok(None);
@@ -123,5 +121,47 @@ mod tests {
         assert!(!has_device_management_ability(Some(r#"["profile:read"]"#)));
         assert!(!has_device_management_ability(Some("invalid")));
         assert!(!has_device_management_ability(None));
+    }
+
+    use super::{CustomerAuthenticationService, CustomerAuthRepository};
+    use crate::modules::authentication::contracts::AuthenticatedToken;
+
+    struct DeviceFixture(Option<Option<i64>>);
+
+    impl CustomerAuthRepository for DeviceFixture {
+        async fn find_token_identity(
+            &self,
+            authorization: Option<&str>,
+        ) -> laravel::Result<Option<AuthenticatedToken>> {
+            assert_eq!(authorization, Some("Bearer fixture"));
+            Ok(Some(AuthenticatedToken {
+                token_id: 12,
+                user_id: 34,
+                abilities: Some(r#"["*"]"#.into()),
+                name: "fixture".into(),
+                customer_is_active: true,
+            }))
+        }
+
+        async fn find_device_profile(
+            &self,
+            user_id: i64,
+            token_id: i64,
+        ) -> laravel::Result<Option<Option<i64>>> {
+            assert_eq!((user_id, token_id), (34, 12));
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn viewer_requires_a_device_but_allows_an_unselected_profile() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        runtime.block_on(async {
+            for device in [None, Some(None), Some(Some(56))] {
+                let service = CustomerAuthenticationService::new(DeviceFixture(device));
+                let viewer = service.resolve_customer_viewer(Some("Bearer fixture")).await.unwrap();
+                assert_eq!(viewer.map(|v| v.active_profile_id), device);
+            }
+        });
     }
 }

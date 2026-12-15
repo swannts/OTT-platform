@@ -1,3 +1,4 @@
+use crate::modules::catalog::subtitles::load_subtitles;
 use laravel::db::{self, col};
 use laravel::http::StatusCode;
 use laravel::prelude::*;
@@ -214,35 +215,6 @@ async fn load_cast(content_id: &str, person_type: &str) -> laravel::Result<Vec<V
                 "name": person.name,
                 "profile_image": public_asset_url(person.file_url, "castcrew", "image"),
             })
-        })
-        .collect())
-}
-
-pub(crate) async fn load_subtitles(content_id: &str) -> laravel::Result<Vec<Value>> {
-    #[derive(db::FromRow)]
-    struct SubtitleRecord {
-        id: i64,
-        language: Option<String>,
-        subtitle_file: Option<String>,
-        is_default: i64,
-    }
-    let records: Vec<SubtitleRecord> = db::table("subtitles")
-        .select(["id", "language", "subtitle_file", "is_default"])
-        .filter(col("entertainment_id").eq(content_id))
-        .filter(col("deleted_at").is_null())
-        .order_by(col("is_default").desc())
-        .order_by(col("id").asc())
-        .get()
-        .await?;
-    Ok(records
-        .into_iter()
-        .map(|subtitle| {
-            json!({
-                    "id": subtitle.id,
-                    "language": subtitle.language,
-                    "is_default": subtitle.is_default,
-            "subtitle_file": public_asset_url(subtitle.subtitle_file, "subtitles", "subtitle"),
-                })
         })
         .collect())
 }

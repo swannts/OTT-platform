@@ -1,107 +1,20 @@
+use crate::modules::playback::{
+    access::{playback_content, has_playback_entitlement, legacy_playback_source, license_window_allows, territory_policy_allows},
+    rentals::{start_exact_window, start_ppv_playback_window},
+    media_urls::{signed_playback_media_url, signed_bunny_manifest_url},
+};
+use serde_json::json;
 use crate::modules::playback::{drm, session_repository};
-use hmac::{Hmac, KeyInit, Mac};
-use laravel::db::{self, col};
+use crate::modules::playback::delivery::{self, Unavailable};
 use laravel::http::StatusCode;
 use laravel::prelude::*;
-use serde_json::{Value, json};
-use sha2::Sha256;
-
-
 use crate::modules::authentication::resolve_customer_viewer;
-
-#[derive(db::FromRow)]
-struct PlaybackSession {
-    id: i64,
-    ended_at: Option<String>,
-    content_id: String,
-    content_type: String,
-}
-
-#[derive(db::FromRow)]
-struct DeviceId {
-    id: i64,
-}
 
 #[laravel::input]
 #[derive(Default)]
 struct StartPpvInput {
     entertainment_id: Option<String>,
     entertainment_type: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct PpvWindow {
-    id: i64,
-    first_play_date: Option<String>,
-    view_expiry_date: Option<String>,
-    access_duration: Option<i64>,
-    calculated_expiry: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct PpvTransaction {
-    amount: f64,
-    payment_type: String,
-    transaction_id: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct VerifiedPpvPayment {
-    fulfilled_at: Option<String>,
-    gateway_metadata: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackHeartbeatSession {
-    id: i64,
-    profile_id: i64,
-    content_id: String,
-    content_type: String,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackAccount {
-    status: i64,
-    is_banned: i64,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackProfile {
-    is_child_profile: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-pub(super) struct PlaybackContent {
-    pub(super) media_asset_id: Option<i64>,
-    pub(super) access: Option<String>,
-    pub(super) plan_id: Option<i64>,
-    pub(super) is_restricted: Option<i64>,
-    pub(super) status: i64,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackAsset {
-    status: String,
-    quality_status: Option<String>,
-    processing_provider: Option<String>,
-    drm_required: Option<i64>,
-    metadata: Option<String>,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackPlan {
-    level: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-struct PlaybackSubscription {
-    level: Option<i64>,
-    plan_level: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-struct LegacyPlaybackSource {
-    url: Option<String>,
 }
 
 #[laravel::input]
@@ -154,32 +67,13 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
             "Select this profile on the current device before playback.",
         ));
     }
-    let Some(account) = db::table("users")
-        .select(["status", "is_banned"])
-        .filter(col("id").eq(viewer.user_id))
-        .filter(col("deleted_at").is_null())
-        .first::<PlaybackAccount>()
-        .await?
-    else {
-        return Ok(error_response(
-            StatusCode::FORBIDDEN,
-            "This account is not eligible for playback.",
-        ));
-    };
-    if account.status != 1 || account.is_banned != 0 {
+    if !session_repository::eligible_account(viewer.user_id).await? {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "This account is not eligible for playback.",
         ));
     }
-    let Some(profile) = db::table("user_multi_profiles")
-        .select(["is_child_profile"])
-        .filter(col("id").eq(profile_id))
-        .filter(col("user_id").eq(viewer.user_id))
-        .filter(col("deleted_at").is_null())
-        .first::<PlaybackProfile>()
-        .await?
-    else {
+    let Some(profile) = session_repository::owned_profile(viewer.user_id, profile_id).await? else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "The selected profile is unavailable.",
@@ -236,43 +130,12 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
     }
     let mut bunny_playback = false;
     let media_version = if let Some(asset_id) = content.media_asset_id {
-        let Some(asset) = db::table("media_assets")
-            .select(["status", "quality_status", "processing_provider", "drm_required", "CAST(metadata AS CHAR) as metadata"])
-            .filter(col("id").eq(asset_id))
-            .filter(col("deleted_at").is_null())
-            .first::<PlaybackAsset>()
-            .await?
-        else {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The linked media asset is unavailable.",
-            ));
+        let delivery = match delivery::resolve(asset_id, content.access.as_deref(), requested_format).await? {
+            Ok(delivery) => delivery,
+            Err(reason) => return Ok(delivery_error(reason)),
         };
-        if asset.status != "ready" || asset.quality_status.as_deref() != Some("approved") {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The linked media asset is not ready for protected playback.",
-            ));
-        }
-        if asset
-            .processing_provider
-            .as_deref()
-            .is_some_and(|provider| provider.eq_ignore_ascii_case("bunny"))
-        {
-            bunny_playback = true;
-            if !super::playback_media::bunny_is_configured().await? {
-                return Ok(error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Bunny playback authorization is not configured.",
-                ));
-            }
-        }
-        if drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref()) {
-            license = drm::LicenseConfig::configured(asset.metadata.as_deref(), requested_format, asset.processing_provider.as_deref());
-            if license.is_none() {
-                return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected packaging or license configuration unavailable."));
-            }
-        }
+        license = delivery.license;
+        bunny_playback = delivery.bunny;
         format!("asset:{asset_id}")
     } else {
         let access = content.access.as_deref().unwrap_or("free").to_ascii_lowercase();
@@ -298,7 +161,7 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
     let expires_at = expires.format("%Y-%m-%d %H:%M:%S").to_string();
     let expires_response = expires.to_string();
     let subtitles = if matches!(content_type, "movie" | "tvshow") {
-        crate::http::handlers::content_details::load_subtitles(content_id).await?
+        crate::modules::catalog::subtitles::load_subtitles(content_id).await?
     } else {
         Vec::new()
     };
@@ -317,14 +180,7 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
     if matches!(access.as_str(), "pay-per-view" | "unlock")
         && !start_ppv_playback_window(viewer.user_id, content_id, content_type).await?
     {
-        let ended_at = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-        db::table("playback_sessions")
-            .filter(col("session_id").eq(session_id.as_str()))
-            .filter(col("user_id").eq(viewer.user_id))
-            .filter(col("device_token_id").eq(viewer.sanctum_token_id))
-            .filter(col("ended_at").is_null())
-            .update(db::values! { ended_at: ended_at.clone(), updated_at: ended_at })
-            .await?;
+        session_repository::cancel_start(&session_id, viewer.user_id, viewer.sanctum_token_id).await?;
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "The rental access window expired before playback could start.",
@@ -363,32 +219,6 @@ pub async fn details(request: Request) -> laravel::Result<Response> {
     }})).into_response())
 }
 
-async fn start_ppv_playback_window(user_id: i64, content_id: &str, content_type: &str) -> laravel::Result<bool> {
-    let mut types = vec![content_type.to_owned()];
-    if content_type == "episode" {
-        types.push("tvshow".to_owned());
-    }
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    db::transaction(async |_| {
-        let purchases: Vec<PpvWindow> = db::table("pay_per_views")
-            .select(["id", "first_play_date", "view_expiry_date", "access_duration", "DATE_ADD(first_play_date, INTERVAL access_duration DAY) as calculated_expiry"])
-            .filter(col("user_id").eq(user_id)).filter(col("movie_id").eq(content_id))
-            .filter(col("type").is_in(&types)).order_by(col("id").desc()).lock_for_update().get().await?;
-        for purchase in purchases {
-            if !rental_window_available(&purchase, &now) || !has_verified_ppv_payment(user_id, purchase.id).await? {
-                continue;
-            }
-            if purchase.first_play_date.is_none() {
-                db::table("pay_per_views").filter(col("id").eq(purchase.id)).filter(col("user_id").eq(user_id))
-                    .filter(col("first_play_date").is_null())
-                    .update(db::values! { first_play_date: now.clone(), view_expiry_date: Option::<String>::None, updated_at: now.clone() }).await?;
-            }
-            return Ok(true);
-        }
-        Ok(false)
-    }).await
-}
-
 #[laravel::input]
 #[derive(Default)]
 struct PlaybackHeartbeatInput {
@@ -425,16 +255,9 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
     } else {
         "hls"
     };
-    let Some(session) = db::table("playback_sessions")
-        .select(["id", "profile_id", "content_id", "content_type"])
-        .filter(col("session_id").eq(session_id.as_str()))
-        .filter(col("user_id").eq(viewer.user_id))
-        .filter(col("device_token_id").eq(viewer.sanctum_token_id))
-        .filter(col("ended_at").is_null())
-        .filter(col("expires_at").gt(laravel::now().format("%Y-%m-%d %H:%M:%S").to_string()))
-        .first::<PlaybackHeartbeatSession>()
-        .await?
-    else {
+    let Some(session) = session_repository::active_session(
+        &session_id, viewer.user_id, viewer.sanctum_token_id,
+    ).await? else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "Playback session has expired or was revoked.",
@@ -447,32 +270,13 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         ));
     }
 
-    let Some(account) = db::table("users")
-        .select(["status", "is_banned"])
-        .filter(col("id").eq(viewer.user_id))
-        .filter(col("deleted_at").is_null())
-        .first::<PlaybackAccount>()
-        .await?
-    else {
-        return Ok(error_response(
-            StatusCode::FORBIDDEN,
-            "This account is not eligible for playback.",
-        ));
-    };
-    if account.status != 1 || account.is_banned != 0 {
+    if !session_repository::eligible_account(viewer.user_id).await? {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "This account is not eligible for playback.",
         ));
     }
-    let Some(profile) = db::table("user_multi_profiles")
-        .select(["is_child_profile"])
-        .filter(col("id").eq(active_profile_id))
-        .filter(col("user_id").eq(viewer.user_id))
-        .filter(col("deleted_at").is_null())
-        .first::<PlaybackProfile>()
-        .await?
-    else {
+    let Some(profile) = session_repository::owned_profile(viewer.user_id, active_profile_id).await? else {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
             "The selected profile is unavailable.",
@@ -525,46 +329,12 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected media is unavailable."));
     }
     let media_url = if let Some(asset_id) = content.media_asset_id {
-        let Some(asset) = db::table("media_assets")
-            .select(["status", "quality_status", "processing_provider", "drm_required", "CAST(metadata AS CHAR) as metadata"])
-            .filter(col("id").eq(asset_id))
-            .filter(col("deleted_at").is_null())
-            .first::<PlaybackAsset>()
-            .await?
-        else {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The linked media asset is unavailable.",
-            ));
+        let delivery = match delivery::resolve(asset_id, content.access.as_deref(), format).await? {
+            Ok(delivery) => delivery,
+            Err(reason) => return Ok(delivery_error(reason)),
         };
-        if asset.status != "ready" || asset.quality_status.as_deref() != Some("approved") {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The linked media asset is not ready for protected playback.",
-            ));
-        }
-        if asset
-            .processing_provider
-            .as_deref()
-            .is_some_and(|provider| provider.eq_ignore_ascii_case("bunny"))
-            && !super::playback_media::bunny_is_configured().await?
-        {
-            return Ok(error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Bunny playback authorization is not configured.",
-            ));
-        }
-        if drm::required(asset.drm_required.unwrap_or_default() != 0, content.access.as_deref()) {
-            license = drm::LicenseConfig::configured(asset.metadata.as_deref(), format, asset.processing_provider.as_deref());
-            if license.is_none() {
-                return Ok(error_response(StatusCode::SERVICE_UNAVAILABLE, "Protected packaging or license configuration unavailable."));
-            }
-        }
-        if asset
-            .processing_provider
-            .as_deref()
-            .is_some_and(|provider| provider.eq_ignore_ascii_case("bunny"))
-        {
+        license = delivery.license;
+        if delivery.bunny {
             Some(signed_bunny_manifest_url(&request, asset_id, &session_id)?)
         } else {
             Some(signed_playback_media_url(&request, asset_id, format, &session_id, license.is_some())?)
@@ -573,25 +343,9 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         legacy_playback_source(&session.content_id, &session.content_type).await?
     };
 
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let renewed = db::transaction(async |_| {
-        let updated = db::table("playback_sessions")
-            .filter(col("id").eq(session.id))
-            .filter(col("session_id").eq(session_id.as_str()))
-            .filter(col("user_id").eq(viewer.user_id))
-            .filter(col("device_token_id").eq(viewer.sanctum_token_id))
-            .filter(col("profile_id").eq(active_profile_id))
-            .filter(col("ended_at").is_null())
-            .filter(col("expires_at").gt(now.clone()))
-            .update(db::values! {
-                last_heartbeat_at: now.clone(),
-                expires_at: expires_at.clone(),
-                updated_at: now.clone(),
-            })
-            .await?;
-        Ok(updated == 1)
-    })
-    .await?;
+    let renewed = session_repository::renew(
+        &session_id, viewer.user_id, viewer.sanctum_token_id, &session, active_profile_id, expires_at,
+    ).await?;
     if !renewed {
         return Ok(error_response(
             StatusCode::FORBIDDEN,
@@ -610,292 +364,6 @@ pub async fn heartbeat(Params(session_id): Params<String>, request: Request) -> 
         }
     }))
     .into_response())
-}
-
-pub(super) async fn playback_content(content_id: &str, content_type: &str) -> laravel::Result<Option<PlaybackContent>> {
-    let table = match content_type {
-        "movie" | "tvshow" => "entertainments",
-        "episode" => "episodes",
-        "video" => "videos",
-        _ => return Ok(None),
-    };
-    let access_column = if table == "entertainments" {
-        "movie_access"
-    } else {
-        "access"
-    };
-    let mut query = db::table(table)
-        .select(vec![
-            "media_asset_id".to_owned(),
-            format!("{access_column} as access"),
-            "plan_id".to_owned(),
-            "is_restricted".to_owned(),
-            "status".to_owned(),
-        ])
-        .filter(col("id").eq(content_id))
-        .filter(col("deleted_at").is_null());
-    if table == "entertainments" {
-        query = query.filter(col("type").eq(content_type));
-    }
-    query.first::<PlaybackContent>().await
-}
-
-pub(super) async fn license_window_allows(content_id: &str, content_type: &str) -> laravel::Result<bool> {
-    let refs = playback_license_refs(content_id, content_type).await?;
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    for (kind, id) in refs {
-        let windows: Vec<PlaybackLicenseWindow> = db::table("content_license_windows")
-            .select(["starts_at", "ends_at"])
-            .filter(col("content_type").eq(kind.as_str()))
-            .filter(col("content_id").eq(id.as_str()))
-            .get()
-            .await?;
-        if !windows.into_iter().all(|window| {
-            window.starts_at.as_deref().is_none_or(|starts| starts <= now.as_str())
-                && window.ends_at.as_deref().is_none_or(|ends| ends > now.as_str())
-                && !matches!((window.starts_at.as_deref(), window.ends_at.as_deref()), (Some(starts), Some(ends)) if ends <= starts)
-        }) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-#[derive(db::FromRow)]
-struct PlaybackLicenseWindow {
-    starts_at: Option<String>,
-    ends_at: Option<String>,
-}
-
-pub(super) async fn territory_policy_allows(
-    request: &Request,
-    content_id: &str,
-    content_type: &str,
-) -> laravel::Result<bool> {
-    let refs = playback_license_refs(content_id, content_type).await?;
-    let mut policies = Vec::new();
-    for (kind, id) in refs {
-        let territories: Vec<PlaybackTerritory> = db::table("content_license_territories")
-            .select(["country_code"])
-            .filter(col("content_type").eq(kind.as_str()))
-            .filter(col("content_id").eq(id.as_str()))
-            .get()
-            .await?;
-        if !territories.is_empty() {
-            policies.push(territories.into_iter().map(|row| row.country_code).collect::<Vec<_>>());
-        }
-    }
-    if policies.is_empty() {
-        return Ok(true);
-    }
-    let Some(country) = crate::modules::commerce::handlers::trial_eligibility::trusted_country(request).await? else {
-        return Ok(false);
-    };
-    Ok(policies
-        .iter()
-        .all(|allowed| allowed.iter().any(|code| code.eq_ignore_ascii_case(&country))))
-}
-
-#[derive(db::FromRow)]
-struct PlaybackTerritory {
-    country_code: String,
-}
-
-async fn playback_license_refs(content_id: &str, content_type: &str) -> laravel::Result<Vec<(String, String)>> {
-    let mut refs = Vec::new();
-    if content_type == "episode" {
-        let parents: Vec<ParentContentType> = db::table("episodes")
-            .select(["entertainment_id"])
-            .filter(col("id").eq(content_id))
-            .get()
-            .await?;
-        if let Some(parent_id) = parents.first().and_then(|parent| parent.entertainment_id) {
-            refs.push(("entertainment".to_owned(), parent_id.to_string()));
-        }
-    }
-    let kind = if matches!(content_type, "movie" | "tvshow") {
-        "entertainment"
-    } else {
-        content_type
-    };
-    refs.push((kind.to_owned(), content_id.to_owned()));
-    Ok(refs)
-}
-
-pub(super) async fn has_playback_entitlement(
-    user_id: i64,
-    content_id: &str,
-    content_type: &str,
-    content: &PlaybackContent,
-) -> laravel::Result<bool> {
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let access = content
-        .access
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    match access.as_str() {
-        "free" => Ok(true),
-        "pay-per-view" | "unlock" => {
-            let mut types = vec![content_type.to_owned()];
-            if content_type == "episode" {
-                let parents: Vec<ParentContentType> = db::table("episodes")
-                    .select(["entertainment_id"])
-                    .filter(col("id").eq(content_id))
-                    .get()
-                    .await?;
-                if parents.iter().any(|parent| parent.entertainment_id.is_some()) {
-                    types.push("tvshow".to_owned());
-                }
-            }
-            let purchases: Vec<PpvWindow> = db::table("pay_per_views")
-                .select([
-                    "id",
-                    "first_play_date",
-                    "view_expiry_date",
-                    "access_duration",
-                    "DATE_ADD(first_play_date, INTERVAL access_duration DAY) as calculated_expiry",
-                ])
-                .filter(col("user_id").eq(user_id))
-                .filter(col("movie_id").eq(content_id))
-                .filter(col("type").is_in(&types))
-                .order_by(col("id").desc())
-                .get()
-                .await?;
-            for purchase in purchases {
-                if rental_window_available(&purchase, &now) && has_verified_ppv_payment(user_id, purchase.id).await? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        "paid" | "premium" | "subscription" => {
-            let Some(plan_id) = content.plan_id else {
-                return Ok(false);
-            };
-            let required: Option<PlaybackPlan> = db::table("plan")
-                .select(["level"])
-                .filter(col("id").eq(plan_id))
-                .first()
-                .await?;
-            let required_level = required.and_then(|plan| plan.level).unwrap_or_default();
-            if required_level <= 0 {
-                return Ok(false);
-            }
-            let subscription: Option<PlaybackSubscription> = db::table("subscriptions as s")
-                .left_join("plan as p", col("p.id").eq(col("s.plan_id")))
-                .select(["s.level", "p.level as plan_level"])
-                .filter(col("s.user_id").eq(user_id))
-                .filter(col("s.status").is_in(["active", "scheduled"]))
-                .filter(db::raw!("(s.start_date IS NULL OR s.start_date <= CURRENT_TIMESTAMP)"))
-                .filter(db::raw!("(s.end_date IS NULL OR s.end_date > CURRENT_TIMESTAMP)"))
-                .filter(col("s.deleted_at").is_null())
-                .order_by(col("s.id").desc())
-                .first()
-                .await?;
-            Ok(subscription.is_some_and(|sub| sub.plan_level.or(sub.level).unwrap_or_default() >= required_level))
-        }
-        _ => Ok(false),
-    }
-}
-
-#[derive(db::FromRow)]
-struct ParentContentType {
-    entertainment_id: Option<i64>,
-}
-
-async fn legacy_playback_source(content_id: &str, content_type: &str) -> laravel::Result<Option<String>> {
-    let (table, fk) = match content_type {
-        "movie" | "tvshow" => ("entertainment_stream_content_mapping", "entertainment_id"),
-        "episode" => ("episode_stream_content_mapping", "episode_id"),
-        "video" => ("video_stream_content_mapping", "video_id"),
-        _ => return Ok(None),
-    };
-    let source = db::table(table)
-        .select(["url"])
-        .filter(col(fk).eq(content_id))
-        .filter(col("deleted_at").is_null())
-        .order_by(col("id").asc())
-        .first::<LegacyPlaybackSource>()
-        .await?;
-    Ok(source.and_then(|source| source.url.filter(|url| !url.trim().is_empty())))
-}
-
-fn signed_playback_media_url(
-    request: &Request,
-    asset_id: i64,
-    format: &str,
-    session_id: &str,
-    protected: bool,
-) -> laravel::Result<String> {
-    let key = std::env::var("APP_KEY")
-        .ok()
-        .filter(|key| !key.trim().is_empty())
-        .ok_or_else(|| laravel::Error::msg("Protected playback URL signing is not configured."))?;
-    let host = request
-        .header("host")
-        .filter(|host| !host.trim().is_empty())
-        .ok_or_else(|| laravel::Error::msg("The playback request host is unavailable."))?;
-    let scheme = request
-        .header("x-forwarded-proto")
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| matches!(*value, "http" | "https"))
-        .unwrap_or("http");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| laravel::Error::msg("The system clock is unavailable."))?
-        .as_secs();
-    let expires = now + 110;
-    let file = if protected && format == "dash" {
-        "drm_manifest.mpd"
-    } else if protected {
-        "drm_master.m3u8"
-    } else if format == "dash" {
-        "manifest.mpd"
-    } else {
-        "master.m3u8"
-    };
-    let path = format!("/api/v3/playback/media/{asset_id}/{file}");
-    // Laravel's URL generator sorts query parameters before signing.
-    let query = format!("expires={expires}&sessionId={session_id}");
-    let payload = format!("{scheme}://{host}{path}?{query}");
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes())
-        .map_err(|_| laravel::Error::msg("The playback URL signing key is invalid."))?;
-    mac.update(payload.as_bytes());
-    let signature = hex::encode(mac.finalize().into_bytes());
-    Ok(format!("{scheme}://{host}{path}?{query}&signature={signature}"))
-}
-
-fn signed_bunny_manifest_url(request: &Request, asset_id: i64, session_id: &str) -> laravel::Result<String> {
-    let key = std::env::var("APP_KEY")
-        .ok()
-        .filter(|key| !key.trim().is_empty())
-        .ok_or_else(|| laravel::Error::msg("Protected playback URL signing is not configured."))?;
-    let host = request
-        .header("host")
-        .filter(|host| !host.trim().is_empty())
-        .ok_or_else(|| laravel::Error::msg("The playback request host is unavailable."))?;
-    let scheme = request
-        .header("x-forwarded-proto")
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| matches!(*value, "http" | "https"))
-        .unwrap_or("http");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| laravel::Error::msg("The system clock is unavailable."))?
-        .as_secs();
-    let expires = now + 110;
-    let path = format!("/api/v3/playback/bunny-manifest/{asset_id}");
-    let query = format!("expires={expires}&sessionId={session_id}");
-    let payload = format!("{scheme}://{host}{path}?{query}");
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes())
-        .map_err(|_| laravel::Error::msg("The playback signing key is invalid."))?;
-    mac.update(payload.as_bytes());
-    let signature = hex::encode(mac.finalize().into_bytes());
-    Ok(format!("{scheme}://{host}{path}?{query}&signature={signature}"))
 }
 
 /// Start the rental viewing window only after verifying the customer's valid
@@ -932,144 +400,9 @@ pub async fn start_ppv_window(request: Request) -> laravel::Result<Response> {
         ));
     }
 
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let started = db::transaction(async |_| {
-        let candidates: Vec<PpvWindow> = db::table("pay_per_views")
-            .select([
-                "id",
-                "first_play_date",
-                "view_expiry_date",
-                "access_duration",
-                "DATE_ADD(first_play_date, INTERVAL access_duration DAY) as calculated_expiry",
-            ])
-            .filter(col("user_id").eq(user_id))
-            .filter(col("movie_id").eq(content_id))
-            .filter(col("type").eq(content_type))
-            .order_by(col("id").desc())
-            .lock_for_update()
-            .get()
-            .await?;
-
-        for candidate in candidates {
-            if !rental_window_available(&candidate, &now) {
-                continue;
-            }
-            if !has_verified_ppv_payment(user_id, candidate.id).await? {
-                continue;
-            }
-
-            if candidate.first_play_date.is_none() {
-                db::table("pay_per_views")
-                    .filter(col("id").eq(candidate.id))
-                    .filter(col("user_id").eq(user_id))
-                    .filter(col("first_play_date").is_null())
-                    .update(db::values! {
-                        first_play_date: now.clone(),
-                        view_expiry_date: Option::<String>::None,
-                        updated_at: now.clone(),
-                    })
-                    .await?;
-            }
-            return Ok(true);
-        }
-        Ok(false)
-    })
-    .await?;
+    let started = start_exact_window(user_id, content_id, content_type).await?;
 
     Ok(Json(json!({ "success": started })).into_response())
-}
-
-fn rental_window_available(window: &PpvWindow, now: &str) -> bool {
-    match window.first_play_date.as_deref() {
-        None => window.view_expiry_date.as_deref().is_none_or(|expiry| expiry > now),
-        Some(_) if window.access_duration.is_some_and(|duration| duration > 0) => {
-            window.calculated_expiry.as_deref().is_some_and(|expiry| expiry > now)
-        }
-        Some(_) if window.access_duration.is_none() => {
-            window.view_expiry_date.as_deref().is_none_or(|expiry| expiry > now)
-        }
-        Some(_) => false,
-    }
-}
-
-async fn has_verified_ppv_payment(user_id: i64, ppv_id: i64) -> laravel::Result<bool> {
-    let transactions: Vec<PpvTransaction> = db::table("payperviewstransactions")
-        .select(["amount", "payment_type", "transaction_id"])
-        .filter(col("user_id").eq(user_id))
-        .filter(col("pay_per_view_id").eq(ppv_id))
-        .get()
-        .await?;
-
-    for transaction in transactions {
-        if transaction.payment_type == "free" && transaction.amount == 0.0 {
-            return Ok(true);
-        }
-        let Some(reference) = transaction.transaction_id.as_deref() else {
-            continue;
-        };
-        let payments: Vec<VerifiedPpvPayment> = db::table("verified_payments")
-            .select(["fulfilled_at", "gateway_metadata"])
-            .filter(col("gateway").eq(transaction.payment_type.as_str()))
-            .filter(col("provider_reference").eq(reference))
-            .filter(col("user_id").eq(user_id))
-            .filter(col("purchase_type").eq("pay_per_view"))
-            .filter(col("fulfillment_type").eq("pay_per_view"))
-            .filter(col("fulfillment_id").eq(ppv_id))
-            .filter(col("fulfilled_at").is_not_null())
-            .get()
-            .await?;
-        if payments.into_iter().any(valid_verified_ppv_payment) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Match PHP's `availableForPlayback` scope for purchase-status endpoints.
-/// Payment verification remains part of the separate playback authorization
-/// path and PPV viewing-window activation.
-pub(super) async fn has_available_ppv_rental(
-    user_id: i64,
-    content_id: &str,
-    content_type: &str,
-) -> laravel::Result<bool> {
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let candidates: Vec<PpvWindow> = db::table("pay_per_views")
-        .select([
-            "id",
-            "first_play_date",
-            "view_expiry_date",
-            "access_duration",
-            "DATE_ADD(first_play_date, INTERVAL access_duration DAY) as calculated_expiry",
-        ])
-        .filter(col("user_id").eq(user_id))
-        .filter(col("movie_id").eq(content_id))
-        .filter(col("type").eq(content_type))
-        .order_by(col("id").desc())
-        .get()
-        .await?;
-    for candidate in candidates {
-        if rental_window_available(&candidate, &now) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn valid_verified_ppv_payment(payment: VerifiedPpvPayment) -> bool {
-    if payment.fulfilled_at.is_none() {
-        return false;
-    }
-    let metadata: Value = payment
-        .gateway_metadata
-        .as_deref()
-        .and_then(|value| serde_json::from_str(value).ok())
-        .unwrap_or(Value::Null);
-    metadata.get("entitlement_revoked_at").is_none_or(Value::is_null)
-        && metadata
-            .get("status")
-            .and_then(Value::as_str)
-            .is_none_or(|status| !matches!(status, "refunded" | "risk_rejected" | "risk_held"))
 }
 
 /// End only the session owned by the authenticated account and exact device token.
@@ -1085,56 +418,7 @@ pub async fn end(Params(session_id): Params<String>, request: Request) -> larave
             "The scoped customer write database is not configured.",
         ));
     }
-    let now = laravel::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let ended = db::transaction(async |_| {
-        let session: Option<PlaybackSession> = db::table("playback_sessions")
-            .select(["id", "ended_at", "content_id", "content_type"])
-            .filter(col("session_id").eq(session_id.as_str()))
-            .filter(col("user_id").eq(viewer.user_id))
-            .filter(col("device_token_id").eq(viewer.sanctum_token_id))
-            .first()
-            .await?;
-        let Some(session) = session else {
-            return Ok(false);
-        };
-        if session.ended_at.is_some() {
-            return Ok(true);
-        }
-
-        let updated = db::table("playback_sessions")
-            .filter(col("id").eq(session.id))
-            .filter(col("session_id").eq(session_id.as_str()))
-            .filter(col("user_id").eq(viewer.user_id))
-            .filter(col("device_token_id").eq(viewer.sanctum_token_id))
-            .filter(col("ended_at").is_null())
-            .update(db::values! { ended_at: now.clone(), updated_at: now.clone() })
-            .await?;
-        if updated == 0 {
-            return Ok(false);
-        }
-
-        let device_id: Option<DeviceId> = db::table("devices")
-            .select(["id"])
-            .filter(col("user_id").eq(viewer.user_id))
-            .filter(col("sanctum_token_id").eq(viewer.sanctum_token_id))
-            .first()
-            .await?;
-        db::table("playback_diagnostic_events")
-            .insert(db::values! {
-                user_id: viewer.user_id,
-                device_id: device_id.map(|device| device.id),
-                session_id: session_id.as_str(),
-                event_code: "playback.session_ended",
-                content_type: session.content_type,
-                content_id: session.content_id,
-                occurred_at: now.clone(),
-                created_at: now.clone(),
-                updated_at: now.clone(),
-            })
-            .await?;
-        Ok(true)
-    })
-    .await?;
+    let ended = session_repository::end(&session_id, viewer.user_id, viewer.sanctum_token_id).await?;
 
     if !ended {
         return Ok(error_response(
@@ -1157,44 +441,12 @@ fn error_response(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-#[cfg(test)]
-mod ppv_window_tests {
-    use super::{PpvWindow, VerifiedPpvPayment, rental_window_available, valid_verified_ppv_payment};
-
-    #[test]
-    fn first_play_window_matches_legacy_access_duration_rules() {
-        let not_started = PpvWindow {
-            id: 1,
-            first_play_date: None,
-            view_expiry_date: Some("2026-12-20 00:00:00".into()),
-            access_duration: Some(1),
-            calculated_expiry: None,
-        };
-        assert!(rental_window_available(&not_started, "2026-12-14 00:00:00"));
-        assert!(!rental_window_available(&not_started, "2026-12-20 00:00:00"));
-
-        let active = PpvWindow {
-            id: 2,
-            first_play_date: Some("2026-12-13 00:00:00".into()),
-            view_expiry_date: None,
-            access_duration: Some(2),
-            calculated_expiry: Some("2026-12-15 00:00:00".into()),
-        };
-        assert!(rental_window_available(&active, "2026-12-14 00:00:00"));
-        assert!(!rental_window_available(&active, "2026-12-15 00:00:00"));
-    }
-
-    #[test]
-    fn verified_purchase_rejects_revoked_refunded_and_risk_rejected_entitlements() {
-        let valid = |metadata: Option<&str>| {
-            valid_verified_ppv_payment(VerifiedPpvPayment {
-                fulfilled_at: Some("2026-12-14 00:00:00".into()),
-                gateway_metadata: metadata.map(str::to_owned),
-            })
-        };
-        assert!(valid(None));
-        assert!(!valid(Some(r#"{"entitlement_revoked_at":"2026-12-14"}"#)));
-        assert!(!valid(Some(r#"{"status":"refunded"}"#)));
-        assert!(!valid(Some(r#"{"status":"risk_rejected"}"#)));
-    }
+fn delivery_error(reason: Unavailable) -> Response {
+    let message = match reason {
+        Unavailable::Missing => "The linked media asset is unavailable.",
+        Unavailable::Unapproved => "The linked media asset is not ready for protected playback.",
+        Unavailable::Bunny => "Bunny playback authorization is not configured.",
+        Unavailable::Packaging => "Protected packaging or license configuration unavailable.",
+    };
+    error_response(StatusCode::SERVICE_UNAVAILABLE, message)
 }

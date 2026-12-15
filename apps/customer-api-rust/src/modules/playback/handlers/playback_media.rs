@@ -1,3 +1,4 @@
+use crate::modules::playback::bunny::{bunny_playback_settings, valid_bunny_host};
 use crate::modules::playback::dash;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -8,7 +9,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::playback_sessions;
+use crate::modules::playback::access;
 
 #[derive(db::FromRow)]
 struct SessionRecord {
@@ -44,19 +45,6 @@ struct AssetRecord {
     processing_provider: Option<String>,
     provider_video_id: Option<String>,
     drm_required: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-struct SettingRecord {
-    name: String,
-    val: Option<String>,
-}
-
-struct BunnyPlaybackSettings {
-    enabled: bool,
-    host: Option<String>,
-    token_key: Option<String>,
-    ttl: i64,
 }
 
 #[derive(db::FromRow)]
@@ -137,7 +125,7 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
             "Playback profile is unavailable.",
         ));
     };
-    let Some(content) = playback_sessions::playback_content(&session.content_id, &session.content_type).await? else {
+    let Some(content) = access::playback_content(&session.content_id, &session.content_type).await? else {
         return Ok(error_response(StatusCode::FORBIDDEN, "This content is unavailable."));
     };
     if content.status != 1 || content.media_asset_id != Some(asset_id) {
@@ -152,9 +140,9 @@ pub async fn show(Params((asset_id, file)): Params<(i64, String)>, request: Requ
             "This title is not available for a child profile.",
         ));
     }
-    if !playback_sessions::license_window_allows(&session.content_id, &session.content_type).await?
-        || !playback_sessions::territory_policy_allows(&request, &session.content_id, &session.content_type).await?
-        || !playback_sessions::has_playback_entitlement(
+    if !access::license_window_allows(&session.content_id, &session.content_type).await?
+        || !access::territory_policy_allows(&request, &session.content_id, &session.content_type).await?
+        || !access::has_playback_entitlement(
             session.user_id,
             &session.content_id,
             &session.content_type,
@@ -368,7 +356,7 @@ pub async fn bunny_manifest(Params((asset_id,)): Params<(i64,)>, request: Reques
             "Playback profile is unavailable.",
         ));
     };
-    let Some(content) = playback_sessions::playback_content(&session.content_id, &session.content_type).await? else {
+    let Some(content) = access::playback_content(&session.content_id, &session.content_type).await? else {
         return Ok(error_response(StatusCode::FORBIDDEN, "This content is unavailable."));
     };
     if content.status != 1 || content.media_asset_id != Some(asset_id) {
@@ -383,9 +371,9 @@ pub async fn bunny_manifest(Params((asset_id,)): Params<(i64,)>, request: Reques
             "This title is not available for a child profile.",
         ));
     }
-    if !playback_sessions::license_window_allows(&session.content_id, &session.content_type).await?
-        || !playback_sessions::territory_policy_allows(&request, &session.content_id, &session.content_type).await?
-        || !playback_sessions::has_playback_entitlement(
+    if !access::license_window_allows(&session.content_id, &session.content_type).await?
+        || !access::territory_policy_allows(&request, &session.content_id, &session.content_type).await?
+        || !access::has_playback_entitlement(
             session.user_id,
             &session.content_id,
             &session.content_type,
@@ -573,75 +561,6 @@ fn verify_temporary_signature(request: &Request, media: Option<(i64, &str)>) -> 
         if !dash::accepts(encoded, file) { return None; }
     }
     Some(session_id)
-}
-
-async fn bunny_playback_settings() -> laravel::Result<BunnyPlaybackSettings> {
-    let rows: Vec<SettingRecord> = db::table("settings")
-        .select(["name", "val"])
-        .filter(col("name").is_in([
-            "bunny_enabled",
-            "bunny_cdn_hostname",
-            "bunny_token_auth_key",
-            "bunny_playback_token_ttl",
-        ]))
-        .get()
-        .await?;
-    let values: std::collections::HashMap<String, Option<String>> =
-        rows.into_iter().map(|row| (row.name, row.val)).collect();
-    let env_or_setting = |key: &str, env_key: &str| {
-        values
-            .get(key)
-            .and_then(|value| value.clone())
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| std::env::var(env_key).ok().filter(|value| !value.trim().is_empty()))
-    };
-    let enabled = env_or_setting("bunny_enabled", "BUNNY_STREAM_ENABLED")
-        .as_deref()
-        .is_some_and(is_enabled_value);
-    let host = env_or_setting("bunny_cdn_hostname", "BUNNY_STREAM_CDN_HOSTNAME")
-        .or_else(|| std::env::var("BUNNY_CDN_HOSTNAME").ok());
-    let token_key = if let Some(encrypted) = values
-        .get("bunny_token_auth_key")
-        .and_then(|value| value.as_deref())
-        .filter(|value| !value.trim().is_empty())
-    {
-        std::env::var("APP_KEY")
-            .ok()
-            .and_then(|app_key| crate::config::laravel_encryption::decrypt_string(encrypted, &app_key).ok())
-    } else {
-        std::env::var("BUNNY_STREAM_TOKEN_AUTH_KEY")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    };
-    let ttl = env_or_setting("bunny_playback_token_ttl", "BUNNY_STREAM_PLAYBACK_TOKEN_TTL")
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(300);
-    Ok(BunnyPlaybackSettings {
-        enabled,
-        host,
-        token_key,
-        ttl,
-    })
-}
-
-pub(crate) async fn bunny_is_configured() -> laravel::Result<bool> {
-    let settings = bunny_playback_settings().await?;
-    Ok(settings.enabled
-        && settings.host.as_deref().is_some_and(valid_bunny_host)
-        && settings.token_key.as_deref().is_some_and(|key| !key.trim().is_empty()))
-}
-
-fn is_enabled_value(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
-}
-
-fn valid_bunny_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && !host.contains("..")
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
 }
 
 fn sign_bunny_url(

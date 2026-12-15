@@ -27,13 +27,21 @@ Module-owned implementations:
   continue watching, and watchlist handlers.
 - `search::handlers::search_history` owns customer search history; public
   catalog search remains in the legacy handler directory.
-- `notifications`, `advertising`, and `analytics` own their customer handlers.
-- `commerce::handlers` owns subscriptions, trials, coupons, mobile payment intents,
-  PPV, rentals, and subscription pricing/checkout. Payment-provider policy is
-  still coupled to legacy `commercial` code.
-- `playback::handlers` owns session, media-delivery, purchase-check, and
-  diagnostic endpoints; its entitlement and persistence logic still needs
-  extraction into focused services and repositories.
+- `notifications` and `advertising` own their customer handlers.
+- `analytics::events` parses client data. The audience and content repositories
+  load consent, session ownership, profile IDs and durations. The batch handler
+  still coordinates filtering and insertion.
+- `commerce::verification` coordinates payment checks and returns typed outcomes.
+  Keep provider calls in `sslcommerz` outside the transaction. Apply
+  `payment_policy` both before the call and after locking the payment in
+  `fulfillment`. Keep subscription writes and coupon consumption in that
+  transaction. The HTTP handler maps outcomes to responses using `resources`.
+  Checkout and subscription calculations still use legacy commercial code.
+- `playback::access` and `rentals` own entitlement and rental rules. Both
+  session start and heartbeat use `delivery` for asset readiness and DRM
+  configuration. Keep account locking, stream counting and session creation
+  together in `session_repository`. Catalog and playback share
+  `catalog::subtitles`.
 - `privacy` owns customer privacy request and export handlers.
 - `marketing` owns public campaign and customer consent handlers.
 - `platform` owns FAQs, pages, blogs, onboarding, branding/configuration,

@@ -64,7 +64,7 @@ pub async fn check_movie(Query(query): Query<PurchaseCheckQuery>, request: Reque
     }
 
     let purchased =
-        crate::modules::playback::handlers::playback_sessions::has_available_ppv_rental(user_id, movie_id, "movie").await?;
+        crate::modules::playback::rentals::has_available_ppv_rental(user_id, movie_id, "movie").await?;
     Ok(Json(json!({
         "status": true,
         "message": if purchased { "Movie is purchased" } else { "Movie is not purchased" },
@@ -119,7 +119,7 @@ pub async fn check_episode(Query(query): Query<PurchaseCheckQuery>, request: Req
     }
 
     let purchased =
-        crate::modules::playback::handlers::playback_sessions::has_available_ppv_rental(user_id, episode_id, "episode").await?;
+        crate::modules::playback::rentals::has_available_ppv_rental(user_id, episode_id, "episode").await?;
     Ok(Json(json!({
         "status": true,
         "message": if purchased { "Episode is purchased" } else { "Episode is not purchased" },
