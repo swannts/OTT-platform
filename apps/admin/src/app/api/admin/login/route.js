@@ -1,9 +1,22 @@
 import { backendUrl, rejectCrossOriginMutation, TOKEN_COOKIE } from '../_backend';
 import { cookies } from 'next/headers';
+import { isAdminShowcaseMode, SHOWCASE_ADMIN_USER } from 'src/lib/showcase-admin-data';
 
 export async function POST(request) {
   const originError = rejectCrossOriginMutation(request);
   if (originError) return originError;
+
+  if (isAdminShowcaseMode()) {
+    const cookieStore = await cookies();
+    cookieStore.set(TOKEN_COOKIE, 'showcase-admin-token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 60 * 60 * 8,
+    });
+    return Response.json({ user: SHOWCASE_ADMIN_USER });
+  }
 
   try {
     const { email, password } = await request.json();

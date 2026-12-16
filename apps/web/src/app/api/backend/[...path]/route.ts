@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { getShowcaseResponse, isShowcaseMode } from '@/lib/showcase-data';
 
 const SESSION_COOKIE = 'noor_session';
 const TOKEN_COOKIE_TTL = 60 * 60 * 24 * 30;
@@ -55,6 +56,11 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const { path } = await context.params;
   if (path.length === 0 || path.some((segment) => !/^[A-Za-z0-9._~-]+$/.test(segment) || segment === '.' || segment === '..')) {
     return NextResponse.json({ message: 'Invalid API path.' }, { status: 400 });
+  }
+  if (isShowcaseMode()) {
+    const endpoint = `/${path.join('/')}${request.nextUrl.search}`;
+    const payload = getShowcaseResponse(endpoint, { method: request.method });
+    return NextResponse.json({ status: true, data: payload }, { status: 200 });
   }
   const isLicense = path.join('/') === 'v3/playback/drm-license';
   const apiBase = isLicense ? process.env.DRM_LICENSE_API_BASE?.trim() : process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim()

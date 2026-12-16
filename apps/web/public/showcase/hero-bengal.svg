@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141022"/>
+      <stop offset="55%" stop-color="#2c1f4a"/>
+      <stop offset="100%" stop-color="#090B0D"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="72%" cy="28%" r="55%">
+      <stop offset="0%" stop-color="#E5B45F" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#E5B45F" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g)"/>
+  <rect width="1600" height="900" fill="url(#glow)"/>
+  <circle cx="1184" cy="252" r="198" fill="none" stroke="#E5B45F" stroke-opacity="0.22" stroke-width="2"/>
+  <circle cx="1184" cy="252" r="288" fill="none" stroke="#E5B45F" stroke-opacity="0.12" stroke-width="1.5"/>
+  <path d="M0 702 Q 560 576 1600 684 L 1600 900 L 0 900 Z" fill="#090B0D" fill-opacity="0.58"/>
+  <text x="112" y="720" font-family="Inter, sans-serif" font-size="32" font-weight="700" letter-spacing="3" fill="#E5B45F">Heritage &amp; Faith Series</text>
+  <text x="112" y="792" font-family="Inter, sans-serif" font-size="64" font-weight="800" fill="#F5F5F5">Voices of Bengal</text>
+</svg>
