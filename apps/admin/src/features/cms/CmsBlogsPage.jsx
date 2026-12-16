@@ -44,7 +44,7 @@ import {
 } from 'src/store/slices/cmsSlice';
 import { RowActionsMenu } from 'src/components/row-actions-menu';
 
-const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', seo_title: '', seo_title_bn: '', seo_description: '', seo_description_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'NOOR Editorial', author_avatar: '', reading_time: 5, is_featured: false, publish_status: true, reason: '' };
+const emptyForm = { title: '', title_bn: '', slug: '', summary: '', summary_bn: '', content: '', content_bn: '', seo_title: '', seo_title_bn: '', seo_description: '', seo_description_bn: '', image_url: '', category: 'General', category_bn: '', tags: '', tags_bn: '', author_name: 'tihd.tv Editorial', author_avatar: '', reading_time: 5, is_featured: false, publish_status: true, reason: '' };
 const BlogDraftSchema = zod.object({
   title: zod.string().trim().min(1, 'Title (English) is required.').max(255),
   title_bn: zod.string().max(255).optional().default(''),
@@ -80,7 +80,7 @@ const toForm = (record) => ({
   seo_title: record.seo_title || '', seo_title_bn: record.seo_title_bn || '',
   seo_description: record.seo_description || '', seo_description_bn: record.seo_description_bn || '',
   image_url: record.image_url || '', category: record.category || 'General', category_bn: record.category_bn || '',
-  tags: tagsText(record.tags), tags_bn: tagsText(record.tags_bn), author_name: record.author_name || 'NOOR Editorial',
+  tags: tagsText(record.tags), tags_bn: tagsText(record.tags_bn), author_name: record.author_name || 'tihd.tv Editorial',
   author_avatar: record.author_avatar || '', reading_time: Number(record.reading_time || 5),
   is_featured: Boolean(record.is_featured), publish_status: Boolean(record.publish_status ?? record.status), reason: '',
 });

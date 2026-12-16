@@ -6,7 +6,7 @@ import Typography from '@mui/material/Typography';
 
 import { Logo } from 'src/components/logo';
 
-const COPYRIGHT = `© ${new Date().getFullYear()} NOOR Islamic Cinema. All rights reserved.`;
+const COPYRIGHT = `© ${new Date().getFullYear()} tihd.tv. All rights reserved.`;
 
 export function Footer({ sx }) {
   return (

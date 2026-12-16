@@ -1,6 +1,6 @@
 import { InvitationAcceptancePage } from 'src/features/rbac/components/InvitationAcceptancePage';
 
-export const metadata = { title: 'Accept staff invitation - Noor Admin' };
+export const metadata = { title: 'Accept staff invitation - tihd.tv Admin' };
 
 export default async function Page({ searchParams }) {
   const params = await searchParams;
