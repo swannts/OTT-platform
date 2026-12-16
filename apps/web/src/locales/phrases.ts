@@ -154,6 +154,13 @@ export const bnPhrases: Record<string, string> = {
   'Coming Soon': 'শিগগিরই আসছে',
   'My Library': 'আমার লাইব্রেরি',
   'Kids & Family': 'শিশু ও পরিবার',
+  Included: 'অন্তর্ভুক্ত',
+  'Included in VIP': 'ভিআইপি-তে অন্তর্ভুক্ত',
+  'Active Membership': 'সক্রিয় মেম্বারশিপ',
+  'Current Plan': 'বর্তমান প্ল্যান',
+  'Manage Plan': 'প্ল্যান পরিচালনা',
+  'Switch Plan': 'প্ল্যান পরিবর্তন',
+  'Manage Membership': 'মেম্বারশিপ পরিচালনা',
   '3. Subscription Terms & Cancellations': '৩. সাবস্ক্রিপশনের শর্ত ও বাতিলকরণ',
   'Subscribers may manage or cancel their VIP subscriptions anytime through their account dashboard with zero hidden penalties.': 'গ্রাহকেরা অ্যাকাউন্ট ড্যাশবোর্ড থেকে যেকোনো সময় কোনো গোপন জরিমানা ছাড়াই ভিআইপি সাবস্ক্রিপশন পরিচালনা বা বাতিল করতে পারেন।',
 };

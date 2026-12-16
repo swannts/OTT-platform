@@ -4,19 +4,22 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ContentDetails, LocalizedGenre } from '@/types';
-import { Play, Plus, Check, Star, Clock, Calendar } from 'lucide-react';
+import { Play, Plus, Check, Star, Clock, Calendar, Crown } from 'lucide-react';
 import { MediaRow, ReviewSection } from '@/components/shared';
 import { useAuth } from '@/context/AuthContext';
-import { useLanguage } from '@/providers';
+import { useLanguage, useLocaleText } from '@/providers';
 import { api } from '@/lib/api';
 import { trackAnalyticsEvent } from '@/lib/analytics-telemetry';
+import { getPremiumSummary } from '@/lib/premium';
 
 interface MovieDetailSectionProps {
   initialMovie: ContentDetails;
 }
 
 export default function MovieDetailSection({ initialMovie }: MovieDetailSectionProps) {
-  const { user } = useAuth();
+  const { user, subscription } = useAuth();
+  const { isPremium } = getPremiumSummary(user, subscription);
+  const tr = useLocaleText();
   const { t, locale } = useLanguage();
   const [movie] = useState<ContentDetails>(initialMovie);
   const [inWatchlist, setInWatchlist] = useState<boolean>(initialMovie.is_watchlist || false);
@@ -81,9 +84,16 @@ export default function MovieDetailSection({ initialMovie }: MovieDetailSectionP
           <div className="max-w-2xl space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#A7ADB8]">
               {movie.access === 'paid' && (
-                <span className="bg-[#E5B45F] text-[#090B0D] px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px]">
-                  {t('vip_required', 'VIP')}
-                </span>
+                isPremium ? (
+                  <span className="inline-flex items-center gap-1.5 bg-[#E5B45F]/15 border border-[#E5B45F]/45 text-[#E5B45F] px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px]">
+                    <Crown className="w-3 h-3" />
+                    <span>{tr('Included in VIP')}</span>
+                  </span>
+                ) : (
+                  <span className="bg-[#E5B45F] text-[#090B0D] px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px]">
+                    {t('vip_required', 'VIP')}
+                  </span>
+                )
               )}
               {movie.access === 'pay-per-view' && (
                 <span className="bg-[#171B20] border border-[#E5B45F]/50 text-[#E5B45F] px-2.5 py-0.5 rounded font-semibold uppercase tracking-wider text-[11px]">

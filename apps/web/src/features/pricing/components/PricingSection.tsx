@@ -4,8 +4,9 @@ import Link from 'next/link';
 import { Plan, PlanLimitation } from '@/types';
 import { Crown, Check, Sparkles } from 'lucide-react';
 import { Heading, Text } from '@/components/ui';
-import { useLanguage, useLocaleText } from '@/providers';
+import { useAuth, useLanguage, useLocaleText } from '@/providers';
 import { formatBdt } from '@/lib/format-currency';
+import { getPremiumSummary } from '@/lib/premium';
 
 interface PricingSectionProps {
   initialPlans: Plan[];
@@ -13,6 +14,8 @@ interface PricingSectionProps {
 
 export default function PricingSection({ initialPlans }: PricingSectionProps) {
   const tr = useLocaleText();
+  const { user, subscription } = useAuth();
+  const { isPremium, planName: activePlanName, daysRemaining } = getPremiumSummary(user, subscription);
   const { locale } = useLanguage();
   const plans = initialPlans;
   const getPlanName = (plan: Plan) => plan.name_translations?.[locale] || plan.localized_name || plan.name;
@@ -31,11 +34,41 @@ export default function PricingSection({ initialPlans }: PricingSectionProps) {
           {tr("Stream series, documentaries, and live channels in high definition. BDT pricing via SSLCOMMERZ.")}</Text>
       </div>
 
+      {isPremium && (
+        <div className="max-w-3xl mx-auto mb-10 rounded-xl bg-[#171B20] border border-[#E5B45F]/40 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#E5B45F]/15 text-[#E5B45F] flex items-center justify-center flex-shrink-0">
+              <Crown className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-[#F5F5F5]">
+                {tr('Active Membership')}: {activePlanName}
+              </p>
+              {daysRemaining !== null && (
+                <p className="text-xs text-[#A7ADB8]">
+                  {daysRemaining} {locale === 'bn' ? 'দিন বাকি' : 'days remaining'}
+                </p>
+              )}
+            </div>
+          </div>
+          <Link
+            href="/account/billing"
+            className="inline-flex items-center justify-center px-4 py-2 min-h-[40px] rounded-lg bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] text-xs font-bold whitespace-nowrap"
+          >
+            {tr('Manage Plan')}
+          </Link>
+        </div>
+      )}
+
       {/* Plan Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
         {plans.map((plan) => {
           const planName = getPlanName(plan);
-          const isFeatured = plan.identifier === 'premium' || plan.name?.toLowerCase().includes('vip');
+          const isCurrentPlan =
+            isPremium &&
+            (String(subscription?.plan?.id ?? subscription?.subscription?.plan_id ?? '') === String(plan.id) ||
+              String(subscription?.plan?.name ?? subscription?.subscription?.name ?? '').toLowerCase() === String(plan.name ?? '').toLowerCase());
+          const isFeatured = isCurrentPlan || plan.identifier === 'premium' || plan.name?.toLowerCase().includes('vip');
           const currency = (plan as Plan & { currency?: string }).currency || 'BDT';
           return (
             <div
@@ -46,9 +79,10 @@ export default function PricingSection({ initialPlans }: PricingSectionProps) {
                   : 'bg-[#101318] border border-white/[0.08] hover:border-white/[0.16]'
               }`}
             >
-              {isFeatured && (
+              {(isCurrentPlan || isFeatured) && (
                 <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[#E5B45F] text-[#090B0D] font-bold text-[11px] px-3.5 py-0.5 rounded uppercase tracking-wider">
-                  {tr("Featured Plan")}</div>
+                  {isCurrentPlan ? tr('Current Plan') : tr('Featured Plan')}
+                </div>
               )}
 
               <div>
@@ -115,15 +149,25 @@ export default function PricingSection({ initialPlans }: PricingSectionProps) {
                 </ul>
               </div>
 
-              <Link
-                href={`/checkout/${plan.public_id}`}
-                className={`w-full py-3 min-h-[44px] rounded-lg font-bold text-center text-sm transition-colors flex items-center justify-center cursor-pointer ${
-                  isFeatured
-                    ? 'bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D]'
-                    : 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
-                }`}
-              >
-                {tr("Get Started")}</Link>
+              {isCurrentPlan ? (
+                <Link
+                  href="/account/billing"
+                  className="w-full py-3 min-h-[44px] rounded-lg font-bold text-center text-sm transition-colors flex items-center justify-center cursor-pointer bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D]"
+                >
+                  {tr('Manage Plan')}
+                </Link>
+              ) : (
+                <Link
+                  href={`/checkout/${plan.public_id}`}
+                  className={`w-full py-3 min-h-[44px] rounded-lg font-bold text-center text-sm transition-colors flex items-center justify-center cursor-pointer ${
+                    isFeatured
+                      ? 'bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D]'
+                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
+                  }`}
+                >
+                  {isPremium ? tr('Switch Plan') : tr('Get Started')}
+                </Link>
+              )}
             </div>
           );
         })}

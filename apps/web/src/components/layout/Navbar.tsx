@@ -11,6 +11,7 @@ import NotificationDropdown from './NotificationDropdown';
 import UserProfileDropdown from './UserProfileDropdown';
 import LanguageSwitcher from './LanguageSwitcher';
 import { SafeImage } from '@/components/ui';
+import { getPremiumSummary } from '@/lib/premium';
 import {
   Search,
   ChevronDown,
@@ -28,6 +29,7 @@ import {
   UserPlus,
   LogOut,
   Bookmark,
+  Crown,
 } from 'lucide-react';
 
 const RECENT_SEARCHES_KEY = 'tihd_recent_searches';
@@ -438,7 +440,16 @@ export default function Navbar() {
               </Link>
             )}
 
-            {!subscription?.has_active_subscription && (
+            {getPremiumSummary(user, subscription).isPremium ? (
+              <Link
+                href="/account/billing"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#E5B45F]/15 hover:bg-[#E5B45F]/25 border border-[#E5B45F]/45 text-[#E5B45F] text-xs font-bold transition-colors whitespace-nowrap flex-shrink-0"
+                title={tr('Manage Membership')}
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>{getPremiumSummary(user, subscription).planName}</span>
+              </Link>
+            ) : (
               <Link
                 href="/pricing"
                 className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-lg bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] text-xs font-bold transition-colors whitespace-nowrap flex-shrink-0"
@@ -484,7 +495,15 @@ export default function Navbar() {
             ) : (
               <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#F5F5F5] truncate">{user.name || tr('Account')}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-bold text-[#F5F5F5] truncate">{user.name || tr('Account')}</p>
+                    {getPremiumSummary(user, subscription).isPremium && (
+                      <span className="inline-flex items-center gap-1 rounded bg-[#E5B45F]/20 border border-[#E5B45F]/40 px-1.5 py-0.5 text-[10px] font-bold text-[#E5B45F] uppercase">
+                        <Crown className="w-2.5 h-2.5" />
+                        VIP
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-[#777F89] truncate">{user.email}</p>
                 </div>
                 <div className="flex items-center gap-3">

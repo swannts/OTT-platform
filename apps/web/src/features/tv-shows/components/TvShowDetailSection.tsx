@@ -14,11 +14,13 @@ import {
   Share2,
   ChevronRight,
   Info,
+  Crown,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage , useLocaleText} from '@/providers';
 import { api } from '@/lib/api';
 import { trackAnalyticsEvent } from '@/lib/analytics-telemetry';
+import { getPremiumSummary } from '@/lib/premium';
 import { ReviewSection } from '@/components/shared';
 import { SafeImage } from '@/components/ui';
 import { DEFAULT_FALLBACK_IMAGE } from '@/constants';
@@ -33,7 +35,8 @@ export default function TvShowDetailSection({
   initialEpisodes,
 }: TvShowDetailSectionProps) {
   const tr = useLocaleText();
-  const { user } = useAuth();
+  const { user, subscription } = useAuth();
+  const { isPremium } = getPremiumSummary(user, subscription);
   const { locale } = useLanguage();
   const [show] = useState<ContentDetails>(initialShow);
   const [episodes] = useState<EpisodeItem[]>(initialEpisodes);
@@ -106,7 +109,7 @@ export default function TvShowDetailSection({
     ...(show.directors || []).map((person) => ({ ...person, role: person.role || 'Director' })),
   ];
   const accessLabel = show.access === 'paid'
-    ? 'Subscription'
+    ? (isPremium ? tr('Included in VIP') : 'Subscription')
     : show.access === 'pay-per-view'
       ? 'Rental'
       : show.access === 'free'
@@ -135,8 +138,14 @@ export default function TvShowDetailSection({
             {/* Badges Row */}
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               {accessLabel && (
-                <span className="inline-flex items-center space-x-1.5 bg-[#E5B45F] text-[#090B0D] px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px]">
-                  <Tv className="w-3.5 h-3.5" />
+                <span
+                  className={`inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px] ${
+                    show.access === 'paid' && isPremium
+                      ? 'bg-[#E5B45F]/15 border border-[#E5B45F]/45 text-[#E5B45F]'
+                      : 'bg-[#E5B45F] text-[#090B0D]'
+                  }`}
+                >
+                  {show.access === 'paid' && isPremium ? <Crown className="w-3.5 h-3.5" /> : <Tv className="w-3.5 h-3.5" />}
                   <span>{accessLabel}</span>
                 </span>
               )}

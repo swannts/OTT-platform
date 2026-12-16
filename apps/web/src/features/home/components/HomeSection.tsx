@@ -20,6 +20,7 @@ import { MediaRow } from '@/components/shared';
 import HeroBanner from './HeroBanner';
 import LiveNowSection from './LiveNowSection';
 import ContinueWatchingRow from './ContinueWatchingRow';
+import PremiumMemberSection from './PremiumMemberSection';
 import { RuntimeExperienceBanner } from '@/components/shared/RuntimeExperienceBanner';
 
 interface HomeSectionProps {
@@ -75,6 +76,9 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
 
   const genres = initialContent.genres ?? [];
   const premiumCard = initialContent.homepageConfig?.premium_card;
+  const vipItems = [...initialContent.latestMovies, ...initialContent.tvShows]
+    .filter((item) => item.access === 'paid')
+    .slice(0, 12);
   const kidsItems = [...initialContent.latestMovies, ...initialContent.tvShows, ...initialContent.standaloneVideos]
     .filter((item) => {
       const restricted = (item as { is_restricted?: boolean | number }).is_restricted;
@@ -98,6 +102,7 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
 
       <div className="relative z-20 tihd-container space-y-8 sm:space-y-11 pt-6 sm:pt-8">
         <ContinueWatchingRow />
+        <PremiumMemberSection vipItems={vipItems} />
 
         {sections.map((section) => {
           if (section.key === 'live-now') {

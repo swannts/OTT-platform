@@ -8,9 +8,10 @@ import { useAppDispatch } from '@/store/hooks';
 import { setActiveItem } from '@/store/slices/playerSlice';
 import { api } from '@/lib/api';
 import { useAuth, useLanguage, useLocaleText } from '@/providers';
-import { Play, Plus, Check, Film } from 'lucide-react';
+import { Play, Plus, Check, Film, Crown } from 'lucide-react';
 import { SafeImage, Badge } from '@/components/ui';
 import { DEFAULT_FALLBACK_IMAGE } from '@/constants';
+import { getPremiumSummary } from '@/lib/premium';
 
 interface MediaCardProps {
   item: MediaItem;
@@ -28,7 +29,8 @@ export default function MediaCard({
   const tr = useLocaleText();
   const dispatch = useAppDispatch();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, subscription } = useAuth();
+  const { isPremium } = getPremiumSummary(user, subscription);
   const { locale } = useLanguage();
   const [inWatchlist, setInWatchlist] = useState(Boolean(item.is_watchlist));
   const [savingWatchlist, setSavingWatchlist] = useState(false);
@@ -121,7 +123,14 @@ export default function MediaCard({
 
         {item.access === 'paid' && (
           <div className="pointer-events-none absolute top-2 right-2 z-25">
-            <Badge variant="vip" />
+            {isPremium ? (
+              <Badge className="bg-[#171B20]/90 text-[#E5B45F] border border-[#E5B45F]/40 font-semibold inline-flex items-center gap-1">
+                <Crown className="w-3 h-3" />
+                <span>{tr('Included')}</span>
+              </Badge>
+            ) : (
+              <Badge variant="vip" />
+            )}
           </div>
         )}
         {item.access === 'pay-per-view' && (
