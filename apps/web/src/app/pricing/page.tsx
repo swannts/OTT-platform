@@ -3,18 +3,17 @@ import type { Metadata } from 'next';
 import { getPricingPlansDal } from '@/server/dal';
 import { PricingSection } from '@/features/pricing';
 import { api } from '@/lib/api';
+import { getSiteMeta } from '@/server/site-meta';
 
 // Plan localization is selected from the visitor's locale cookie.
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const seo = await api.getSeoSettings().catch(() => null);
-  const title = seo?.meta_title
-    ? `VIP Membership & Plans | ${seo.meta_title}`
-    : 'Subscription Plans & VIP Membership | NOOR Islamic Cinema';
+  const [seo, siteMeta] = await Promise.all([api.getSeoSettings().catch(() => null), getSiteMeta()]);
+  const title = `Plans & Membership | ${siteMeta.siteName}`;
   const description =
-    seo?.meta_description ||
-    'Join NOOR VIP for unlimited 4K Ultra HD streaming of Islamic movies, sacred series, and live Holy Mosque broadcasts. Ad-free, cancel anytime.';
+    (seo?.meta_description && seo.meta_description.replace(/NOOR Islamic Cinema/g, siteMeta.siteName)) ||
+    `Join ${siteMeta.siteName} for unlimited HD streaming, series, and live channels.`;
 
   return {
     title,
@@ -22,12 +21,12 @@ export async function generateMetadata(): Promise<Metadata> {
     keywords:
       Array.isArray(seo?.meta_keywords) && seo.meta_keywords.length > 0
         ? seo.meta_keywords
-        : ['NOOR subscription', 'VIP Islamic streaming', 'Islamic streaming plans', 'Halal cinema'],
+        : ['tihd.tv subscription', 'VIP Islamic streaming', 'Islamic streaming plans', 'Halal cinema'],
     openGraph: {
       title,
       description,
       url: '/pricing',
-      siteName: 'NOOR Islamic Cinema',
+      siteName: 'tihd.tv',
       type: 'website',
     },
     alternates: {
@@ -43,7 +42,7 @@ export default async function PricingPage() {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Product',
-    name: 'NOOR VIP Membership',
+    name: 'tihd.tv VIP Membership',
     description: 'Ad-free unlimited streaming of Islamic movies, sacred series, and live Holy Mosque broadcasts.',
     offers: {
       '@type': 'AggregateOffer',
@@ -57,7 +56,7 @@ export default async function PricingPage() {
         price: p.price,
         priceCurrency: 'USD',
         description: p.description,
-        url: `https://noorcinema.com/pricing`,
+        url: `https://tihd.tv/pricing`,
       })),
     },
   };

@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import Script from 'next/script';
-import { Playfair_Display, Inter } from 'next/font/google';
+import { Inter, Noto_Sans_Bengali } from 'next/font/google';
 import './globals.css';
 import { AuthProvider, StoreProvider, LanguageProvider, RuntimeErrorGuard } from '@/providers';
 import Navbar from '@/components/layout/Navbar';
+import MobileBottomNav from '@/components/layout/MobileBottomNav';
 import Footer from '@/components/layout/Footer';
 import NavigationProgress from '@/components/layout/NavigationProgress';
 import VisitorAnalyticsTracker from '@/components/layout/VisitorAnalyticsTracker';
@@ -11,20 +12,22 @@ import AnalyticsConsentBanner from '@/components/layout/AnalyticsConsentBanner';
 import { api } from '@/lib/api';
 import { getSiteMeta } from '@/server/site-meta';
 
-const playfair = Playfair_Display({
-  subsets: ['latin'],
-  variable: '--font-serif',
-  display: 'swap',
-});
-
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-sans',
   display: 'swap',
 });
 
+const notoBengali = Noto_Sans_Bengali({
+  subsets: ['bengali'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-bn',
+  display: 'swap',
+});
+
 export async function generateMetadata(): Promise<Metadata> {
-  let title = 'NOOR - Islamic Video Streaming & Live TV';
+  const brandName = process.env.NEXT_PUBLIC_APP_NAME || 'tihd.tv';
+  let title = `${brandName} - Islamic Video Streaming & Live TV`;
   let description =
     'Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures.';
   let keywords: string[] = [
@@ -33,7 +36,7 @@ export async function generateMetadata(): Promise<Metadata> {
     'Makkah live TV',
     'Madinah live TV',
     'Islamic streaming',
-    'NOOR Cinema',
+    brandName,
   ];
   let imageUrl: string | undefined;
   let canonicalUrl: string | undefined;
@@ -42,10 +45,16 @@ export async function generateMetadata(): Promise<Metadata> {
   try {
     const seo = await api.getSeoSettings();
     if (seo) {
-      if (seo.meta_title) title = seo.meta_title;
-      if (seo.meta_description) description = seo.meta_description;
+      if (seo.meta_title) {
+        title = seo.meta_title === 'NOOR - Islamic Video Streaming & Live TV'
+          ? `${brandName} - Islamic Video Streaming & Live TV`
+          : seo.meta_title;
+      }
+      if (seo.meta_description) {
+        description = seo.meta_description.replace(/NOOR Islamic Cinema/g, brandName);
+      }
       if (Array.isArray(seo.meta_keywords)) {
-        keywords = seo.meta_keywords;
+        keywords = seo.meta_keywords.map((k) => (k === 'NOOR Cinema' ? brandName : k));
       } else if (typeof seo.meta_keywords === 'string' && seo.meta_keywords.trim()) {
         keywords = seo.meta_keywords
           .split(',')
@@ -53,7 +62,9 @@ export async function generateMetadata(): Promise<Metadata> {
           .filter(Boolean);
       }
       if (seo.seo_image) imageUrl = seo.seo_image;
-      if (seo.canonical_url) canonicalUrl = seo.canonical_url;
+      if (seo.canonical_url && seo.canonical_url !== 'https://noorcinema.com') {
+        canonicalUrl = seo.canonical_url;
+      }
       if (seo.google_site_verification) googleVerification = seo.google_site_verification;
     }
   } catch {
@@ -90,10 +101,10 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const siteMeta = await getSiteMeta().catch(() => ({ siteName: 'OTT Platform', siteUrl: '', siteDescription: '', cmsPages: [] }));
+  const siteMeta = await getSiteMeta().catch(() => ({ siteName: 'tihd.tv', siteUrl: '', siteDescription: '', cmsPages: [] }));
   return (
-    <html lang="bn" suppressHydrationWarning className={`dark ${playfair.variable} ${inter.variable}`}>
-      <body suppressHydrationWarning className="bg-[#070a0e] text-[#f8fafc] font-sans min-h-screen flex flex-col antialiased selection:bg-[#e5b869]/30 selection:text-[#e5b869]">
+    <html lang="bn" suppressHydrationWarning className={`dark ${inter.variable} ${notoBengali.variable}`}>
+      <body suppressHydrationWarning className="bg-[#090B0D] text-[#F5F5F5] font-sans min-h-screen flex flex-col antialiased selection:bg-[#E5B45F]/30 selection:text-[#E5B45F]">
         <RuntimeErrorGuard>
           <StoreProvider>
             <AuthProvider>
@@ -102,10 +113,11 @@ export default async function RootLayout({
                 <VisitorAnalyticsTracker />
                 <AnalyticsConsentBanner />
                 <Navbar />
-                <main className="flex-1 pb-12">
+                <main className="flex-1 pb-20 lg:pb-12">
                   {children}
                 </main>
                 <Footer cmsPages={siteMeta.cmsPages} siteName={siteMeta.siteName} />
+                <MobileBottomNav />
               </LanguageProvider>
             </AuthProvider>
           </StoreProvider>

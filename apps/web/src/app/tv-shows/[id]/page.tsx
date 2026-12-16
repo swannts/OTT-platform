@@ -91,18 +91,18 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
   if (!data?.show) {
     return {
-      title: 'Series Not Found | NOOR Islamic Cinema',
-      description: 'The requested Islamic TV show or docuseries could not be found on NOOR.',
+      title: 'Series Not Found | tihd.tv',
+      description: 'The requested Islamic TV show or docuseries could not be found on tihd.tv.',
     };
   }
 
   const { show } = data;
-  const title = show.seo?.meta_title || show.meta_title || `${show.name} - Stream Series on NOOR Islamic Cinema`;
+  const title = show.seo?.meta_title || show.meta_title || `${show.name} - Stream Series on tihd.tv`;
   const description =
     show.seo?.meta_description ||
     show.meta_description ||
     show.description ||
-    `View details and available episodes for ${show.name} on NOOR.`;
+    `View details and available episodes for ${show.name} on tihd.tv.`;
 
   const rawKeywords = show.seo?.meta_keywords || show.meta_keywords || show.genre_data;
   const keywords = Array.isArray(rawKeywords)
@@ -122,7 +122,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       title,
       description,
       url: canonicalUrl,
-      siteName: 'NOOR Islamic Cinema',
+      siteName: 'tihd.tv',
       type: 'video.tv_show',
       images: imageUrl
         ? [
@@ -179,8 +179,8 @@ export default async function TvShowDetailPage({ params }: PageProps) {
     ...(show.language ? { inLanguage: show.language } : {}),
     provider: {
       '@type': 'Organization',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: 'tihd.tv',
+      url: 'https://tihd.tv',
     },
     ...(seasons.length ? {
       containsSeason: seasons.map((season) => ({

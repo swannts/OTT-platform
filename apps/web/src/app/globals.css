@@ -26,15 +26,19 @@ select:disabled,
 }
 
 :root {
-  --background: #070a0e;
-  --surface: #0e141a;
-  --surface-hover: #16202a;
-  --foreground: #f8fafc;
-  --foreground-muted: #94a3b8;
-  --gold: #e5b869;
-  --gold-hover: #f3cf8a;
-  --gold-dark: #b88a38;
-  --emerald-dark: #081210;
+  --background: #090B0D;
+  --background-secondary: #101318;
+  --surface: #171B20;
+  --surface-hover: #20252C;
+  --foreground: #F5F5F5;
+  --foreground-secondary: #A7ADB8;
+  --foreground-muted: #777F89;
+  --gold: #E5B45F;
+  --gold-hover: #F2C778;
+  --gold-dark: #B88A38;
+  --live: #EF4444;
+  --success: #22C55E;
+  --error: #EF4444;
   --border: rgba(255, 255, 255, 0.08);
 }
 
@@ -71,20 +75,47 @@ select:disabled,
   background: #0e141a;
 }
 
-/* Universal removal of unsightly browser default focus outlines on links and buttons */
-a:focus, button:focus, input:focus, [role="button"]:focus,
-a:focus-visible, button:focus-visible {
-  outline: none !important;
+/* Accessible focus indicator for keyboard & TV navigation */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid #E5B45F;
+  outline-offset: 2px;
 }
 
 body {
-  background-color: #070a0e;
-  color: #f8fafc;
+  background-color: #090B0D;
+  color: #F5F5F5;
+  font-family: var(--font-sans), var(--font-bn), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.55;
   overflow-x: hidden;
 }
 
 .font-serif-title {
-  font-family: var(--font-serif), Georgia, Cambria, 'Times New Roman', Times, serif;
+  font-family: var(--font-sans), var(--font-bn), system-ui, sans-serif;
+}
+
+.tihd-container {
+  width: 100%;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+@media (min-width: 640px) {
+  .tihd-container {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .tihd-container {
+    padding-left: 3.5vw;
+    padding-right: 3.5vw;
+  }
 }
 
 /* Hide scrollbar for carousels */
@@ -225,5 +256,15 @@ body {
   );
   animation: shimmer 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ken-burns,
+  .animate-hero-title,
+  .animate-hero-desc,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
 }
 

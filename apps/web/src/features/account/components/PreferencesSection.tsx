@@ -96,7 +96,7 @@ export function PreferencesSection() {
       {/* Streaming & Playback Preferences */}
       <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
         <h3 className="text-lg font-bold text-white mb-2 flex items-center space-x-2">
-          <Sliders className="w-5 h-5 text-[#E5B869]" />
+          <Sliders className="w-5 h-5 text-[#E5B45F]" />
           <span>{tr("Playback & Streaming Controls")}</span>
         </h3>
         <p className="text-gray-400 text-xs mb-6">
@@ -106,13 +106,13 @@ export function PreferencesSection() {
           {/* Default Audio Language */}
           <div>
             <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <Volume2 className="w-4 h-4 text-[#E5B869]" />
+              <Volume2 className="w-4 h-4 text-[#E5B45F]" />
               <span>{tr("Default Audio Language")}</span>
             </label>
             <select
               value={playback.audioLanguage}
               onChange={(e) => setPlayback({ ...playback, audioLanguage: e.target.value })}
-              className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B869] transition-colors"
+              className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B45F] transition-colors"
             >
               {LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code} className="bg-gray-900 text-white">
@@ -125,13 +125,13 @@ export function PreferencesSection() {
           {/* Default Subtitles */}
           <div>
             <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <Subtitles className="w-4 h-4 text-[#E5B869]" />
+              <Subtitles className="w-4 h-4 text-[#E5B45F]" />
               <span>{tr("Default Subtitle Language")}</span>
             </label>
             <select
               value={playback.subtitleLanguage}
               onChange={(e) => setPlayback({ ...playback, subtitleLanguage: e.target.value })}
-              className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B869] transition-colors"
+              className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B45F] transition-colors"
             >
               {SUBTITLE_OPTIONS.map((sub) => (
                 <option key={sub.code} value={sub.code} className="bg-gray-900 text-white">
@@ -144,7 +144,7 @@ export function PreferencesSection() {
           {/* Video Streaming Quality */}
           <div className="sm:col-span-2">
             <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <Film className="w-4 h-4 text-[#E5B869]" />
+              <Film className="w-4 h-4 text-[#E5B45F]" />
               <span>{tr("Default Streaming Quality")}</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -160,7 +160,7 @@ export function PreferencesSection() {
                   onClick={() => setPlayback({ ...playback, streamingQuality: q.id as PlaybackPreferences['streamingQuality'] })}
                   className={`p-3.5 rounded-xl border text-left transition-all ${
                     playback.streamingQuality === q.id
-                      ? 'bg-[#E5B869]/15 border-[#E5B869] text-white shadow-md shadow-[#E5B869]/10'
+                      ? 'bg-[#E5B45F]/15 border-[#E5B45F] text-white shadow-md shadow-[#E5B45F]/10'
                       : 'bg-black/30 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
                   }`}
                 >
@@ -183,7 +183,7 @@ export function PreferencesSection() {
               type="checkbox"
               checked={playback.autoplayNext}
               onChange={(e) => setPlayback({ ...playback, autoplayNext: e.target.checked })}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
 
@@ -196,7 +196,7 @@ export function PreferencesSection() {
               type="checkbox"
               checked={playback.autoplayPreviews}
               onChange={(e) => setPlayback({ ...playback, autoplayPreviews: e.target.checked })}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
         </div>
@@ -205,11 +205,11 @@ export function PreferencesSection() {
       {/* Notification Preferences */}
       <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
         <h3 className="text-lg font-bold text-white mb-2 flex items-center space-x-2">
-          <Bell className="w-5 h-5 text-[#E5B869]" />
+          <Bell className="w-5 h-5 text-[#E5B45F]" />
           <span>{tr("Notification & Communication Preferences")}</span>
         </h3>
         <p className="text-gray-400 text-xs mb-6">
-          {tr("Choose which notifications and updates you wish to receive from NOOR OTT.")}</p>
+          {tr("Choose which notifications and updates you wish to receive from tihd.tv.")}</p>
 
         <div className="space-y-4">
           <div className="flex items-center justify-between p-3.5 rounded-xl bg-black/30 border border-white/10">
@@ -221,7 +221,7 @@ export function PreferencesSection() {
               type="checkbox"
               checked={notifications.newReleases}
               onChange={(e) => setNotifications({ ...notifications, newReleases: e.target.checked })}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
 
@@ -234,7 +234,7 @@ export function PreferencesSection() {
               type="checkbox"
               checked={notifications.watchlistUpdates}
               onChange={(e) => setNotifications({ ...notifications, watchlistUpdates: e.target.checked })}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
 
@@ -247,7 +247,7 @@ export function PreferencesSection() {
               type="checkbox"
               checked={notifications.securityAlerts}
               onChange={(e) => setNotifications({ ...notifications, securityAlerts: e.target.checked })}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
 
@@ -260,7 +260,7 @@ export function PreferencesSection() {
               type="checkbox"
               checked={notifications.billingReminders}
               onChange={(e) => setNotifications({ ...notifications, billingReminders: e.target.checked })}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
         </div>
@@ -270,7 +270,7 @@ export function PreferencesSection() {
       <div className="flex justify-end">
         <button
           type="submit"
-          className="flex items-center space-x-2 bg-[#E5B869] hover:bg-[#d9ab5c] text-black font-bold px-6 py-3 rounded-xl transition-all shadow-md shadow-[#E5B869]/20 hover:scale-[1.01]"
+          className="flex items-center space-x-2 bg-[#E5B45F] hover:bg-[#d9ab5c] text-black font-bold px-6 py-3 rounded-xl transition-all shadow-md shadow-[#E5B45F]/20 hover:scale-[1.01]"
         >
           <Save className="w-4 h-4" />
           <span>{tr("Save Preferences")}</span>

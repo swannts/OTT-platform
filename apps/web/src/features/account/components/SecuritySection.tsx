@@ -113,7 +113,7 @@ export function SecuritySection({
       {/* Password Management */}
       <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
         <h3 className="text-lg font-bold text-white mb-2 flex items-center space-x-2">
-          <KeyRound className="w-5 h-5 text-[#E5B869]" />
+          <KeyRound className="w-5 h-5 text-[#E5B45F]" />
           <span>{tr("Change Password")}</span>
         </h3>
         <p className="text-gray-400 text-xs mb-6">
@@ -146,7 +146,7 @@ export function SecuritySection({
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B869] transition-colors"
+              className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B45F] transition-colors"
             />
           </div>
 
@@ -160,7 +160,7 @@ export function SecuritySection({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder={tr("Min 6 characters")}
-                className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B869] transition-colors"
+                className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B45F] transition-colors"
               />
             </div>
             <div>
@@ -172,7 +172,7 @@ export function SecuritySection({
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder={tr("Repeat new password")}
-                className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B869] transition-colors"
+                className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#E5B45F] transition-colors"
               />
             </div>
           </div>
@@ -190,7 +190,7 @@ export function SecuritySection({
       {/* Parental PIN Controls */}
       <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
         <h3 className="text-lg font-bold text-white mb-2 flex items-center space-x-2">
-          <Shield className="w-5 h-5 text-[#E5B869]" />
+          <Shield className="w-5 h-5 text-[#E5B45F]" />
           <span>{tr("Parental Lock & Content Restrictions")}</span>
         </h3>
         <p className="text-gray-400 text-xs mb-6">
@@ -223,7 +223,7 @@ export function SecuritySection({
               type="checkbox"
               checked={parentalLock}
               onChange={(e) => setParentalLock(e.target.checked)}
-              className="w-5 h-5 accent-[#E5B869] cursor-pointer"
+              className="w-5 h-5 accent-[#E5B45F] cursor-pointer"
             />
           </div>
 
@@ -238,7 +238,7 @@ export function SecuritySection({
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                 placeholder="••••"
-                className="w-32 text-center tracking-[0.5em] text-2xl font-mono bg-black/50 border border-white/10 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-[#E5B869]"
+                className="w-32 text-center tracking-[0.5em] text-2xl font-mono bg-black/50 border border-white/10 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-[#E5B45F]"
               />
             </div>
           )}
@@ -246,7 +246,7 @@ export function SecuritySection({
           <button
             type="submit"
             disabled={actionLoading}
-            className="bg-[#E5B869] hover:bg-[#d9ab5c] text-black font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B869]/20 disabled:opacity-50"
+            className="bg-[#E5B45F] hover:bg-[#d9ab5c] text-black font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B45F]/20 disabled:opacity-50"
           >
             {actionLoading ? 'Saving PIN...' : 'Save PIN Preferences'}
           </button>

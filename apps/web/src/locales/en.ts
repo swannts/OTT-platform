@@ -47,7 +47,7 @@ export const en = {
   loading: 'Loading...',
 
   // User Profile
-  welcome_title: 'Welcome to NOOR',
+  welcome_title: 'Welcome to tihd.tv',
   welcome_desc: 'Sign in to access your sacred watchlist, personalized recommendations, and continue watching across devices.',
   demo_login: '1-Click Demo Login (Admin)',
   vip_member: 'VIP MEMBER',
@@ -116,7 +116,7 @@ export const en = {
   coupon_applied: 'Coupon',
   applied_successfully: 'applied successfully!',
   remove: 'Remove',
-  enter_coupon: 'Enter code (e.g. NOOR20)',
+  enter_coupon: 'Enter code (e.g. TIHD20)',
   apply: 'Apply',
   order_summary: 'Order Summary',
   original_price: 'Original Price',
@@ -181,6 +181,17 @@ export const en = {
   manage_membership: 'Manage Membership',
   you_have: 'You have',
   days_remaining: 'remaining',
+
+  // TIHD Navigation & Catalog
+  nav_my_list: 'My List',
+  my_list: 'My List',
+  subscribe: 'Subscribe',
+  see_all: 'See All',
+  hero_exclusive: 'EXCLUSIVE',
+  hero_series: 'SERIES',
+  hero_featured: 'FEATURED',
+  rent: 'Rent',
+  rent_to_watch: 'Rent to Watch',
 };
 
 export type TranslationKey = keyof typeof en;

@@ -19,10 +19,19 @@ export async function getSiteMeta(locale?: string): Promise<SiteMeta> {
   const seo = seoRes.status === 'fulfilled' ? seoRes.value : null;
   const cmsPages = pagesRes.status === 'fulfilled' && Array.isArray(pagesRes.value) ? pagesRes.value : [];
 
+  const brandName = process.env.NEXT_PUBLIC_APP_NAME || 'tihd.tv';
+  const rawTitle = seo?.meta_title || '';
+  const resolvedSiteName =
+    !rawTitle || rawTitle.includes('NOOR')
+      ? brandName
+      : rawTitle;
+  const rawCanonical = seo?.canonical_url?.replace(/\/+$/, '') || '';
+  const resolvedSiteUrl = rawCanonical && !rawCanonical.includes('noorcinema.com') ? rawCanonical : siteUrl;
+
   return {
-    siteName: seo?.meta_title || 'OTT Platform',
-    siteUrl: seo?.canonical_url?.replace(/\/+$/, '') || siteUrl,
-    siteDescription: seo?.meta_description || '',
+    siteName: resolvedSiteName,
+    siteUrl: resolvedSiteUrl,
+    siteDescription: (seo?.meta_description || '').replace(/NOOR Islamic Cinema/g, brandName),
     cmsPages,
   };
 }

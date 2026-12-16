@@ -3,17 +3,16 @@ import type { Metadata } from 'next';
 import { getBlogsDal, getBlogCategoriesDal } from '@/server/dal';
 import { BlogSection } from '@/features/blog';
 import { api } from '@/lib/api';
+import { getSiteMeta } from '@/server/site-meta';
 
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const seo = await api.getSeoSettings().catch(() => null);
-  const title = seo?.meta_title
-    ? `Journal & Stories | ${seo.meta_title}`
-    : 'Islamic Cinema Journal & Sacred Stories | NOOR';
+  const [seo, siteMeta] = await Promise.all([api.getSeoSettings().catch(() => null), getSiteMeta()]);
+  const title = `Journal & Stories | ${siteMeta.siteName}`;
   const description =
-    seo?.meta_description ||
-    'Explore inspiring articles, behind-the-scenes insights, and historical chronicles celebrating Islamic cinema, culture, and values.';
+    (seo?.meta_description && seo.meta_description.replace(/NOOR Islamic Cinema/g, siteMeta.siteName)) ||
+    `Explore articles, behind-the-scenes insights, and historical chronicles on ${siteMeta.siteName}.`;
 
   return {
     title,
@@ -21,12 +20,12 @@ export async function generateMetadata(): Promise<Metadata> {
     keywords:
       Array.isArray(seo?.meta_keywords) && seo.meta_keywords.length > 0
         ? ['Journal', ...seo.meta_keywords]
-        : ['Islamic cinema blog', 'Halal entertainment articles', 'Islamic history chronicles', 'NOOR Journal'],
+        : ['Islamic cinema blog', 'Halal entertainment articles', 'Islamic history chronicles', 'tihd.tv Journal'],
     openGraph: {
       title,
       description,
       url: '/blog',
-      siteName: 'NOOR Islamic Cinema',
+      siteName: 'tihd.tv',
       type: 'website',
       images: seo?.seo_image ? [seo.seo_image] : [],
     },
@@ -48,19 +47,19 @@ export default async function BlogIndexPage() {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Blog',
-    name: 'NOOR Islamic Cinema Journal',
+    name: 'tihd.tv Journal',
     description: 'Essays on Islamic history, cinema craft, and sacred storytelling.',
-    url: 'https://noorcinema.com/blog',
+    url: 'https://tihd.tv/blog',
     publisher: {
       '@type': 'Organization',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: 'tihd.tv',
+      url: 'https://tihd.tv',
     },
     blogPost: posts.map((p) => ({
       '@type': 'BlogPosting',
       headline: p.title,
       description: p.summary,
-      url: `https://noorcinema.com/blog/${p.slug}`,
+      url: `https://tihd.tv/blog/${p.slug}`,
       datePublished: p.published_at || p.created_at,
       author: {
         '@type': 'Person',

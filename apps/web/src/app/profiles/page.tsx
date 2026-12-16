@@ -133,7 +133,7 @@ export default function ProfilesPage() {
                   isManaging
                     ? 'opacity-80 hover:opacity-100 hover:scale-105 border-2 border-white/40'
                     : isActive
-                    ? 'ring-4 ring-[#E5B869] scale-105'
+                    ? 'ring-4 ring-[#E5B45F] scale-105'
                     : 'hover:scale-105 hover:ring-4 hover:ring-white/40'
                 }`}
               >
@@ -248,7 +248,7 @@ export default function ProfilesPage() {
                   placeholder={tr("e.g. Sarah")}
                   required
                   autoFocus
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-[#E5B869]"
+                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-[#E5B45F]"
                 />
               </div>
 
@@ -261,7 +261,7 @@ export default function ProfilesPage() {
                   type="checkbox"
                   checked={isChild}
                   onChange={(e) => setIsChild(e.target.checked)}
-                  className="w-5 h-5 accent-[#E5B869] rounded cursor-pointer"
+                  className="w-5 h-5 accent-[#E5B45F] rounded cursor-pointer"
                 />
               </div>
 
@@ -275,7 +275,7 @@ export default function ProfilesPage() {
                 <button
                   type="submit"
                   disabled={actionLoading || !newName.trim()}
-                  className="bg-[#E5B869] hover:bg-[#d9ab5c] text-black font-bold text-xs px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B869]/20 disabled:opacity-50"
+                  className="bg-[#E5B45F] hover:bg-[#d9ab5c] text-black font-bold text-xs px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B45F]/20 disabled:opacity-50"
                 >
                   {actionLoading ? 'Creating...' : 'Create Profile'}
                 </button>
@@ -288,8 +288,8 @@ export default function ProfilesPage() {
       {/* PIN Verification Modal */}
       {pinTargetProfile && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-gray-900 border border-[#E5B869]/30 rounded-2xl max-w-sm w-full p-6 shadow-2xl text-center">
-            <div className="w-12 h-12 bg-[#E5B869]/20 text-[#E5B869] rounded-2xl flex items-center justify-center mx-auto mb-4">
+          <div className="bg-gray-900 border border-[#E5B45F]/30 rounded-2xl max-w-sm w-full p-6 shadow-2xl text-center">
+            <div className="w-12 h-12 bg-[#E5B45F]/20 text-[#E5B45F] rounded-2xl flex items-center justify-center mx-auto mb-4">
               <Shield className="w-6 h-6" />
             </div>
 
@@ -313,7 +313,7 @@ export default function ProfilesPage() {
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
                 placeholder="••••"
-                className="w-32 mx-auto text-center tracking-[0.5em] text-2xl font-mono bg-black/60 border border-white/20 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-[#E5B869]"
+                className="w-32 mx-auto text-center tracking-[0.5em] text-2xl font-mono bg-black/60 border border-white/20 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-[#E5B45F]"
               />
 
               <div className="flex gap-2 justify-center pt-2">
@@ -326,7 +326,7 @@ export default function ProfilesPage() {
                 <button
                   type="submit"
                   disabled={actionLoading || pinInput.length !== 4}
-                  className="bg-[#E5B869] hover:bg-[#d9ab5c] text-black font-bold px-5 py-2 text-xs rounded-xl transition-all disabled:opacity-50"
+                  className="bg-[#E5B45F] hover:bg-[#d9ab5c] text-black font-bold px-5 py-2 text-xs rounded-xl transition-all disabled:opacity-50"
                 >
                   {actionLoading ? 'Verifying...' : 'Unlock Profile'}
                 </button>

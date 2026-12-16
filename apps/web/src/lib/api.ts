@@ -854,6 +854,48 @@ class ApiClient {
     return this.request<MediaItem[]>('/v3/continuewatch-list', { signal });
   }
 
+  async deleteContinueWatching(id: string | number): Promise<{ status?: boolean; message?: string }> {
+    return this.request('/delete-continuewatch', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+  }
+
+  async getGenres(signal?: AbortSignal, locale?: string): Promise<Array<{ id: string | number; name: string; name_en?: string; name_bn?: string | null; poster_image?: string | null }>> {
+    const res = await this.request<{ data?: Array<{ id: string | number; name: string; name_en?: string; name_bn?: string | null; poster_image?: string | null }> } | Array<{ id: string | number; name: string; name_en?: string; name_bn?: string | null; poster_image?: string | null }>>('/genre-list', { signal, locale });
+    if (Array.isArray(res)) return res;
+    return Array.isArray(res?.data) ? res.data : [];
+  }
+
+  async getComingSoon(params: { type?: string; is_restricted?: number; per_page?: number } = {}, signal?: AbortSignal, locale?: string): Promise<MediaItem[]> {
+    const q = new URLSearchParams();
+    if (params.type) q.set('type', params.type);
+    if (params.is_restricted !== undefined) q.set('is_restricted', String(params.is_restricted));
+    if (params.per_page) q.set('per_page', String(params.per_page));
+    const query = q.toString() ? `?${q.toString()}` : '';
+    const res = await this.request<{ data?: unknown[] } | unknown[]>(`/v3/coming-soon${query}`, { signal, locale });
+    const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+    return list.map(normalizeMediaItem);
+  }
+
+  async saveReminder(entertainmentId: string | number, isRemind: boolean, releaseDate?: string): Promise<{ status?: boolean; message?: string }> {
+    return this.request('/save-reminder', {
+      method: 'POST',
+      body: JSON.stringify({
+        entertainment_id: entertainmentId,
+        is_remind: isRemind ? 1 : 0,
+        ...(releaseDate ? { release_date: releaseDate } : {}),
+      }),
+    });
+  }
+
+  async deleteReminder(entertainmentId: string | number): Promise<{ status?: boolean; message?: string }> {
+    return this.request('/delete-reminder', {
+      method: 'POST',
+      body: JSON.stringify({ id: [entertainmentId] }),
+    });
+  }
+
   async saveContinueWatching(contentId: string | number, type: string, watchedTime: number, totalTime?: number): Promise<{ status: boolean; message?: string }> {
     return this.request('/save-continuewatch', {
       method: 'POST',

@@ -54,10 +54,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const page = await getPageData(slug);
   if (!page) notFound();
-  const title = `${page.name || page.title || 'Page'} | NOOR Islamic Cinema`;
+  const title = `${page.name || page.title || 'Page'} | tihd.tv`;
   return {
     title,
-    description: `Read ${page.name || page.title || 'this page'} from NOOR Islamic Cinema.`,
+    description: `Read ${page.name || page.title || 'this page'} from tihd.tv.`,
     alternates: { canonical: `/pages/${slug}` },
   };
 }
@@ -75,7 +75,7 @@ export default async function StaticPolicyPage({ params }: PageProps) {
       {slug === 'faq' && page.faqs?.length ? (
         <div className="space-y-3">
           {page.faqs.map((faq) => (
-            <details key={faq.id} className="group rounded-2xl border border-white/10 bg-[#0c1218] p-5 sm:p-6">
+            <details key={faq.id} className="group rounded-2xl border border-white/10 bg-[#101318] p-5 sm:p-6">
               <summary className="cursor-pointer list-none pr-8 text-base font-semibold text-white marker:hidden">
                 {faq.question}
               </summary>
@@ -84,7 +84,7 @@ export default async function StaticPolicyPage({ params }: PageProps) {
           ))}
         </div>
       ) : slug === 'faq' ? (
-        <div role="status" className="rounded-2xl border border-white/10 bg-[#0c1218] p-6 text-sm text-gray-300">
+        <div role="status" className="rounded-2xl border border-white/10 bg-[#101318] p-6 text-sm text-gray-300">
           {page.faqLoadFailed
             ? page.locale === 'bn'
               ? 'প্রায়শই জিজ্ঞাসিত প্রশ্নগুলো সাময়িকভাবে পাওয়া যাচ্ছে না। পরে আবার চেষ্টা করুন।'
@@ -94,7 +94,7 @@ export default async function StaticPolicyPage({ params }: PageProps) {
               : 'There are no published frequently asked questions at this time.'}
         </div>
       ) : (
-        <div className="prose prose-invert max-w-none text-sm leading-relaxed bg-[#0c1218] border border-white/10 p-6 sm:p-10 rounded-3xl shadow-xl">
+        <div className="prose prose-invert max-w-none text-sm leading-relaxed bg-[#101318] border border-white/10 p-6 sm:p-10 rounded-3xl shadow-xl">
           <div dangerouslySetInnerHTML={{ __html: page.description || '' }} />
         </div>
       )}

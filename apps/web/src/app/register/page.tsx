@@ -49,18 +49,15 @@ export default function RegisterPage() {
         aria-hidden="true"
       />
 
-      <div className="w-full max-w-md relative z-10 glass-card bg-[#0e141a]/90 backdrop-blur-2xl p-7 sm:p-9 rounded-3xl space-y-6 border border-white/10 shadow-[0_25px_60px_rgba(0,0,0,0.85)]">
-        {/* Subtle Gold Ambient Line */}
-        <div className="absolute top-0 left-8 right-8 h-[2px] bg-gradient-to-r from-transparent via-[#E5B869]/80 to-transparent" />
-
+      <div className="w-full max-w-md bg-[#101318] p-7 sm:p-9 rounded-xl space-y-6 border border-white/[0.08]">
         <div className="text-center space-y-2 pt-1">
-          <Link href="/" className="inline-block transform hover:scale-105 transition-transform duration-200">
+          <Link href="/" className="inline-block">
             <Logo />
           </Link>
-          <h2 className="text-2xl font-bold font-serif-title text-white tracking-tight mt-2">
-            {tr("Create an Account")}</h2>
-          <p className="text-xs text-gray-400">
-            {tr("Join NOOR for family-safe, sacred entertainment")}</p>
+          <h1 className="text-2xl font-bold text-[#F5F5F5] tracking-tight mt-2">
+            {tr("Create an Account")}</h1>
+          <p className="text-xs text-[#A7ADB8]">
+            {tr("Join tihd.tv for family-safe entertainment")}</p>
         </div>
 
         {error && (
@@ -147,16 +144,16 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full bg-[#E5B869] hover:bg-[#f3cf8a] disabled:opacity-50 text-black font-bold py-3.5 rounded-xl transition-all duration-200 shadow-lg shadow-[#E5B869]/20 hover:shadow-[#E5B869]/35 flex items-center justify-center space-x-2 text-sm tracking-wide cursor-pointer hover:scale-[1.01] active:scale-[0.98] mt-2"
+            className="w-full bg-[#E5B45F] hover:bg-[#F2C778] disabled:opacity-50 text-[#090B0D] font-bold py-3.5 min-h-[44px] rounded-lg transition-colors flex items-center justify-center space-x-2 text-sm cursor-pointer mt-2"
           >
             <span>{isSubmitting ? 'Creating account...' : 'Create Account'}</span>
-            <ArrowRight className="w-4 h-4 text-black" />
+            <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
-        <div className="text-center text-xs text-gray-400 pt-2 border-t border-white/[0.08]">
+        <div className="text-center text-xs text-[#A7ADB8] pt-2 border-t border-white/[0.08]">
           {tr("Already have an account?")}{' '}
-          <Link href="/login" className="text-[#E5B869] hover:text-[#f3cf8a] font-semibold transition-colors hover:underline">
+          <Link href="/login" className="text-[#E5B45F] hover:text-[#F2C778] font-semibold transition-colors hover:underline">
             {tr("Sign in")}</Link>
         </div>
       </div>

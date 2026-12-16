@@ -4,7 +4,7 @@ import { api } from '@/lib/api';
 export const revalidate = 3600; // Revalidate sitemap once every hour
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://noorcinema.com';
+  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://tihd.tv';
 
   const staticRoutes: MetadataRoute.Sitemap = [
     {

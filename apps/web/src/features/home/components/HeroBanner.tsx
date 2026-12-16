@@ -2,12 +2,14 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { MediaItem } from '@/types';
 import { useAppDispatch } from '@/store/hooks';
 import { setActiveItem } from '@/store/slices/playerSlice';
-import { Play, Info, ChevronLeft, ChevronRight, Star, Clock } from 'lucide-react';
+import { api } from '@/lib/api';
+import { Play, Plus, Check, Info, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SafeImage } from '@/components/ui';
-import { useLanguage , useLocaleText} from '@/providers';
+import { useAuth, useLanguage, useLocaleText } from '@/providers';
 
 interface HeroBannerProps {
   items: MediaItem[];
@@ -16,11 +18,15 @@ interface HeroBannerProps {
 export default function HeroBanner({ items }: HeroBannerProps) {
   const tr = useLocaleText();
   const dispatch = useAppDispatch();
+  const router = useRouter();
+  const { user } = useAuth();
   const { t, locale } = useLanguage();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [fadeState, setFadeState] = useState<'visible' | 'fading'>('visible');
   const [isPaused, setIsPaused] = useState(false);
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const fadeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const touchStartX = useRef<number | null>(null);
 
   const seenSlideIds = new Set<string>();
   const slides = (items || []).filter((slide) => {
@@ -40,56 +46,51 @@ export default function HeroBanner({ items }: HeroBannerProps) {
     return true;
   });
 
-  // Smooth fade transition handler
   const transitionToSlide = useCallback(
     (nextIdx: number) => {
       if (nextIdx === currentIndex) return;
       if (fadeTimeoutRef.current) clearTimeout(fadeTimeoutRef.current);
 
-      // 1. Begin fade-out of current slide content
       setFadeState('fading');
-
-      // 2. Switch slide index and trigger fade-in after fade-out duration
       fadeTimeoutRef.current = setTimeout(() => {
         setCurrentIndex(nextIdx);
         setFadeState('visible');
-      }, 350);
+      }, 220);
     },
     [currentIndex]
   );
 
   const handleNext = useCallback(() => {
-    if (slides.length === 0) return;
-    const next = (currentIndex + 1) % slides.length;
-    transitionToSlide(next);
+    if (slides.length <= 1) return;
+    setIsPaused(true);
+    transitionToSlide((currentIndex + 1) % slides.length);
   }, [currentIndex, slides.length, transitionToSlide]);
 
   const handlePrev = useCallback(() => {
-    if (slides.length === 0) return;
-    const prev = (currentIndex - 1 + slides.length) % slides.length;
-    transitionToSlide(prev);
+    if (slides.length <= 1) return;
+    setIsPaused(true);
+    transitionToSlide((currentIndex - 1 + slides.length) % slides.length);
   }, [currentIndex, slides.length, transitionToSlide]);
 
-  // Clean up timers on unmount
   useEffect(() => {
     return () => {
       if (fadeTimeoutRef.current) clearTimeout(fadeTimeoutRef.current);
     };
   }, []);
 
-  // Auto-advance carousel with pause-on-hover
   useEffect(() => {
     if (slides.length <= 1 || isPaused) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
     const timer = setInterval(() => {
-      const next = (currentIndex + 1) % slides.length;
-      transitionToSlide(next);
-    }, 8500);
+      transitionToSlide((currentIndex + 1) % slides.length);
+    }, 8000);
     return () => clearInterval(timer);
   }, [slides.length, isPaused, currentIndex, transitionToSlide]);
 
-  // Keyboard navigation support
   useEffect(() => {
-    if (slides.length === 0) return;
+    if (slides.length <= 1) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft') handlePrev();
       if (e.key === 'ArrowRight') handleNext();
@@ -115,186 +116,235 @@ export default function HeroBanner({ items }: HeroBannerProps) {
   const type = current.type || 'movie';
   const watchUrl = `/watch/${type}/${current.id}`;
   const detailUrl = type === 'movie' ? `/movies/${current.id}` : `/tv-shows/${current.id}`;
-  const badge = current.access === 'paid' ? t('hero_vip_badge', 'VIP EXCLUSIVE ★') : t('hero_series_badge', 'EXCLUSIVE SERIES ★');
+  const slideKey = `${type}:${current.id}`;
+  const isSaved = savedIds[slideKey] ?? Boolean(current.is_watchlist);
+
+  const handleToggleMyList = async () => {
+    if (!user) {
+      router.push(`/login?redirect=${encodeURIComponent(detailUrl)}`);
+      return;
+    }
+    try {
+      if (isSaved) {
+        await api.removeWatchlist(current.id);
+        setSavedIds((prev) => ({ ...prev, [slideKey]: false }));
+      } else {
+        await api.saveWatchlist(current.id, type);
+        setSavedIds((prev) => ({ ...prev, [slideKey]: true }));
+      }
+    } catch {
+      // Preserve current state
+    }
+  };
+
+  const genreLabel = Array.isArray(current.genre_data) && current.genre_data.length > 0 ? current.genre_data[0] : '';
+  const kickerSuffix = current.access === 'paid'
+    ? t('hero_exclusive', 'EXCLUSIVE')
+    : type === 'tvshow'
+      ? t('hero_series', 'SERIES')
+      : t('hero_featured', 'FEATURED');
 
   return (
-    <div
-      className="relative w-full h-[78vh] sm:h-[84vh] md:h-[90vh] overflow-hidden select-none bg-[#070a0e]"
+    <section
+      className="relative w-full h-[70vh] min-h-[460px] sm:h-[74vh] sm:min-h-[540px] lg:h-[78vh] lg:max-h-[760px] overflow-hidden select-none bg-[#090B0D]"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
+      onTouchStart={(e) => {
+        touchStartX.current = e.touches[0]?.clientX ?? null;
+        setIsPaused(true);
+      }}
+      onTouchEnd={(e) => {
+        if (touchStartX.current === null) return;
+        const delta = (e.changedTouches[0]?.clientX ?? touchStartX.current) - touchStartX.current;
+        if (Math.abs(delta) > 45) {
+          if (delta < 0) handleNext();
+          else handlePrev();
+        }
+        touchStartX.current = null;
+      }}
     >
-      {/* 1. Layered Cinematic Cross-Fading Background Images */}
+      {/* 1. Backdrop Artwork (prefers portrait poster on small mobile if available) */}
       {slides.map((slide, idx) => {
         const isCurrent = idx === currentIndex;
-        const imgUrl = slide.banner_image?.trim();
+        const desktopImg = slide.banner_image?.trim() || slide.thumbnail_image?.trim() || slide.poster_image?.trim() || '';
+        const mobileImg = slide.poster_image?.trim() || desktopImg;
 
         return (
           <div
-            key={`hero-slide-bg-${slide.banner_id ?? `${slide.type ?? 'movie'}-${slide.id ?? 'unknown'}`}`}
-            className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${
+            key={`hero-slide-${slide.banner_id ?? `${slide.type ?? 'movie'}-${slide.id ?? idx}`}`}
+            className={`absolute inset-0 transition-opacity duration-700 ease-out ${
               isCurrent ? 'opacity-100 z-0' : 'opacity-0 -z-10 pointer-events-none'
             }`}
           >
-            {imgUrl ? (
-              <SafeImage
-                src={imgUrl}
-                fallbackSrc={null}
-                alt={slide.name || 'Hero Backdrop'}
-                blurhash={slide.blurhash}
-                priority={isCurrent}
-                showSkeleton={isCurrent}
-                className={`w-full h-full object-cover object-center transform transition-transform duration-[12000ms] ease-out ${
-                  isCurrent ? 'scale-105' : 'scale-100'
-                }`}
-              />
+            {desktopImg ? (
+              <>
+                <SafeImage
+                  src={desktopImg}
+                  fallbackSrc={null}
+                  alt={slide.name || 'Featured title'}
+                  blurhash={slide.blurhash}
+                  priority={isCurrent}
+                  showSkeleton={isCurrent}
+                  containerClassName="hidden sm:block w-full h-full"
+                  className="w-full h-full object-cover object-center"
+                />
+                <SafeImage
+                  src={mobileImg}
+                  fallbackSrc={null}
+                  alt={slide.name || 'Featured title'}
+                  blurhash={slide.blurhash}
+                  priority={isCurrent}
+                  showSkeleton={isCurrent}
+                  containerClassName="sm:hidden w-full h-full"
+                  className="w-full h-full object-cover object-center"
+                />
+              </>
             ) : null}
           </div>
         );
       })}
 
-      {/* 2. Sophisticated Vignettes, Gradients & Ambient Lighting */}
+      {/* 2. Selective Dark Gradient Scrims */}
       <div className="absolute inset-0 z-10 pointer-events-none">
-        {/* Soft radial golden ambient glow behind typography */}
-        <div className="absolute -left-20 top-1/4 w-[500px] h-[500px] bg-[#E5B869]/10 rounded-full blur-[120px] pointer-events-none" />
-
-        {/* Cinematic Vignettes fading into #070a0e */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#070a0e] via-[#070a0e]/40 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#070a0e]/95 via-[#070a0e]/65 to-transparent w-full md:w-4/5 lg:w-3/5" />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#070a0e]/70 via-transparent to-transparent h-32" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#090B0D] via-[#090B0D]/45 to-transparent" />
+        <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#090B0D]/95 via-[#090B0D]/55 to-transparent w-4/5 lg:w-3/5" />
+        <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#090B0D]/80 to-transparent" />
       </div>
 
-      {/* 3. Hero Content Area with Smooth Fade & Glide Animation */}
-      <div className="relative max-w-[1360px] mx-auto px-8 sm:px-12 md:px-16 lg:px-20 xl:px-24 h-full flex flex-col justify-end pb-12 sm:pb-16 z-20">
+      {/* 3. Editorial Hero Content */}
+      <div className="relative z-20 tihd-container h-full flex flex-col justify-end pb-10 sm:pb-12 lg:pb-14">
         <div
-          className={`max-w-2xl space-y-4 transition-all ${
-            fadeState === 'visible'
-              ? 'opacity-100 translate-y-0 duration-500 ease-out'
-              : 'opacity-0 translate-y-2 duration-300 ease-in'
+          className={`max-w-2xl space-y-3 sm:space-y-4 transition-all duration-200 ${
+            fadeState === 'visible' ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
           }`}
         >
-          {/* Gold Outline Badge & Metadata */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center space-x-1.5 border border-[#E5B869]/80 bg-black/40 backdrop-blur-md px-3.5 py-1 rounded-full shadow-lg shadow-black/40">
-              <span className="text-[11px] font-bold tracking-[0.15em] text-[#E5B869] uppercase">
-                {badge}
+          {/* Kicker */}
+          <div className="flex items-center gap-2 text-xs font-bold tracking-[0.16em] uppercase">
+            <span className="text-[#E5B45F]">tihd.tv</span>
+            <span className="text-[#A7ADB8] font-semibold">{kickerSuffix}</span>
+          </div>
+
+          {/* Headline */}
+          <h1 className="text-[28px] sm:text-5xl lg:text-[56px] font-bold text-[#F5F5F5] tracking-tight leading-[1.08]">
+            {displayName}
+            {(displayName.includes('মুহাম্মদ') || displayName.toLowerCase().includes('muhammad')) &&
+              !displayName.includes('ﷺ') &&
+              !displayName.includes('(সাঃ)') && (
+                <span className="inline-block ml-2 text-xl sm:text-3xl text-[#E5B45F] font-normal align-middle">
+                  ﷺ
+                </span>
+              )}
+          </h1>
+
+          {/* Metadata Strip */}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs sm:text-sm text-[#A7ADB8]">
+            {current.content_rating && (
+              <span className="px-1.5 py-0.5 rounded border border-white/25 text-[#F5F5F5] text-[11px] font-semibold">
+                {current.content_rating}
               </span>
-            </div>
-
-            {/* IMDb Rating Badge */}
-            {(current.imdb_rating || current.rating) && (
-              <div className="inline-flex items-center space-x-1 bg-black/50 backdrop-blur-md border border-white/10 px-2.5 py-1 rounded-full text-xs text-white">
-                <Star className="w-3 h-3 fill-[#E5B869] text-[#E5B869]" />
-                <span className="font-bold text-gray-200">
-                  {current.imdb_rating || current.rating}
-                </span>
-              </div>
             )}
-
-            {/* Duration Badge */}
+            {current.release_year && <span>{current.release_year}</span>}
+            {genreLabel && (
+              <>
+                <span aria-hidden="true">•</span>
+                <span>{genreLabel}</span>
+              </>
+            )}
             {current.duration && (
-              <div className="hidden sm:inline-flex items-center space-x-1 bg-black/50 backdrop-blur-md border border-white/10 px-2.5 py-1 rounded-full text-xs text-gray-300">
-                <Clock className="w-3 h-3 text-[#E5B869]" />
+              <>
+                <span aria-hidden="true">•</span>
                 <span>{current.duration}</span>
-              </div>
+              </>
+            )}
+            {(current.imdb_rating || current.rating) && (
+              <>
+                <span aria-hidden="true">•</span>
+                <span className="text-[#E5B45F] font-semibold">★ {current.imdb_rating || current.rating}</span>
+              </>
             )}
           </div>
 
-          {/* Main Title in Serif Typography with Arabic Ligature */}
-          <div className="flex flex-wrap items-center gap-3">
-            {!isBn && current.name?.toLowerCase().trim() === 'the life of prophet muhammad' ? (
-              <h1 className="font-serif-title text-4xl sm:text-6xl lg:text-7xl font-bold text-white tracking-tight leading-[1.08] drop-shadow-2xl">
-                <span>{tr("The Life of")}</span>
-                <span className="block mt-1 flex-wrap items-center gap-3">
-                  {tr("Prophet Muhammad")}<span className="inline-block ml-3 font-arabic text-2xl sm:text-3xl text-[#E5B869] font-normal align-middle select-none drop-shadow">
-                    ﷺ
-                  </span>
-                </span>
-              </h1>
-            ) : (
-              <h1 className="font-serif-title text-4xl sm:text-6xl lg:text-7xl font-bold text-white tracking-tight leading-[1.12] drop-shadow-2xl">
-                {displayName}
-                {(displayName.includes('মুহাম্মদ') || displayName.toLowerCase().includes('muhammad')) &&
-                  !displayName.includes('ﷺ') &&
-                  !displayName.includes('(সাঃ)') && (
-                    <span className="inline-block ml-3 font-arabic text-2xl sm:text-3xl text-[#E5B869] font-normal align-middle select-none drop-shadow">
-                      ﷺ
-                    </span>
-                  )}
-              </h1>
-            )}
-          </div>
-
-          {/* Subtitle / Description */}
+          {/* Synopsis */}
           {displayDescription && (
-            <p className="text-sm sm:text-base text-gray-300/90 font-light leading-relaxed max-w-xl drop-shadow line-clamp-3">
+            <p className="hidden sm:block text-sm sm:text-base text-[#A7ADB8] leading-relaxed max-w-xl line-clamp-3">
               {displayDescription}
             </p>
           )}
 
-          {/* Action Buttons */}
-          <div className="flex items-center space-x-3.5 pt-3">
+          {/* Actions */}
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             <Link
               href={watchUrl}
               onClick={() => dispatch(setActiveItem(current))}
-              className="group flex items-center space-x-2 bg-[#E5B869] hover:bg-[#f3cf8a] text-black font-bold text-sm px-7 py-3 rounded-full shadow-lg shadow-[#E5B869]/25 hover:shadow-xl hover:shadow-[#E5B869]/40 transition-all transform hover:scale-[1.03] active:scale-95 cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] font-bold text-sm px-6 py-3 min-h-[44px] rounded-lg transition-colors cursor-pointer"
             >
-              <Play className="w-4 h-4 fill-black text-black ml-0.5 transition-transform group-hover:scale-110" />
+              <Play className="w-4 h-4 fill-current" />
               <span>{t('hero_watch_now', 'Watch Now')}</span>
             </Link>
 
+            <button
+              type="button"
+              onClick={handleToggleMyList}
+              className="inline-flex items-center justify-center gap-2 bg-[#171B20]/90 hover:bg-[#20252C] border border-white/[0.14] text-[#F5F5F5] font-semibold text-sm px-5 py-3 min-h-[44px] rounded-lg transition-colors cursor-pointer"
+            >
+              {isSaved ? <Check className="w-4 h-4 text-[#E5B45F]" /> : <Plus className="w-4 h-4" />}
+              <span>{isSaved ? tr('In My List') : t('my_list', 'My List')}</span>
+            </button>
+
             <Link
               href={detailUrl}
-              className="flex items-center space-x-2 border border-white/30 hover:border-[#E5B869]/70 hover:bg-white/10 text-white font-medium text-sm px-6 py-3 rounded-full backdrop-blur-md transition-all transform hover:scale-[1.03] active:scale-95 shadow-lg shadow-black/30 cursor-pointer"
+              aria-label={t('hero_more_info', 'More Info')}
+              className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-[#171B20]/80 hover:bg-[#20252C] border border-white/[0.12] text-[#A7ADB8] hover:text-[#F5F5F5] transition-colors"
             >
-              <Info className="w-4 h-4 text-white" />
-              <span>{t('hero_more_info', 'More Info')}</span>
+              <Info className="w-4 h-4" />
             </Link>
           </div>
         </div>
 
-        {/* 4. Carousel Interactive Arrow Controls & Animated Dots Indicator */}
+        {/* Bottom Pagination & Accessible Slide Controls */}
         {slides.length > 1 && (
-          <div className="flex items-center justify-between w-full mt-8 pt-2">
-            {/* Left side: < chevron and animated pill indicator dots */}
-            <div className="flex items-center space-x-3">
+          <div className="flex items-center justify-between w-full mt-6">
+            <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={handlePrev}
-                className="w-8 h-8 rounded-full bg-black/40 hover:bg-[#E5B869] hover:text-black text-gray-300 border border-white/15 hover:border-[#E5B869] flex items-center justify-center transition-all backdrop-blur-md shadow-md active:scale-90 cursor-pointer outline-none focus:outline-none"
-                aria-label={tr("Previous Slide")}
+                className="w-9 h-9 rounded-lg bg-[#171B20]/80 hover:bg-[#E5B45F] text-[#A7ADB8] hover:text-[#090B0D] border border-white/[0.12] flex items-center justify-center transition-colors cursor-pointer"
+                aria-label={tr('Previous Slide')}
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-
-              <div className="flex items-center space-x-2">
-                {slides.map((_, idx) => {
-                  const isCurrent = currentIndex === idx;
-                  return (
-                    <button
-                      key={`hero-dot-${idx}`}
-                      onClick={() => transitionToSlide(idx)}
-                      className={`transition-all duration-500 rounded-full cursor-pointer outline-none focus:outline-none ${
-                        isCurrent
-                          ? 'w-7 h-2 bg-[#E5B869] shadow-lg shadow-[#E5B869]/40'
-                          : 'w-2 h-2 bg-white/30 hover:bg-white/70 hover:scale-125'
-                      }`}
-                      aria-label={`Go to slide ${idx + 1}`}
-                    />
-                  );
-                })}
-              </div>
+              <button
+                type="button"
+                onClick={handleNext}
+                className="w-9 h-9 rounded-lg bg-[#171B20]/80 hover:bg-[#E5B45F] text-[#A7ADB8] hover:text-[#090B0D] border border-white/[0.12] flex items-center justify-center transition-colors cursor-pointer"
+                aria-label={tr('Next Slide')}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Right side: > chevron with hover feedback */}
-            <button
-              onClick={handleNext}
-              className="w-8 h-8 rounded-full bg-black/40 hover:bg-[#E5B869] hover:text-black text-gray-300 border border-white/15 hover:border-[#E5B869] flex items-center justify-center transition-all backdrop-blur-md shadow-md active:scale-90 cursor-pointer outline-none focus:outline-none"
-              aria-label={tr("Next Slide")}
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {slides.map((_, idx) => {
+                const isCurrent = currentIndex === idx;
+                return (
+                  <button
+                    key={`hero-dot-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setIsPaused(true);
+                      transitionToSlide(idx);
+                    }}
+                    className={`transition-all duration-300 rounded-full cursor-pointer ${
+                      isCurrent ? 'w-6 h-1.5 bg-[#E5B45F]' : 'w-1.5 h-1.5 bg-white/30 hover:bg-white/60'
+                    }`}
+                    aria-label={`Go to slide ${idx + 1}`}
+                  />
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 }

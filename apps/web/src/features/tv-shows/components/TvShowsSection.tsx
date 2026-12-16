@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
   setInitialCursorData,
@@ -8,9 +8,9 @@ import {
   selectTvShowsState,
 } from '@/store/slices/tvShowsSlice';
 import { MediaGrid } from '@/components/shared';
-import { Tv, Sparkles, Filter, Loader2, CheckCircle2 } from 'lucide-react';
+import { Tv, Loader2, CheckCircle2, RotateCcw } from 'lucide-react';
 import { MediaItem } from '@/types';
-import { SectionHeader, EmptyState } from '@/components/ui';
+import { EmptyState } from '@/components/ui';
 import { useLocaleText } from '@/providers';
 
 interface TvShowsSectionProps {
@@ -34,9 +34,9 @@ export default function TvShowsSection({
     isLoadingMore,
   } = useAppSelector(selectTvShowsState);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'default' | 'title' | 'rating'>('default');
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync initial SSR data into Redux on mount
   useEffect(() => {
     if (initialShows.length > 0) {
       dispatch(
@@ -49,7 +49,19 @@ export default function TvShowsSection({
     }
   }, [dispatch, initialShows, initialCursor, initialHasMore]);
 
-  const shows = reduxShows.length > 0 ? reduxShows : initialShows;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        const genreParam = new URLSearchParams(window.location.search).get('genre');
+        if (genreParam) setSelectedCategory(genreParam);
+      } catch {
+        // Ignore query parsing issues
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const shows = useMemo(() => (reduxShows.length > 0 ? reduxShows : initialShows), [reduxShows, initialShows]);
   const currentCursor = cursor ?? initialCursor;
   const isMoreAvailable = hasMore ?? initialHasMore;
   const canLoadMore = isMoreAvailable && !isLoadingMore && !isLoading;
@@ -59,57 +71,90 @@ export default function TvShowsSection({
     dispatch(fetchNextTvShowsCursor({ cursor: currentCursor, per_page: 12 }));
   }, [canLoadMore, dispatch, currentCursor]);
 
-  // Infinite Scroll IntersectionObserver with 350px anticipation margin
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel || !canLoadMore) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        const first = entries[0];
-        if (first?.isIntersecting) {
-          handleLoadMore();
-        }
+        if (entries[0]?.isIntersecting) handleLoadMore();
       },
-      {
-        root: null,
-        rootMargin: '350px',
-        threshold: 0.1,
-      }
+      { root: null, rootMargin: '350px', threshold: 0.1 }
     );
 
     observer.observe(sentinel);
-    return () => {
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, [canLoadMore, handleLoadMore]);
 
-  const availableGenres = Array.from(new Set(shows.flatMap((show) => show.genre_data || []))).sort((a, b) => a.localeCompare(b));
-  const filteredShows = selectedCategory === 'all'
-    ? shows
-    : shows.filter((show) => show.genre_data?.some((genre) => genre.toLocaleLowerCase() === selectedCategory.toLocaleLowerCase()));
+  const availableGenres = useMemo(
+    () => Array.from(new Set(shows.flatMap((show) => show.genre_data || []))).sort((a, b) => a.localeCompare(b)),
+    [shows]
+  );
+
+  const filteredShows = useMemo(() => {
+    const list =
+      selectedCategory === 'all'
+        ? shows
+        : shows.filter((show) =>
+            show.genre_data?.some((genre) => genre.toLowerCase() === selectedCategory.toLowerCase())
+          );
+
+    if (sortBy === 'title') return [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    if (sortBy === 'rating') {
+      return [...list].sort((a, b) => Number(b.imdb_rating || b.rating || 0) - Number(a.imdb_rating || a.rating || 0));
+    }
+    return list;
+  }, [shows, selectedCategory, sortBy]);
+
   const categories = [
-    { id: 'all', label: 'All Series' },
+    { id: 'all', label: tr('All Series') },
     ...availableGenres.map((genre) => ({ id: genre, label: genre })),
   ];
 
-  return (
-    <div className="min-h-screen pt-24 sm:pt-28 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto pb-24 select-none">
-      {/* Page Header */}
-      <div className="mb-8 border-b border-white/10 pb-6">
-        <SectionHeader
-          className="mb-0 border-b-0 pb-0"
-          badgeText="TV SERIES"
-          badgeIcon={<Sparkles className="w-3.5 h-3.5 text-[#E5B869]" />}
-          title={tr("Islamic TV Shows & Series")}
-          titleIcon={<Tv className="w-7 h-7 sm:w-8 sm:h-8 text-[#E5B869]" />}
-          description="Browse shows and episodes currently available in the catalog."
-          counterText={`${filteredShows.length} Series Shown`}
-        />
+  const hasActiveFilters = selectedCategory !== 'all' || sortBy !== 'default';
 
-        {/* Category Filter Pills */}
-        <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar pt-6 pb-1">
-          <Filter className="w-4 h-4 text-gray-400 flex-shrink-0 mr-1" />
+  return (
+    <div className="min-h-screen pt-20 sm:pt-24 tihd-container pb-24 bg-[#090B0D]">
+      <div className="mb-6 sm:mb-8 pb-5 border-b border-white/[0.08] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-4xl font-bold text-[#F5F5F5] tracking-tight">
+              {tr('TV Shows & Series')}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#A7ADB8] mt-1">
+              {filteredShows.length} {tr('series available')}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              aria-label={tr('Sort TV shows')}
+              className="h-10 px-3 rounded-lg bg-[#171B20] border border-white/[0.08] text-xs font-medium text-[#F5F5F5]"
+            >
+              <option value="default">{tr('Featured Order')}</option>
+              <option value="rating">{tr('Top Rated')}</option>
+              <option value="title">{tr('Title A–Z')}</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('all');
+                  setSortBy('default');
+                }}
+                className="h-10 px-3 rounded-lg bg-[#171B20] hover:bg-[#20252C] border border-white/[0.08] text-xs font-medium text-[#A7ADB8] hover:text-[#E5B45F] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{tr('Reset')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
           {categories.map((cat) => {
             const isSelected = selectedCategory === cat.id;
             return (
@@ -117,10 +162,10 @@ export default function TvShowsSection({
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer outline-none focus:outline-none ${
+                className={`px-3.5 py-2 min-h-[38px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-[#E5B869] text-black shadow-md shadow-[#E5B869]/20 font-bold'
-                    : 'bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 hover:border-white/20'
+                    ? 'bg-[#E5B45F] text-[#090B0D]'
+                    : 'bg-[#171B20] hover:bg-[#20252C] text-[#A7ADB8] border border-white/[0.08]'
                 }`}
               >
                 {cat.label}
@@ -130,39 +175,35 @@ export default function TvShowsSection({
         </div>
       </div>
 
-      {/* Grid of Shows */}
       <MediaGrid
         items={filteredShows}
         isLoading={isLoading}
-        aspectRatio="backdrop"
+        aspectRatio="poster"
         emptyState={
           <EmptyState
-            icon={<Tv className="w-10 h-10 text-gray-500" />}
-            title={tr("No series found in this category")}
-            description="Try selecting another category filter above."
+            icon={<Tv className="w-10 h-10 text-[#777F89]" />}
+            title={tr('No series found in this category')}
+            description={tr('Try selecting another category filter above.')}
           />
         }
       />
 
-      {/* 4. Infinite Scroll Sentinel & Loading Feedback */}
-      <div className="mt-12 flex flex-col items-center justify-center min-h-[60px]">
-        {/* Invisible Observer Target */}
+      <div className="mt-10 flex flex-col items-center justify-center min-h-[56px]">
         <div ref={sentinelRef} className="h-6 w-full pointer-events-none" />
 
-        {/* Loading Spinner */}
         {isLoadingMore && (
-          <div className="flex items-center space-x-3 text-[#E5B869] bg-white/[0.04] border border-[#E5B869]/30 px-6 py-3 rounded-full backdrop-blur-md shadow-lg shadow-[#E5B869]/10 animate-pulse">
-            <Loader2 className="w-4 h-4 animate-spin text-[#E5B869]" />
-            <span className="text-xs font-bold tracking-wide text-white">
-              {tr("Loading more Islamic series...")}</span>
+          <div className="flex items-center gap-2.5 text-[#E5B45F] bg-[#171B20] border border-white/[0.08] px-5 py-2.5 rounded-lg">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span className="text-xs font-semibold text-[#F5F5F5]">{tr('Loading more series...')}</span>
           </div>
         )}
 
-        {/* End of Collection Notice */}
         {!isMoreAvailable && shows.length > 0 && (
-          <div className="flex items-center space-x-2 text-xs text-gray-400 bg-white/[0.02] border border-white/5 px-5 py-2.5 rounded-full">
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#E5B869]" />
-            <span>{tr("You have reached the end of the collection •")}{' '}{shows.length} {' '}{tr("Series")}</span>
+          <div className="flex items-center gap-2 text-xs text-[#777F89] bg-[#101318] border border-white/[0.08] px-4 py-2 rounded-lg">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#E5B45F]" />
+            <span>
+              {shows.length} {tr('Series')}
+            </span>
           </div>
         )}
       </div>

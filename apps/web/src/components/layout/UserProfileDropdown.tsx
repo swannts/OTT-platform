@@ -218,7 +218,7 @@ export default function UserProfileDropdown() {
             <div className="p-4 space-y-3">
               <div className="flex items-center space-x-2">
                 <span className="w-2 h-2 rounded-full bg-[#E5B869]" />
-                <p className="text-xs font-semibold text-white">{t('welcome_title', 'Welcome to NOOR')}</p>
+                <p className="text-xs font-semibold text-white">{t('welcome_title', 'Welcome to tihd.tv')}</p>
               </div>
               <p className="text-[11px] text-gray-400 leading-relaxed">
                 {t('welcome_desc', 'Sign in to access your sacred watchlist, continue watching across devices, and unlock 4K Ultra HD.')}

@@ -241,12 +241,12 @@ export default function CheckoutPage() {
           <button
             type="button"
             onClick={() => loadPricing()}
-            className="px-6 py-2.5 rounded-full bg-[#E5B869] text-black font-bold text-xs hover:bg-[#f3cf8a] transition-all cursor-pointer"
+            className="px-6 py-2.5 rounded-full bg-[#E5B45F] text-black font-bold text-xs hover:bg-[#F2C778] transition-all cursor-pointer"
           >
             {t('try_again', 'Try Again')}
           </button>
         ) : (
-          <button type="button" onClick={() => router.push('/pricing')} className="px-6 py-2.5 rounded-full bg-[#E5B869] text-black font-bold text-xs hover:bg-[#f3cf8a] transition-all cursor-pointer">
+          <button type="button" onClick={() => router.push('/pricing')} className="px-6 py-2.5 rounded-full bg-[#E5B45F] text-black font-bold text-xs hover:bg-[#F2C778] transition-all cursor-pointer">
           {t('nav_pricing')}
           </button>
         )}
@@ -301,7 +301,7 @@ export default function CheckoutPage() {
                           setUseTrial((prev) => !prev);
                           setCheckoutError(null);
                         }}
-                        className="text-xs font-semibold text-[#E5B869] hover:underline cursor-pointer"
+                        className="text-xs font-semibold text-[#E5B45F] hover:underline cursor-pointer"
                       >
                         {useTrial ? 'Opt out of trial and pay normally today' : 'Use free trial instead'}
                       </button>
@@ -326,7 +326,7 @@ export default function CheckoutPage() {
           <div className="glass-card p-6 rounded-2xl space-y-4 border border-white/10 bg-[#090e15]/90 backdrop-blur-xl">
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
               <div className="flex items-center space-x-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#E5B869]/20 border border-[#E5B869]/40 text-[#E5B869] flex items-center justify-center font-bold shadow-lg">
+                <div className="w-11 h-11 rounded-2xl bg-[#E5B45F]/20 border border-[#E5B45F]/40 text-[#E5B45F] flex items-center justify-center font-bold shadow-lg">
                   <Crown className="w-6 h-6" />
                 </div>
                 <div>
@@ -365,14 +365,14 @@ export default function CheckoutPage() {
                         onClick={() => setSelectedGateway(gw.id)}
                         className={`p-4 rounded-xl border flex items-start space-x-3 text-left transition-all cursor-pointer relative ${
                           isSelected
-                            ? 'border-[#E5B869] bg-[#E5B869]/15 shadow-md shadow-[#E5B869]/10'
+                            ? 'border-[#E5B45F] bg-[#E5B45F]/15 shadow-md shadow-[#E5B45F]/10'
                             : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07] hover:border-white/20'
                         }`}
                       >
                         <div
                           className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
                             isSelected
-                              ? 'bg-[#E5B869] text-black'
+                              ? 'bg-[#E5B45F] text-black'
                               : 'bg-white/5 text-gray-300'
                           }`}
                         >
@@ -381,7 +381,7 @@ export default function CheckoutPage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between">
                             <p className="font-semibold text-xs text-white truncate">{gw.name}</p>
-                            {isSelected && <CheckCircle2 className="w-4 h-4 text-[#E5B869]" />}
+                            {isSelected && <CheckCircle2 className="w-4 h-4 text-[#E5B45F]" />}
                           </div>
                           <p className="text-[11px] text-gray-400 mt-0.5 line-clamp-1">{gw.description}</p>
                         </div>
@@ -412,7 +412,7 @@ export default function CheckoutPage() {
           {/* Promo Code Section */}
           <div className="glass-card p-6 rounded-2xl space-y-3 border border-white/10 bg-[#090e15]/90 backdrop-blur-xl">
             <h4 className="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center space-x-1.5">
-              <Tag className="w-3.5 h-3.5 text-[#E5B869]" />
+              <Tag className="w-3.5 h-3.5 text-[#E5B45F]" />
               <span>{t('promo_code', 'Promo Code / Discount Coupon')}</span>
             </h4>
 
@@ -435,8 +435,8 @@ export default function CheckoutPage() {
                   type="text"
                   value={couponCode}
                   onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                  placeholder={t('enter_coupon', 'Enter code (e.g. NOOR20)')}
-                  className="flex-1 bg-white/5 border border-white/10 text-white text-xs px-4 py-2.5 rounded-xl focus:outline-none focus:border-[#E5B869] uppercase font-mono"
+                  placeholder={t('enter_coupon', 'Enter code (e.g. TIHD20)')}
+                  className="flex-1 bg-white/5 border border-white/10 text-white text-xs px-4 py-2.5 rounded-xl focus:outline-none focus:border-[#E5B45F] uppercase font-mono"
                 />
                 <button
                   type="submit"
@@ -500,7 +500,7 @@ export default function CheckoutPage() {
 
             <div className="pt-3 border-t border-white/10 flex justify-between items-baseline text-white">
               <span className="font-bold text-sm">{t('total_due', 'Total Due Today')}</span>
-              <span className="font-black text-2xl text-[#E5B869]">
+              <span className="font-black text-2xl text-[#E5B45F]">
                 {currencySymbol}
                 {isTrialActive ? '0.00' : calculation.total_amount}
               </span>
@@ -526,7 +526,7 @@ export default function CheckoutPage() {
             data-testid="checkout-submit-btn"
             onClick={handleCheckout}
             disabled={isProcessing || isLoading || isGatewaysLoading || isCheckoutBlocked}
-            className="w-full bg-[#E5B869] hover:bg-[#f3cf8a] disabled:opacity-50 disabled:cursor-not-allowed text-black font-extrabold py-3.5 rounded-xl shadow-lg shadow-[#E5B869]/25 flex items-center justify-center space-x-2 text-sm transition-all cursor-pointer hover:scale-[1.01] active:scale-95 mt-4"
+            className="w-full bg-[#E5B45F] hover:bg-[#F2C778] disabled:opacity-50 disabled:cursor-not-allowed text-black font-extrabold py-3.5 rounded-xl shadow-lg shadow-[#E5B45F]/25 flex items-center justify-center space-x-2 text-sm transition-all cursor-pointer hover:scale-[1.01] active:scale-95 mt-4"
           >
             {isProcessing ? (
               <span>{t('connecting_gateway', 'Connecting to SSLCOMMERZ...')}</span>
@@ -554,7 +554,7 @@ export default function CheckoutPage() {
           </button>
 
           <p className="text-[11px] text-gray-400 text-center flex items-center justify-center space-x-1 pt-2">
-            <Shield className="w-3.5 h-3.5 text-[#E5B869]" />
+            <Shield className="w-3.5 h-3.5 text-[#E5B45F]" />
             <span>{t('encrypted_checkout', '256-bit SSL encrypted & authentic checkout')}</span>
           </p>
         </div>

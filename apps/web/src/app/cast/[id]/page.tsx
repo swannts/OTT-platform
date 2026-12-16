@@ -30,16 +30,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { id } = await params;
   const cast = await getCastData(id);
 
+  const brandName = process.env.NEXT_PUBLIC_APP_NAME || 'tihd.tv';
   if (!cast) {
     return {
-      title: 'Scholar Not Found | NOOR',
+      title: `Scholar Not Found | ${brandName}`,
       description: 'The requested scholar or speaker details could not be found.',
     };
   }
 
-  const title = `${cast.name} - Islamic Scholar & Speaker | NOOR`;
+  const title = `${cast.name} - Islamic Scholar & Speaker | ${brandName}`;
   const description =
-    cast.bio || `Watch lectures, historical docuseries, and prophetic discourses featuring ${cast.name} on NOOR.`;
+    cast.bio || `Watch lectures, historical docuseries, and prophetic discourses featuring ${cast.name} on ${brandName}.`;
   const image: string | undefined =
     (typeof cast.image === 'string' && cast.image) ||
     (typeof cast.profile_image === 'string' && cast.profile_image) ||
@@ -48,12 +49,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return {
     title,
     description,
-    keywords: [cast.name, 'Islamic scholar', 'Speaker', 'Lectures', 'NOOR Islamic Cinema'],
+    keywords: [cast.name, 'Islamic scholar', 'Speaker', 'Lectures', brandName],
     openGraph: {
       title,
       description,
-      url: `https://noorcinema.com/cast/${id}`,
-      siteName: 'NOOR Islamic Cinema',
+      url: `/cast/${id}`,
+      siteName: brandName,
       type: 'profile',
       ...(image
         ? {
@@ -103,7 +104,7 @@ export default async function CastDetailPage({ params }: PageProps) {
     jobTitle: cast.type || 'Islamic Scholar',
     description: cast.bio,
     image: cast.image || cast.profile_image,
-    url: `https://noorcinema.com/cast/${id}`,
+    url: `/cast/${id}`,
   };
 
   return (

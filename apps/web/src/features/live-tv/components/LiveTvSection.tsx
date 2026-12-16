@@ -32,6 +32,10 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
   const { channels: reduxChannels, selectedChannel } = useAppSelector(selectLiveTvState);
   const [playback, setPlayback] = useState<{ channelId: string | number; url: string; urlType: string; hasAccess: boolean } | null>(null);
   const [schedules, setSchedules] = useState<LiveTvScheduleItem[]>([]);
+  const [scheduleTimestamp, setScheduleTimestamp] = useState<number>(0);
+
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [channelQuery, setChannelQuery] = useState('');
 
   useEffect(() => {
     if (initialChannels.length > 0) {
@@ -39,8 +43,42 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
     }
   }, [dispatch, initialChannels]);
 
-  const channels = reduxChannels.length > 0 ? reduxChannels : initialChannels;
-  const activeChannel = selectedChannel || channels[0] || null;
+  const channels = useMemo(
+    () => (reduxChannels.length > 0 ? reduxChannels : initialChannels),
+    [reduxChannels, initialChannels]
+  );
+
+  useEffect(() => {
+    try {
+      const channelParam = new URLSearchParams(window.location.search).get('channel');
+      if (channelParam && channels.length > 0) {
+        const matched = channels.find((c) => String(c.id) === channelParam);
+        if (matched) dispatch(setSelectedChannel(matched));
+      }
+    } catch {
+      // Ignore query parsing issues
+    }
+  }, [channels, dispatch]);
+
+  const channelCategories = useMemo(() => {
+    const cats = Array.from(
+      new Set(channels.map((ch) => String(ch.category || '').trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+    return ['all', ...cats];
+  }, [channels]);
+
+  const filteredChannels = useMemo(() => {
+    return channels.filter((ch) => {
+      if (selectedCategory !== 'all' && String(ch.category || '') !== selectedCategory) return false;
+      if (channelQuery.trim()) {
+        const name = String(ch.name_bn || ch.name_en || ch.name || '').toLowerCase();
+        if (!name.includes(channelQuery.trim().toLowerCase())) return false;
+      }
+      return true;
+    });
+  }, [channels, selectedCategory, channelQuery]);
+
+  const activeChannel = selectedChannel || filteredChannels[0] || channels[0] || null;
   const activeChannelId = activeChannel?.id;
 
   useEffect(() => {
@@ -67,7 +105,10 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
   useEffect(() => {
     const controller = new AbortController();
     api.getLiveTvSchedules(undefined, controller.signal)
-      .then((items) => setSchedules(items))
+      .then((items) => {
+        setScheduleTimestamp(Date.now());
+        setSchedules(items);
+      })
       .catch(() => {
         // Schedules are supplemental EPG metadata; keep player functional if unavailable.
       });
@@ -76,7 +117,7 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
 
   const scheduleByChannel = useMemo(() => {
     const map = new Map<string, { nowPlaying?: LiveTvScheduleItem; upNext?: LiveTvScheduleItem }>();
-    const now = Date.now();
+    const now = scheduleTimestamp;
     const sorted = [...schedules].sort(
       (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
     );
@@ -95,7 +136,7 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
       map.set(key, entry);
     }
     return map;
-  }, [schedules]);
+  }, [schedules, scheduleTimestamp]);
 
   const activeEpg = activeChannelId !== undefined ? scheduleByChannel.get(String(activeChannelId)) : undefined;
 
@@ -114,29 +155,62 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
   };
 
   return (
-    <div className="min-h-screen pt-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto pb-20 select-none">
-      <div className="flex items-center space-x-3 mb-6">
-        <div className="w-10 h-10 rounded-xl bg-[#E5B869]/20 text-[#E5B869] flex items-center justify-center">
-          <Radio className="w-5 h-5 animate-pulse" />
+    <div className="min-h-screen pt-20 sm:pt-24 tihd-container pb-24 select-none bg-[#090B0D]">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div className="flex items-center space-x-3">
+          <div className="w-10 h-10 rounded-lg bg-[#171B20] border border-white/[0.08] text-[#E5B45F] flex items-center justify-center">
+            <Radio className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#F5F5F5]">
+              {t('live_tv_title', 'Live TV')}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#A7ADB8]">
+              {t('live_tv_desc', '24/7 live broadcasts and scheduled programming on tihd.tv.')}
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-            {t('live_tv_title', 'Live Islamic Television')}
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-400">
-            {t('live_tv_desc', '24/7 direct sacred broadcasts from Makkah Al-Mukarramah, Madinah Al-Munawwarah, and educational Islamic networks.')}
-          </p>
-        </div>
+
+        <input
+          type="text"
+          value={channelQuery}
+          onChange={(e) => setChannelQuery(e.target.value)}
+          placeholder={tr('Filter channels...')}
+          aria-label={tr('Filter channels')}
+          className="w-full sm:w-56 h-10 px-3 rounded-lg bg-[#171B20] border border-white/[0.08] focus:border-[#E5B45F] text-xs text-[#F5F5F5] placeholder-[#777F89]"
+        />
       </div>
 
+      {channelCategories.length > 1 && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4">
+          {channelCategories.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3.5 py-2 min-h-[38px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#E5B45F] text-[#090B0D]'
+                    : 'bg-[#171B20] hover:bg-[#20252C] text-[#A7ADB8] border border-white/[0.08]'
+                }`}
+              >
+                {cat === 'all' ? tr('All Channels') : cat}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Main Grid: Player on left, Channel Selector on right */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
         {/* Live Stream Player */}
         <div className="lg:col-span-2 space-y-4">
           {activeChannel ? (
             <div>
               {!activePlayback ? (
-                <div className="aspect-video rounded-2xl bg-[#0c1218] flex items-center justify-center text-gray-400" role="status">
+                <div className="aspect-video rounded-xl bg-[#101318] border border-white/[0.08] flex items-center justify-center text-[#A7ADB8]" role="status">
                   {t('loading_channel', 'Loading channel…')}
                 </div>
               ) : <VideoPlayer
@@ -150,14 +224,17 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
                 poster={activeChannel.poster_image}
                 isLive={true}
               />}
-              <div className="glass-card mt-4 bg-[#0c1218] border border-white/10 p-5 rounded-2xl space-y-2 shadow-lg" data-testid="channel-details-card">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xl font-bold text-white flex items-center space-x-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping inline-block mr-2" />
+              <div className="mt-4 bg-[#101318] border border-white/[0.08] p-5 rounded-xl space-y-3" data-testid="channel-details-card">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-[#F5F5F5] flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EF4444] text-white text-[10px] font-bold uppercase">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                      {tr('LIVE')}
+                    </span>
                     <span>{getChannelName(activeChannel)}</span>
                   </h2>
                   {activeChannel.category && (
-                    <span className="text-xs bg-white/10 text-gray-300 px-3 py-1 rounded-full font-medium border border-white/5">
+                    <span className="text-xs bg-[#171B20] text-[#A7ADB8] px-3 py-1 rounded-lg font-medium border border-white/[0.08]">
                       {activeChannel.category}
                     </span>
                   )}
@@ -217,13 +294,13 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
 
         {/* Live Channel Guide Rail */}
         <div className="space-y-4">
-          <h3 className="text-sm font-bold text-gray-300 uppercase tracking-wider flex items-center space-x-2">
-            <Tv className="w-4 h-4 text-[#E5B869]" />
-            <span>{t('channel_guide', 'Channel Guide')} ({channels.length})</span>
+          <h3 className="text-sm font-bold text-[#A7ADB8] uppercase tracking-wider flex items-center space-x-2">
+            <Tv className="w-4 h-4 text-[#E5B45F]" />
+            <span>{t('channel_guide', 'Channel Guide')} ({filteredChannels.length})</span>
           </h3>
 
-          <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
-            {channels.map((channel) => {
+          <div className="space-y-2.5 max-h-[70vh] overflow-y-auto pr-1">
+            {filteredChannels.map((channel) => {
               const isSelected = activeChannel?.id === channel.id;
               const channelTitle = getChannelName(channel);
               const channelImage = channel.poster_image || channel.thumbnail_image;
@@ -232,10 +309,10 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
                   key={channel.id}
                   type="button"
                   onClick={() => dispatch(setSelectedChannel(channel))}
-                  className={`w-full text-left p-3 rounded-xl transition-all flex items-center space-x-3.5 border cursor-pointer ${
+                  className={`w-full text-left p-3 min-h-[68px] rounded-xl transition-colors flex items-center space-x-3.5 border cursor-pointer ${
                     isSelected
-                      ? 'bg-[#E5B869]/15 border-[#E5B869]/50 shadow-md'
-                      : 'bg-[#0c1218] hover:bg-white/5 border-white/[0.08]'
+                      ? 'bg-[#20252C] border-[#E5B45F]/60'
+                      : 'bg-[#101318] hover:bg-[#171B20] border-white/[0.08]'
                   }`}
                 >
                   {channelImage ? (

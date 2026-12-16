@@ -395,7 +395,7 @@ export default function VideoPlayer({
     <div className="space-y-3">
       {/* 
         High-End Cinematic OTT Video Player 
-        Powered by Vidstack engine with custom Noor Luxury Gold UI.
+        Powered by Vidstack engine with tihd.tv custom player UI.
         White-labeled: Hides any raw YouTube branding, watermarks, or external links.
       */}
       <VidstackPlayer

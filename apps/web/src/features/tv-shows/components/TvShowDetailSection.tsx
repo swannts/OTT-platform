@@ -114,55 +114,54 @@ export default function TvShowDetailSection({
         : null;
 
   return (
-    <div className="min-h-screen pb-24 select-none bg-[#070a0e] text-white">
+    <div className="min-h-screen pb-24 select-none bg-[#090B0D] text-[#F5F5F5]">
       {/* 1. Immersive Cinema Hero Banner */}
-      <div className="relative w-full min-h-[64vh] sm:min-h-[74vh] lg:min-h-[80vh] flex items-end overflow-hidden pb-12 sm:pb-16 pt-24 sm:pt-28">
+      <div className="relative w-full min-h-[58vh] sm:min-h-[68vh] lg:min-h-[74vh] flex items-end overflow-hidden pb-10 sm:pb-12 pt-20 sm:pt-24">
         {/* Dynamic Backdrop */}
         <div className="absolute inset-0 z-0">
           <SafeImage
             src={backdropUrl}
             alt={show.name}
             blurhash={show.blurhash}
-            className="w-full h-full object-cover object-center filter brightness-[0.75] contrast-[1.05] transform scale-[1.01] transition-transform duration-1000"
+            className="w-full h-full object-cover object-center"
           />
-          {/* Multi-layered cinematic gradients */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#070a0e] via-[#070a0e]/75 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#070a0e] via-[#070a0e]/90 to-transparent w-full md:w-4/5 lg:w-3/5" />
-          <div className="absolute inset-0 bg-radial-gradient from-transparent via-[#070a0e]/40 to-[#070a0e] pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090B0D] via-[#090B0D]/60 to-transparent" />
+          <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#090B0D]/95 via-[#090B0D]/75 to-transparent w-full md:w-3/5" />
         </div>
 
         {/* Content Details */}
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-          <div className="max-w-3xl space-y-4 sm:space-y-5">
+        <div className="relative z-10 tihd-container w-full">
+          <div className="max-w-3xl space-y-4">
             {/* Badges Row */}
-            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs font-semibold">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               {accessLabel && (
-                <span className="inline-flex items-center space-x-1.5 bg-[#E5B869] text-black px-3 py-1 rounded-full font-extrabold uppercase tracking-wider text-[11px] shadow-lg shadow-[#E5B869]/20">
+                <span className="inline-flex items-center space-x-1.5 bg-[#E5B45F] text-[#090B0D] px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px]">
                   <Tv className="w-3.5 h-3.5" />
                   <span>{accessLabel}</span>
                 </span>
               )}
 
               {show.imdb_rating && (
-                <div className="flex items-center text-[#E5B869] bg-black/70 backdrop-blur-md px-2.5 py-1 rounded-full border border-[#E5B869]/30 shadow-sm">
-                  <Star className="w-3.5 h-3.5 fill-current mr-1 text-[#E5B869]" />
+                <div className="flex items-center text-[#E5B45F] bg-[#171B20]/90 px-2.5 py-0.5 rounded border border-white/[0.08]">
+                  <Star className="w-3.5 h-3.5 fill-current mr-1" />
                   <span className="font-bold">{show.imdb_rating}</span>
-                  <span className="text-gray-400 text-[10px] ml-1">{tr("IMDb")}</span>
                 </div>
               )}
 
               {show.release_year && (
-                <div className="flex items-center text-gray-300 bg-white/10 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10">
-                  <Calendar className="w-3.5 h-3.5 mr-1 text-gray-400" />
+                <div className="flex items-center text-[#A7ADB8]">
+                  <Calendar className="w-3.5 h-3.5 mr-1" />
                   <span>{show.release_year}</span>
                 </div>
               )}
 
-              {show.content_rating && <span className="text-xs text-gray-300 bg-white/10 px-2.5 py-1 rounded-full">{show.content_rating}</span>}
+              {show.content_rating && (
+                <span className="text-xs text-[#F5F5F5] border border-white/20 px-2 py-0.5 rounded">{show.content_rating}</span>
+              )}
             </div>
 
             {/* Title */}
-            <h1 className="font-serif-title text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-white leading-[1.1] drop-shadow-xl">
+            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-[#F5F5F5] leading-[1.08]">
               {displayName}
             </h1>
 
@@ -171,17 +170,21 @@ export default function TvShowDetailSection({
               {genres.map((g, idx) => (
                 <span
                   key={idx}
-                  className="text-xs text-gray-300 bg-white/5 border border-white/10 px-3 py-1 rounded-lg backdrop-blur-sm"
+                  className="text-xs text-[#A7ADB8] bg-[#171B20] border border-white/[0.08] px-3 py-1 rounded-lg"
                 >
                   {g}
                 </span>
               ))}
-              {show.language && <span className="text-xs text-gray-400 bg-white/5 border border-white/10 px-3 py-1 rounded-lg backdrop-blur-sm">{show.language}</span>}
+              {show.language && (
+                <span className="text-xs text-[#A7ADB8] bg-[#171B20] border border-white/[0.08] px-3 py-1 rounded-lg">
+                  {show.language}
+                </span>
+              )}
             </div>
 
             {/* Synopsis */}
             {displayDescription && (
-              <p className="text-sm sm:text-base text-gray-200 leading-relaxed font-normal max-w-2xl drop-shadow">
+              <p className="text-sm sm:text-base text-[#A7ADB8] leading-relaxed max-w-2xl line-clamp-3">
                 {displayDescription}
               </p>
             )}
@@ -191,10 +194,10 @@ export default function TvShowDetailSection({
               {firstEpId && (
                 <Link
                   href={`/watch/episode/${firstEpId}`}
-                  className="inline-flex items-center space-x-2.5 bg-[#E5B869] hover:bg-[#f3cf8a] text-black font-extrabold px-8 py-3.5 rounded-full shadow-xl shadow-[#E5B869]/25 transition-all transform hover:scale-[1.02] active:scale-95 cursor-pointer text-sm sm:text-base"
+                  className="inline-flex items-center space-x-2 bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] font-bold px-6 py-3 min-h-[44px] rounded-lg transition-colors cursor-pointer text-sm"
                 >
-                  <Play className="w-5 h-5 fill-black" />
-                  <span>{tr("Play Episode 1")}</span>
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>{tr('Play Episode 1')}</span>
                 </Link>
               )}
 
@@ -202,10 +205,10 @@ export default function TvShowDetailSection({
                 type="button"
                 onClick={handleToggleWatchlist}
                 disabled={isUpdatingWatchlist}
-                className="inline-flex items-center space-x-2 bg-white/10 hover:bg-white/20 text-white px-6 py-3.5 rounded-full border border-white/20 backdrop-blur-md transition-all text-sm font-semibold cursor-pointer active:scale-95 shadow-md"
+                className="inline-flex items-center space-x-2 bg-[#171B20] hover:bg-[#20252C] text-[#F5F5F5] px-5 py-3 min-h-[44px] rounded-lg border border-white/[0.12] transition-colors text-sm font-semibold cursor-pointer"
               >
                 {inWatchlist ? (
-                  <Check className="w-4 h-4 text-[#E5B869]" />
+                  <Check className="w-4 h-4 text-[#E5B45F]" />
                 ) : (
                   <Plus className="w-4 h-4" />
                 )}
@@ -215,8 +218,8 @@ export default function TvShowDetailSection({
               <button
                 type="button"
                 onClick={handleShare}
-                className="inline-flex items-center space-x-2 bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white px-5 py-3.5 rounded-full border border-white/10 backdrop-blur-md transition-all text-sm font-medium cursor-pointer active:scale-95"
-                title={tr("Share series link")}
+                className="inline-flex items-center space-x-2 bg-[#171B20] hover:bg-[#20252C] text-[#A7ADB8] hover:text-[#F5F5F5] px-4 py-3 min-h-[44px] rounded-lg border border-white/[0.08] transition-colors text-sm font-medium cursor-pointer"
+                title={tr('Share series link')}
               >
                 <Share2 className="w-4 h-4" />
                 <span>{copiedShare ? 'Link Copied!' : 'Share'}</span>
@@ -227,7 +230,7 @@ export default function TvShowDetailSection({
       </div>
 
       {/* 2. Main Content: Season & Episodes Showcase */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 sm:mt-12 space-y-12">
+      <div className="tihd-container mt-8 space-y-12">
         {/* Season Selector & Episodes Header */}
         <div className="border-b border-white/10 pb-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -3,53 +3,60 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useAuth, useLanguage , useLocaleText} from '@/providers';
+import { useAuth, useLanguage, useLocaleText } from '@/providers';
+import { api, normalizeMediaItem } from '@/lib/api';
+import type { MediaItem } from '@/types';
 import Logo from './Logo';
 import NotificationDropdown from './NotificationDropdown';
 import UserProfileDropdown from './UserProfileDropdown';
 import LanguageSwitcher from './LanguageSwitcher';
+import { SafeImage } from '@/components/ui';
 import {
   Search,
   ChevronDown,
-  Crown,
   Tv,
   Menu,
   X,
   Film,
   Radio,
   BookOpen,
-  Sparkles,
+  Compass,
   Smile,
   Flame,
-  Compass,
+  Clock,
   LogIn,
   UserPlus,
   LogOut,
+  Bookmark,
 } from 'lucide-react';
+
+const RECENT_SEARCHES_KEY = 'tihd_recent_searches';
 
 export default function Navbar() {
   const tr = useLocaleText();
   const pathname = usePathname();
   const router = useRouter();
   const { user, subscription, logout } = useAuth();
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
 
   const [isScrolled, setIsScrolled] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [suggestions, setSuggestions] = useState<MediaItem[]>([]);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [isExploreOpen, setIsExploreOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const exploreTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let ticking = false;
-
     const handleScroll = () => {
       if (!ticking) {
         window.requestAnimationFrame(() => {
           const currentY = window.scrollY;
           setIsScrolled((prev) => {
-            // Hysteresis threshold to prevent flapping/flickering at the scroll boundary
-            if (!prev && currentY > 25) return true;
+            if (!prev && currentY > 24) return true;
             if (prev && currentY < 10) return false;
             return prev;
           });
@@ -58,16 +65,88 @@ export default function Navbar() {
         ticking = true;
       }
     };
-
     window.addEventListener('scroll', handleScroll, { passive: true });
     handleScroll();
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(RECENT_SEARCHES_KEY) || '[]');
+        if (Array.isArray(saved)) setRecentSearches(saved.slice(0, 5));
+      } catch {
+        // Ignore storage read failures
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (event: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!searchFocused || q.length < 2) {
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const raw = (await api.search(q)) as unknown as Record<string, unknown>;
+        const collect = (bucket: unknown, fallbackType: string): MediaItem[] =>
+          Array.isArray(bucket)
+            ? (bucket as Record<string, unknown>[]).map((item) =>
+                normalizeMediaItem({ ...item, type: (item.type as string) || fallbackType })
+              )
+            : [];
+        const items: MediaItem[] = Array.isArray(raw)
+          ? (raw as Record<string, unknown>[]).map((item) => normalizeMediaItem(item))
+          : Array.isArray(raw?.data)
+            ? (raw.data as Record<string, unknown>[]).map((item) => normalizeMediaItem(item))
+            : [
+                ...collect(raw?.movieList, 'movie'),
+                ...collect(raw?.tvshowList, 'tvshow'),
+                ...collect(raw?.videoList, 'video'),
+                ...collect(raw?.movies, 'movie'),
+                ...collect(raw?.tvshows, 'tvshow'),
+              ];
+        setSuggestions(items.slice(0, 5));
+      } catch {
+        setSuggestions([]);
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchFocused]);
+
+  if (pathname?.startsWith('/watch/')) {
+    return null;
+  }
+
+  const saveRecentSearch = (term: string) => {
+    try {
+      const next = [term, ...recentSearches.filter((r) => r !== term)].slice(0, 5);
+      setRecentSearches(next);
+      localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
-      router.push(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
+      saveRecentSearch(trimmed);
+      setSearchFocused(false);
+      setIsMobileMenuOpen(false);
+      router.push(`/search?q=${encodeURIComponent(trimmed)}`);
     }
   };
 
@@ -82,226 +161,269 @@ export default function Navbar() {
     }, 150);
   };
 
-  // Primary curated desktop navigation links
   const primaryDesktopLinks = [
-    { label: t('nav_home', 'Home'), href: '/' },
-    { label: t('nav_live_tv', 'Live TV'), href: '/live-tv', isLive: true },
-    { label: t('nav_series', 'Series'), href: '/tv-shows' },
-    { label: t('nav_documentaries', 'Documentaries'), href: '/movies' },
-    { label: t('nav_journal', 'Journal'), href: '/blog' },
+    { label: t('nav_home', 'Home'), href: '/', match: (p: string) => p === '/' },
+    { label: t('nav_tv_shows', 'TV Shows'), href: '/tv-shows', match: (p: string) => p.startsWith('/tv-shows') },
+    { label: t('nav_movies', 'Movies'), href: '/movies', match: (p: string) => p.startsWith('/movies') },
+    { label: t('nav_explore', 'Explore'), href: '/explore', hasDropdown: true, match: (p: string) => p.startsWith('/explore') || p.startsWith('/videos') || p.startsWith('/blog') },
+    { label: t('nav_live_tv', 'Live TV'), href: '/live-tv', match: (p: string) => p.startsWith('/live-tv') },
+    { label: tr('Kids'), href: '/kids', match: (p: string) => p.startsWith('/kids') },
   ];
 
-  // Comprehensive categorized explore catalog
   const exploreCategories = [
     {
       title: t('nav_curated_library', 'Cinema & Series'),
       items: [
-        { label: t('nav_movies', 'All Movies'), href: '/movies', icon: Film, desc: 'Sacred features & cinema' },
-        { label: t('nav_tv_shows', 'TV Series'), href: '/tv-shows', icon: Tv, desc: 'Multi-episode drama & series' },
-        { label: t('nav_documentaries', 'Documentaries'), href: '/movies', icon: Compass, desc: 'Historic & scientific films' },
-        { label: t('prophetic_chronicles', 'Prophetic Biographies'), href: '/tv-shows', icon: Sparkles, desc: 'Seerah & companions' },
+        { label: t('nav_movies', 'Movies'), href: '/movies', icon: Film, desc: tr('Feature films & documentaries') },
+        { label: t('nav_tv_shows', 'TV Shows'), href: '/tv-shows', icon: Tv, desc: tr('Multi-episode series') },
+        { label: tr('Explore All'), href: '/explore', icon: Compass, desc: tr('Browse by genre & topic') },
+        { label: tr('Coming Soon'), href: '/coming-soon', icon: Clock, desc: tr('Upcoming releases') },
       ],
     },
     {
-      title: t('spiritual_wisdom', 'Knowledge & Spiritual'),
+      title: t('spiritual_wisdom', 'Knowledge & Family'),
       items: [
-        { label: t('nav_journal', 'Journal & Stories'), href: '/blog', icon: BookOpen, desc: 'History & cinema insights' },
-        { label: t('nav_waz', 'Waz & Bayan'), href: '/videos', icon: Flame, desc: 'Lectures by renowned scholars' },
-        { label: t('nav_podcasts', 'Podcasts & Audio'), href: '/videos', icon: Radio, desc: 'Spiritual talks & discussions' },
-        { label: t('nav_kids', 'Kids & Family'), href: '/profiles', icon: Smile, desc: 'Safe educational cartoons' },
+        { label: t('nav_waz', 'Waz & Bayan'), href: '/videos', icon: Flame, desc: tr('Scholar lectures & talks') },
+        { label: t('nav_podcasts', 'Educational'), href: '/videos', icon: Radio, desc: tr('Learning & reflections') },
+        { label: t('nav_kids', 'Kids & Family'), href: '/kids', icon: Smile, desc: tr('Age-appropriate family titles') },
+        { label: t('nav_journal', 'Journal'), href: '/blog', icon: BookOpen, desc: tr('Editorial stories & articles') },
       ],
     },
   ];
 
-  // Full flat list for mobile navigation
   const mobileNavLinks = [
     { label: t('nav_home', 'Home'), href: '/' },
+    { label: t('nav_tv_shows', 'TV Shows'), href: '/tv-shows' },
+    { label: t('nav_movies', 'Movies'), href: '/movies' },
+    { label: t('nav_explore', 'Explore'), href: '/explore' },
     { label: t('nav_live_tv', 'Live TV'), href: '/live-tv' },
-    { label: t('nav_tv_shows', 'TV Series'), href: '/tv-shows' },
-    { label: t('nav_documentaries', 'Movies & Docs'), href: '/movies' },
-    { label: t('nav_journal', 'Journal & Stories'), href: '/blog' },
-    { label: t('nav_waz', 'Lectures & Waz'), href: '/videos' },
-    { label: t('nav_pricing', 'Subscription Plans'), href: '/pricing' },
-    { label: t('nav_watchlist', 'My Watchlist'), href: '/watchlist' },
-    { label: t('notifications', 'Notifications'), href: '/notifications' },
+    { label: tr('Kids'), href: '/kids' },
+    { label: t('nav_waz', 'Waz & Bayan'), href: '/videos' },
+    { label: t('nav_journal', 'Journal'), href: '/blog' },
+    { label: t('nav_pricing', 'Plans'), href: '/pricing' },
+    { label: t('nav_watchlist', 'My List'), href: '/watchlist' },
   ];
+
+  const getSuggestionHref = (item: MediaItem) => {
+    if (item.type === 'movie') return `/movies/${item.id}`;
+    if (item.type === 'tvshow') return `/tv-shows/${item.id}`;
+    return `/watch/${item.type || 'video'}/${item.id}`;
+  };
 
   return (
     <nav
-      className={`fixed top-0 left-0 right-0 z-50 transform-gpu py-3 sm:py-3.5 transition-colors duration-300 ${
+      className={`fixed top-0 left-0 right-0 z-50 transform-gpu transition-colors duration-200 ${
         isScrolled
-          ? 'bg-[#05080c]/95 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.8)]'
-          : 'bg-gradient-to-b from-[#05080c]/95 via-[#05080c]/60 to-transparent'
+          ? 'bg-[#090B0D]/95 backdrop-blur-md border-b border-white/[0.08] py-3'
+          : 'bg-gradient-to-b from-[#090B0D]/95 via-[#090B0D]/60 to-transparent py-3.5'
       }`}
     >
-      {/* Hardware-accelerated Bottom Border Line with Smooth Opacity - Prevents subpixel raster flicker during scrolling */}
-      <div
-        className={`absolute bottom-0 left-0 right-0 h-[1px] bg-white/[0.08] transition-opacity duration-300 pointer-events-none ${
-          isScrolled ? 'opacity-100' : 'opacity-0'
-        }`}
-        aria-hidden="true"
-      />
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
-        <div className="flex items-center justify-between">
-          {/* Left: Brand Identity + Main Navigation */}
-          <div className="flex items-center space-x-5 lg:space-x-7 flex-shrink-0">
-            <Link href="/" className="flex-shrink-0 flex items-center group cursor-pointer">
+      <div className="tihd-container">
+        <div className="flex items-center justify-between gap-4">
+          {/* Left: TIHD Golden Monogram + Primary Navigation */}
+          <div className="flex items-center gap-6 xl:gap-8 min-w-0">
+            <Link href="/" className="flex-shrink-0 flex items-center cursor-pointer">
               <Logo />
             </Link>
 
-            {/* Desktop Navigation Links with Active Indicator Pill */}
-            <div className="hidden lg:flex items-center space-x-1 xl:space-x-1.5 text-xs font-medium flex-shrink-0">
+            <div className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium">
               {primaryDesktopLinks.map((link) => {
-                const isActive = pathname === link.href;
+                const isActive = link.match(pathname || '/');
+                if (link.hasDropdown) {
+                  return (
+                    <div
+                      key={link.href}
+                      className="relative flex-shrink-0"
+                      onMouseEnter={handleExploreEnter}
+                      onMouseLeave={handleExploreLeave}
+                    >
+                      <Link
+                        href={link.href}
+                        onClick={() => setIsExploreOpen(false)}
+                        className={`relative py-2 inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          isActive || isExploreOpen ? 'text-[#E5B45F] font-semibold' : 'text-[#A7ADB8] hover:text-[#F5F5F5]'
+                        }`}
+                      >
+                        <span>{link.label}</span>
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExploreOpen ? 'rotate-180' : ''}`} />
+                        {isActive && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#E5B45F] rounded-full" />}
+                      </Link>
+
+                      {isExploreOpen && (
+                        <div className="absolute top-full -left-8 w-[480px] bg-[#171B20] rounded-xl p-5 shadow-2xl border border-white/[0.08] z-50 mt-2">
+                          <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/[0.08]">
+                            <span className="text-xs font-semibold uppercase tracking-wider text-[#E5B45F]">
+                              {t('nav_curated_library', 'Browse TIHD')}
+                            </span>
+                            <Link
+                              href="/library"
+                              onClick={() => setIsExploreOpen(false)}
+                              className="inline-flex items-center gap-1.5 text-xs text-[#A7ADB8] hover:text-[#F5F5F5]"
+                            >
+                              <Bookmark className="w-3.5 h-3.5 text-[#E5B45F]" />
+                              <span>{tr('My Library')}</span>
+                            </Link>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-4">
+                            {exploreCategories.map((cat) => (
+                              <div key={cat.title} className="space-y-1">
+                                <p className="text-[11px] font-semibold text-[#777F89] uppercase tracking-wider px-2.5 mb-1.5">
+                                  {cat.title}
+                                </p>
+                                {cat.items.map((sub) => {
+                                  const IconComponent = sub.icon;
+                                  return (
+                                    <Link
+                                      key={sub.label}
+                                      href={sub.href}
+                                      onClick={() => setIsExploreOpen(false)}
+                                      className="group flex items-start gap-2.5 p-2 rounded-lg hover:bg-[#20252C] transition-colors"
+                                    >
+                                      <div className="w-7 h-7 rounded-lg bg-[#101318] flex items-center justify-center flex-shrink-0 text-[#A7ADB8] group-hover:text-[#E5B45F]">
+                                        <IconComponent className="w-3.5 h-3.5" />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-semibold text-[#F5F5F5] group-hover:text-[#E5B45F] truncate">
+                                          {sub.label}
+                                        </p>
+                                        <p className="text-[11px] text-[#777F89] truncate mt-0.5">{sub.desc}</p>
+                                      </div>
+                                    </Link>
+                                  );
+                                })}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 return (
                   <Link
-                    key={link.label}
+                    key={link.href}
                     href={link.href}
-                    className={`relative px-3.5 xl:px-4 py-2 rounded-full transition-all duration-200 cursor-pointer flex items-center space-x-2 whitespace-nowrap flex-shrink-0 ${
-                      isActive
-                        ? 'text-[#E5B869] font-bold bg-white/[0.05] shadow-inner ring-1 ring-white/10'
-                        : 'text-gray-300 hover:text-white hover:bg-white/[0.04]'
+                    className={`relative py-2 whitespace-nowrap transition-colors ${
+                      isActive ? 'text-[#E5B45F] font-semibold' : 'text-[#A7ADB8] hover:text-[#F5F5F5]'
                     }`}
                   >
-                    {link.isLive && (
-                      <span className="relative flex h-2 w-2 flex-shrink-0">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
-                      </span>
-                    )}
-                    <span className="whitespace-nowrap">{link.label}</span>
-                    {isActive && (
-                      <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-4 h-0.5 bg-[#E5B869] rounded-full shadow-[0_0_8px_rgba(229,184,105,0.9)]" />
-                    )}
+                    <span>{link.label}</span>
+                    {isActive && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#E5B45F] rounded-full" />}
                   </Link>
                 );
               })}
-
-              {/* Explore Mega-Menu Dropdown */}
-              <div
-                className="relative flex-shrink-0"
-                onMouseEnter={handleExploreEnter}
-                onMouseLeave={handleExploreLeave}
-              >
-                <button
-                  type="button"
-                  onClick={() => setIsExploreOpen(!isExploreOpen)}
-                  className={`flex items-center space-x-1.5 px-3.5 py-1.5 font-medium rounded-full transition-all duration-200 whitespace-nowrap cursor-pointer flex-shrink-0 ${
-                    isExploreOpen
-                      ? 'text-[#E5B869] bg-white/[0.06]'
-                      : 'text-gray-300 hover:text-white hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <span className="whitespace-nowrap">{t('nav_explore', 'Explore')}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 flex-shrink-0 transition-transform duration-200 ${
-                      isExploreOpen ? 'rotate-180 text-[#E5B869]' : 'text-gray-400'
-                    }`}
-                  />
-                </button>
-
-                {isExploreOpen && (
-                  <div className="absolute top-full -left-12 w-[480px] bg-[#090e15]/98 backdrop-blur-2xl rounded-2xl p-5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] border border-white/10 z-50 mt-2 animate-hero-title">
-                    <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10">
-                      <div className="flex items-center space-x-2">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#E5B869]" />
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#E5B869]">
-                          {t('nav_curated_library', 'Curated Islamic Library')}
-                        </span>
-                      </div>
-                      <Link
-                        href="/movies"
-                        onClick={() => setIsExploreOpen(false)}
-                        className="text-[11px] text-gray-400 hover:text-white transition-colors"
-                      >
-                        {t('nav_browse_all', 'Browse All')} &rarr;
-                      </Link>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      {exploreCategories.map((cat) => (
-                        <div key={cat.title} className="space-y-1">
-                          <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider px-2.5 mb-1.5">
-                            {cat.title}
-                          </p>
-                          {cat.items.map((sub) => {
-                            const IconComponent = sub.icon;
-                            return (
-                              <Link
-                                key={sub.label}
-                                href={sub.href}
-                                onClick={() => setIsExploreOpen(false)}
-                                className="group flex items-start space-x-2.5 p-2 rounded-xl hover:bg-white/[0.06] transition-colors cursor-pointer"
-                              >
-                                <div className="w-7 h-7 rounded-lg bg-white/5 group-hover:bg-[#E5B869]/15 flex items-center justify-center flex-shrink-0 text-gray-400 group-hover:text-[#E5B869] transition-colors mt-0.5">
-                                  <IconComponent className="w-3.5 h-3.5" />
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="text-xs font-semibold text-gray-200 group-hover:text-[#E5B869] transition-colors leading-tight truncate">
-                                    {sub.label}
-                                  </p>
-                                  <p className="text-[10px] text-gray-500 truncate mt-0.5">
-                                    {sub.desc}
-                                  </p>
-                                </div>
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           </div>
 
-          {/* Right: Search Pill, VIP Upgrade, Functional Notifications & Functional User Profile */}
-          <div className="flex items-center space-x-2.5 sm:space-x-3.5 flex-shrink-0">
-            {/* Sleek Expandable Search Input Pill */}
-            <form onSubmit={handleSearchSubmit} className="relative hidden md:block group flex-shrink-0">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('search_placeholder', 'Search movies, series...')}
-                className="w-44 lg:w-52 focus:w-64 bg-white/[0.06] hover:bg-white/[0.09] focus:bg-[#080d14] border border-white/10 focus:border-[#E5B869]/60 text-white placeholder-gray-400 text-xs rounded-full pl-9 pr-7 py-2 focus:outline-none transition-all duration-300 backdrop-blur-md shadow-inner whitespace-nowrap"
-              />
-              <Search className="w-3.5 h-3.5 text-gray-400 group-focus-within:text-[#E5B869] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white cursor-pointer"
-                  aria-label={tr("Clear search")}
-                >
-                  <X className="w-3 h-3" />
-                </button>
+          {/* Right: Search, Language, Notifications, Profile, Subscribe */}
+          <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+            <div ref={searchBoxRef} className="relative hidden lg:block">
+              <form onSubmit={handleSearchSubmit} className="relative group">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setSearchQuery(nextVal);
+                    if (nextVal.trim().length < 2) setSuggestions([]);
+                  }}
+                  placeholder={t('search_placeholder', 'Search movies, series...')}
+                  className="w-40 lg:w-48 focus:w-64 bg-[#171B20]/90 focus:bg-[#171B20] border border-white/[0.08] focus:border-[#E5B45F]/60 text-[#F5F5F5] placeholder-[#777F89] text-xs rounded-lg pl-9 pr-7 py-2 transition-all duration-200"
+                />
+                <Search className="w-4 h-4 text-[#A7ADB8] group-focus-within:text-[#E5B45F] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSuggestions([]);
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#777F89] hover:text-[#F5F5F5]"
+                    aria-label={tr('Clear search')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </form>
+
+              {searchFocused && (suggestions.length > 0 || (searchQuery.trim().length < 2 && recentSearches.length > 0)) && (
+                <div className="absolute right-0 mt-2 w-80 bg-[#171B20] border border-white/[0.08] rounded-xl shadow-2xl p-2 z-50">
+                  {searchQuery.trim().length >= 2 && suggestions.length > 0 ? (
+                    <div className="space-y-1">
+                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#777F89]">
+                        {tr('Top matches')}
+                      </div>
+                      {suggestions.map((item) => {
+                        const title = locale === 'bn' ? item.name_bn || item.name : item.name_en || item.name;
+                        const img = item.poster_image || item.thumbnail_image || item.banner_image || '';
+                        return (
+                          <Link
+                            key={`${item.type}-${item.id}`}
+                            href={getSuggestionHref(item)}
+                            onClick={() => {
+                              saveRecentSearch(title || searchQuery.trim());
+                              setSearchFocused(false);
+                            }}
+                            className="flex items-center gap-3 p-2 rounded-lg hover:bg-[#20252C] transition-colors"
+                          >
+                            <div className="w-12 h-8 rounded bg-[#101318] overflow-hidden flex-shrink-0">
+                              {img ? (
+                                <SafeImage src={img} alt={title || ''} className="w-full h-full object-cover" />
+                              ) : null}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-[#F5F5F5] truncate">{title}</p>
+                              <p className="text-[11px] text-[#777F89] capitalize truncate">{item.type}</p>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#777F89]">
+                        {tr('Recent searches')}
+                      </div>
+                      {recentSearches.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(term);
+                            setSearchFocused(false);
+                            router.push(`/search?q=${encodeURIComponent(term)}`);
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-[#A7ADB8] hover:text-[#F5F5F5] hover:bg-[#20252C] text-left"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-[#777F89]" />
+                          <span className="truncate">{term}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
-            </form>
+            </div>
 
-            {/* VIP Membership Pill Button */}
-            {!subscription?.has_active_subscription && (
-              <Link
-                href="/pricing"
-                className="hidden sm:inline-flex items-center space-x-2 h-9 px-4 rounded-full bg-[#16120c]/80 hover:bg-[#201a12] border border-[#d4a853]/60 hover:border-[#d4a853] text-[#E5B869] text-xs sm:text-[13px] font-medium backdrop-blur-md shadow-sm transition-all cursor-pointer hover:scale-[1.02] active:scale-95 whitespace-nowrap flex-shrink-0"
-              >
-                <Crown className="w-4 h-4 text-[#E5B869] flex-shrink-0" strokeWidth={2} />
-                <span className="tracking-wide whitespace-nowrap">{t('go_vip', 'Go VIP')}</span>
-              </Link>
-            )}
+            <Link
+              href="/search"
+              className="lg:hidden w-10 h-10 rounded-lg flex items-center justify-center text-[#A7ADB8] hover:text-[#F5F5F5] hover:bg-[#171B20]"
+              aria-label={tr('Search')}
+            >
+              <Search className="w-5 h-5" />
+            </Link>
 
-            {/* Language Switcher (English / বাংলা) - Compact on desktop/tablet, inside drawer on mobile */}
             <div className="hidden sm:block flex-shrink-0">
               <LanguageSwitcher />
             </div>
 
-            {/* Functional Notification Dropdown with Live Unread Tracking */}
             <div className="hidden sm:block flex-shrink-0">
               <NotificationDropdown />
             </div>
 
-            {/* Functional User Profile Dropdown when authenticated, or sleek Sign In when guest (hidden on mobile, available in mobile drawer) */}
             {user ? (
               <div className="flex-shrink-0">
                 <UserProfileDropdown />
@@ -309,34 +431,43 @@ export default function Navbar() {
             ) : (
               <Link
                 href="/login"
-                className="hidden sm:inline-flex items-center space-x-1.5 h-8 sm:h-9 px-3 sm:px-4 rounded-full bg-[#E5B869] hover:bg-[#f3cf8a] text-black text-xs sm:text-[13px] font-bold shadow-md shadow-[#E5B869]/20 transition-all cursor-pointer hover:scale-[1.02] active:scale-95 whitespace-nowrap flex-shrink-0"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-white/[0.12] bg-[#171B20] hover:bg-[#20252C] text-[#F5F5F5] text-xs font-semibold whitespace-nowrap"
               >
-                <LogIn className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-black flex-shrink-0" />
-                <span className="whitespace-nowrap">{t('sign_in', 'Sign In')}</span>
+                <LogIn className="w-3.5 h-3.5" />
+                <span>{t('sign_in', 'Sign In')}</span>
               </Link>
             )}
 
-            {/* Mobile Hamburger Button */}
+            {!subscription?.has_active_subscription && (
+              <Link
+                href="/pricing"
+                className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-lg bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] text-xs font-bold transition-colors whitespace-nowrap flex-shrink-0"
+              >
+                {t('subscribe', 'Subscribe')}
+              </Link>
+            )}
+
             <button
+              type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center bg-white/[0.04] border border-white/10 text-gray-300 hover:text-white cursor-pointer flex-shrink-0"
-              aria-label={tr("Toggle Navigation Menu")}
+              className="lg:hidden w-10 h-10 rounded-lg flex items-center justify-center bg-[#171B20] border border-white/[0.08] text-[#F5F5F5] cursor-pointer flex-shrink-0"
+              aria-label={tr('Toggle Navigation Menu')}
+              aria-expanded={isMobileMenuOpen}
             >
-              {isMobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
+              {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile menu dropdown */}
+        {/* Mobile Secondary Drawer */}
         {isMobileMenuOpen && (
-          <div className="lg:hidden mt-3 pt-4 border-t border-white/10 bg-[#090e15]/98 backdrop-blur-2xl rounded-2xl p-4 space-y-3 shadow-2xl animate-hero-title">
-            {/* Guest Action Cards: Sign In & Sign Up */}
+          <div className="lg:hidden mt-3 pt-4 border-t border-white/[0.08] bg-[#101318] rounded-xl p-4 space-y-3 shadow-2xl">
             {!user ? (
-              <div className="grid grid-cols-2 gap-2 pb-3 border-b border-white/10">
+              <div className="grid grid-cols-2 gap-2 pb-3 border-b border-white/[0.08]">
                 <Link
                   href="/login"
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className="flex items-center justify-center space-x-1.5 bg-[#E5B869] hover:bg-[#f3cf8a] text-black font-bold text-xs py-2.5 rounded-xl shadow-md transition-all text-center cursor-pointer active:scale-95"
+                  className="flex items-center justify-center gap-1.5 bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] font-bold text-xs py-2.5 min-h-[44px] rounded-lg"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>{t('sign_in', 'Sign In')}</span>
@@ -344,30 +475,22 @@ export default function Navbar() {
                 <Link
                   href="/register"
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className="flex items-center justify-center space-x-1.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs py-2.5 rounded-xl transition-all text-center cursor-pointer active:scale-95"
+                  className="flex items-center justify-center gap-1.5 bg-[#171B20] border border-white/[0.12] text-[#F5F5F5] font-semibold text-xs py-2.5 min-h-[44px] rounded-lg"
                 >
-                  <UserPlus className="w-3.5 h-3.5 text-[#E5B869]" />
+                  <UserPlus className="w-3.5 h-3.5 text-[#E5B45F]" />
                   <span>{t('sign_up', 'Sign Up')}</span>
                 </Link>
               </div>
             ) : (
-              <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                <div className="flex items-center space-x-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-[#E5B869]/20 border border-[#E5B869]/40 text-[#E5B869] font-bold text-xs flex items-center justify-center flex-shrink-0">
-                    {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-white truncate">{user.name || 'My Account'}</p>
-                    <p className="text-[10px] text-gray-400 truncate">{user.email}</p>
-                  </div>
+              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#F5F5F5] truncate">{user.name || tr('Account')}</p>
+                  <p className="text-[11px] text-[#777F89] truncate">{user.email}</p>
                 </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <Link
-                    href="/account"
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className="text-xs font-bold text-[#E5B869] hover:underline"
-                  >
-                    {tr("Account")}</Link>
+                <div className="flex items-center gap-3">
+                  <Link href="/account" onClick={() => setIsMobileMenuOpen(false)} className="text-xs font-semibold text-[#E5B45F]">
+                    {tr('Account')}
+                  </Link>
                   <button
                     type="button"
                     onClick={async () => {
@@ -375,40 +498,27 @@ export default function Navbar() {
                       await logout();
                       router.push('/');
                     }}
-                    className="p-1.5 text-gray-400 hover:text-red-400 cursor-pointer"
-                    title={tr("Sign Out")}
+                    className="p-2 text-[#A7ADB8] hover:text-[#EF4444]"
+                    aria-label={tr('Sign Out')}
                   >
-                    <LogOut className="w-3.5 h-3.5" />
+                    <LogOut className="w-4 h-4" />
                   </button>
                 </div>
               </div>
             )}
 
-            <form onSubmit={handleSearchSubmit} className="mb-2">
-              <div className="relative">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('search_placeholder', 'Search movies, series...')}
-                  className="w-full bg-white/[0.06] border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-[#E5B869]"
-                />
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              </div>
-            </form>
-
-            <div className="flex items-center justify-between pb-2 border-b border-white/10">
-              <span className="text-xs text-gray-400 font-medium">{t('language', 'Language')}</span>
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+              <span className="text-xs text-[#A7ADB8] font-medium">{t('language', 'Language')}</span>
               <LanguageSwitcher variant="pill" />
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <div className="grid grid-cols-2 gap-1.5">
               {mobileNavLinks.map((link) => (
                 <Link
-                  key={link.label}
+                  key={link.href}
                   href={link.href}
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className="block px-3 py-2 text-xs font-medium text-gray-300 hover:text-[#E5B869] hover:bg-white/5 rounded-xl transition-colors"
+                  className="block px-3 py-2.5 min-h-[44px] flex items-center text-xs font-medium text-[#A7ADB8] hover:text-[#E5B45F] hover:bg-[#171B20] rounded-lg"
                 >
                   {link.label}
                 </Link>
@@ -416,16 +526,13 @@ export default function Navbar() {
             </div>
 
             {!subscription?.has_active_subscription && (
-              <div className="pt-2 border-t border-white/10 mt-2">
-                <Link
-                  href="/pricing"
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className="flex items-center justify-center space-x-2 w-full bg-gradient-to-r from-[#d8a855] to-[#E5B869] text-black text-xs font-bold py-2.5 rounded-xl shadow-lg"
-                >
-                  <Crown className="w-4 h-4" />
-                  <span>{tr("Upgrade to VIP")}</span>
-                </Link>
-              </div>
+              <Link
+                href="/pricing"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className="flex items-center justify-center w-full bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] text-xs font-bold py-3 min-h-[44px] rounded-lg"
+              >
+                {t('subscribe', 'Subscribe')}
+              </Link>
             )}
           </div>
         )}

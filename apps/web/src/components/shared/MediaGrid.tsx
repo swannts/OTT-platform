@@ -22,12 +22,18 @@ export default function MediaGrid({
   aspectRatio = 'backdrop',
   emptyState,
   skeletonCount = 8,
-  columnsClassName = 'grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4',
+  columnsClassName,
   className,
 }: MediaGridProps) {
+  const resolvedColumns =
+    columnsClassName ||
+    (aspectRatio === 'poster'
+      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
+      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5');
+
   if (isLoading) {
     return (
-      <div className={cn('grid gap-4 sm:gap-6', columnsClassName, className)}>
+      <div className={cn('grid gap-3 sm:gap-4', resolvedColumns, className)}>
         {[...Array(skeletonCount)].map((_, i) => (
           <MediaCardSkeleton key={i} aspectRatio={aspectRatio} />
         ))}
@@ -40,7 +46,7 @@ export default function MediaGrid({
   }
 
   return (
-    <div className={cn('grid gap-4 sm:gap-6', columnsClassName, className)}>
+    <div className={cn('grid gap-3 sm:gap-4', resolvedColumns, className)}>
       {items.map((item) => (
         <div key={item.id} className="min-w-0">
           <MediaCard item={item} layout="grid" aspectRatio={aspectRatio} />

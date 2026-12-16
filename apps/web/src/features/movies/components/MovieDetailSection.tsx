@@ -61,75 +61,92 @@ export default function MovieDetailSection({ initialMovie }: MovieDetailSectionP
   };
 
   return (
-    <div className="min-h-screen pb-20 select-none">
+    <div className="min-h-screen pb-24 select-none bg-[#090B0D] text-[#F5F5F5]">
       {/* Hero Backdrop Header */}
-      <div className="relative w-full h-[60vh] sm:h-[70vh] overflow-hidden">
-        <Image
-          src={backdropUrl}
-          alt={movie.name}
-          fill
-          sizes="100vw"
-          className="w-full h-full object-cover object-top"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#070a0e] via-[#070a0e]/60 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#070a0e] via-[#070a0e]/80 to-transparent w-full md:w-2/3" />
+      <div className="relative w-full min-h-[58vh] sm:min-h-[68vh] flex items-end overflow-hidden pt-20 pb-10">
+        {backdropUrl ? (
+          <Image
+            src={backdropUrl}
+            alt={displayName}
+            fill
+            sizes="100vw"
+            className="w-full h-full object-cover object-center"
+          />
+        ) : null}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#090B0D] via-[#090B0D]/55 to-transparent" />
+        <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#090B0D]/95 via-[#090B0D]/70 to-transparent w-full md:w-3/5" />
 
-        {/* Floating Content Info */}
-        <div className="absolute bottom-10 left-0 right-0 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 z-10">
+        {/* Content Info */}
+        <div className="relative tihd-container z-10">
           <div className="max-w-2xl space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-gray-300">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#A7ADB8]">
               {movie.access === 'paid' && (
-                <span className="bg-[#E5B869] text-black px-2.5 py-0.5 rounded-full font-bold">
-                  {t('vip_required', 'VIP Required')}
+                <span className="bg-[#E5B45F] text-[#090B0D] px-2.5 py-0.5 rounded font-bold uppercase tracking-wider text-[11px]">
+                  {t('vip_required', 'VIP')}
+                </span>
+              )}
+              {movie.access === 'pay-per-view' && (
+                <span className="bg-[#171B20] border border-[#E5B45F]/50 text-[#E5B45F] px-2.5 py-0.5 rounded font-semibold uppercase tracking-wider text-[11px]">
+                  {t('rent', 'Rent')}
                 </span>
               )}
               {movie.imdb_rating && (
-                <div className="flex items-center text-[#E5B869] bg-black/60 px-2 py-0.5 rounded border border-white/10">
+                <div className="flex items-center text-[#E5B45F] bg-[#171B20]/90 px-2 py-0.5 rounded border border-white/[0.08]">
                   <Star className="w-3.5 h-3.5 fill-current mr-1" />
-                  <span>{movie.imdb_rating} {t('imdb_label', 'IMDb')}</span>
+                  <span>{movie.imdb_rating}</span>
                 </div>
               )}
               {movie.release_year && (
-                <div className="flex items-center text-gray-300 bg-white/10 px-2 py-0.5 rounded">
+                <div className="flex items-center text-[#A7ADB8]">
                   <Calendar className="w-3.5 h-3.5 mr-1" />
                   <span>{movie.release_year}</span>
                 </div>
               )}
               {movie.duration && (
-                <div className="flex items-center text-gray-300 bg-white/10 px-2 py-0.5 rounded">
+                <div className="flex items-center text-[#A7ADB8]">
                   <Clock className="w-3.5 h-3.5 mr-1" />
                   <span>{movie.duration}</span>
                 </div>
               )}
             </div>
 
-            <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight drop-shadow-md">
+            <h1 className="text-3xl sm:text-5xl font-bold text-[#F5F5F5] tracking-tight leading-[1.1]">
               {displayName}
             </h1>
 
             {displayDescription && (
-              <p className="text-sm sm:text-base text-gray-300 leading-relaxed line-clamp-3">
+              <p className="text-sm sm:text-base text-[#A7ADB8] leading-relaxed line-clamp-3">
                 {displayDescription}
               </p>
             )}
 
-            <div className="flex items-center space-x-3 pt-2">
-              <Link
-                href={watchUrl}
-                className="flex items-center space-x-2 bg-[#E5B869] hover:bg-[#f3cf8a] text-black font-bold px-7 py-3 rounded-full shadow-lg shadow-[#E5B869]/30 transition-transform active:scale-95 cursor-pointer"
-              >
-                <Play className="w-5 h-5 fill-black" />
-                <span>{t('play_movie', 'Play Movie')}</span>
-              </Link>
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              {movie.access === 'pay-per-view' && !movie.has_content_access ? (
+                <Link
+                  href={`/rent/movie/${movie.id}`}
+                  className="inline-flex items-center gap-2 bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] font-bold px-6 py-3 min-h-[44px] rounded-lg transition-colors cursor-pointer text-sm"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>{t('rent_to_watch', 'Rent to Watch')}</span>
+                </Link>
+              ) : (
+                <Link
+                  href={watchUrl}
+                  className="inline-flex items-center gap-2 bg-[#E5B45F] hover:bg-[#F2C778] text-[#090B0D] font-bold px-6 py-3 min-h-[44px] rounded-lg transition-colors cursor-pointer text-sm"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>{t('play_movie', 'Play Movie')}</span>
+                </Link>
+              )}
 
               <button
                 type="button"
                 onClick={handleToggleWatchlist}
                 disabled={isUpdatingWatchlist}
-                className="flex items-center space-x-2 bg-white/10 hover:bg-white/20 text-white px-5 py-3 rounded-full border border-white/20 backdrop-blur transition-all text-sm font-semibold cursor-pointer active:scale-95"
+                className="inline-flex items-center gap-2 bg-[#171B20] hover:bg-[#20252C] text-[#F5F5F5] px-5 py-3 min-h-[44px] rounded-lg border border-white/[0.12] transition-colors text-sm font-semibold cursor-pointer"
               >
                 {inWatchlist ? (
-                  <Check className="w-4 h-4 text-[#E5B869]" />
+                  <Check className="w-4 h-4 text-[#E5B45F]" />
                 ) : (
                   <Plus className="w-4 h-4" />
                 )}
@@ -141,37 +158,45 @@ export default function MovieDetailSection({ initialMovie }: MovieDetailSectionP
       </div>
 
       {/* Detail Sections */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 space-y-12">
+      <div className="tihd-container mt-8 space-y-12">
         {/* Storyline & Overview */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 bg-[#0c1218] border border-white/10 p-6 sm:p-8 rounded-2xl shadow-xl">
-          <div className="md:col-span-2 space-y-4">
-            <h2 className="text-lg font-bold text-white tracking-tight">{t('storyline', 'Storyline')}</h2>
-            <p className="text-sm text-gray-300 leading-relaxed">{displayDescription}</p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 bg-[#101318] border border-white/[0.08] p-6 sm:p-8 rounded-xl">
+          <div className="md:col-span-2 space-y-3">
+            <h2 className="text-lg font-bold text-[#F5F5F5] tracking-tight">{t('storyline', 'Storyline')}</h2>
+            <p className="text-sm text-[#A7ADB8] leading-relaxed">{displayDescription}</p>
           </div>
 
-          <div className="space-y-4 border-t md:border-t-0 md:border-l border-white/10 md:pl-8 pt-4 md:pt-0">
+          <div className="space-y-4 border-t md:border-t-0 md:border-l border-white/[0.08] md:pl-8 pt-4 md:pt-0">
             <div>
-              <span className="text-xs text-gray-400 block mb-1.5 uppercase font-semibold tracking-wider">{t('genres', 'Genres')}</span>
+              <span className="text-xs text-[#777F89] block mb-1.5 uppercase font-semibold tracking-wider">{t('genres', 'Genres')}</span>
               <div className="flex flex-wrap gap-1.5">
                 {genreItems.map((genre) => (
-                  <span
+                  <Link
                     key={genre.id}
-                    className="bg-white/5 border border-white/10 text-gray-200 text-xs px-2.5 py-1 rounded-md"
+                    href={`/movies?genre=${encodeURIComponent(String(genre.id))}`}
+                    className="bg-[#171B20] hover:bg-[#20252C] border border-white/[0.08] text-[#F5F5F5] text-xs px-2.5 py-1 rounded-md"
                   >
                     {locale === 'bn' ? genre.name_bn || genre.name : genre.name_en || genre.name}
-                  </span>
+                  </Link>
                 ))}
               </div>
             </div>
 
             {movie.casts && movie.casts.length > 0 && (
               <div>
-                <span className="text-xs text-gray-400 block mb-1.5 uppercase font-semibold tracking-wider">
+                <span className="text-xs text-[#777F89] block mb-1.5 uppercase font-semibold tracking-wider">
                   {t('cast', 'Cast')}
                 </span>
-                <p className="text-sm text-gray-200 font-medium">
-                  {movie.casts.map((c) => c.name).join(', ')}
-                </p>
+                <div className="flex flex-wrap gap-x-2 gap-y-1 text-sm text-[#F5F5F5] font-medium">
+                  {movie.casts.map((c, idx) => (
+                    <span key={c.id || c.name}>
+                      <Link href={`/cast/${c.id}`} className="hover:text-[#E5B45F] transition-colors">
+                        {c.name}
+                      </Link>
+                      {idx < movie.casts!.length - 1 ? ',' : ''}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
           </div>

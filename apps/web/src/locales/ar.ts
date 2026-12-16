@@ -118,7 +118,7 @@ export const ar: Record<TranslationKey, string> = {
   coupon_applied: 'الكوبون',
   applied_successfully: 'تم تطبيقه بنجاح!',
   remove: 'إزالة',
-  enter_coupon: 'أدخل الرمز (مثال: NOOR20)',
+  enter_coupon: 'أدخل الرمز (مثال: TIHD20)',
   apply: 'تطبيق',
   order_summary: 'ملخص الطلب',
   original_price: 'السعر الأصلي',
@@ -183,4 +183,15 @@ export const ar: Record<TranslationKey, string> = {
   manage_membership: 'إدارة العضوية',
   you_have: 'لديك',
   days_remaining: 'متبقي',
+
+  // TIHD Navigation & Catalog
+  nav_my_list: 'قائمتي',
+  my_list: 'قائمتي',
+  subscribe: 'اشترك',
+  see_all: 'عرض الكل',
+  hero_exclusive: 'حصري',
+  hero_series: 'مسلسل',
+  hero_featured: 'مميز',
+  rent: 'استئجار',
+  rent_to_watch: 'استأجر للمشاهدة',
 };

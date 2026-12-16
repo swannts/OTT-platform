@@ -19,7 +19,7 @@ export default function Badge({
     return (
       <span
         className={cn(
-          'inline-flex items-center space-x-1 bg-[#E5B869] text-black font-extrabold text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider shadow-sm select-none',
+          'inline-flex items-center space-x-1 bg-[#E5B45F] text-[#090B0D] font-bold text-[10px] px-2 py-0.5 rounded uppercase tracking-wider select-none',
           className
         )}
         {...props}
@@ -52,12 +52,12 @@ export default function Badge({
     return (
       <span
         className={cn(
-          'inline-flex items-center text-[#E5B869] text-[10px] sm:text-[11px] font-semibold bg-black/60 px-1.5 py-0.5 rounded border border-white/10 select-none',
+          'inline-flex items-center text-[#E5B45F] text-[10px] sm:text-[11px] font-semibold bg-[#090B0D]/80 px-1.5 py-0.5 rounded border border-white/[0.08] select-none',
           className
         )}
         {...props}
       >
-        <Star className="w-2.5 h-2.5 fill-[#E5B869] text-[#E5B869] mr-0.5" />
+        <Star className="w-2.5 h-2.5 fill-[#E5B45F] text-[#E5B45F] mr-0.5" />
         <span>{rating || children}</span>
       </span>
     );

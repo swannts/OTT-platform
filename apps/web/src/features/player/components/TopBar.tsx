@@ -26,7 +26,7 @@ export default function TopBar({
         {onBack && (
           <button
             onClick={onBack}
-            className="p-2 rounded-xl bg-black/40 hover:bg-[#E5B869] text-gray-300 hover:text-black border border-white/10 transition-colors cursor-pointer flex-shrink-0"
+            className="p-2 min-w-[40px] min-h-[40px] rounded-lg bg-[#171B20]/90 hover:bg-[#E5B45F] text-[#F5F5F5] hover:text-[#090B0D] border border-white/[0.12] transition-colors cursor-pointer flex-shrink-0 flex items-center justify-center"
             title={tr("Go Back")}
             aria-label={tr("Back")}
           >
@@ -36,15 +36,15 @@ export default function TopBar({
 
         <div className="flex items-center space-x-2.5 min-w-0">
           {isLive ? (
-            <span className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-red-600/90 text-white shadow-md uppercase tracking-wider flex-shrink-0 animate-pulse">
-              <Radio className="w-3 h-3 animate-spin" />
+            <span className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded text-[11px] font-bold bg-[#EF4444] text-white uppercase tracking-wider flex-shrink-0">
+              <Radio className="w-3 h-3" />
               <span>{tr("LIVE")}</span>
             </span>
           ) : (
-            <span className="w-2 h-2 rounded-full bg-[#E5B869] shadow-[0_0_8px_#E5B869] flex-shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-[#E5B45F] flex-shrink-0" />
           )}
 
-          <h2 className="text-white font-black text-sm sm:text-base lg:text-lg tracking-tight drop-shadow truncate max-w-sm sm:max-w-md md:max-w-xl">
+          <h2 className="text-[#F5F5F5] font-bold text-sm sm:text-base lg:text-lg tracking-tight truncate max-w-sm sm:max-w-md md:max-w-xl">
             {title}
           </h2>
         </div>
@@ -52,7 +52,7 @@ export default function TopBar({
 
       <div className="flex items-center space-x-2 flex-shrink-0">
         {/* Source Resolution Badge */}
-        <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold tracking-wider uppercase bg-white/10 hover:bg-white/15 text-[#E5B869] border border-[#E5B869]/30 backdrop-blur-md shadow-sm">
+        <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold tracking-wider uppercase bg-[#171B20]/90 text-[#E5B45F] border border-white/[0.12]">
           {sourceBadge}
         </span>
 

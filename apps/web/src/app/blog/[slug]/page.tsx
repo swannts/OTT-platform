@@ -16,23 +16,23 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
 
   if (!data?.post) {
     return {
-      title: 'Story Not Found | NOOR Journal',
+      title: 'Story Not Found | tihd.tv Journal',
       description: 'The requested Islamic Cinema article could not be found.',
     };
   }
 
   const { post } = data;
   const title = post.seo_title || post.title;
-  const description = post.seo_description || post.summary || 'Read this inspiring article on NOOR Islamic Cinema.';
+  const description = post.seo_description || post.summary || 'Read this inspiring article on tihd.tv.';
   return {
-    title: `${title} | NOOR Journal`,
+    title: `${title} | tihd.tv Journal`,
     description,
-    keywords: post.tags || ['Islamic cinema', 'NOOR Journal'],
+    keywords: post.tags || ['Islamic cinema', 'tihd.tv Journal'],
     openGraph: {
-      title: `${title} | NOOR Journal`,
+      title: `${title} | tihd.tv Journal`,
       description,
-      url: `https://noorcinema.com/blog/${post.slug}`,
-      siteName: 'NOOR Islamic Cinema',
+      url: `https://tihd.tv/blog/${post.slug}`,
+      siteName: 'tihd.tv',
       type: 'article',
       publishedTime: post.published_at,
       authors: [post.author_name],
@@ -49,7 +49,7 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
     },
     twitter: {
       card: 'summary_large_image',
-      title: `${title} | NOOR Journal`,
+      title: `${title} | tihd.tv Journal`,
       description,
       images: post.image_url ? [post.image_url] : [],
     },
@@ -83,12 +83,12 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     },
     publisher: {
       '@type': 'Organization',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: 'tihd.tv',
+      url: 'https://tihd.tv',
     },
     mainEntityOfPage: {
       '@type': 'WebPage',
-      '@id': `https://noorcinema.com/blog/${post.slug}`,
+      '@id': `https://tihd.tv/blog/${post.slug}`,
     },
   };
 

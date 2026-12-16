@@ -49,7 +49,7 @@ export const bn: Record<TranslationKey, string> = {
   loading: 'লোড হচ্ছে...',
 
   // User Profile
-  welcome_title: 'নূর-এ স্বাগতম',
+  welcome_title: 'tihd.tv-এ স্বাগতম',
   welcome_desc: 'আপনার ওয়াচলিস্ট সিঙ্ক করতে, একাধিক ডিভাইসে দেখা চালিয়ে যেতে এবং ৪কে আল্ট্রা এইচডি উপভোগ করতে সাইন ইন করুন।',
   demo_login: '১-ক্লিক ডেমো লগইন (অ্যাডমিন)',
   vip_member: 'ভিআইপি সদস্য',
@@ -118,7 +118,7 @@ export const bn: Record<TranslationKey, string> = {
   coupon_applied: 'কুপন',
   applied_successfully: 'সফলভাবে যুক্ত হয়েছে!',
   remove: 'মুছে ফেলুন',
-  enter_coupon: 'কোড লিখুন (যেমন NOOR20)',
+  enter_coupon: 'কোড লিখুন (যেমন TIHD20)',
   apply: 'প্রয়োগ করুন',
   order_summary: 'অর্ডারের বিবরণ',
   original_price: 'মূল মূল্য',
@@ -183,4 +183,15 @@ export const bn: Record<TranslationKey, string> = {
   manage_membership: 'মেম্বারশিপ পরিচালনা',
   you_have: 'আপনার বাকি আছে',
   days_remaining: 'মেয়াদ',
+
+  // TIHD Navigation & Catalog
+  nav_my_list: 'আমার তালিকা',
+  my_list: 'আমার তালিকা',
+  subscribe: 'সাবস্ক্রাইব',
+  see_all: 'সব দেখুন',
+  hero_exclusive: 'এক্সক্লুসিভ',
+  hero_series: 'সিরিজ',
+  hero_featured: 'বিশেষ আকর্ষণ',
+  rent: 'ভাড়া নিন',
+  rent_to_watch: 'দেখতে ভাড়া নিন',
 };

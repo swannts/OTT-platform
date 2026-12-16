@@ -29,17 +29,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
   if (!movie) {
     return {
-      title: 'Movie Not Found | NOOR Islamic Cinema',
-      description: 'The requested Islamic movie or documentary could not be found on NOOR.',
+      title: 'Movie Not Found | tihd.tv',
+      description: 'The requested Islamic movie or documentary could not be found on tihd.tv.',
     };
   }
 
-  const title = movie.seo?.meta_title || movie.meta_title || `${movie.name} - Watch on NOOR Islamic Cinema`;
+  const title = movie.seo?.meta_title || movie.meta_title || `${movie.name} - Watch on tihd.tv`;
   const description =
     movie.seo?.meta_description ||
     movie.meta_description ||
     movie.description ||
-    'Watch sacred Islamic movies, historical epics, and faith-inspired documentaries on NOOR.';
+    'Watch sacred Islamic movies, historical epics, and faith-inspired documentaries on tihd.tv.';
 
   const rawKeywords = movie.seo?.meta_keywords || movie.meta_keywords || movie.genre_data;
   const keywords = Array.isArray(rawKeywords)
@@ -59,7 +59,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       title,
       description,
       url: canonicalUrl,
-      siteName: 'NOOR Islamic Cinema',
+      siteName: 'tihd.tv',
       type: 'video.movie',
       images: imageUrl
         ? [
@@ -109,8 +109,8 @@ export default async function MovieDetailPage({ params }: PageProps) {
     ...(movie.language ? { inLanguage: movie.language } : {}),
     provider: {
       '@type': 'Organization',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: 'tihd.tv',
+      url: 'https://tihd.tv',
     },
     ...(movie.imdb_rating && {
       aggregateRating: {

@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useRef } from 'react';
+import Link from 'next/link';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MediaItem } from '@/types';
 import MediaCard from './MediaCard';
-import { ChevronRight, ArrowRight } from 'lucide-react';
-import Link from 'next/link';
-import { Heading, MediaCardSkeleton } from '@/components/ui';
-import { useLanguage , useLocaleText} from '@/providers';
+import { MediaCardSkeleton } from '@/components/ui';
+import { useLanguage, useLocaleText } from '@/providers';
 
 interface MediaRowProps {
   title: string;
@@ -22,81 +22,65 @@ export default function MediaRow({
   items,
   moreHref,
   showRank = false,
-  aspectRatio = 'poster',
+  aspectRatio = 'backdrop',
   isLoading = false,
 }: MediaRowProps) {
   const tr = useLocaleText();
   const rowRef = useRef<HTMLDivElement>(null);
   const { t } = useLanguage();
 
-  const handleScrollNext = () => {
-    if (rowRef.current) {
-      const { scrollLeft, clientWidth } = rowRef.current;
-      const scrollAmount = clientWidth * 0.75;
-      rowRef.current.scrollTo({
-        left: scrollLeft + scrollAmount,
-        behavior: 'smooth',
-      });
-    }
+  const scrollByDirection = (direction: -1 | 1) => {
+    if (!rowRef.current) return;
+    const { scrollLeft, clientWidth } = rowRef.current;
+    rowRef.current.scrollTo({
+      left: scrollLeft + direction * clientWidth * 0.78,
+      behavior: 'smooth',
+    });
   };
 
   if (isLoading) {
     return (
-      <div className="relative group/row w-full my-4">
+      <section className="relative w-full">
         <div className="flex items-center justify-between mb-3.5">
-          <div className="flex items-center">
-            <span className="w-1 h-5 bg-[#E5B869] rounded-full inline-block mr-2.5 flex-shrink-0" />
-            <Heading as="h2" size="xl">
-              {title}
-            </Heading>
-          </div>
+          <h2 className="text-lg sm:text-[22px] font-bold text-[#F5F5F5] tracking-tight">{title}</h2>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
           {[...Array(6)].map((_, i) => (
             <MediaCardSkeleton key={i} aspectRatio={aspectRatio} />
           ))}
         </div>
-      </div>
+      </section>
     );
   }
 
   if (!items || items.length === 0) return null;
 
   return (
-    <div className="relative group/row w-full">
-      {/* Row Header with Golden Accent Bar, View All link, and Quick Navigation Controls */}
-      <div className="flex items-center justify-between mb-3.5">
-        <div className="flex items-center">
-          <span className="w-1 h-5 bg-[#E5B869] rounded-full inline-block mr-2.5 flex-shrink-0" />
-          <Heading as="h2" size="xl">
-            {title}
-          </Heading>
-        </div>
+    <section className="relative group/row w-full">
+      <div className="flex items-center justify-between mb-3 sm:mb-4 gap-3">
+        <h2 className="text-lg sm:text-[22px] font-bold text-[#F5F5F5] tracking-tight leading-snug">
+          {title}
+        </h2>
 
-        <div className="flex items-center">
-          {moreHref && (
-            <Link
-              href={moreHref}
-              className="text-xs sm:text-sm text-[#E5B869] hover:text-[#f3cf8a] font-semibold transition-colors flex items-center space-x-1 group/btn cursor-pointer mr-1"
-            >
-              <span>{t('view_all', 'View All')}</span>
-              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover/btn:translate-x-1" />
-            </Link>
-          )}
-
-        </div>
+        {moreHref && (
+          <Link
+            href={moreHref}
+            className="text-xs sm:text-sm text-[#A7ADB8] hover:text-[#E5B45F] font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <span>{t('see_all', 'See All')}</span>
+            <ChevronRight className="w-4 h-4" />
+          </Link>
+        )}
       </div>
 
-      {/* Row Carousel Wrapper */}
       <div className="relative">
-        {/* Scrollable Container with breathing room for fade-up hover elevation */}
         <div
           ref={rowRef}
-          className="flex space-x-4 sm:space-x-5 overflow-x-auto no-scrollbar py-6 -my-4 px-2 -mx-2 scroll-smooth"
+          className="flex gap-2.5 sm:gap-3.5 lg:gap-4 overflow-x-auto no-scrollbar py-3 -my-3 pr-6 snap-x snap-mandatory scroll-smooth"
         >
           {items.map((item, index) => (
             <MediaCard
-              key={`${item.id}-${index}`}
+              key={`${item.type || 'item'}-${item.id}-${index}`}
               item={item}
               rank={showRank ? index + 1 : undefined}
               aspectRatio={aspectRatio}
@@ -105,15 +89,24 @@ export default function MediaRow({
           ))}
         </div>
 
-        {/* Right Floating Arrow Button with Pointer-Event Safety */}
         <button
-          onClick={handleScrollNext}
-          className="absolute -right-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/85 hover:bg-[#E5B869] hover:text-black text-white flex items-center justify-center opacity-0 pointer-events-none group-hover/row:opacity-100 group-hover/row:pointer-events-auto transition-all backdrop-blur-md shadow-2xl border border-white/15 cursor-pointer hover:scale-105 active:scale-95"
-          aria-label={tr("Scroll right")}
+          type="button"
+          onClick={() => scrollByDirection(-1)}
+          className="hidden lg:flex absolute -left-3 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#101318]/90 hover:bg-[#E5B45F] text-[#F5F5F5] hover:text-[#090B0D] items-center justify-center opacity-0 pointer-events-none group-hover/row:opacity-100 group-hover/row:pointer-events-auto transition-all border border-white/[0.12] shadow-xl cursor-pointer"
+          aria-label={tr('Scroll left')}
         >
-          <ChevronRight className="w-6 h-6" />
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => scrollByDirection(1)}
+          className="hidden lg:flex absolute -right-3 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#101318]/90 hover:bg-[#E5B45F] text-[#F5F5F5] hover:text-[#090B0D] items-center justify-center opacity-0 pointer-events-none group-hover/row:opacity-100 group-hover/row:pointer-events-auto transition-all border border-white/[0.12] shadow-xl cursor-pointer"
+          aria-label={tr('Scroll right')}
+        >
+          <ChevronRight className="w-5 h-5" />
         </button>
       </div>
-    </div>
+    </section>
   );
 }

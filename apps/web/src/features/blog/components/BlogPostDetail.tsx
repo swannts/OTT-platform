@@ -57,7 +57,7 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
       }
       if (trimmed.startsWith('## ')) {
         return (
-          <h2 key={idx} className="text-xl sm:text-2xl font-bold text-[#E5B869] mt-8 mb-3">
+          <h2 key={idx} className="text-xl sm:text-2xl font-bold text-[#E5B45F] mt-8 mb-3">
             {trimmed.replace('## ', '')}
           </h2>
         );
@@ -73,7 +73,7 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
         return (
           <blockquote
             key={idx}
-            className="border-l-4 border-[#E5B869] pl-4 py-2 my-6 italic text-gray-200 bg-white/[0.02] rounded-r-xl"
+            className="border-l-4 border-[#E5B45F] pl-4 py-2 my-6 italic text-gray-200 bg-white/[0.02] rounded-r-xl"
           >
             {trimmed.replace('> ', '')}
           </blockquote>
@@ -100,7 +100,7 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
       <div className="mb-8">
         <Link
           href="/blog"
-          className="inline-flex items-center space-x-2 text-xs font-semibold text-gray-400 hover:text-[#E5B869] transition-colors"
+          className="inline-flex items-center space-x-2 text-xs font-semibold text-gray-400 hover:text-[#E5B45F] transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{tr("Back to All Stories")}</span>
@@ -110,11 +110,11 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
       {/* Header Info */}
       <header className="space-y-4 pb-8 border-b border-white/10">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-[#E5B869]/20 text-[#E5B869] border border-[#E5B869]/40">
+          <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-[#E5B45F]/20 text-[#E5B45F] border border-[#E5B45F]/40">
             {post.category}
           </span>
           <span className="flex items-center space-x-1 text-xs text-gray-400">
-            <Clock className="w-3.5 h-3.5 text-[#E5B869]" />
+            <Clock className="w-3.5 h-3.5 text-[#E5B45F]" />
             <span>{post.reading_time} {' '}{tr("min read")}</span>
           </span>
           <span className="text-gray-600">&bull;</span>
@@ -153,16 +153,16 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
                 width={40}
                 height={40}
                 sizes="40px"
-                className="w-10 h-10 rounded-full object-cover ring-2 ring-[#E5B869]/50"
+                className="w-10 h-10 rounded-full object-cover ring-2 ring-[#E5B45F]/50"
               />
             ) : (
-              <div className="w-10 h-10 rounded-full bg-[#E5B869]/20 text-[#E5B869] font-bold text-sm flex items-center justify-center">
+              <div className="w-10 h-10 rounded-full bg-[#E5B45F]/20 text-[#E5B45F] font-bold text-sm flex items-center justify-center">
                 {post.author_name.charAt(0)}
               </div>
             )}
             <div>
               <p className="text-sm font-bold text-white leading-tight">{post.author_name}</p>
-              <p className="text-xs text-gray-400">{tr("NOOR Editorial Contributor")}</p>
+              <p className="text-xs text-gray-400">{tr("tihd.tv Editorial Contributor")}</p>
             </div>
           </div>
 
@@ -181,7 +181,7 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
               href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(post.title)}&url=${encodeURIComponent(typeof window !== 'undefined' ? window.location.href : '')}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-8 h-8 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-[#E5B869] transition-colors"
+              className="w-8 h-8 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-[#E5B45F] transition-colors"
               aria-label={tr("Share on X")}
             >
               <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
@@ -235,18 +235,18 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
             width={56}
             height={56}
             sizes="56px"
-            className="w-14 h-14 rounded-full object-cover ring-2 ring-[#E5B869]/40 flex-shrink-0"
+            className="w-14 h-14 rounded-full object-cover ring-2 ring-[#E5B45F]/40 flex-shrink-0"
           />
         ) : (
-          <div className="w-14 h-14 rounded-full bg-[#E5B869]/20 text-[#E5B869] font-bold text-lg flex items-center justify-center flex-shrink-0">
+          <div className="w-14 h-14 rounded-full bg-[#E5B45F]/20 text-[#E5B45F] font-bold text-lg flex items-center justify-center flex-shrink-0">
             {post.author_name.charAt(0)}
           </div>
         )}
         <div className="space-y-1">
           <h4 className="text-base font-bold text-white">{post.author_name}</h4>
-          <p className="text-xs text-[#E5B869]">{tr("Senior Scholar & Cinema Historian")}</p>
+          <p className="text-xs text-[#E5B45F]">{tr("Senior Scholar & Cinema Historian")}</p>
           <p className="text-xs text-gray-400 leading-relaxed pt-1">
-            {tr("Writing regularly on Islamic cinematography, sacred history, and creative values for NOOR Cinema. Dedicated to uplifting family entertainment globally.")}</p>
+            {tr("Writing regularly on Islamic cinematography, sacred history, and creative values for tihd.tv. Dedicated to uplifting family entertainment globally.")}</p>
         </div>
       </div>
 
@@ -254,7 +254,7 @@ export default function BlogPostDetail({ post, related }: BlogPostDetailProps) {
       {related.length > 0 && (
         <section className="pt-10 border-t border-white/10">
           <div className="flex items-center space-x-2 mb-6">
-            <BookOpen className="w-5 h-5 text-[#E5B869]" />
+            <BookOpen className="w-5 h-5 text-[#E5B45F]" />
             <h2 className="text-xl font-bold text-white">{tr("Related Stories")}</h2>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">

@@ -72,7 +72,7 @@ export function DevicesSection({
       <div className="bg-gradient-to-r from-white/[0.04] to-white/[0.01] border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h3 className="text-lg font-bold text-white flex items-center space-x-2">
-            <Smartphone className="w-5 h-5 text-[#E5B869]" />
+            <Smartphone className="w-5 h-5 text-[#E5B45F]" />
             <span>{tr("Manage Access & Devices")}</span>
           </h3>
           <p className="text-gray-400 text-xs sm:text-sm mt-1 max-w-xl">
@@ -119,9 +119,9 @@ export function DevicesSection({
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">
               {tr("This Device")}</h4>
-            <div className="bg-gradient-to-r from-[#E5B869]/10 to-transparent border border-[#E5B869]/30 rounded-2xl p-5 flex items-center justify-between gap-4">
+            <div className="bg-gradient-to-r from-[#E5B45F]/10 to-transparent border border-[#E5B45F]/30 rounded-2xl p-5 flex items-center justify-between gap-4">
               <div className="flex items-center space-x-4">
-                <div className="w-12 h-12 rounded-xl bg-[#E5B869]/20 text-[#E5B869] flex items-center justify-center shrink-0">
+                <div className="w-12 h-12 rounded-xl bg-[#E5B45F]/20 text-[#E5B45F] flex items-center justify-center shrink-0">
                   <DeviceIconRenderer platform={currentDevice?.platform} deviceName={currentDevice?.device_name} className="w-6 h-6" />
                 </div>
                 <div>

@@ -104,7 +104,7 @@ export default function PlayerControls({
           <button
             type="button"
             onClick={onTogglePlay}
-            className="p-2 sm:p-2.5 rounded-full bg-[#E5B869] text-black hover:bg-[#ffe4a0] shadow-[0_0_15px_rgba(229,184,105,0.4)] transition-all transform hover:scale-110 active:scale-95 cursor-pointer"
+            className="p-2.5 min-w-[40px] min-h-[40px] rounded-full bg-[#E5B45F] text-[#090B0D] hover:bg-[#F2C778] transition-colors cursor-pointer flex items-center justify-center"
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
@@ -170,7 +170,7 @@ export default function PlayerControls({
                 step="0.05"
                 value={effectiveVolume}
                 onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-                className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-[#E5B869]"
+                className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-[#E5B45F]"
                 aria-label={tr("Volume Slider")}
               />
             </div>
@@ -229,7 +229,7 @@ export default function PlayerControls({
             aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
           >
             {isFullscreen ? (
-              <Minimize className="w-5 h-5 text-[#E5B869]" />
+              <Minimize className="w-5 h-5 text-[#E5B45F]" />
             ) : (
               <Maximize className="w-5 h-5" />
             )}

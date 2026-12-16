@@ -50,7 +50,7 @@ export function normalizeNotification(value: NotificationItem, index: number): A
   const date = item.date_time ?? item.created_at;
   return {
     id: String(item.notification_id ?? item.id ?? `notification-${index}`),
-    title: String(item.title ?? payload.subject ?? payload.title ?? nested.title ?? nested.name ?? 'NOOR update'),
+    title: String(item.title ?? payload.subject ?? payload.title ?? nested.title ?? nested.name ?? 'tihd.tv update'),
     message: String(item.message ?? item.description ?? payload.description ?? payload.message ?? nested.message ?? nested.description ?? ''),
     createdAt: typeof date === 'string' ? date : null,
     isRead: Boolean(item.is_already_read ?? item.read_at ?? item.read),

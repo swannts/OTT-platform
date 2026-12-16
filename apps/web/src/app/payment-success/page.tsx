@@ -205,7 +205,7 @@ function PaymentSuccessContent() {
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <Link
             href="/account/billing"
-            className="inline-block bg-[#E5B869] text-black font-bold py-2.5 px-5 rounded-xl text-sm"
+            className="inline-block bg-[#E5B45F] text-black font-bold py-2.5 px-5 rounded-xl text-sm"
           >
             {tr('View Billing History')}
           </Link>

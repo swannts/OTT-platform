@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useLanguage , useLocaleText} from '@/providers';
-import { Languages, Check } from 'lucide-react';
+import { Languages, Check, ChevronDown } from 'lucide-react';
 
 interface LanguageSwitcherProps {
   variant?: 'pill' | 'dropdown' | 'compact';
@@ -70,21 +70,22 @@ export default function LanguageSwitcher({
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`h-9 px-3 sm:px-3.5 rounded-full flex items-center space-x-1.5 sm:space-x-2 transition-all cursor-pointer active:scale-95 text-xs font-medium border flex-shrink-0 backdrop-blur-md ${
+        className={`h-9 px-2.5 sm:px-3 rounded-lg flex items-center space-x-1.5 transition-colors cursor-pointer text-xs font-medium border flex-shrink-0 ${
           isOpen
-            ? 'bg-[#E5B869]/20 border-[#E5B869]/60 text-[#E5B869]'
-            : 'bg-white/[0.08] hover:bg-white/[0.12] border-white/10 hover:border-white/20 text-white'
+            ? 'bg-[#20252C] border-[#E5B45F]/50 text-[#E5B45F]'
+            : 'bg-transparent hover:bg-[#171B20] border-transparent hover:border-white/[0.08] text-[#F5F5F5]'
         }`}
         aria-label={tr("Change Language")}
         aria-expanded={isOpen}
       >
-        <Languages className="w-4 h-4 text-[#E5B869] flex-shrink-0" strokeWidth={1.8} />
-        <span className="font-semibold text-white tracking-wide text-xs">{activeLocale.shortLabel}</span>
+        <Languages className="w-4 h-4 text-[#A7ADB8] flex-shrink-0" strokeWidth={1.8} />
+        <span className="font-semibold tracking-wide text-xs">{activeLocale.shortLabel}</span>
+        <ChevronDown className={`w-3.5 h-3.5 text-[#A7ADB8] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {isOpen && (
-        <div className="absolute ltr:right-0 rtl:left-0 mt-2 w-40 bg-[#090e15]/98 backdrop-blur-2xl rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.8)] border border-white/10 py-1.5 z-50 animate-hero-title">
-          <div className="px-3 py-1 text-[10px] uppercase font-bold text-gray-500 tracking-wider">
+        <div className="absolute ltr:right-0 rtl:left-0 mt-2 w-40 bg-[#171B20] rounded-xl shadow-2xl border border-white/[0.08] py-1.5 z-50">
+          <div className="px-3 py-1 text-[10px] uppercase font-bold text-[#777F89] tracking-wider">
             {tr("Language / ভাষা")}</div>
           {availableLocales.map((l) => {
             const isActive = l.code === locale;
@@ -98,15 +99,15 @@ export default function LanguageSwitcher({
                 }}
                 className={`w-full flex items-center justify-between px-3 py-2 text-xs transition-colors cursor-pointer ${
                   isActive
-                    ? 'text-[#E5B869] bg-white/[0.06] font-bold'
-                    : 'text-gray-300 hover:text-white hover:bg-white/[0.04]'
+                    ? 'text-[#E5B45F] bg-[#20252C] font-semibold'
+                    : 'text-[#A7ADB8] hover:text-[#F5F5F5] hover:bg-[#20252C]/60'
                 }`}
               >
                 <div className="flex items-center space-x-2">
                   <span className="text-sm">{l.flag}</span>
                   <span>{l.label}</span>
                 </div>
-                {isActive && <Check className="w-3.5 h-3.5 text-[#E5B869]" />}
+                {isActive && <Check className="w-3.5 h-3.5 text-[#E5B45F]" />}
               </button>
             );
           })}

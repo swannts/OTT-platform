@@ -56,7 +56,7 @@ export default function LockedPlayer({ title, poster, access, rentHref }: Locked
           <p className="text-xs sm:text-sm text-gray-300 leading-relaxed max-w-sm mx-auto">
             &ldquo;{title}&rdquo; {isPpv
               ? tr("is available as a Pay-Per-View title. Complete your one-time BDT checkout with SSLCOMMERZ to unlock playback.")
-              : tr("is reserved for NOOR VIP members. Unlock ad-free sacred broadcasts, 4K resolution, and exclusive documentary series.")}</p>
+              : tr("is reserved for tihd.tv VIP members. Unlock ad-free live broadcasts, 4K resolution, and exclusive documentary series.")}</p>
         </div>
 
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">

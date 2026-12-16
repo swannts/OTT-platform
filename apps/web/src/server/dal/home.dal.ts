@@ -4,6 +4,14 @@ import { unstable_cache } from 'next/cache';
 import { api, normalizeMediaItem, type HomepageConfig } from '@/lib/api';
 import { MediaItem, LiveChannel, LiveCategory } from '@/types';
 
+export interface HomeGenreItem {
+  id: string | number;
+  name: string;
+  name_en?: string;
+  name_bn?: string | null;
+  poster_image?: string | null;
+}
+
 export interface HomeInitialData {
   banners: MediaItem[];
   top10: MediaItem[];
@@ -13,6 +21,7 @@ export interface HomeInitialData {
   tvShows: MediaItem[];
   standaloneVideos: MediaItem[];
   liveChannels: LiveChannel[];
+  genres: HomeGenreItem[];
   homepageConfig: HomepageConfig;
 }
 
@@ -27,6 +36,7 @@ async function loadHomeInitialData(locale: 'en' | 'bn'): Promise<{ data: HomeIni
     tvShows: [],
     standaloneVideos: [],
     liveChannels: [],
+    genres: [],
     homepageConfig: { sections: [], premium_card: { enabled: false, title: '', description: '', image_url: '', cta: '', url: '' }, latest_movies: [] },
   };
 
@@ -37,13 +47,18 @@ async function loadHomeInitialData(locale: 'en' | 'bn'): Promise<{ data: HomeIni
       .then((value) => ({ status: 'fulfilled', value }) as const)
       .catch((reason: unknown) => ({ status: 'rejected', reason }) as const);
 
-    const [dashRes, liveRes, tvShowsRes, videosRes, configRes] = await Promise.allSettled([
+    const [dashRes, liveRes, tvShowsRes, videosRes, configRes, genresRes] = await Promise.allSettled([
       api.getDashboard(undefined, locale),
       api.getLiveTvDashboard(undefined, locale),
       api.getTvShows({ page: 1 }, undefined, locale),
       api.getVideos(1, 100),
       api.getHomepageConfig(undefined, locale),
+      api.getGenres(undefined, locale),
     ]);
+
+    if (genresRes.status === 'fulfilled' && Array.isArray(genresRes.value)) {
+      result.genres = genresRes.value;
+    }
 
     complete =
       bannerRes.status === 'fulfilled' &&
@@ -182,7 +197,7 @@ const getCachedHomeInitialData = unstable_cache(async (locale: 'en' | 'bn') => {
   // populated homepage cannot remain stale after catalog content is removed.
   if (!complete) throw new UncacheableHomeDataError(data);
   return data;
-}, ['home-initial-data-v10'], {
+}, ['home-initial-data-v11'], {
   revalidate: 60,
   tags: ['home-initial-data', 'dashboard-detail', 'banner-data-home', 'livetv-dashboard'],
 });

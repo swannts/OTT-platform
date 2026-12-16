@@ -3,17 +3,16 @@ import type { Metadata } from 'next';
 import { getLiveTvChannelsDal } from '@/server/dal';
 import { LiveTvSection } from '@/features/live-tv';
 import { api } from '@/lib/api';
+import { getSiteMeta } from '@/server/site-meta';
 
 export const revalidate = 60; // ISR cache for 60 seconds
 
 export async function generateMetadata(): Promise<Metadata> {
-  const seo = await api.getSeoSettings().catch(() => null);
-  const baseTitle = seo?.meta_title
-    ? `Live Channels | ${seo.meta_title}`
-    : 'Watch Live Islamic TV - Makkah & Madinah Broadcasts | NOOR';
+  const [seo, siteMeta] = await Promise.all([api.getSeoSettings().catch(() => null), getSiteMeta()]);
+  const baseTitle = `Live Channels | ${siteMeta.siteName}`;
   const description =
-    seo?.meta_description ||
-    'Watch 24/7 direct live broadcasts from Masjid Al-Haram in Makkah, Al-Masjid An-Nabawi in Madinah, Quran recitations, and scholarly lectures on NOOR Islamic Cinema.';
+    (seo?.meta_description && seo.meta_description.replace(/NOOR Islamic Cinema/g, siteMeta.siteName)) ||
+    `Watch 24/7 live streams and broadcasts on ${siteMeta.siteName}.`;
   const keywords =
     Array.isArray(seo?.meta_keywords) && seo.meta_keywords.length > 0
       ? ['Live TV', ...seo.meta_keywords]
@@ -25,7 +24,7 @@ export async function generateMetadata(): Promise<Metadata> {
           'Masjid Nabawi live',
           'Islamic TV channel',
           'Live Quran TV',
-          'NOOR Islamic Cinema',
+          'tihd.tv',
         ];
   const imageUrl = seo?.seo_image || undefined;
 
@@ -37,7 +36,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title: baseTitle,
       description,
       url: '/live-tv',
-      siteName: 'NOOR Islamic Cinema',
+      siteName: 'tihd.tv',
       type: 'website',
       images: imageUrl ? [{ url: imageUrl, width: 1200, height: 630, alt: 'Live Islamic TV' }] : [],
     },
@@ -60,13 +59,13 @@ export default async function LiveTvPage() {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'BroadcastService',
-    name: 'NOOR Live Islamic Television',
-    broadcastDisplayName: 'NOOR Live TV',
+    name: 'tihd.tv Live Television',
+    broadcastDisplayName: 'tihd.tv Live TV',
     videoFormat: 'HD',
     broadcaster: {
       '@type': 'Organization',
-      name: 'NOOR Islamic Cinema',
-      url: 'https://noorcinema.com',
+      name: 'tihd.tv',
+      url: 'https://tihd.tv',
     },
     areaServed: 'Worldwide',
     hasBroadcastChannel: channels.map((c) => ({

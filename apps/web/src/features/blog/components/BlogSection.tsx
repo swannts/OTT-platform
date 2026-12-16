@@ -23,9 +23,9 @@ export default function BlogSection({ initialPosts, categories }: BlogSectionPro
       {/* Page Header */}
       <div className="pb-8 mb-6 border-b border-white/10 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#E5B869]/10 border border-[#E5B869]/30 text-[#E5B869] text-xs font-bold mb-3">
+          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#E5B45F]/10 border border-[#E5B45F]/30 text-[#E5B45F] text-xs font-bold mb-3">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{tr("NOOR Journal & Insights")}</span>
+            <span>{tr("tihd.tv Journal & Insights")}</span>
           </div>
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
             {tr("Stories, History & Sacred Cinema")}</h1>
@@ -40,7 +40,7 @@ export default function BlogSection({ initialPosts, categories }: BlogSectionPro
       {/* Grid of Remaining Stories */}
       <div>
         <div className="flex items-center space-x-2 mb-6">
-          <BookOpen className="w-5 h-5 text-[#E5B869]" />
+          <BookOpen className="w-5 h-5 text-[#E5B45F]" />
           <h2 className="text-xl font-bold text-white tracking-tight">{tr("Latest Articles & Chronicles")}</h2>
         </div>
         <BlogGrid initialPosts={regularPosts.length > 0 ? regularPosts : initialPosts} categories={categories} />

@@ -92,7 +92,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
   };
 
   const isSubscribed = Boolean(subscription?.has_active_subscription);
-  const activePlanName = subscription?.subscription?.name || 'NOOR VIP Membership';
+  const activePlanName = subscription?.subscription?.name || 'tihd.tv VIP Membership';
   const renewalDate = subscription?.subscription?.end_date;
 
   return (
@@ -115,15 +115,15 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
       )}
 
       {/* Membership Plan Banner */}
-      <div className="bg-gradient-to-r from-[#E5B869]/15 via-white/[0.03] to-transparent border border-[#E5B869]/30 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
+      <div className="bg-gradient-to-r from-[#E5B45F]/15 via-white/[0.03] to-transparent border border-[#E5B45F]/30 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-[#E5B869]/20 text-[#E5B869] flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-[#E5B45F]/20 text-[#E5B45F] flex items-center justify-center">
                 <Crown className="w-5 h-5" />
               </div>
               <div>
-                <span className="text-xs font-bold text-[#E5B869] tracking-wider uppercase">
+                <span className="text-xs font-bold text-[#E5B45F] tracking-wider uppercase">
                   {isSubscribed ? 'Active Membership' : 'Free Tier'}
                 </span>
                 <h3 className="text-2xl font-extrabold text-white">
@@ -144,7 +144,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
                   </span>
                 )}
                 {subscription?.days_left !== undefined && subscription?.days_left !== null && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#E5B869]/15 text-[#E5B869] border border-[#E5B869]/30">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#E5B45F]/15 text-[#E5B45F] border border-[#E5B45F]/30">
                     {formatDaysRemaining(subscription.days_left, locale)} {t('days_remaining', 'remaining')}
                   </span>
                 )}
@@ -158,7 +158,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
           <div className="flex flex-wrap items-center gap-3">
             <Link
               href={isSubscribed && subscription?.plan?.public_id ? `/checkout/${subscription.plan.public_id}` : '/pricing'}
-              className="bg-[#E5B869] hover:bg-[#d9ab5c] text-black font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B869]/20 flex items-center gap-1.5"
+              className="bg-[#E5B45F] hover:bg-[#d9ab5c] text-black font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-md shadow-[#E5B45F]/20 flex items-center gap-1.5"
             >
               <span>{isSubscribed ? 'Renew / Extend Plan' : 'Upgrade to VIP'}</span>
               <ChevronRight className="w-4 h-4" />
@@ -189,7 +189,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
       {/* Invoices & History Section */}
       <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-xl">
         <h4 className="text-lg font-bold text-white mb-2 flex items-center space-x-2">
-          <Receipt className="w-5 h-5 text-[#E5B869]" />
+          <Receipt className="w-5 h-5 text-[#E5B45F]" />
           <span>{tr("Billing History & Receipts")}</span>
         </h4>
         <p className="text-gray-400 text-xs mb-6">
@@ -249,7 +249,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
                             type="button"
                             disabled={downloadingKey === `subscription-${sub.invoice_id ?? sub.id}`}
                             onClick={() => void handleDownloadInvoice('subscription', sub.invoice_id ?? sub.id)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E5B869]/20 text-gray-200 hover:text-[#E5B869] border border-white/10 hover:border-[#E5B869]/40 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#E5B45F]/20 text-gray-200 hover:text-[#E5B45F] border border-white/10 hover:border-[#E5B45F]/40 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                             title={tr("Download or Print Invoice")}
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -269,7 +269,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
             {history.pay_per_view.length > 0 && (
               <div className="pt-4 border-t border-white/10">
                 <h5 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3 flex items-center gap-1.5">
-                  <Film className="w-4 h-4 text-[#E5B869]" />
+                  <Film className="w-4 h-4 text-[#E5B45F]" />
                   <span>{tr("Pay-Per-View Rentals")}</span>
                 </h5>
                 <div className="space-y-2">
@@ -298,7 +298,7 @@ export function BillingSection({ subscription, onRefresh }: BillingSectionProps)
                           type="button"
                           disabled={downloadingKey === `ppv-${ppv.invoice_id ?? ppv.id}`}
                           onClick={() => void handleDownloadInvoice('ppv', ppv.invoice_id ?? ppv.id)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-[#E5B869]/20 text-gray-200 hover:text-[#E5B869] border border-white/10 hover:border-[#E5B869]/40 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-[#E5B45F]/20 text-gray-200 hover:text-[#E5B45F] border border-white/10 hover:border-[#E5B45F]/40 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                           title={tr("Download or Print Invoice")}
                         >
                           <Printer className="w-3.5 h-3.5" />
