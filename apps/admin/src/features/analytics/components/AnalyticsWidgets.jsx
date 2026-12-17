@@ -420,9 +420,9 @@ export function AnalyticsSeriesChart({
     <>
       <Card sx={{ height: '100%', minWidth: 0 }}>
         <CardContent sx={{ p: { xs: 1.5, sm: 2.5 }, '&:last-child': { pb: { xs: 1.5, sm: 2.5 } } }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1} sx={{ mb: 1.5, minWidth: 0 }}>
-            <Box sx={{ minWidth: 0, flex: '1 1 0%' }}>
-              <Typography variant="h6" sx={{ fontSize: { xs: '0.875rem', sm: '0.95rem', md: '1rem' }, lineHeight: 1.3 }}>
+          <Stack direction="column" spacing={1} sx={{ mb: 1.5, minWidth: 0 }}>
+            <Box sx={{ minWidth: 0, width: '100%' }}>
+              <Typography variant="h6" noWrap title={title} sx={{ fontSize: { xs: '0.925rem', sm: '1rem' }, lineHeight: 1.3 }}>
                 {title}
               </Typography>
               {subheader && (
@@ -431,7 +431,7 @@ export function AnalyticsSeriesChart({
                 </Typography>
               )}
             </Box>
-            <Stack direction="row" useFlexGap spacing={0.5} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0, maxWidth: '100%', flexShrink: 0, '& .MuiToggleButton-root': { px: 0.75, py: 0.35, fontSize: '0.72rem' } }}>
+            <Stack direction="row" useFlexGap spacing={0.5} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0, maxWidth: '100%', '& .MuiToggleButton-root': { px: 0.75, py: 0.35, fontSize: '0.72rem' } }}>
               {actionSlot}
               {allowTypeSwitch && !isCircular && !isHeatmap && (
                 <ToggleButtonGroup
