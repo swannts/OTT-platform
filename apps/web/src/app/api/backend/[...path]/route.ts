@@ -2,7 +2,8 @@ import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 
 const SESSION_COOKIE = 'noor_session';
-const TOKEN_COOKIE_TTL = 60 * 60 * 24 * 30;
+// Browser maximum practical persistent cookie lifetime (~400 days), renewed on activity.
+const TOKEN_COOKIE_TTL = 60 * 60 * 24 * 400;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -27,6 +28,16 @@ function stripTokens(value: unknown): unknown {
       .filter(([key]) => key !== 'api_token' && key !== 'token')
       .map(([key, nested]) => [key, stripTokens(nested)]),
   );
+}
+
+function setSessionCookie(response: NextResponse, token: string, secure: boolean): void {
+  response.cookies.set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    secure,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: TOKEN_COOKIE_TTL,
+  });
 }
 
 function clearSession(response: NextResponse, secure: boolean): void {
@@ -126,8 +137,11 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     'content-type': upstream.headers.get('content-type') || 'application/json',
   });
   if (isPublicVisitorAnalytics) addVisitorAnalyticsCorsHeaders(responseHeaders);
+  const isHttps =
+    request.nextUrl.protocol === 'https:' ||
+    request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() === 'https';
   const routeName = path[0];
-  if (routeName === 'login' || routeName === 'register') {
+  if (routeName === 'login' || routeName === 'register' || routeName === 'social-login') {
     const raw = await upstream.text();
     let payload: unknown = raw;
     try {
@@ -138,13 +152,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     const token = findToken(payload);
     const response = NextResponse.json(stripTokens(payload), { status: upstream.status, headers: responseHeaders });
     if (upstream.ok && token) {
-      response.cookies.set(SESSION_COOKIE, token, {
-        httpOnly: true,
-        secure: request.nextUrl.protocol === 'https:',
-        sameSite: 'lax',
-        path: '/',
-        maxAge: TOKEN_COOKIE_TTL,
-      });
+      setSessionCookie(response, token, isHttps);
     }
     return response;
   }
@@ -165,13 +173,21 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
       .replaceAll(internalBase, '/api/backend')
       .replaceAll(escapedInternalBase, '\\/api\\/backend');
     const response = new NextResponse(text, { status: upstream.status, headers: responseHeaders });
-    if (upstream.status === 401 || routeName === 'logout') clearSession(response, request.nextUrl.protocol === 'https:');
+    if (upstream.status === 401 || routeName === 'logout') {
+      clearSession(response, isHttps);
+    } else if (upstream.ok && cookieToken && !isPublicVisitorAnalytics) {
+      setSessionCookie(response, cookieToken, isHttps);
+    }
     return response;
   }
 
   const response = new NextResponse(upstream.body, { status: upstream.status, headers: responseHeaders });
 
-  if (upstream.status === 401 || routeName === 'logout') clearSession(response, request.nextUrl.protocol === 'https:');
+  if (upstream.status === 401 || routeName === 'logout') {
+    clearSession(response, isHttps);
+  } else if (upstream.ok && cookieToken && !isPublicVisitorAnalytics) {
+    setSessionCookie(response, cookieToken, isHttps);
+  }
   return response;
 }
 
