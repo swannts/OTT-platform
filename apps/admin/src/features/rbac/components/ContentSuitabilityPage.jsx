@@ -4,10 +4,27 @@ import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
+import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Unstable_Grid2';
 import Stack from '@mui/material/Stack';
@@ -17,6 +34,7 @@ import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Form, Field } from 'src/components/hook-form';
 import { Iconify } from 'src/components/iconify';
@@ -50,10 +68,60 @@ export function ContentSuitabilityPage() {
     error: criteriaError,
   } = useAppSelector((state) => state.rbac.suitabilityCriteria);
   const rows = criteriaResponse?.data || [];
+  const [orderedRows, setOrderedRows] = useState(rows);
+  const [orderDirty, setOrderDirty] = useState(false);
+  const [orderReason, setOrderReason] = useState('');
   const [showDisabled, setShowDisabled] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  useEffect(() => {
+    setOrderedRows(rows);
+    setOrderDirty(false);
+  }, [rows]);
+
+  const handleDragEnd = ({ active, over }) => {
+    if (!over || active.id === over.id) return;
+    setOrderedRows((prev) => {
+      const oldIndex = prev.findIndex((item) => item.id === active.id);
+      const newIndex = prev.findIndex((item) => item.id === over.id);
+      if (oldIndex === -1 || newIndex === -1) return prev;
+      return arrayMove(prev, oldIndex, newIndex);
+    });
+    setOrderDirty(true);
+  };
+
+  const handleSaveOrder = () =>
+    save(async () => {
+      const reasonText = orderReason.trim();
+      for (let i = 0; i < orderedRows.length; i += 1) {
+        const item = orderedRows[i];
+        const nextOrder = i + 1;
+        if (Number(item.sort_order) !== nextOrder) {
+          await dispatch(
+            updateContentSuitabilityCriterion({
+              id: item.id,
+              data: {
+                label: item.label,
+                label_bn: item.label_bn || null,
+                guidance: item.guidance || null,
+                sort_order: nextOrder,
+                enabled: item.enabled,
+                reason: reasonText,
+              },
+            })
+          ).unwrap();
+        }
+      }
+      setOrderReason('');
+      setOrderDirty(false);
+    });
 
   const createMethods = useForm({ resolver: zodResolver(CriterionSchema), defaultValues: initialForm });
   const filterMethods = useForm({ defaultValues: { show_disabled: true } });
@@ -198,21 +266,91 @@ export function ContentSuitabilityPage() {
               />
             </Form>
           </Stack>
+          {orderDirty && (
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+              alignItems={{ sm: 'center' }}
+              justifyContent="space-between"
+              sx={{ px: 2.5, py: 1.5, bgcolor: 'action.hover', borderTop: 1, borderColor: 'divider' }}
+            >
+              <Typography variant="body2" fontWeight={600}>
+                Row order changed — enter a reason to save positions.
+              </Typography>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <TextField
+                  size="small"
+                  label="Order change reason"
+                  placeholder="Min 8 chars..."
+                  value={orderReason}
+                  onChange={(e) => setOrderReason(e.target.value)}
+                  sx={{ minWidth: 220, bgcolor: 'background.paper', borderRadius: 1 }}
+                />
+                <Button
+                  size="small"
+                  variant="contained"
+                  disabled={busy || orderReason.trim().length < 8}
+                  onClick={handleSaveOrder}
+                  sx={{ height: 40, px: 2, flexShrink: 0 }}
+                >
+                  Save order
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={busy}
+                  onClick={() => {
+                    setOrderedRows(rows);
+                    setOrderDirty(false);
+                    setOrderReason('');
+                  }}
+                  sx={{ height: 40, flexShrink: 0 }}
+                >
+                  Reset
+                </Button>
+              </Stack>
+            </Stack>
+          )}
           <TableContainer>
-            <Table sx={{ '& td': { verticalAlign: 'top', py: 2 } }}>
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ minWidth: 260 }}>Criterion</TableCell>
-                  <TableCell sx={{ minWidth: 320 }}>Guidance</TableCell>
-                  <TableCell sx={{ width: 100 }}>Order</TableCell>
-                  <TableCell sx={{ width: 150 }}>Status</TableCell>
-                  <TableCell sx={{ minWidth: 270 }}>Change &amp; Save</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>{rows.map((row) => <CriterionRow key={row.id} row={row} busy={busy} onSave={(changes, why) => save(() => dispatch(updateContentSuitabilityCriterion({ id: row.id, data: { ...changes, reason: why } })).unwrap())} />)}
-                {!rows.length && <TableRow><TableCell colSpan={5} align="center">No criteria found.</TableCell></TableRow>}
-              </TableBody>
-            </Table>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+              <SortableContext items={orderedRows.map((r) => r.id)} strategy={verticalListSortingStrategy}>
+                <Table sx={{ '& td': { verticalAlign: 'top', py: 2 } }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell sx={{ width: 96 }}>Position</TableCell>
+                      <TableCell sx={{ minWidth: 260 }}>Criterion</TableCell>
+                      <TableCell sx={{ minWidth: 320 }}>Guidance</TableCell>
+                      <TableCell sx={{ width: 150 }}>Status</TableCell>
+                      <TableCell sx={{ minWidth: 280 }}>Change &amp; Save</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {orderedRows.map((row, index) => (
+                      <CriterionRow
+                        key={row.id}
+                        row={row}
+                        position={index + 1}
+                        busy={busy}
+                        onSave={(changes, why) =>
+                          save(() =>
+                            dispatch(
+                              updateContentSuitabilityCriterion({ id: row.id, data: { ...changes, reason: why } })
+                            ).unwrap()
+                          )
+                        }
+                      />
+                    ))}
+                    {!orderedRows.length && (
+                      <TableRow>
+                        <TableCell colSpan={5} align="center">
+                          No criteria found.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </SortableContext>
+            </DndContext>
           </TableContainer>
         </Card>
         <Typography variant="caption" color="text.secondary">Signed in as {user?.name || user?.email || 'authorized staff'}. Criteria edits require a reason and are recorded in the audit log.</Typography>
@@ -221,13 +359,23 @@ export function ContentSuitabilityPage() {
   );
 }
 
-function CriterionRow({ row, busy, onSave }) {
+function CriterionRow({ row, position, busy, onSave }) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: row.id });
+
   const rowMethods = useForm({
     defaultValues: {
       label: row.label,
       label_bn: row.label_bn || '',
       guidance: row.guidance || '',
-      sort_order: row.sort_order,
+      sort_order: position,
       enabled: row.enabled,
       reason: '',
     },
@@ -238,11 +386,11 @@ function CriterionRow({ row, busy, onSave }) {
       label: row.label,
       label_bn: row.label_bn || '',
       guidance: row.guidance || '',
-      sort_order: row.sort_order,
+      sort_order: position,
       enabled: row.enabled,
       reason: '',
     });
-  }, [row, rowMethods]);
+  }, [row, position, rowMethods]);
 
   const watchedEnabled = rowMethods.watch('enabled');
   const watchedRowReason = rowMethods.watch('reason');
@@ -253,7 +401,7 @@ function CriterionRow({ row, busy, onSave }) {
         label: values.label,
         label_bn: values.label_bn || null,
         guidance: values.guidance || null,
-        sort_order: Number(values.sort_order),
+        sort_order: position,
         enabled: values.enabled,
       },
       values.reason.trim()
@@ -262,7 +410,41 @@ function CriterionRow({ row, busy, onSave }) {
 
   return (
     <FormProvider {...rowMethods}>
-      <TableRow hover>
+      <TableRow
+        ref={setNodeRef}
+        hover
+        style={{
+          transform: CSS.Transform.toString(transform),
+          transition,
+          opacity: isDragging ? 0.65 : 1,
+          backgroundColor: isDragging ? 'rgba(0, 167, 111, 0.06)' : undefined,
+        }}
+      >
+        <TableCell sx={{ width: 96 }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 0.75 }}>
+            <Box
+              ref={setActivatorNodeRef}
+              {...attributes}
+              {...listeners}
+              role="button"
+              aria-label={`Drag to reorder ${row.label}`}
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                borderRadius: 1,
+                color: 'text.secondary',
+                cursor: isDragging ? 'grabbing' : 'grab',
+                '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
+              }}
+            >
+              <Iconify icon="mdi:drag" width={18} />
+            </Box>
+            <Chip size="small" label={`#${position}`} variant="outlined" sx={{ fontWeight: 700 }} />
+          </Stack>
+        </TableCell>
         <TableCell sx={{ minWidth: 260 }}>
           <Stack spacing={1.25}>
             <Typography
@@ -286,9 +468,6 @@ function CriterionRow({ row, busy, onSave }) {
         </TableCell>
         <TableCell sx={{ minWidth: 320 }}>
           <Field.Text name="guidance" size="small" label="Guidance" multiline minRows={2} maxRows={4} />
-        </TableCell>
-        <TableCell sx={{ width: 100 }}>
-          <Field.Text name="sort_order" size="small" type="number" label="Order" fullWidth={false} sx={{ width: 84 }} />
         </TableCell>
         <TableCell sx={{ width: 150 }}>
           <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 0.75 }}>
