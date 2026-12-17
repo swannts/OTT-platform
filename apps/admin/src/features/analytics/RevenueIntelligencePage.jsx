@@ -115,7 +115,19 @@ export function RevenueIntelligencePage() {
           </Button>
         </AnalyticsDateFilterBar>
 
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: {
+              xs: '1fr',
+              sm: 'repeat(2, minmax(0, 1fr))',
+              md: 'repeat(3, minmax(0, 1fr))',
+              xl: 'repeat(6, minmax(0, 1fr))',
+            },
+            gap: 2,
+            alignItems: 'stretch',
+          }}
+        >
           <AnalyticsKpiCard
             title="Gross Collected (৳)"
             value={formatBdtMinor(grossBdtMinor)}
@@ -148,7 +160,7 @@ export function RevenueIntelligencePage() {
             subtitle={`Approved unpaid: ${data ? formatBdtMinor(data.approved_unpaid_expenses_minor ?? 0) : '—'} · Ad paid: ${data ? formatBdtMinor(data.ad_paid_revenue_minor ?? 0) : '—'}`}
             loading={loading}
           />
-        </Stack>
+        </Box>
 
         <Alert severity="info">
           Collections and refunds are cash-flow measures, separate from matched SSLCOMMERZ settlements and posted GL recognized revenue.
