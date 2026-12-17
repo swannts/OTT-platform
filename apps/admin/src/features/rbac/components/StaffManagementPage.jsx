@@ -111,7 +111,7 @@ export function StaffManagementPage() {
   const load = useCallback(() => {
     const tasks = [dispatch(fetchStaff({ search, page: page + 1, per_page: 25 }))];
     if (canViewRoles) {
-      tasks.push(dispatch(fetchRoles({ per_page: 100, active: true })));
+      tasks.push(dispatch(fetchRoles({ per_page: 100, active: 1 })));
     }
     return Promise.all(tasks);
   }, [canViewRoles, dispatch, page, search]);

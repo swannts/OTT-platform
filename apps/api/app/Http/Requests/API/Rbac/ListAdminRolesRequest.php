@@ -12,6 +12,18 @@ class ListAdminRolesRequest extends FormRequest
         return app(AdminRolePolicy::class)->viewAny($this->user());
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('active') && is_string($this->input('active'))) {
+            $normalized = strtolower(trim($this->input('active')));
+            if ($normalized === 'true') {
+                $this->merge(['active' => true]);
+            } elseif ($normalized === 'false') {
+                $this->merge(['active' => false]);
+            }
+        }
+    }
+
     public function rules(): array
     {
         return [
