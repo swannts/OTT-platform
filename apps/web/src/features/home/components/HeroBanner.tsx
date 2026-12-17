@@ -7,7 +7,7 @@ import { MediaItem } from '@/types';
 import { useAppDispatch } from '@/store/hooks';
 import { setActiveItem } from '@/store/slices/playerSlice';
 import { api } from '@/lib/api';
-import { Play, Plus, Check, Info, Volume2, VolumeX } from 'lucide-react';
+import { Play, Plus, Check, Info } from 'lucide-react';
 import { SafeImage } from '@/components/ui';
 import BrandLoader, { markAppBooted, getAppHasBooted } from '@/components/ui/BrandLoader';
 import { useAuth, useLanguage, useLocaleText } from '@/providers';
@@ -57,7 +57,6 @@ export default function HeroBanner({ items }: HeroBannerProps) {
   const [fadeState, setFadeState] = useState<'visible' | 'fading'>('visible');
   const [isPaused, setIsPaused] = useState(false);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
-  const [isMuted, setIsMuted] = useState(true);
   const [videoReady, setVideoReady] = useState<Record<string, boolean>>({});
   const [videoFailed, setVideoFailed] = useState<Record<string, boolean>>({});
   const [heroBootReady, setHeroBootReady] = useState(() => hasBootedHeroOnce || getAppHasBooted());
@@ -353,11 +352,11 @@ export default function HeroBanner({ items }: HeroBannerProps) {
             {showVideo && (() => {
               const ytId = extractYouTubeId(videoUrl);
               if (ytId) {
-                const embedSrc = `https://www.youtube.com/embed/${ytId}?autoplay=1&mute=${isMuted ? 1 : 0}&controls=0&loop=1&playlist=${ytId}&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&playsinline=1&disablekb=1`;
+                const embedSrc = `https://www.youtube.com/embed/${ytId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${ytId}&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&playsinline=1&disablekb=1`;
                 return (
                   <div className="absolute inset-0 z-[5] overflow-hidden pointer-events-none select-none">
                     <iframe
-                      key={`hero-yt-${sKey}-${isMuted ? 'm' : 'u'}`}
+                      key={`hero-yt-${sKey}`}
                       src={embedSrc}
                       title={slide.name || 'Featured video'}
                       allow="autoplay; encrypted-media"
@@ -383,7 +382,7 @@ export default function HeroBanner({ items }: HeroBannerProps) {
                   src={cachedUrls[videoUrl] || videoUrl}
                   poster={desktopImg || undefined}
                   autoPlay
-                  muted={isMuted}
+                  muted
                   loop
                   playsInline
                   disablePictureInPicture
@@ -437,22 +436,6 @@ export default function HeroBanner({ items }: HeroBannerProps) {
       </div>
 
       {/* Top-Right Mute / Unmute Floating Pill */}
-      {Boolean(
-        ((current as { trailer_url?: string; video_url_input?: string }).trailer_url ||
-          (current as { trailer_url?: string; video_url_input?: string }).video_url_input) &&
-          !prefersReducedMotion &&
-          !videoFailed[slideKey]
-      ) && (
-        <button
-          type="button"
-          onClick={() => setIsMuted((prev) => !prev)}
-          className="absolute top-20 sm:top-24 right-4 sm:right-6 lg:right-[3.5vw] z-20 w-10 h-10 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white border border-white/20 flex items-center justify-center transition-colors cursor-pointer"
-          aria-label={isMuted ? tr('Unmute preview') : tr('Mute preview')}
-        >
-          {isMuted ? <VolumeX className="w-4 h-4 text-white/80" /> : <Volume2 className="w-4 h-4 text-[#E5B45F]" />}
-        </button>
-      )}
-
       {/* 3. Editorial Hero Content + Shahid-style Bottom Row */}
       <div className="relative z-20 tihd-container h-full flex flex-col justify-end pb-8 sm:pb-12 lg:pb-14">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
