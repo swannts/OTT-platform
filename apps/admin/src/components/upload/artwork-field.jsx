@@ -23,8 +23,9 @@ import { AddFilesDialog } from 'src/components/upload/add-files-dialog';
 import { getCropCanvasSource, ImageCropViewport } from 'src/components/upload/image-crop-viewport';
 
 const artworkRatios = [
+  { label: 'Web & Mobile Landscape · 16:9', value: '16:9', ratio: 16 / 9 },
   { label: 'Website card · 16:10', value: '16:10', ratio: 1.6 },
-  { label: 'Poster rail · 2:3', value: '2:3', ratio: 2 / 3 },
+  { label: 'Mobile & Poster · 2:3', value: '2:3', ratio: 2 / 3 },
   { label: 'Square · 1:1', value: '1:1', ratio: 1 },
   { label: 'Original', value: 'original', ratio: null },
 ];
@@ -40,7 +41,8 @@ export function ArtworkField({ label, value, onChange, onUpload, uploading, disa
   const [cropBusy, setCropBusy] = useState(false);
   const [cropError, setCropError] = useState('');
   const [filePickerOpen, setFilePickerOpen] = useState(false);
-  const cropMethods = useForm({ defaultValues: { cropRatio: '16:10' } });
+  const defaultRatio = label.toLowerCase().includes('poster') ? '2:3' : '16:9';
+  const cropMethods = useForm({ defaultValues: { cropRatio: defaultRatio } });
   const cropRatio = useWatch({ control: cropMethods.control, name: 'cropRatio' });
   const imageFailed = Boolean(value && failedUrl === value);
   const selectedRatio = artworkRatios.find((ratio) => ratio.value === cropRatio) || artworkRatios[0];
@@ -127,11 +129,11 @@ export function ArtworkField({ label, value, onChange, onUpload, uploading, disa
 
       <Dialog open={cropOpen} onClose={() => !cropBusy && setCropOpen(false)} fullWidth maxWidth="sm">
         <Form methods={cropMethods} onSubmit={(event) => event.preventDefault()}>
-          <DialogTitle>Adjust {label.toLowerCase()} for visitor cards</DialogTitle>
+          <DialogTitle>Adjust {label.toLowerCase()} for web &amp; mobile</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <Typography variant="body2" color="text.secondary">Choose a visitor-site placement, then position and zoom the image. Applying uploads the adjusted image to this draft.</Typography>
-              <Field.Select name="cropRatio" size="small" label="Visitor placement">
+              <Typography variant="body2" color="text.secondary">Choose a web or mobile placement ratio, then position and zoom the image. Applying saves the cropped image to this draft.</Typography>
+              <Field.Select name="cropRatio" size="small" label="Web & mobile placement">
                 {artworkRatios.map((ratio) => <MenuItem key={ratio.value} value={ratio.value}>{ratio.label}</MenuItem>)}
               </Field.Select>
               <ImageCropViewport source={localCropSource || value} aspectRatio={selectedRatio.ratio} zoom={zoom} focus={focus} onFocusChange={setFocus} disabled={cropBusy || uploading} />
@@ -160,6 +162,10 @@ export function ArtworkField({ label, value, onChange, onUpload, uploading, disa
             setLocalCropSource('');
             throw new Error('Image upload failed. Check the page message and try again.');
           }
+          setZoom(1);
+          setFocus([50, 50]);
+          setCropError('');
+          setCropOpen(true);
         });
       }} accept={{ 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'] }} maxSize={5 * 1024 * 1024} title={`Add ${label.toLowerCase()}`} description="JPG, PNG, or WebP · up to 5 MB · crop for visitor placements after upload" uploadLabel="Upload image" />
     </Grid>
