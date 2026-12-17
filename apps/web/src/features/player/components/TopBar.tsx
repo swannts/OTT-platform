@@ -21,8 +21,8 @@ export default function TopBar({
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   return (
-    <div className="absolute top-0 left-0 right-0 z-20 px-4 sm:px-6 py-4 bg-gradient-to-b from-black/90 via-black/40 to-transparent flex items-center justify-between pointer-events-auto transition-opacity duration-300">
-      <div className="flex items-center space-x-3 min-w-0 pr-4">
+    <div className="absolute top-0 left-0 right-0 z-20 px-3 sm:px-6 py-2.5 sm:py-4 bg-gradient-to-b from-black/90 via-black/40 to-transparent flex items-center justify-between pointer-events-auto transition-opacity duration-300">
+      <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 pr-2 sm:pr-4">
         {onBack && (
           <button
             onClick={onBack}
@@ -52,7 +52,7 @@ export default function TopBar({
 
       <div className="flex items-center space-x-2 flex-shrink-0">
         {/* Source Resolution Badge */}
-        <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold tracking-wider uppercase bg-[#171B20]/90 text-[#E5B45F] border border-white/[0.12]">
+        <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold tracking-wider uppercase bg-[#171B20]/90 text-[#E5B45F] border border-white/[0.12]">
           {sourceBadge}
         </span>
 

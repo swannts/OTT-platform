@@ -11,6 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const siteMeta = await getSiteMeta();
   const title = siteMeta.siteName;
   const description = siteMeta.siteDescription;
+  const ogImages = [{ url: '/branding/tihd-og.png', width: 1200, height: 630, alt: title }];
   return {
     title,
     description,
@@ -20,11 +21,13 @@ export async function generateMetadata(): Promise<Metadata> {
       ...(siteMeta.siteUrl ? { url: siteMeta.siteUrl } : {}),
       siteName: siteMeta.siteName,
       type: 'website',
+      images: ogImages,
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
+      images: ['/branding/tihd-og.png'],
     },
     alternates: {
       canonical: '/',

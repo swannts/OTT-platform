@@ -280,8 +280,9 @@ export default function VideoPlayer({
     async function renew() {
       if (closed || !playbackSessionId) return;
       const format = formatRef.current;
+      const heartbeatFormat = format === 'dash' || format === 'hls' ? format : undefined;
       try {
-        const refreshed = await api.heartbeatPlaybackSession(playbackSessionId, format);
+        const refreshed = await api.heartbeatPlaybackSession(playbackSessionId, heartbeatFormat);
         if (closed) return;
         failures = 0;
         if (refreshed.drm) setRenewedDrm({ id: playbackSessionId, config: refreshed.drm });
@@ -392,7 +393,7 @@ export default function VideoPlayer({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="tihd-media-scrim space-y-3">
       {/* 
         High-End Cinematic OTT Video Player 
         Powered by Vidstack engine with tihd.tv custom player UI.

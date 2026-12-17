@@ -26,7 +26,7 @@ export default function PremiumMemberSection({ vipItems }: PremiumMemberSectionP
   return (
     <div className="space-y-8 sm:space-y-11">
       {/* Premium Member Lounge Banner */}
-      <section className="relative rounded-xl overflow-hidden bg-gradient-to-r from-[#171B20] via-[#12161C] to-[#0E1116] border border-[#E5B45F]/35 p-5 sm:p-7">
+      <section className="tihd-vip-lounge relative rounded-xl overflow-hidden bg-gradient-to-r from-[#171B20] via-[#12161C] to-[#0E1116] border border-[#E5B45F]/35 p-5 sm:p-7">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2.5">
             <div className="inline-flex items-center gap-2 rounded-full bg-[#E5B45F]/15 border border-[#E5B45F]/40 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#E5B45F]">

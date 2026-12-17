@@ -64,9 +64,9 @@ export default function MovieDetailSection({ initialMovie }: MovieDetailSectionP
   };
 
   return (
-    <div className="min-h-screen pb-24 select-none bg-[#090B0D] text-[#F5F5F5]">
+    <div className="pb-4 select-none bg-[#090B0D] text-[#F5F5F5]">
       {/* Hero Backdrop Header */}
-      <div className="relative w-full min-h-[58vh] sm:min-h-[68vh] flex items-end overflow-hidden pt-20 pb-10">
+      <div className="tihd-media-scrim relative w-full min-h-[58vh] sm:min-h-[68vh] flex items-end overflow-hidden pt-20 pb-10 bg-[#090B0D]">
         {backdropUrl ? (
           <Image
             src={backdropUrl}

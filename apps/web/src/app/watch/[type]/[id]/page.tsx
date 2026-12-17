@@ -7,7 +7,7 @@ import { ContentDetails } from '@/types';
 import { VideoPlayer } from '@/features/player';
 import { getSavedProgress } from '@/features/player/utils/playbackProgress';
 import { MediaRow } from '@/components/shared';
-import { Spinner } from '@/components/ui';
+import { BrandLoader } from '@/components/ui';
 import { ArrowLeft, Star, Clock, Calendar } from 'lucide-react';
 import { useLanguage , useLocaleText} from '@/providers';
 
@@ -79,32 +79,36 @@ export default function WatchPage() {
     loadContent();
   }, [id, type]);
 
-  if (isLoading || !content) {
+  if (isLoading) {
+    return <BrandLoader />;
+  }
+
+  if (!content) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center text-white">
-        {isLoading ? (
-          <Spinner size="lg" label="Loading title..." />
-        ) : (
-          <p role="alert" className="text-gray-300">{loadError ? 'Unable to load this title. Please try again later.' : 'Title not found.'}</p>
-        )}
+      <div className="min-h-[60vh] flex items-center justify-center px-4 text-center">
+        <p role="alert" className="text-[#A7ADB8] text-sm">
+          {loadError ? 'Unable to load this title. Please try again later.' : 'Title not found.'}
+        </p>
       </div>
     );
   }
 
   const streamUrl = content.video_default_quality?.url || content.video_qualities?.[0]?.url || '';
-  const urlType = content.video_default_quality?.url_type || 'HLS';
+  const urlType =
+    content.video_default_quality?.url_type ||
+    (streamUrl.toLowerCase().includes('.mp4') ? 'Local' : 'HLS');
   const initialResumeTime = getSavedProgress(content.id, type, content.watched_time);
 
   const displayName = locale === 'bn' ? (content.name_bn || content.name) : (content.name_en || content.name);
   const displayDescription = locale === 'bn' ? (content.description_bn || content.description) : (content.description_en || content.description);
 
   return (
-    <div className="min-h-screen bg-[#07080b] pt-20 pb-20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+    <div className="pt-20 pb-4 bg-[#090B0D] text-[#F5F5F5]">
+      <div className="tihd-container space-y-5">
         {/* Back Link */}
         <button
           onClick={() => router.back()}
-          className="inline-flex items-center space-x-2 text-gray-400 hover:text-white transition-colors text-xs font-semibold py-1"
+          className="inline-flex items-center space-x-2 text-[#A7ADB8] hover:text-[#F5F5F5] transition-colors text-xs font-semibold py-1 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{tr("Back")}</span>
@@ -134,30 +138,30 @@ export default function WatchPage() {
         </div>
 
         {/* Media Details Below Player */}
-        <div className="glass-card p-6 sm:p-8 rounded-2xl space-y-4">
+        <div className="bg-[#101318] border border-white/[0.08] p-5 sm:p-7 rounded-2xl space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl sm:text-3xl font-black text-white">{displayName}</h1>
+            <h1 className="text-xl sm:text-3xl font-black text-[#F5F5F5]">{displayName}</h1>
             {content.access === 'paid' && (
-              <span className="bg-amber-500 text-black text-xs font-bold px-2.5 py-0.5 rounded-full uppercase">
+              <span className="bg-[#E5B45F] text-[#090B0D] text-xs font-bold px-2.5 py-0.5 rounded-full uppercase">
                 {tr("VIP")}</span>
             )}
           </div>
 
-          <div className="flex items-center space-x-4 text-xs text-gray-400 font-medium">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-[#A7ADB8] font-medium">
             {content.imdb_rating && (
-              <div className="flex items-center text-amber-400">
+              <div className="flex items-center text-[#E5B45F]">
                 <Star className="w-3.5 h-3.5 fill-current mr-1" />
                 <span>{content.imdb_rating} {' '}{tr("IMDb")}</span>
               </div>
             )}
             {content.release_year && (
-              <div className="flex items-center text-gray-300">
+              <div className="flex items-center text-[#A7ADB8]">
                 <Calendar className="w-3.5 h-3.5 mr-1" />
                 <span>{content.release_year}</span>
               </div>
             )}
             {content.duration && (
-              <div className="flex items-center text-gray-300">
+              <div className="flex items-center text-[#A7ADB8]">
                 <Clock className="w-3.5 h-3.5 mr-1" />
                 <span>{content.duration}</span>
               </div>
@@ -165,15 +169,15 @@ export default function WatchPage() {
           </div>
 
           {displayDescription && (
-            <p className="text-sm text-gray-300 leading-relaxed max-w-4xl">
+            <p className="text-sm text-[#A7ADB8] leading-relaxed max-w-4xl">
               {displayDescription}
             </p>
           )}
 
           {content.genre_data && content.genre_data.length > 0 && (
-            <div className="flex flex-wrap gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-1">
               {content.genre_data.map((g, i) => (
-                <span key={i} className="bg-white/10 text-gray-300 text-xs px-2.5 py-1 rounded-md">
+                <span key={i} className="bg-[#171B20] border border-white/[0.08] text-[#F5F5F5] text-xs px-2.5 py-1 rounded-md">
                   {g}
                 </span>
               ))}

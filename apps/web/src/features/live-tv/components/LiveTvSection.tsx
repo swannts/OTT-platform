@@ -224,17 +224,17 @@ export default function LiveTvSection({ initialChannels }: LiveTvSectionProps) {
                 poster={activeChannel.poster_image}
                 isLive={true}
               />}
-              <div className="mt-4 bg-[#101318] border border-white/[0.08] p-5 rounded-xl space-y-3" data-testid="channel-details-card">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-lg sm:text-xl font-bold text-[#F5F5F5] flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EF4444] text-white text-[10px] font-bold uppercase">
+              <div className="mt-4 bg-[#101318] border border-white/[0.08] p-4 sm:p-5 rounded-xl space-y-3" data-testid="channel-details-card">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base sm:text-xl font-bold text-[#F5F5F5] flex items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EF4444] text-white text-[10px] font-bold uppercase flex-shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                       {tr('LIVE')}
                     </span>
-                    <span>{getChannelName(activeChannel)}</span>
+                    <span className="truncate">{getChannelName(activeChannel)}</span>
                   </h2>
                   {activeChannel.category && (
-                    <span className="text-xs bg-[#171B20] text-[#A7ADB8] px-3 py-1 rounded-lg font-medium border border-white/[0.08]">
+                    <span className="text-xs bg-[#171B20] text-[#A7ADB8] px-3 py-1 rounded-lg font-medium border border-white/[0.08] whitespace-nowrap flex-shrink-0">
                       {activeChannel.category}
                     </span>
                   )}
