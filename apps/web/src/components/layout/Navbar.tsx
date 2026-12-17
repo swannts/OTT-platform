@@ -10,6 +10,7 @@ import Logo from './Logo';
 import NotificationDropdown from './NotificationDropdown';
 import UserProfileDropdown from './UserProfileDropdown';
 import LanguageSwitcher from './LanguageSwitcher';
+import ThemeSwitcher from './ThemeSwitcher';
 import { SafeImage } from '@/components/ui';
 import { getPremiumSummary } from '@/lib/premium';
 import {
@@ -127,10 +128,6 @@ export default function Navbar() {
     return () => clearTimeout(timer);
   }, [searchQuery, searchFocused]);
 
-  if (pathname?.startsWith('/watch/')) {
-    return null;
-  }
-
   const saveRecentSearch = (term: string) => {
     try {
       const next = [term, ...recentSearches.filter((r) => r !== term)].slice(0, 5);
@@ -212,23 +209,31 @@ export default function Navbar() {
     return `/watch/${item.type || 'video'}/${item.id}`;
   };
 
+  const isHeroOverlay = (pathname === '/' || pathname === '') && !isScrolled;
+
   return (
     <nav
-      className={`fixed top-0 left-0 right-0 z-50 transform-gpu transition-colors duration-200 ${
-        isScrolled
-          ? 'bg-[#090B0D]/95 backdrop-blur-md border-b border-white/[0.08] py-3'
-          : 'bg-gradient-to-b from-[#090B0D]/95 via-[#090B0D]/60 to-transparent py-3.5'
-      }`}
+      className={`${
+        isHeroOverlay
+          ? 'tihd-navbar-hero bg-gradient-to-b from-black/65 via-black/30 to-transparent'
+          : 'tihd-navbar bg-[#090B0D]/95 shadow-[0_4px_20px_rgba(0,0,0,0.2)]'
+      } fixed top-0 left-0 right-0 z-50 py-3 transition-colors duration-200`}
     >
       <div className="tihd-container">
-        <div className="flex items-center justify-between gap-4">
+        <div className={`flex items-center justify-between gap-4 ${isHeroOverlay ? 'tihd-media-scrim' : ''}`}>
           {/* Left: TIHD Golden Monogram + Primary Navigation */}
           <div className="flex items-center gap-6 xl:gap-8 min-w-0">
             <Link href="/" className="flex-shrink-0 flex items-center cursor-pointer">
               <Logo />
             </Link>
 
-            <div className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium">
+            <div
+              className={`hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium ${
+                isHeroOverlay
+                  ? 'rounded-full bg-black/35 backdrop-blur-md border border-white/15 px-5 py-1.5 shadow-lg'
+                  : ''
+              }`}
+            >
               {primaryDesktopLinks.map((link) => {
                 const isActive = link.match(pathname || '/');
                 if (link.hasDropdown) {
@@ -419,6 +424,10 @@ export default function Navbar() {
             </Link>
 
             <div className="hidden sm:block flex-shrink-0">
+              <ThemeSwitcher variant="radio" />
+            </div>
+
+            <div className="hidden sm:block flex-shrink-0">
               <LanguageSwitcher />
             </div>
 
@@ -529,6 +538,11 @@ export default function Navbar() {
             <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
               <span className="text-xs text-[#A7ADB8] font-medium">{t('language', 'Language')}</span>
               <LanguageSwitcher variant="pill" />
+            </div>
+
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+              <span className="text-xs text-[#A7ADB8] font-medium">{tr('Theme')}</span>
+              <ThemeSwitcher variant="pill" />
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">

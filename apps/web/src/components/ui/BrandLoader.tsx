@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React from 'react';
 import Image from 'next/image';
 
 interface BrandLoaderProps {
@@ -9,65 +9,62 @@ interface BrandLoaderProps {
   className?: string;
 }
 
-const noopSubscribe = () => () => {};
+let appHasBooted = false;
 
-function getPrefersStatic(): boolean {
-  try {
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    const slowConnection = Boolean(conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g');
-    return Boolean(reducedMotion || slowConnection);
-  } catch {
-    return false;
-  }
+export function markAppBooted() {
+  appHasBooted = true;
+}
+
+export function getAppHasBooted(): boolean {
+  return appHasBooted;
 }
 
 /**
- * Branded TIHD loading state using the approved seamless animation with
- * instant poster fallback for reduced-motion, constrained connections, or video failure.
+ * Branded TIHD loading state using the transparent golden monogram with
+ * orbital spinner rings (100% transparent background in both Light & Dark modes).
  */
 export default function BrandLoader({
   label,
   fullScreen = false,
   className = '',
 }: BrandLoaderProps) {
-  const prefersStatic = useSyncExternalStore(noopSubscribe, getPrefersStatic, () => false);
-  const [videoFailed, setVideoFailed] = useState(false);
-  const useStaticFallback = prefersStatic || videoFailed;
+  if (fullScreen && appHasBooted) {
+    return null;
+  }
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`flex flex-col items-center justify-center gap-3 ${
-        fullScreen ? 'min-h-[70vh] w-full bg-[#090B0D]' : 'py-10 w-full'
+      className={`flex flex-col items-center justify-center gap-5 ${
+        fullScreen ? 'tihd-fullscreen-loader fixed inset-0 z-[9999] w-full' : 'py-10 w-full'
       } ${className}`}
     >
-      <div className="relative flex items-center justify-center w-24 h-20 rounded-xl overflow-hidden bg-[#090B0D]">
-        {useStaticFallback ? (
-          <Image
-            src="/branding/tihd-monogram.png"
-            alt="tihd.tv"
-            width={120}
-            height={100}
-            priority
-            className="h-14 w-auto object-contain"
-          />
-        ) : (
-          <video
-            src="/branding/tihd-loader.mp4"
-            poster="/branding/tihd-monogram.png"
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            onError={() => setVideoFailed(true)}
-            className="w-full h-full object-contain mix-blend-screen"
-            aria-hidden="true"
-          />
-        )}
+      <div className="relative flex items-center justify-center w-40 h-40 sm:w-48 sm:h-48">
+        {/* Subtle rotating golden orbital rings */}
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-full border-2 border-[#E5B45F]/15 border-t-[#E5B45F] animate-spin"
+          style={{ animationDuration: '1.4s' }}
+        />
+        <span
+          aria-hidden="true"
+          className="absolute inset-3 rounded-full border border-[#E5B45F]/10 border-b-[#E5B45F]/60 animate-spin"
+          style={{ animationDuration: '2.4s', animationDirection: 'reverse' }}
+        />
+
+        <Image
+          src="/branding/tihd-logo-animated.png"
+          alt="tihd.tv"
+          width={214}
+          height={160}
+          priority
+          unoptimized
+          draggable={false}
+          className="tihd-animated-logo relative z-10 h-20 sm:h-24 w-auto object-contain pointer-events-none select-none"
+        />
       </div>
+
       {label ? (
         <p className="text-xs sm:text-sm font-medium text-[#A7ADB8]">{label}</p>
       ) : (

@@ -8,22 +8,75 @@ function NavigationProgressBar() {
   const searchParams = useSearchParams();
   const [progress, setProgress] = useState(0);
   const [isVisible, setIsVisible] = useState(false);
+  const [isHoldingContent, setIsHoldingContent] = useState(false);
   const [navigationStart, setNavigationStart] = useState<string | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const safetyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const search = searchParams.toString();
   const currentRoute = `${pathname}${search ? `?${search}` : ''}`;
-  const isComplete = isVisible && navigationStart !== null && currentRoute !== navigationStart;
+  const hasRouteChanged = isVisible && navigationStart !== null && currentRoute !== navigationStart;
 
-  // Complete progress on route change
+  // Scroll to top on route change so card clicks never leave the user at the bottom
   useEffect(() => {
-    if (!isComplete) return;
-    const timeout = setTimeout(() => {
-      setIsVisible(false);
-      setProgress(0);
-      setNavigationStart(null);
-    }, 250);
-    return () => clearTimeout(timeout);
-  }, [isComplete]);
+    if (typeof window !== 'undefined' && !window.location.hash) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [pathname]);
+
+  // Hold the top linear bar (and subtle content veil) until destination <main> is ready to render
+  useEffect(() => {
+    if (!hasRouteChanged) return;
+
+    let finished = false;
+    const finishNavigation = () => {
+      if (finished) return;
+      finished = true;
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (safetyTimeoutRef.current) clearTimeout(safetyTimeoutRef.current);
+      setProgress(100);
+      setIsHoldingContent(false);
+      setTimeout(() => {
+        setIsVisible(false);
+        setProgress(0);
+        setNavigationStart(null);
+      }, 260);
+    };
+
+    const isDestinationReady = () => {
+      const mainEl = document.querySelector('main');
+      if (!mainEl) return true;
+      const hasRouteLoader = Boolean(mainEl.querySelector('[role="status"][aria-live="polite"]'));
+      const hasRenderedContent = mainEl.children.length > 0 && (mainEl.textContent?.trim().length ?? 0) > 0;
+      return !hasRouteLoader && hasRenderedContent;
+    };
+
+    if (isDestinationReady()) {
+      const raf = requestAnimationFrame(() => finishNavigation());
+      return () => cancelAnimationFrame(raf);
+    }
+
+    const mainEl = document.querySelector('main');
+    const observer = mainEl
+      ? new MutationObserver(() => {
+          if (isDestinationReady()) {
+            observer?.disconnect();
+            requestAnimationFrame(() => finishNavigation());
+          }
+        })
+      : null;
+
+    if (observer && mainEl) {
+      observer.observe(mainEl, { childList: true, subtree: true });
+    }
+
+    // Safety cap so navigation never stalls indefinitely
+    safetyTimeoutRef.current = setTimeout(finishNavigation, 3500);
+
+    return () => {
+      observer?.disconnect();
+      if (safetyTimeoutRef.current) clearTimeout(safetyTimeoutRef.current);
+    };
+  }, [hasRouteChanged]);
 
   // Listen for internal link clicks
   useEffect(() => {
@@ -54,23 +107,25 @@ function NavigationProgressBar() {
 
       if (currentUrl === targetUrl) return;
 
-      // Start progress bar
+      // Start top linear progress bar and hold until destination renders
       if (timerRef.current) clearInterval(timerRef.current);
+      if (safetyTimeoutRef.current) clearTimeout(safetyTimeoutRef.current);
       setNavigationStart(currentUrl);
       setIsVisible(true);
-      setProgress(15);
+      setIsHoldingContent(true);
+      setProgress(18);
 
-      // Trickle progress up to 85%
+      // Trickle progress up to 92% while destination loads
       timerRef.current = setInterval(() => {
         setProgress((prev) => {
-          if (prev >= 85) {
+          if (prev >= 92) {
             if (timerRef.current) clearInterval(timerRef.current);
             return prev;
           }
-          const diff = Math.max(1, (85 - prev) * 0.15);
-          return Math.min(85, prev + diff);
+          const diff = Math.max(0.8, (92 - prev) * 0.14);
+          return Math.min(92, prev + diff);
         });
-      }, 150);
+      }, 140);
     };
 
     document.addEventListener('click', handleClick, { capture: true });
@@ -78,25 +133,34 @@ function NavigationProgressBar() {
     return () => {
       document.removeEventListener('click', handleClick, { capture: true });
       if (timerRef.current) clearInterval(timerRef.current);
+      if (safetyTimeoutRef.current) clearTimeout(safetyTimeoutRef.current);
     };
   }, []);
 
   if (!isVisible && progress === 0) return null;
 
   return (
-    <div
-      aria-hidden="true"
-      className="fixed top-0 left-0 right-0 z-[9999] pointer-events-none h-[3px] bg-transparent"
-    >
+    <>
+      {isHoldingContent && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-[#090B0D]/25 backdrop-blur-[1px] pointer-events-none transition-opacity duration-200"
+        />
+      )}
       <div
-        className="h-full bg-gradient-to-r from-[#B88A38] via-[#E5B869] to-[#F3CF8A] shadow-[0_0_12px_rgba(229,184,105,0.9)] transition-all duration-200 ease-out"
-        style={{
-          width: `${isComplete ? 100 : progress}%`,
-          opacity: isVisible ? 1 : 0,
-          transition: progress === 100 ? 'width 150ms ease-out, opacity 250ms 100ms ease-out' : 'width 200ms ease-out',
-        }}
-      />
-    </div>
+        aria-hidden="true"
+        className="fixed top-0 left-0 right-0 z-[10001] pointer-events-none h-[3px] bg-transparent"
+      >
+        <div
+          className="h-full bg-gradient-to-r from-[#B88A38] via-[#E5B869] to-[#F3CF8A] shadow-[0_0_12px_rgba(229,184,105,0.9)] ease-out"
+          style={{
+            width: `${progress}%`,
+            opacity: isVisible ? 1 : 0,
+            transition: progress === 100 ? 'width 150ms ease-out, opacity 240ms 100ms ease-out' : 'width 200ms ease-out',
+          }}
+        />
+      </div>
+    </>
   );
 }
 
