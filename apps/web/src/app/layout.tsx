@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Script from 'next/script';
 import { Inter, Noto_Sans_Bengali } from 'next/font/google';
 import './globals.css';
-import { AuthProvider, StoreProvider, LanguageProvider, RuntimeErrorGuard } from '@/providers';
+import { AuthProvider, StoreProvider, LanguageProvider, ThemeProvider, RuntimeErrorGuard } from '@/providers';
 import Navbar from '@/components/layout/Navbar';
 import MobileBottomNav from '@/components/layout/MobileBottomNav';
 import Footer from '@/components/layout/Footer';
@@ -71,21 +71,30 @@ export async function generateMetadata(): Promise<Metadata> {
     // Graceful fallback to default brand tokens if API is unreachable
   }
 
+  const metadataBaseUrl =
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '') ||
+    'https://ott-showcase.vercel.app';
+  const resolvedImageUrl = imageUrl && imageUrl !== '/branding/tihd-monogram.png' ? imageUrl : '/branding/tihd-og.png';
+  const ogImages = [{ url: resolvedImageUrl, width: 1200, height: 630, alt: brandName }];
+
   return {
+    metadataBase: new URL(metadataBaseUrl),
     title,
     description,
     keywords,
     openGraph: {
       title,
       description,
-      ...(imageUrl ? { images: [imageUrl] } : {}),
+      images: ogImages,
       ...(canonicalUrl ? { url: canonicalUrl } : {}),
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
-      ...(imageUrl ? { images: [imageUrl] } : {}),
+      images: [resolvedImageUrl],
     },
     alternates: {
       ...(canonicalUrl ? { canonical: canonicalUrl } : {}),
@@ -106,22 +115,45 @@ export default async function RootLayout({
     <html lang="bn" suppressHydrationWarning className={`dark ${inter.variable} ${notoBengali.variable}`}>
       <body suppressHydrationWarning className="bg-[#090B0D] text-[#F5F5F5] font-sans min-h-screen flex flex-col antialiased selection:bg-[#E5B45F]/30 selection:text-[#E5B45F]">
         <RuntimeErrorGuard>
-          <StoreProvider>
-            <AuthProvider>
-              <LanguageProvider>
-                <NavigationProgress />
-                <VisitorAnalyticsTracker />
-                <AnalyticsConsentBanner />
-                <Navbar />
-                <main className="flex-1 pb-20 lg:pb-12">
-                  {children}
-                </main>
-                <Footer cmsPages={siteMeta.cmsPages} siteName={siteMeta.siteName} />
-                <MobileBottomNav />
-              </LanguageProvider>
-            </AuthProvider>
-          </StoreProvider>
+          <ThemeProvider>
+            <StoreProvider>
+              <AuthProvider>
+                <LanguageProvider>
+                  <NavigationProgress />
+                  <VisitorAnalyticsTracker />
+                  <AnalyticsConsentBanner />
+                  <Navbar />
+                  <main className="flex-1 pb-4 lg:pb-6">
+                    {children}
+                  </main>
+                  <Footer cmsPages={siteMeta.cmsPages} siteName={siteMeta.siteName} />
+                  <MobileBottomNav />
+                </LanguageProvider>
+              </AuthProvider>
+            </StoreProvider>
+          </ThemeProvider>
         </RuntimeErrorGuard>
+        <Script
+          id="tihd-theme-init"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                try {
+                  var m = window.localStorage.getItem('tihd_theme_mode');
+                  if (m !== 'light' && m !== 'dark' && m !== 'system') m = 'system';
+                  var resolved = m === 'system'
+                    ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+                    : m;
+                  var root = document.documentElement;
+                  root.classList.remove('light', 'dark');
+                  root.classList.add(resolved);
+                  root.style.colorScheme = resolved;
+                } catch (e) {}
+              })();
+            `,
+          }}
+        />
         <Script
           id="ignore-harmless-media-aborts"
           strategy="beforeInteractive"

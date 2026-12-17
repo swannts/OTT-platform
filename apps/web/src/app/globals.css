@@ -86,12 +86,16 @@ textarea:focus-visible,
   outline-offset: 2px;
 }
 
+html {
+  overflow-x: clip;
+}
+
 body {
   background-color: #090B0D;
   color: #F5F5F5;
   font-family: var(--font-sans), var(--font-bn), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   line-height: 1.55;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .font-serif-title {
@@ -266,5 +270,327 @@ body {
   .animate-ping {
     animation: none !important;
   }
+}
+
+/* ==========================================================================
+   Theme-aware Logo Helpers (CSS-only so initial paint matches before hydration)
+   ========================================================================== */
+.tihd-logo-light {
+  display: none;
+}
+
+.tihd-logo-dark {
+  display: block;
+}
+
+html.light .tihd-logo-light {
+  display: block;
+}
+
+html.light .tihd-logo-dark {
+  display: none;
+}
+
+@keyframes tihdGoldPulse {
+  0%, 100% {
+    filter: drop-shadow(0 2px 6px rgba(180, 123, 27, 0.25)) brightness(1);
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 3px 14px rgba(229, 180, 95, 0.55)) brightness(1.12);
+    transform: scale(1.03);
+  }
+}
+
+.tihd-logo-light-pulse,
+.tihd-animated-logo {
+  animation: tihdGoldPulse 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tihd-logo-light-pulse,
+  .tihd-animated-logo {
+    animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   Light Mode Theme — Concept 1: Warm Alabaster & Antique Gold
+   Preserves .tihd-media-scrim regions (hero artwork, video player)
+   ========================================================================== */
+html.light {
+  --background: #EFE9DD;
+  --background-secondary: #F7F3EA;
+  --surface: #FCFBF8;
+  --surface-hover: #E7DFD0;
+  --foreground: #181614;
+  --foreground-secondary: #5C564E;
+  --foreground-muted: #857D73;
+  --gold: #B88226;
+  --gold-hover: #9E6E1C;
+  --gold-dark: #855B14;
+  --border-subtle: rgba(32, 26, 18, 0.09);
+}
+
+html.light body {
+  background-color: #EFE9DD;
+  background-image:
+    radial-gradient(ellipse 85% 42% at 50% 0%, rgba(212, 168, 83, 0.14) 0%, rgba(239, 233, 221, 0) 70%),
+    radial-gradient(circle at 12% 32%, rgba(184, 130, 38, 0.05) 0%, transparent 45%),
+    radial-gradient(circle at 88% 68%, rgba(184, 130, 38, 0.05) 0%, transparent 45%);
+  background-attachment: fixed;
+  color: #181614;
+}
+
+html.light footer {
+  background-color: #F7F3EA !important;
+  border-top-color: rgba(32, 26, 18, 0.10) !important;
+}
+
+html.light ::-webkit-scrollbar-track {
+  background: #E7DFD0;
+}
+
+html.light ::-webkit-scrollbar-thumb {
+  background: #C9BFA9;
+}
+
+html.light ::-webkit-scrollbar-thumb:hover {
+  background: #B88226;
+}
+
+html.light .glass-nav,
+html.light .tihd-navbar {
+  background: rgba(244, 239, 230, 0.88) !important;
+  background-image: none !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(32, 26, 18, 0.08) !important;
+}
+
+html.light .glass-card {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(24, 22, 20, 0.08);
+  box-shadow: 0 8px 24px rgba(24, 22, 20, 0.06);
+}
+
+html.light .tihd-navbar-hero {
+  background: linear-gradient(to bottom, rgba(9, 11, 13, 0.72), rgba(9, 11, 13, 0.28), transparent) !important;
+  border-bottom: none !important;
+}
+
+/* Concept 1: Card Title Below Image in Light Mode */
+.tihd-card-below-meta {
+  display: none;
+}
+
+html.light .tihd-card-below-meta {
+  display: block;
+}
+
+html.light .tihd-card-overlay-meta,
+html.light .tihd-card-overlay-scrim {
+  display: none;
+}
+
+html.light .tihd-card-media-box {
+  border-radius: 0.75rem;
+  border-color: rgba(24, 22, 20, 0.08) !important;
+  box-shadow: 0 6px 18px rgba(24, 22, 20, 0.08);
+}
+
+html.light .tihd-live-card {
+  background-color: #FFFFFF !important;
+  border-color: rgba(24, 22, 20, 0.08) !important;
+  box-shadow: 0 4px 16px rgba(24, 22, 20, 0.05);
+}
+
+/* Concept 1: Warm Parchment Editorial Banner in Light Mode */
+html.light .tihd-editorial-banner {
+  background: linear-gradient(135deg, #FAF6EE 0%, #F4ECE0 100%) !important;
+  border-color: rgba(184, 130, 38, 0.24) !important;
+  box-shadow: 0 6px 22px rgba(24, 22, 20, 0.04);
+}
+
+html.light .tihd-editorial-banner .tihd-editorial-scrim,
+html.light .tihd-editorial-banner .tihd-editorial-bg {
+  opacity: 0.08 !important;
+  background: none !important;
+}
+
+html.light .tihd-editorial-banner .tihd-editorial-cta {
+  background-color: #B88226 !important;
+  border-color: #B88226 !important;
+  color: #FFFFFF !important;
+}
+
+html.light .tihd-editorial-banner .tihd-editorial-cta:hover {
+  background-color: #9E6E1C !important;
+}
+
+/* Surface overrides (excluded inside .tihd-media-scrim) */
+.tihd-fullscreen-loader {
+  background-color: #090B0D;
+  z-index: 9999;
+}
+
+html.light .tihd-fullscreen-loader {
+  background-color: #EFE9DD;
+}
+
+html.light .bg-\[\#05080c\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#07080b\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#070a0e\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#080d14\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#090B0D\]:not(body):not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0a0f16\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0b1016\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0b1017\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: transparent !important;
+}
+
+html.light .bg-\[\#070a0e\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#090B0D\]\/80:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#090B0D\]\/85:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#090B0D\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0b1017\]\/85:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0b1017\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: rgba(248, 249, 251, 0.96) !important;
+}
+
+html.light .bg-\[\#070A0E\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0E141A\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: #F1F3F6 !important;
+}
+
+html.light .bg-\[\#101318\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#111922\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#111a26\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#12161B\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0c1218\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#171B20\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-gray-900:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-neutral-900:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: #FFFFFF !important;
+}
+
+html.light .bg-\[\#090e15\]\/90:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#090e15\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#090e15\]\/98:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0a1017\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0c1218\]\/80:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#0c1218\]\/90:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#101318\]\/90:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#171B20\]\/80:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#171B20\]\/90:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#171B20\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .focus\:bg-\[\#171B20\]:focus:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: #FFFFFF !important;
+}
+
+html.light .bg-\[\#20252C\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#20252C\]\/60:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#20252C\]\/95:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#2A3039\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-\[\#14181E\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: #F1F3F6 !important;
+}
+
+html.light .tihd-vip-lounge {
+  background: linear-gradient(135deg, #FFFFFF 0%, #FFFDF7 55%, #FEF6E4 100%) !important;
+  box-shadow: 0 6px 24px rgba(180, 123, 27, 0.08);
+}
+
+html.light .bg-\[\#0C0F12\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: #F8F9FB !important;
+}
+
+html.light .bg-white\/5:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-white\/\[0\.04\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .bg-white\/\[0\.06\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: rgba(17, 24, 39, 0.04) !important;
+}
+
+html.light .bg-white\/10:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: rgba(17, 24, 39, 0.07) !important;
+}
+
+html.light .hover\:bg-white\/5:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .hover\:bg-white\/\[0\.04\]:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .hover\:bg-white\/\[0\.06\]:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: rgba(17, 24, 39, 0.06) !important;
+}
+
+html.light .hover\:bg-white\/10:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .hover\:bg-\[\#171B20\]:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .hover\:bg-\[\#20252C\]:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .hover\:bg-\[\#20252C\]\/60:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  background-color: rgba(17, 24, 39, 0.08) !important;
+}
+
+/* Text overrides (excluded inside .tihd-media-scrim) */
+html.light .text-\[\#F5F5F5\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #111827 !important;
+}
+
+html.light .text-white:not(.tihd-media-scrim):not(.tihd-media-scrim *):not(.tihd-keep-white) {
+  color: #111827 !important;
+}
+
+html.light .text-\[\#A7ADB8\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #4B5563 !important;
+}
+
+html.light .text-\[\#777F89\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #6B7280 !important;
+}
+
+html.light .text-gray-300:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .text-zinc-300:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #374151 !important;
+}
+
+html.light .text-gray-400:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .text-zinc-400:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #4B5563 !important;
+}
+
+html.light .text-\[\#E5B45F\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .text-\[\#E5B869\]:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #B47B1B !important;
+}
+
+html.light .hover\:text-\[\#E5B45F\]:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .hover\:text-\[\#E5B869\]:hover:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  color: #9A6612 !important;
+}
+
+html.light .placeholder-\[\#777F89\]::placeholder,
+html.light .placeholder\:text-\[\#777F89\]::placeholder {
+  color: #6B7280 !important;
+}
+
+/* Border overrides (excluded inside .tihd-media-scrim) */
+html.light .border-white\/\[0\.08\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .border-white\/\[0\.06\]:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .border-white\/5:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .border-white\/10:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  border-color: rgba(17, 24, 39, 0.10) !important;
+}
+
+html.light .border-white\/15:not(.tihd-media-scrim):not(.tihd-media-scrim *),
+html.light .border-white\/20:not(.tihd-media-scrim):not(.tihd-media-scrim *) {
+  border-color: rgba(17, 24, 39, 0.16) !important;
+}
+
+/* Gold button keeps high-contrast dark label */
+html.light .bg-\[\#E5B45F\] {
+  color: #090B0D !important;
+}
+
+html.light .bg-\[\#E5B45F\] .text-\[\#090B0D\] {
+  color: #090B0D !important;
 }
 

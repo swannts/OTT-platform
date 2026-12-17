@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { isShowcaseMode } from '@/lib/showcase-data';
 import { SubscriptionStatus, User } from '@/types';
 
 interface AuthContextType {
@@ -88,6 +89,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // Ignore JSON parse errors
           }
+        }
+        // In showcase mode, stay logged-out on first visit until the user signs in
+        if (isShowcaseMode() && !token) {
+          setUser(null);
+          setSubscription(null);
+          return;
         }
         // Always probe live profile so HttpOnly noor_session cookies hydrate cleanly
         try {

@@ -38,6 +38,7 @@ import {
 } from '@/types';
 import axios from 'axios';
 import { apiHttpClient, ApiRequestError, sessionHttpClient } from '@/lib/http/api-client';
+import { getShowcaseResponse, isShowcaseMode } from '@/lib/showcase-data';
 
 interface ApiRequestOptions {
   method?: string;
@@ -119,6 +120,8 @@ export function normalizeMediaItem(raw: unknown): MediaItem {
     has_content_access: Boolean(details.has_content_access ?? r.has_content_access),
     is_watchlist: Boolean(details.is_in_watchlist ?? r.is_watch_list ?? r.is_watchlist),
     blurhash: (r.blurhash as string) || (details.blurhash as string) || undefined,
+    video_url_input: (details.video_url_input as string) || (r.video_url_input as string) || undefined,
+    trailer_url: (details.trailer_url as string) || (r.trailer_url as string) || undefined,
   };
 }
 
@@ -182,6 +185,10 @@ class ApiClient {
   }
 
   private async request<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
+    if (isShowcaseMode()) {
+      return getShowcaseResponse(endpoint, options) as T;
+    }
+
     const token = this.getToken();
     const locale = options.locale ?? this.getLocale();
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;

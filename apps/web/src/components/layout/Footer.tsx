@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import Logo from './Logo';
 import LanguageSwitcher from './LanguageSwitcher';
+import ThemeSwitcher from './ThemeSwitcher';
 import { useLanguage, useLocaleText } from '@/providers';
 
 interface FooterProps {
@@ -23,7 +24,7 @@ export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
   ].filter((item) => Boolean(item.href.trim()));
 
   return (
-    <footer className="border-t border-white/[0.08] bg-[#090B0D] py-12 sm:py-14 text-[#A7ADB8] text-xs mt-12 select-none">
+    <footer className="border-t border-white/[0.08] bg-[#090B0D] pt-10 pb-24 lg:pb-12 text-[#A7ADB8] text-xs mt-4 select-none">
       <div className="tihd-container space-y-10">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-12 gap-8">
           {/* Brand Info */}
@@ -59,6 +60,8 @@ export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
               <li><Link href="/coming-soon" className="hover:text-[#E5B45F] transition-colors">{tr('Coming Soon')}</Link></li>
               <li><Link href="/blog" className="hover:text-[#E5B45F] transition-colors">{t('nav_journal', 'Journal')}</Link></li>
               <li><Link href="/library" className="hover:text-[#E5B45F] transition-colors">{tr('My Library')}</Link></li>
+              <li><Link href="/pages/help-center" className="hover:text-[#E5B45F] transition-colors">{tr('Help Center')}</Link></li>
+              <li><Link href="/pages/faq" className="hover:text-[#E5B45F] transition-colors">{tr('FAQ')}</Link></li>
             </ul>
           </div>
 
@@ -107,13 +110,16 @@ export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
           )}
         </div>
 
-        {/* Bottom Copyright & Language Selector */}
+        {/* Bottom Copyright, Theme & Language Selector */}
         <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <p className="text-[#777F89]">
             © {new Date().getFullYear()} {siteName && !siteName.toLowerCase().includes('noor') ? siteName : 'tihd.tv'}.{' '}
             {t('rights_reserved', 'All rights reserved.')}
           </p>
-          <LanguageSwitcher />
+          <div className="flex flex-wrap items-center gap-3">
+            <ThemeSwitcher variant="pill" />
+            <LanguageSwitcher />
+          </div>
         </div>
       </div>
     </footer>

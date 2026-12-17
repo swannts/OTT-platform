@@ -119,7 +119,7 @@ export default function TvShowDetailSection({
   return (
     <div className="min-h-screen pb-24 select-none bg-[#090B0D] text-[#F5F5F5]">
       {/* 1. Immersive Cinema Hero Banner */}
-      <div className="relative w-full min-h-[58vh] sm:min-h-[68vh] lg:min-h-[74vh] flex items-end overflow-hidden pb-10 sm:pb-12 pt-20 sm:pt-24">
+      <div className="tihd-media-scrim relative w-full min-h-[58vh] sm:min-h-[68vh] lg:min-h-[74vh] flex items-end overflow-hidden pb-10 sm:pb-12 pt-20 sm:pt-24 bg-[#090B0D]">
         {/* Dynamic Backdrop */}
         <div className="absolute inset-0 z-0">
           <SafeImage

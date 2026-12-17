@@ -118,7 +118,9 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
           const items = section.items.map(normalizeMediaItem);
           if (items.length === 0) return null;
 
-          const usePortrait = Boolean(section.ranked) || section.key === 'latest-movies' || section.key === 'popular-movies';
+          const usePortrait =
+            Boolean(section.ranked) ||
+            ['latest-movies', 'popular-movies', 'islamic-history', 'pay-per-view'].includes(section.key);
 
           return (
             <MediaRow
@@ -195,15 +197,15 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
 
         {/* Featured Editorial Promotion Banner (from configured homepage premium_card) */}
         {premiumCard?.enabled === true && Boolean(premiumCard?.title) && (
-          <section className="relative rounded-xl overflow-hidden bg-[#101318] border border-white/[0.08] min-h-[170px] flex items-center">
+          <section className="tihd-editorial-banner relative rounded-2xl overflow-hidden bg-[#101318] border border-white/[0.08] min-h-[170px] flex items-center">
             {premiumCard.image_url && (
               <div
-                className="absolute inset-0 bg-cover bg-center opacity-35"
+                className="tihd-editorial-bg absolute inset-0 bg-cover bg-center opacity-35"
                 style={{ backgroundImage: `url(${premiumCard.image_url})` }}
                 aria-hidden="true"
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#090B0D]/95 via-[#090B0D]/80 to-[#090B0D]/55" />
+            <div className="tihd-editorial-scrim absolute inset-0 bg-gradient-to-r from-[#090B0D]/95 via-[#090B0D]/80 to-[#090B0D]/55" />
             <div className="relative z-10 w-full p-6 sm:p-8 lg:px-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="max-w-xl space-y-1.5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#E5B45F]">
@@ -219,7 +221,7 @@ export default function HomeSection({ initialContent, locale }: HomeSectionProps
               {premiumCard.cta && (
                 <Link
                   href={premiumCard.url || '/pricing'}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-lg bg-[#171B20] hover:bg-[#20252C] border border-[#E5B45F]/50 text-[#F5F5F5] hover:text-[#E5B45F] text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
+                  className="tihd-editorial-cta inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-lg bg-[#171B20] hover:bg-[#20252C] border border-[#E5B45F]/50 text-[#F5F5F5] hover:text-[#E5B45F] text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
                 >
                   <span>{premiumCard.cta}</span>
                   <ChevronRight className="w-4 h-4 text-[#E5B45F]" />

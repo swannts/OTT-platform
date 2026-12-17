@@ -79,26 +79,6 @@ export default function SafeImage({
       window.cancelAnimationFrame(frame);
     };
   }, [blurhash]);
-  // Safety Watchdog: If an image is cached or network stalls on page change,
-  // never leave the user stuck on the blurhash color forever.
-  useEffect(() => {
-    if (!imgSrc) return;
-    if (isLoaded) return;
-
-    const timer = setTimeout(() => {
-      // If the source does not resolve, use the configured fallback when present.
-      if (resolvedFallback && imgSrc !== resolvedFallback) {
-        setFailedSource(cleanTarget);
-        setLoadedSource(resolvedFallback);
-      } else if (!resolvedFallback) {
-        setFailedSource(cleanTarget);
-      } else {
-        setLoadedSource(resolvedFallback);
-      }
-    }, 2000);
-
-    return () => clearTimeout(timer);
-  }, [imgSrc, isLoaded, resolvedFallback, cleanTarget]);
 
   const handleLoad = () => {
     setLoadedSource(imgSrc);

@@ -27,6 +27,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import useTheme from '@mui/material/styles/useTheme';
 
 import { Form, Field } from 'src/components/hook-form';
 import { KpiRowSkeleton, TableSkeletonRows } from 'src/components/skeletons';
@@ -116,10 +118,12 @@ const RefundSchema = zod.object({
 });
 
 function Metric({ title, value }) {
-  return <Card><CardContent><Typography variant="body2" color="text.secondary">{title}</Typography><Typography variant="h4">{value ?? '—'}</Typography></CardContent></Card>;
+  return <Card sx={{ minWidth: 0 }}><CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}><Typography variant="body2" color="text.secondary" noWrap>{title}</Typography><Typography variant="h4" sx={{ fontSize: { xs: '1.35rem', sm: '2rem' }, mt: 0.5 }}>{value ?? '—'}</Typography></CardContent></Card>;
 }
 
 export function FinanceOperationsPage() {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const dispatch = useAppDispatch();
   const { user } = useAuthContext();
   const {
@@ -450,7 +454,7 @@ export function FinanceOperationsPage() {
   return (
     <DashboardContent>
       <RbacPageHeader title="Finance operations" description="Review verified payments, invoices, refunds, disputes, and reconciliation results." />
-      <Stack spacing={2}>
+      <Stack spacing={{ xs: 1.5, sm: 2 }}>
         <SectionAnalyticsSummary domain="finance" />
         {error && <Alert severity="error">{error}</Alert>}
         {notice && <Alert severity="success">{notice}</Alert>}
@@ -458,10 +462,10 @@ export function FinanceOperationsPage() {
           <KpiRowSkeleton count={4} />
         ) : (
           <Grid container spacing={2}>
-            <Grid item xs={12} sm={6} md={3}><Metric title="Verified payments" value={overview?.verified_payments} /></Grid>
-            <Grid item xs={12} sm={6} md={3}><Metric title="Initiated payments" value={overview?.initiated_payments} /></Grid>
-            <Grid item xs={12} sm={6} md={3}><Metric title="Pending refunds" value={overview?.pending_refunds} /></Grid>
-            <Grid item xs={12} sm={6} md={3}><Metric title="Open disputes" value={overview?.open_disputes} /></Grid>
+            <Grid item xs={6} sm={6} md={3}><Metric title="Verified payments" value={overview?.verified_payments} /></Grid>
+            <Grid item xs={6} sm={6} md={3}><Metric title="Initiated payments" value={overview?.initiated_payments} /></Grid>
+            <Grid item xs={6} sm={6} md={3}><Metric title="Pending refunds" value={overview?.pending_refunds} /></Grid>
+            <Grid item xs={6} sm={6} md={3}><Metric title="Open disputes" value={overview?.open_disputes} /></Grid>
           </Grid>
         ))}
         {canViewPayments && <Card><CardContent>
@@ -474,23 +478,23 @@ export function FinanceOperationsPage() {
             </div>
           </Stack>
           <Form methods={sslMethods} onSubmit={saveSslcommerzConfig}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} useFlexGap flexWrap={{ xs: 'wrap', md: 'nowrap' }} spacing={{ xs: 1, md: 2 }} alignItems={{ md: 'center' }}>
               <Field.Switch name="enabled" label="Enabled" disabled={!canManageIntegrations || busy} />
               <Field.Switch name="sandbox" label="Sandbox mode" disabled={!canManageIntegrations || busy} />
-              <Field.Text name="store_id" size="small" label="Store ID" fullWidth={false} disabled={!canManageIntegrations || busy} />
-              <Field.Text name="store_password" size="small" label="Store Password (leave blank to keep)" type="password" fullWidth={false} disabled={!canManageIntegrations || busy} />
+              <Field.Text name="store_id" size="small" label="Store ID" fullWidth={false} sx={{ width: { xs: '100%', sm: 220 } }} disabled={!canManageIntegrations || busy} />
+              <Field.Text name="store_password" size="small" label="Store Password (leave blank to keep)" type="password" fullWidth={false} sx={{ width: { xs: '100%', sm: 280 } }} disabled={!canManageIntegrations || busy} />
               {canManageIntegrations && <Button type="submit" variant="contained" disabled={busy}>Save SSLCOMMERZ</Button>}
             </Stack>
           </Form>
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
           <Form methods={filterMethods}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} useFlexGap flexWrap="wrap" spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 2, '& > .MuiFormControl-root': { width: { xs: '100%', sm: 'auto' } } }}>
               <Typography variant="h6" sx={{ flexGrow: 1 }}>Payment transactions</Typography>
-              <Field.Text name="search" size="small" label="Search reference or customer" fullWidth={false} onChange={(event) => { filterMethods.setValue('search', event.target.value); setLocalError(''); setPaymentPage(0); setSearch(event.target.value); }} />
-              <Field.Select name="gateway" size="small" label="Gateway" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('gateway', event.target.value); setLocalError(''); setPaymentPage(0); setGateway(event.target.value); }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
-              <Field.Select name="status" size="small" label="Status" fullWidth={false} sx={{ minWidth: 130 }} onChange={(event) => { filterMethods.setValue('status', event.target.value); setLocalError(''); setPaymentPage(0); setStatus(event.target.value); }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
-              {canExport && <Button disabled={busy} onClick={exportPayments}>Export CSV</Button>}
+              <Field.Text name="search" size="small" label="Search reference or customer" fullWidth={false} sx={{ width: { xs: '100%', sm: 240 } }} onChange={(event) => { filterMethods.setValue('search', event.target.value); setLocalError(''); setPaymentPage(0); setSearch(event.target.value); }} />
+              <Field.Select name="gateway" size="small" label="Gateway" fullWidth={false} sx={{ minWidth: { xs: 0, sm: 130 }, width: { xs: '100%', sm: 'auto' } }} onChange={(event) => { filterMethods.setValue('gateway', event.target.value); setLocalError(''); setPaymentPage(0); setGateway(event.target.value); }}><MenuItem value="">All</MenuItem>{['sslcommerz', 'stripe', 'razorpay', 'paystack', 'revenuecat'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+              <Field.Select name="status" size="small" label="Status" fullWidth={false} sx={{ minWidth: { xs: 0, sm: 130 }, width: { xs: '100%', sm: 'auto' } }} onChange={(event) => { filterMethods.setValue('status', event.target.value); setLocalError(''); setPaymentPage(0); setStatus(event.target.value); }}><MenuItem value="">All</MenuItem>{['paid', 'initiated', 'failed', 'pending', 'risk_held', 'risk_rejected', 'refunded'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Field.Select>
+              {canExport && <Button fullWidth={isMobile} disabled={busy} onClick={exportPayments}>Export CSV</Button>}
             </Stack>
           </Form>
           <TableContainer sx={{ overflowX: 'auto' }}>
@@ -501,7 +505,7 @@ export function FinanceOperationsPage() {
               <TableBody>
                 {transactionsLoading ? <TableSkeletonRows columns={8} rows={5} hasAction statusCol={5} /> : payments.length === 0 ? (
                   <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}><Typography color="text.secondary">No payment records matched these filters.</Typography></TableCell></TableRow>
-                ) : payments.map((payment) => <TableRow key={`${payment.source}-${payment.source_id}`} hover>
+                ) : payments.map((payment, idx) => <TableRow key={`${payment.source ?? 'payment'}-${payment.source_id ?? payment.id ?? idx}`} hover>
                   <TableCell sx={{ maxWidth: 220, overflowWrap: 'anywhere' }}><Typography variant="body2" fontWeight={600}>{payment.provider_reference || `record-${payment.source_id}`}</Typography></TableCell>
                   <TableCell>{payment.user_name || `#${payment.user_id}`}<Typography display="block" variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{payment.user_email || 'Email unavailable'}</Typography></TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{payment.purchase_type?.replaceAll('_', ' ') || '—'}</TableCell>
@@ -517,27 +521,27 @@ export function FinanceOperationsPage() {
               </TableBody>
             </Table>
           </TableContainer>
-          <TablePagination component="div" count={paymentTotal} page={paymentPage} rowsPerPage={paymentPerPage} rowsPerPageOptions={[10, 25, 50]} onPageChange={(_event, nextPage) => setPaymentPage(nextPage)} onRowsPerPageChange={(event) => { setPaymentPerPage(Number(event.target.value)); setPaymentPage(0); }} />
+          <TablePagination component="div" count={paymentTotal} page={paymentPage} rowsPerPage={paymentPerPage} rowsPerPageOptions={[10, 25, 50]} onPageChange={(_event, nextPage) => setPaymentPage(nextPage)} onRowsPerPageChange={(event) => { setPaymentPerPage(Number(event.target.value)); setPaymentPage(0); }} sx={{ px: { xs: 0, sm: 2 }, '& .MuiTablePagination-toolbar': { flexWrap: 'wrap', justifyContent: { xs: 'flex-end', sm: 'flex-start' }, rowGap: 0.5, px: 0 }, '& .MuiTablePagination-spacer': { display: { xs: 'none', sm: 'block' } }, '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows': { m: 0 } }} />
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Refund requests</Typography>
-          {!loading && refunds.length === 0 ? <Typography color="text.secondary">No refund requests.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Requester</TableCell><TableCell>Amount</TableCell><TableCell>Reason</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+          {!loading && refunds.length === 0 ? <Typography color="text.secondary">No refund requests.</Typography> : <TableContainer sx={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}><Table size="small" sx={{ minWidth: 720 }}><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Requester</TableCell><TableCell>Amount</TableCell><TableCell>Reason</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
             <TableBody>{loading ? <TableSkeletonRows columns={6} rows={4} hasAction statusCol={4} /> : refunds.map((refund) => <TableRow key={refund.id}><TableCell>{refund.payment?.gateway} · {refund.payment?.provider_reference}</TableCell><TableCell>{refund.requester?.full_name || refund.requester?.email}</TableCell><TableCell>{money(refund.amount_minor / (zeroDecimal.has(refund.currency) ? 1 : 100), refund.currency)}</TableCell><TableCell>{refund.reason}</TableCell><TableCell>{refund.status}{refund.failure_code === 'provider_refund_evidence_incomplete' && <Typography variant="caption" display="block" color="warning.main">Evidence needs review</Typography>}</TableCell><TableCell align="right"><RowActionsMenu><Stack direction="row" justifyContent="flex-end" spacing={0.5}>{canApproveRefund && refund.status === 'pending' && <><ActionButton action="reject" disabled={busy} onClick={() => reviewRefund(refund, 'reject')}>Reject</ActionButton><ActionButton action="approve" disabled={busy} onClick={() => reviewRefund(refund, 'approve')}>Approve</ActionButton></>}{canApproveRefund && ['approved', 'processing'].includes(refund.status) && !(refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source))) && <ActionButton action={refund.status === 'processing' ? 'retry' : 'complete'} disabled={busy} onClick={() => executeRefund(refund)}>{refund.status === 'processing' ? 'Retry safely' : 'Execute'}</ActionButton>}{canApproveRefund && refund.status === 'processing' && refund.payment?.gateway === 'sslcommerz' && (!refund.provider_refund_id || ['manual_reconciliation', 'legacy_unverified'].includes(refund.provider_refund_source)) && <ActionButton action="review" disabled={busy} onClick={() => manuallyReconcileRefund(refund)}>Reconcile with evidence</ActionButton>}{refund.payment?.gateway === 'sslcommerz' && refund.provider_refund_id && <ActionButton action="inspect" disabled={busy || checkingRefundId === refund.id} onClick={() => checkRefundStatus(refund)}>{checkingRefundId === refund.id ? 'Checking…' : 'Check status'}</ActionButton>}</Stack></RowActionsMenu></TableCell></TableRow>)}</TableBody>
-          </Table>}
+          </Table></TableContainer>}
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Disputes</Typography>
-          {!loading && disputes.length === 0 ? <Typography color="text.secondary">No provider disputes received.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Provider dispute</TableCell><TableCell>Payment reference</TableCell><TableCell>Reason</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell>Evidence due</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={6} rows={4} hasAction={false} statusCol={4} /> : disputes.map((dispute) => <TableRow key={`${dispute.gateway}-${dispute.provider_dispute_id}`}><TableCell>{dispute.gateway} · {dispute.provider_dispute_id}</TableCell><TableCell>{dispute.provider_reference || '—'}</TableCell><TableCell>{dispute.reason || '—'}</TableCell><TableCell>{dispute.amount_minor ? money(dispute.amount_minor / (zeroDecimal.has(dispute.currency) ? 1 : 100), dispute.currency) : '—'}</TableCell><TableCell>{dispute.status}</TableCell><TableCell>{dispute.evidence_due_at ? new Date(dispute.evidence_due_at).toLocaleString() : '—'}</TableCell></TableRow>)}</TableBody></Table>}
+          {!loading && disputes.length === 0 ? <Typography color="text.secondary">No provider disputes received.</Typography> : <TableContainer sx={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}><Table size="small" sx={{ minWidth: 760 }}><TableHead><TableRow><TableCell>Provider dispute</TableCell><TableCell>Payment reference</TableCell><TableCell>Reason</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell>Evidence due</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={6} rows={4} hasAction={false} statusCol={4} /> : disputes.map((dispute, idx) => <TableRow key={`${dispute.gateway ?? 'dispute'}-${dispute.provider_dispute_id ?? dispute.id ?? idx}`}><TableCell>{dispute.gateway} · {dispute.provider_dispute_id}</TableCell><TableCell>{dispute.provider_reference || '—'}</TableCell><TableCell>{dispute.reason || '—'}</TableCell><TableCell>{dispute.amount_minor ? money(dispute.amount_minor / (zeroDecimal.has(dispute.currency) ? 1 : 100), dispute.currency) : '—'}</TableCell><TableCell>{dispute.status}</TableCell><TableCell>{dispute.evidence_due_at ? new Date(dispute.evidence_due_at).toLocaleString() : '—'}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
         </CardContent></Card>}
         {canViewPayments && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Failed payment events</Typography>
-          {!loading && failedEvents.length === 0 ? <Typography color="text.secondary">No failed or pending provider webhook events.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Provider</TableCell><TableCell>Event</TableCell><TableCell>Reference</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Failure</TableCell><TableCell>Last update</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={7} rows={4} hasAction={false} statusCol={3} /> : failedEvents.map((event) => <TableRow key={event.id}><TableCell>{event.gateway}</TableCell><TableCell>{event.event_type}</TableCell><TableCell>{event.provider_reference || '—'}</TableCell><TableCell>{event.status}</TableCell><TableCell>{event.attempts}</TableCell><TableCell>{event.failure_code || '—'}</TableCell><TableCell>{new Date(event.updated_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table>}
+          {!loading && failedEvents.length === 0 ? <Typography color="text.secondary">No failed or pending provider webhook events.</Typography> : <TableContainer sx={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}><Table size="small" sx={{ minWidth: 820 }}><TableHead><TableRow><TableCell>Provider</TableCell><TableCell>Event</TableCell><TableCell>Reference</TableCell><TableCell>Status</TableCell><TableCell>Attempts</TableCell><TableCell>Failure</TableCell><TableCell>Last update</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={7} rows={4} hasAction={false} statusCol={3} /> : failedEvents.map((event) => <TableRow key={event.id}><TableCell>{event.gateway}</TableCell><TableCell>{event.event_type}</TableCell><TableCell>{event.provider_reference || '—'}</TableCell><TableCell>{event.status}</TableCell><TableCell>{event.attempts}</TableCell><TableCell>{event.failure_code || '—'}</TableCell><TableCell>{new Date(event.updated_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
         </CardContent></Card>}
         {canReconcile && <Grid container spacing={2}>
           <Grid item xs={12} md={6}><Card><CardContent>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }} spacing={1}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mb: 2 }} spacing={1}>
               <Typography variant="h6">Reconciliation</Typography>
-              <Button variant="outlined" size="small" disabled={busy} onClick={runBatchReconciliation}>Run batch provider reconciliation</Button>
+              <Button variant="outlined" size="small" fullWidth={isMobile} disabled={busy} onClick={runBatchReconciliation}>Run batch provider reconciliation</Button>
             </Stack>
             <Typography>Verified fulfillments missing a payment ledger: {reconciliation?.verified_fulfillments_missing_ledger ?? '—'}</Typography><Typography>Open disputes: {reconciliation?.open_disputes ?? '—'}</Typography><Typography>Provider checks compare verified amount, currency, and status. Refund matching is shown where the provider exposes refunded totals.</Typography>
           </CardContent></Card></Grid>
@@ -561,7 +565,7 @@ export function FinanceOperationsPage() {
         </Grid>}
         {canReconcile && <Card><CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>Recent provider reconciliation runs</Typography>
-          {!loading && reconciliationHistory.length === 0 ? <Typography color="text.secondary">No provider checks have been recorded.</Typography> : <Table size="small"><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Provider status</TableCell><TableCell>Result</TableCell><TableCell>Amount</TableCell><TableCell>Refund comparison</TableCell><TableCell>Checked by</TableCell><TableCell>Time</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={7} rows={4} hasAction={false} statusCol={2} /> : reconciliationHistory.map((run) => <TableRow key={run.id}><TableCell>{run.gateway} · {run.provider_reference}</TableCell><TableCell>{run.provider_status || '—'}</TableCell><TableCell>{run.result}</TableCell><TableCell>{run.provider_amount_minor === null ? '—' : `${run.provider_amount_minor} ${run.provider_currency}`}</TableCell><TableCell>{run.refunds_match === null ? 'not available' : run.refunds_match ? 'matched' : `mismatch (${run.local_refunded_minor} vs ${run.provider_refunded_minor})`}</TableCell><TableCell>{[run.performer_first_name, run.performer_last_name].filter(Boolean).join(' ') || run.performer_email || '—'}</TableCell><TableCell>{new Date(run.created_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table>}
+          {!loading && reconciliationHistory.length === 0 ? <Typography color="text.secondary">No provider checks have been recorded.</Typography> : <TableContainer sx={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}><Table size="small" sx={{ minWidth: 900 }}><TableHead><TableRow><TableCell>Payment</TableCell><TableCell>Provider status</TableCell><TableCell>Result</TableCell><TableCell>Amount</TableCell><TableCell>Refund comparison</TableCell><TableCell>Checked by</TableCell><TableCell>Time</TableCell></TableRow></TableHead><TableBody>{loading ? <TableSkeletonRows columns={7} rows={4} hasAction={false} statusCol={2} /> : reconciliationHistory.map((run) => <TableRow key={run.id}><TableCell>{run.gateway} · {run.provider_reference}</TableCell><TableCell>{run.provider_status || '—'}</TableCell><TableCell>{run.result}</TableCell><TableCell>{run.provider_amount_minor === null ? '—' : `${run.provider_amount_minor} ${run.provider_currency}`}</TableCell><TableCell>{run.refunds_match === null ? 'not available' : run.refunds_match ? 'matched' : `mismatch (${run.local_refunded_minor} vs ${run.provider_refunded_minor})`}</TableCell><TableCell>{[run.performer_first_name, run.performer_last_name].filter(Boolean).join(' ') || run.performer_email || '—'}</TableCell><TableCell>{new Date(run.created_at).toLocaleString()}</TableCell></TableRow>)}</TableBody></Table></TableContainer>}
         </CardContent></Card>}
       </Stack>
 
@@ -579,7 +583,7 @@ export function FinanceOperationsPage() {
         {paymentActionMenu.payment?.verified_payment_id && canReconcile && <MenuItem disabled={busy} onClick={() => { const payment = paymentActionMenu.payment; setPaymentActionMenu({ anchorEl: null, payment: null }); reconcilePayment(payment); }}>Reconcile payment</MenuItem>}
       </Menu>
 
-      <Dialog open={Boolean(refundTarget)} onClose={() => !busy && setRefundTarget(null)} fullWidth maxWidth="sm">
+      <Dialog open={Boolean(refundTarget)} onClose={() => !busy && setRefundTarget(null)} fullScreen={isMobile} fullWidth maxWidth="sm">
         <DialogTitle>Request refund</DialogTitle>
         <Form methods={refundMethods} onSubmit={submitRefund}><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
           <Alert severity="info">An independent approver must approve this request before the refund is sent to {refundTarget?.gateway}. The original payment remains unchanged.</Alert>
@@ -588,7 +592,7 @@ export function FinanceOperationsPage() {
           <Field.Text name="reason" label="Reason *" multiline minRows={3} inputProps={{ minLength: 5, maxLength: 2000 }} />
         </Stack></DialogContent><DialogActions><Button onClick={() => setRefundTarget(null)} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Submitting…' : 'Submit for approval'}</Button></DialogActions></Form>
       </Dialog>
-      <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth="md">
+      <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullScreen={isMobile} fullWidth maxWidth="md">
         <DialogTitle sx={{ pb: 1 }}>Payment details</DialogTitle>
         <DialogContent>
           {selected?.payment && (() => {

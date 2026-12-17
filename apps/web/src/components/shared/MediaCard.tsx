@@ -68,13 +68,12 @@ export default function MediaCard({
       : item.duration || (item.release_year ? String(item.release_year) : item.genre_data?.[0] || '');
 
   const isCarousel = layout === 'carousel';
-  const sizeClass = isCarousel
+  const widthClass = isCarousel
     ? aspectRatio === 'poster'
-      ? 'w-[148px] sm:w-[176px] md:w-[196px] lg:w-[210px] aspect-[2/3]'
-      : 'w-[228px] sm:w-[264px] md:w-[288px] aspect-video'
-    : aspectRatio === 'poster'
-      ? 'w-full aspect-[2/3]'
-      : 'w-full aspect-video';
+      ? 'w-[148px] sm:w-[176px] md:w-[196px] lg:w-[210px]'
+      : 'w-[228px] sm:w-[264px] md:w-[288px]'
+    : 'w-full';
+  const ratioClass = aspectRatio === 'poster' ? 'aspect-[2/3]' : 'aspect-video';
 
   const handleToggleWatchlist = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -102,12 +101,12 @@ export default function MediaCard({
 
   return (
     <div
-      className={`group/card relative transition-transform duration-200 ease-out hover:-translate-y-1 hover:z-20 select-none min-w-0 ${
-        isCarousel ? 'flex-none snap-start' : 'w-full'
+      className={`group/card relative transition-transform duration-200 ease-out hover:-translate-y-1 hover:z-20 select-none min-w-0 ${widthClass} ${
+        isCarousel ? 'flex-none snap-start' : ''
       }`}
     >
       <div
-        className={`relative min-w-0 overflow-hidden bg-[#171B20] border border-white/[0.08] group-hover/card:border-[#E5B45F]/50 rounded-lg transition-colors duration-200 ${sizeClass}`}
+        className={`tihd-media-scrim tihd-card-media-box relative w-full min-w-0 overflow-hidden bg-[#171B20] border border-white/[0.08] group-hover/card:border-[#E5B45F]/50 rounded-lg transition-colors duration-200 ${ratioClass}`}
       >
         <Link
           href={detailUrl}
@@ -147,6 +146,7 @@ export default function MediaCard({
             alt={displayName}
             fallbackSrc={DEFAULT_FALLBACK_IMAGE}
             blurhash={item.blurhash}
+            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 28vw, 320px"
             containerClassName="pointer-events-none w-full h-full"
             className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover/card:scale-105 pointer-events-none"
           />
@@ -156,7 +156,7 @@ export default function MediaCard({
           </div>
         )}
 
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090B0D]/95 via-[#090B0D]/30 to-transparent z-10" />
+        <div className="tihd-card-overlay-scrim pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090B0D]/95 via-[#090B0D]/30 to-transparent z-10" />
 
         {/* Desktop Hover Contextual Actions */}
         <div className="hidden md:flex items-center gap-2 absolute top-2 left-2 z-30 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 pointer-events-none">
@@ -186,8 +186,8 @@ export default function MediaCard({
           </button>
         </div>
 
-        {/* Clean Title & Minimal Metadata */}
-        <div className="pointer-events-none absolute bottom-0 left-0 right-0 p-3 z-25 min-w-0">
+        {/* Clean Title & Minimal Metadata (overlaid in dark mode) */}
+        <div className="tihd-card-overlay-meta pointer-events-none absolute bottom-0 left-0 right-0 p-3 z-25 min-w-0">
           <h3
             className="text-sm sm:text-[15px] font-semibold text-[#F5F5F5] group-hover/card:text-[#E5B45F] transition-colors truncate"
             title={displayName}
@@ -206,6 +206,26 @@ export default function MediaCard({
           )}
         </div>
       </div>
+
+      {/* Light Mode: Clean Title & Metadata Below Poster */}
+      <Link href={detailUrl} className="tihd-card-below-meta pt-2.5 px-0.5 min-w-0 block">
+        <h3
+          className="text-sm font-semibold text-[#F5F5F5] group-hover/card:text-[#E5B45F] transition-colors truncate"
+          title={displayName}
+        >
+          {displayName}
+        </h3>
+        {(subtitle || item.imdb_rating || item.rating) && (
+          <div className="flex items-center justify-between gap-2 mt-0.5 text-xs text-[#A7ADB8]">
+            <span className="truncate">{subtitle}</span>
+            {(item.imdb_rating || item.rating) && (
+              <span className="text-[#E5B45F] font-semibold flex-shrink-0">
+                ★ {item.imdb_rating || item.rating}
+              </span>
+            )}
+          </div>
+        )}
+      </Link>
     </div>
   );
 }

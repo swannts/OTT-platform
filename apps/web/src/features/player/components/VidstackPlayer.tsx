@@ -847,7 +847,7 @@ export default function VidstackPlayer({
 
   return (
     <div
-      className="relative aspect-video w-full max-h-[85vh] bg-[#05080c] rounded-2xl overflow-hidden shadow-[0_25px_60px_rgba(0,0,0,0.9)] border border-[#E5B869]/20 select-none group [&_iframe.vds-youtube]:pointer-events-none [&_.vds-blocker]:pointer-events-auto [&_.vds-blocker]:z-1"
+      className="tihd-media-scrim relative aspect-video min-h-[220px] sm:min-h-0 w-full max-h-[85vh] bg-[#05080c] rounded-2xl overflow-hidden shadow-[0_25px_60px_rgba(0,0,0,0.9)] border border-[#E5B869]/20 select-none group [&_iframe.vds-youtube]:pointer-events-none [&_.vds-blocker]:pointer-events-auto [&_.vds-blocker]:z-1"
       data-testid="custom-video-player"
     >
       <MediaPlayer
