@@ -1740,10 +1740,15 @@ final class EnterpriseAnalyticsHubService implements EnterpriseAnalyticsHubServi
         $toMonth = substr($to, 0, 7);
         $dhakaToday = now('Asia/Dhaka')->toDateString();
 
+        $hasCampaignWindow = Schema::hasColumns('ad_display_campaigns', ['starts_at', 'ends_at']);
         $adCampaigns = DB::table('ad_display_campaigns')
-            ->where(function ($q) use ($from, $to): void {
-                $q->where(fn ($sub) => $sub->whereNull('starts_at')->orWhere('starts_at', '<=', $to.' 23:59:59'))
-                    ->where(fn ($sub) => $sub->whereNull('ends_at')->orWhere('ends_at', '>=', $from.' 00:00:00'));
+            ->when($hasCampaignWindow, function ($q) use ($from, $to): void {
+                $q->where(function ($inner) use ($from, $to): void {
+                    $inner->where(fn ($sub) => $sub->whereNull('starts_at')->orWhere('starts_at', '<=', $to.' 23:59:59'))
+                        ->where(fn ($sub) => $sub->whereNull('ends_at')->orWhere('ends_at', '>=', $from.' 00:00:00'));
+                });
+            }, function ($q) use ($endUtc): void {
+                $q->where('created_at', '<=', $endUtc);
             })
             ->select('id', 'name', 'format', 'budget_minor', 'daily_budget_minor', 'currency', 'status')
             ->orderByDesc('created_at')
