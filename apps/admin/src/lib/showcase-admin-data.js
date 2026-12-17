@@ -1,7 +1,7 @@
 import { PERMISSIONS } from 'src/features/rbac/permissions';
 
 export function isAdminShowcaseMode() {
-  return true;
+  return process.env.NEXT_PUBLIC_SHOWCASE_MODE === 'true' || process.env.NEXT_PUBLIC_SHOWCASE_MODE === '1';
 }
 
 export const SHOWCASE_ADMIN_USER = {

@@ -1,7 +1,7 @@
 import type { HomepageConfig } from '@/lib/api';
 
 export function isShowcaseMode(): boolean {
-  return true;
+  return process.env.NEXT_PUBLIC_SHOWCASE_MODE === 'true' || process.env.NEXT_PUBLIC_SHOWCASE_MODE === '1';
 }
 
 const SHOWCASE_GENRES = [

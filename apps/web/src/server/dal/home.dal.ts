@@ -197,7 +197,7 @@ const getCachedHomeInitialData = unstable_cache(async (locale: 'en' | 'bn') => {
   // populated homepage cannot remain stale after catalog content is removed.
   if (!complete) throw new UncacheableHomeDataError(data);
   return data;
-}, ['home-initial-data-showcase-v6'], {
+}, ['home-initial-data-v11'], {
   revalidate: 60,
   tags: ['home-initial-data', 'dashboard-detail', 'banner-data-home', 'livetv-dashboard'],
 });
