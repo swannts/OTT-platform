@@ -291,30 +291,34 @@ function CriterionRow({ row, busy, onSave }) {
           <Field.Text name="sort_order" size="small" type="number" label="Order" fullWidth={false} sx={{ width: 84 }} />
         </TableCell>
         <TableCell sx={{ width: 150 }}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 0.5 }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 0.75 }}>
             <StatusChip status={watchedEnabled ? 'active' : 'disabled'} />
-            <Field.Switch name="enabled" label="" sx={{ m: 0 }} slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }} />
+            <Field.Switch
+              name="enabled"
+              label=""
+              sx={{ m: 0, '& .MuiFormControlLabel-label': { display: 'none' } }}
+              slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }}
+            />
           </Stack>
         </TableCell>
-        <TableCell sx={{ minWidth: 270 }}>
-          <Stack spacing={1}>
+        <TableCell sx={{ minWidth: 280 }}>
+          <Stack direction="row" spacing={1} alignItems="center">
             <Field.Text
               name="reason"
               size="small"
               label="Change reason"
-              placeholder="Min 8 characters..."
+              placeholder="Min 8 chars..."
             />
-            <Stack direction="row" justifyContent="flex-end">
-              <ActionButton
-                action="update"
-                size="small"
-                variant="contained"
-                disabled={busy || (watchedRowReason || '').trim().length < 8}
-                onClick={handleSave}
-              >
-                Save
-              </ActionButton>
-            </Stack>
+            <ActionButton
+              action="update"
+              size="small"
+              variant="contained"
+              disabled={busy || (watchedRowReason || '').trim().length < 8}
+              onClick={handleSave}
+              sx={{ height: 40, px: 2, flexShrink: 0 }}
+            >
+              Save
+            </ActionButton>
           </Stack>
         </TableCell>
       </TableRow>
