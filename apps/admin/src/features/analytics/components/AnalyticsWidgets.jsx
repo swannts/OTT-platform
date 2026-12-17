@@ -84,6 +84,16 @@ export function AnalyticsKpiCard({
   const hasSpark = Array.isArray(sparkline) && sparkline.length > 1;
   const deltaNum = deltaPct !== null && deltaPct !== undefined ? Number(deltaPct) : null;
   const isUnavailable = value === 'Unavailable' || value === null || value === undefined;
+  const valueText = String(value ?? 'Unavailable');
+  const valueLen = valueText.length;
+  const adaptiveFontSize =
+    valueLen > 18
+      ? { xs: '0.9rem', sm: '1.05rem', lg: '1.15rem' }
+      : valueLen > 14
+        ? { xs: '0.95rem', sm: '1.18rem', lg: '1.32rem' }
+        : valueLen > 10
+          ? { xs: '1.05rem', sm: '1.35rem', lg: '1.55rem' }
+          : { xs: '1.15rem', sm: '1.75rem', lg: '2rem' };
 
   return (
     <Card
@@ -93,7 +103,7 @@ export function AnalyticsKpiCard({
         width: '100%',
         height: '100%',
         minHeight: hasSpark ? 156 : 104,
-        minWidth: 180,
+        minWidth: { xs: 0, sm: 180 },
         display: 'flex',
         flexDirection: 'column',
         position: 'relative',
@@ -131,8 +141,8 @@ export function AnalyticsKpiCard({
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          p: 2.25,
-          '&:last-child': { pb: 2.25 },
+          p: { xs: 1.25, sm: 2.25 },
+          '&:last-child': { pb: { xs: 1.25, sm: 2.25 } },
         }}
       >
         <Box>
@@ -178,15 +188,22 @@ export function AnalyticsKpiCard({
           ) : (
             <Typography
               variant="h4"
+              noWrap
+              title={valueText}
               sx={{
-                mt: 1.25,
+                mt: { xs: 0.75, sm: 1.25 },
+                fontSize: adaptiveFontSize,
+                lineHeight: 1.25,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
                 fontWeight: 700,
                 letterSpacing: '-0.02em',
                 fontVariantNumeric: 'tabular-nums',
                 color: isUnavailable ? 'text.disabled' : 'text.primary',
               }}
             >
-              {value ?? 'Unavailable'}
+              {valueText}
             </Typography>
           )}
         </Box>
@@ -244,6 +261,18 @@ export function AnalyticsSeriesChart({
   const isCircular = effectiveType === 'donut' || effectiveType === 'pie' || effectiveType === 'radialBar';
   const isHeatmap = effectiveType === 'heatmap';
 
+  const safeCategories = (Array.isArray(categories) ? categories : []).map((cat) =>
+    cat === null || cat === undefined ? '' : String(cat),
+  );
+  const safeSeries = isCircular
+    ? (Array.isArray(series) ? series : []).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+    : (Array.isArray(series) ? series : []).map((s) => ({
+        name: s?.name ? String(s.name) : 'Series',
+        data: Array.isArray(s?.data)
+          ? s.data.map((v) => (v && typeof v === 'object' ? v : Number.isFinite(Number(v)) ? Number(v) : 0))
+          : [],
+      }));
+
   const chartOptions = useChart({
     chart: {
       stacked,
@@ -253,10 +282,10 @@ export function AnalyticsSeriesChart({
       bar: { horizontal, borderRadius: 4, columnWidth: '58%' },
     },
     ...(annotations ? { annotations } : {}),
-    ...(isCircular ? { labels: Array.isArray(categories) ? categories : [] } : { xaxis: { categories: Array.isArray(categories) ? categories : [] } }),
+    ...(isCircular ? { labels: safeCategories } : { xaxis: { categories: safeCategories } }),
     ...(valueFormatter ? { yaxis: { labels: { formatter: (val) => valueFormatter(val) } } } : {}),
     tooltip: {
-      shared: !isCircular && !isHeatmap && Array.isArray(series) && series.length > 1,
+      shared: !isCircular && !isHeatmap && safeSeries.length > 1,
       intersect: false,
       ...(valueFormatter
         ? {
@@ -271,13 +300,12 @@ export function AnalyticsSeriesChart({
   });
 
   const hasData =
-    Array.isArray(series) &&
-    series.length > 0 &&
+    safeSeries.length > 0 &&
     (isCircular
-      ? series.some((v) => Number(v) > 0)
+      ? safeSeries.some((v) => Number(v) > 0)
       : isHeatmap
-        ? series.some((s) => Array.isArray(s?.data) && s.data.length > 0)
-        : Array.isArray(categories) && categories.length > 0 && series.every((s) => Array.isArray(s?.data)));
+        ? safeSeries.some((s) => Array.isArray(s?.data) && s.data.length > 0)
+        : safeCategories.length > 0 && safeSeries.every((s) => Array.isArray(s?.data) && s.data.length > 0));
 
   const handleCsvExport = () => {
     if (!hasData) return;
@@ -381,7 +409,7 @@ export function AnalyticsSeriesChart({
     return (
       <Stack spacing={2}>
         {(viewMode === 'chart' || viewMode === 'both') && (
-          <Chart type={effectiveType} series={series} options={chartOptions} height={chartHeight} />
+          <Chart type={effectiveType} series={safeSeries} options={chartOptions} height={chartHeight} />
         )}
         {(viewMode === 'table' || viewMode === 'both') && renderTable()}
       </Stack>
@@ -390,18 +418,18 @@ export function AnalyticsSeriesChart({
 
   return (
     <>
-      <Card sx={{ height: '100%' }}>
-        <CardContent>
-          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1} sx={{ mb: 1.5 }}>
-            <Box>
-              <Typography variant="h6">{title}</Typography>
+      <Card sx={{ height: '100%', minWidth: 0 }}>
+        <CardContent sx={{ p: { xs: 1.5, sm: 2.5 }, '&:last-child': { pb: { xs: 1.5, sm: 2.5 } } }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1} sx={{ mb: 1.5, minWidth: 0 }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="h6" sx={{ fontSize: { xs: '1rem', sm: '1.25rem' } }}>{title}</Typography>
               {subheader && (
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                   {subheader}
                 </Typography>
               )}
             </Box>
-            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+            <Stack direction="row" useFlexGap spacing={0.5} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0, maxWidth: '100%', '& .MuiToggleButton-root': { px: { xs: 0.75, sm: 1 }, py: 0.5, fontSize: { xs: '0.68rem', sm: '0.8125rem' } } }}>
               {actionSlot}
               {allowTypeSwitch && !isCircular && !isHeatmap && (
                 <ToggleButtonGroup

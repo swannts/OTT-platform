@@ -4,8 +4,7 @@ import { useState, forwardRef, useSyncExternalStore } from 'react';
 
 import Box from '@mui/material/Box';
 import NoSsr from '@mui/material/NoSsr';
-import { useTheme } from '@mui/material/styles';
-import Typography from '@mui/material/Typography';
+import { useTheme, keyframes } from '@mui/material/styles';
 
 import { CONFIG } from 'src/config-global';
 import { RouterLink } from 'src/routes/components';
@@ -24,13 +23,23 @@ function getPrefersReducedMotion() {
   }
 }
 
+const goldPulse = keyframes`
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.18)) brightness(1);
+  }
+  50% {
+    transform: scale(1.045);
+    filter: drop-shadow(0 2px 6px rgba(180, 130, 40, 0.36)) brightness(1.06);
+  }
+`;
+
 export const Logo = forwardRef(
   (
     {
       width = 44,
       height = 36,
       disableLink = false,
-      showName = true,
       className,
       href = '/',
       sx,
@@ -48,32 +57,33 @@ export const Logo = forwardRef(
     const [videoFailed, setVideoFailed] = useState(false);
 
     const media =
-      prefersReducedMotion || videoFailed ? (
+      !isDark || prefersReducedMotion || videoFailed ? (
         <Box
           component="img"
-          src={`${CONFIG.site.basePath}/branding/tihd-monogram.png`}
+          src={`${CONFIG.site.basePath || ''}/branding/tihd-monogram.png`}
           alt={CONFIG.site.name || 'tihd.tv Admin'}
           sx={{
             width,
             height,
             objectFit: 'contain',
             display: 'block',
+            filter: 'drop-shadow(0 1px 2px rgba(15, 23, 42, 0.18))',
+            ...(!prefersReducedMotion && {
+              animation: `${goldPulse} 3.2s ease-in-out infinite`,
+            }),
           }}
         />
       ) : (
         <Box
+          onContextMenu={(e) => e.preventDefault()}
           sx={{
             width,
             height,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            borderRadius: isDark ? 0 : 1.25,
             overflow: 'hidden',
-            bgcolor: isDark ? 'transparent' : '#090B0D',
-            border: isDark ? 'none' : '1px solid rgba(229, 180, 95, 0.28)',
-            px: isDark ? 0 : 0.5,
-            py: isDark ? 0 : 0.25,
+            userSelect: 'none',
           }}
         >
           <video
@@ -83,6 +93,9 @@ export const Logo = forwardRef(
             muted
             loop
             playsInline
+            disablePictureInPicture
+            disableRemotePlayback
+            controlsList="nodownload noplaybackrate noremoteplayback"
             preload="auto"
             onError={() => setVideoFailed(true)}
             aria-label={CONFIG.site.name || 'tihd.tv Admin'}
@@ -92,6 +105,8 @@ export const Logo = forwardRef(
               objectFit: 'contain',
               display: 'block',
               mixBlendMode: 'screen',
+              pointerEvents: 'none',
+              userSelect: 'none',
             }}
           />
         </Box>
@@ -100,57 +115,40 @@ export const Logo = forwardRef(
     return (
       <NoSsr
         fallback={
-          <Box
-            width={showName ? 'auto' : width}
-            height={height}
-            className={logoClasses.root.concat(className ? ` ${className}` : '')}
-            sx={{
-              flexShrink: 0,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 1.25,
-              verticalAlign: 'middle',
-              ...sx,
-            }}
-          />
-        }
-      >
         <Box
-          ref={ref}
-          component={RouterLink}
-          href={href}
+          width={width}
+          height={height}
           className={logoClasses.root.concat(className ? ` ${className}` : '')}
-          aria-label={CONFIG.site.name || 'tihd.tv Admin'}
           sx={{
             flexShrink: 0,
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 1.25,
-            height,
-            textDecoration: 'none',
             verticalAlign: 'middle',
-            ...(disableLink && { pointerEvents: 'none' }),
             ...sx,
           }}
-          {...other}
-        >
-          {media}
-          {showName && (
-            <Typography
-              component="span"
-              variant="subtitle1"
-              sx={{
-                fontWeight: 700,
-                letterSpacing: '-0.02em',
-                color: 'text.primary',
-                lineHeight: 1,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              tihd.tv
-            </Typography>
-          )}
-        </Box>
+        />
+      }
+    >
+      <Box
+        ref={ref}
+        component={RouterLink}
+        href={href}
+        className={logoClasses.root.concat(className ? ` ${className}` : '')}
+        aria-label={CONFIG.site.name || 'tihd.tv Admin'}
+        sx={{
+          flexShrink: 0,
+          display: 'inline-flex',
+          alignItems: 'center',
+          height,
+          textDecoration: 'none',
+          verticalAlign: 'middle',
+          ...(disableLink && { pointerEvents: 'none' }),
+          ...sx,
+        }}
+        {...other}
+      >
+        {media}
+      </Box>
       </NoSsr>
     );
   }

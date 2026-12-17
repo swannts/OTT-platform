@@ -97,15 +97,15 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
 
   return (
     <Card variant="outlined" sx={{ mb: 2 }}>
-      <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: open ? 2 : 0 }}>
-          <Box>
-            <Typography variant="subtitle1">{meta.title}</Typography>
+      <CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1.25} sx={{ mb: open ? 2 : 0 }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="subtitle1" sx={{ lineHeight: 1.3 }}>{meta.title}</Typography>
             <Typography variant="caption" color="text.secondary">
               Asia/Dhaka · Live database telemetry
             </Typography>
           </Box>
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1} sx={{ '& .MuiButton-root': { flex: { xs: '1 1 130px', sm: 'initial' }, whiteSpace: 'nowrap' } }}>
             <Button
               size="small"
               variant="outlined"
@@ -152,7 +152,7 @@ export function SectionAnalyticsSummary({ domain, defaultOpen = true }) {
               {kpis.length > 0 && (
                 <Grid container spacing={2}>
                   {kpis.map((kpi, idx) => (
-                    <Grid key={kpi.label} xs={12} sm={6} md={3} sx={{ display: 'flex' }}>
+                    <Grid key={kpi.label} xs={6} sm={6} md={3} sx={{ display: 'flex', minWidth: 0 }}>
                       <AnalyticsKpiCard
                         title={kpi.label}
                         value={formatKpiValue(kpi)}

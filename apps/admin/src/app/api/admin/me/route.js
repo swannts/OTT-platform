@@ -4,6 +4,10 @@ import { isAdminShowcaseMode, SHOWCASE_ADMIN_USER } from 'src/lib/showcase-admin
 
 export async function GET() {
   if (isAdminShowcaseMode()) {
+    const cookieStore = await cookies();
+    if (!cookieStore.get(TOKEN_COOKIE)?.value) {
+      return Response.json({ message: 'Unauthenticated.' }, { status: 401 });
+    }
     return Response.json({ user: SHOWCASE_ADMIN_USER });
   }
   try {
