@@ -87,13 +87,13 @@ export function AnalyticsKpiCard({
   const valueText = String(value ?? 'Unavailable');
   const valueLen = valueText.length;
   const adaptiveFontSize =
-    valueLen > 18
-      ? { xs: '0.9rem', sm: '1.05rem', lg: '1.15rem' }
-      : valueLen > 14
-        ? { xs: '0.95rem', sm: '1.18rem', lg: '1.32rem' }
-        : valueLen > 10
-          ? { xs: '1.05rem', sm: '1.35rem', lg: '1.55rem' }
-          : { xs: '1.15rem', sm: '1.75rem', lg: '2rem' };
+    valueLen > 16
+      ? { xs: '0.85rem', sm: '0.95rem', lg: '1.0rem' }
+      : valueLen > 12
+        ? { xs: '0.9rem', sm: '1.02rem', lg: '1.1rem' }
+        : valueLen > 8
+          ? { xs: '0.95rem', sm: '1.1rem', lg: '1.22rem' }
+          : { xs: '1.05rem', sm: '1.3rem', lg: '1.45rem' };
 
   return (
     <Card
