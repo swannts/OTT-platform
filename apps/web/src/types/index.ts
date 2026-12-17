@@ -69,6 +69,7 @@ export interface MediaItem {
   has_content_access?: boolean;
   video_upload_type?: string;
   video_url_input?: string;
+  trailer_url?: string;
 }
 
 export interface VideoQuality {
