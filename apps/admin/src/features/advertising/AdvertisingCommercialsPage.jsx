@@ -4,6 +4,7 @@ import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { fMinorCurrency } from 'src/utils/format-number';
 import { useUrlTabs } from 'src/hooks/use-url-tabs';
 import {
   Alert,
@@ -152,13 +153,13 @@ export function AdvertisingCommercialsPage() {
                 <Typography variant="h6" sx={{ mb: 1 }}>Display Campaigns</Typography>
                 <TableContainer>
                   <Table size="small">
-                    <TableHead><TableRow><TableCell>Campaign</TableCell><TableCell>Format</TableCell><TableCell>Budget (minor)</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                    <TableHead><TableRow><TableCell>Campaign</TableCell><TableCell>Format</TableCell><TableCell>Budget</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                     <TableBody>
                       {(data?.display_campaigns || []).map((c) => (
                         <TableRow key={c.id}>
                           <TableCell>{c.name}</TableCell>
                           <TableCell>{c.format}</TableCell>
-                          <TableCell>{c.budget_minor} {c.currency}</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{fMinorCurrency(c.budget_minor, c.currency)}</TableCell>
                           <TableCell><StatusChip status={c.status} /></TableCell>
                           <TableCell><RowActionsMenu>
                             <Stack direction="row" spacing={1}>
@@ -192,12 +193,12 @@ export function AdvertisingCommercialsPage() {
                 <Typography variant="h6" sx={{ mb: 1 }}>Advertisement Invoices</Typography>
                 <TableContainer>
                   <Table size="small">
-                    <TableHead><TableRow><TableCell>Invoice #</TableCell><TableCell>Amount (minor)</TableCell><TableCell>Verified Evidence</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+                    <TableHead><TableRow><TableCell>Invoice #</TableCell><TableCell>Amount</TableCell><TableCell>Verified Evidence</TableCell><TableCell>Status</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
                     <TableBody>
                       {(data?.invoices || []).map((inv) => (
                         <TableRow key={inv.id}>
                           <TableCell>{inv.invoice_number}</TableCell>
-                          <TableCell>{inv.amount_minor} {inv.currency}</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{fMinorCurrency(inv.amount_minor, inv.currency)}</TableCell>
                           <TableCell>{inv.verified_impressions ?? 0} imp · {inv.verified_clicks ?? 0} clk · {inv.verified_completions ?? 0} cmp</TableCell>
                           <TableCell><StatusChip status={inv.status} /></TableCell>
                           <TableCell><RowActionsMenu>

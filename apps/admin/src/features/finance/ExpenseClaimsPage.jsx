@@ -4,6 +4,7 @@ import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { fMinorCurrency } from 'src/utils/format-number';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -201,7 +202,7 @@ export function ExpenseClaimsPage() {
               claims.map((claim) => <TableRow key={claim.id} hover>
                 <TableCell>{claim.supplier_name}<Typography display="block" variant="caption" color="text.secondary">{claim.supplier_invoice_number}</Typography></TableCell>
                 <TableCell>{claim.category.replaceAll('_', ' ')}</TableCell><TableCell sx={{ maxWidth: 260 }}>{claim.description}<Typography display="block" variant="caption" color="text.secondary">Evidence: {claim.evidence_reference}</Typography></TableCell>
-                <TableCell>{claim.amount_minor} {claim.currency}</TableCell><TableCell>{dateText(claim.incurred_on)}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>{fMinorCurrency(claim.amount_minor, claim.currency)}</TableCell><TableCell>{dateText(claim.incurred_on)}</TableCell>
                 <TableCell><StatusChip status={claim.status} />{claim.decision_reason && <Typography display="block" variant="caption">{claim.decision_reason}</Typography>}</TableCell>
                 <TableCell>{[claim.submitter_first_name, claim.submitter_last_name].filter(Boolean).join(' ') || claim.submitter_email || `Staff ${claim.submitted_by}`}</TableCell>
                 <TableCell>{[claim.reviewer_first_name, claim.reviewer_last_name].filter(Boolean).join(' ') || claim.reviewer_email || '—'}</TableCell>

@@ -95,3 +95,20 @@ export function fData(inputValue) {
 
   return fm;
 }
+
+// ----------------------------------------------------------------------
+
+const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW', 'VND']);
+
+export function fMinorCurrency(minorValue, currency = 'BDT') {
+  const numeric = Number(minorValue ?? 0);
+  const code = String(currency || 'BDT').toUpperCase();
+  const divisor = ZERO_DECIMAL_CURRENCIES.has(code) ? 1 : 100;
+  const major = Number.isFinite(numeric) ? numeric / divisor : 0;
+  const decimals = ZERO_DECIMAL_CURRENCIES.has(code) ? 0 : 2;
+  const formatted = major.toLocaleString('en-BD', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return `${formatted} ${code}`;
+}

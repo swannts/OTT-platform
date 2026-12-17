@@ -4,6 +4,7 @@ import { z as zod } from 'zod';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { fMinorCurrency } from 'src/utils/format-number';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -141,7 +142,7 @@ export function BudgetsPage() {
           ) : (
             rows.map((row) => <TableRow key={row.id} hover>
               <TableCell>{row.period}<Typography display="block" variant="caption" color="text.secondary">{row.category.replaceAll('_', ' ')}</Typography></TableCell>
-              <TableCell>{row.currency}</TableCell><TableCell>v{row.revision}</TableCell><TableCell>{row.amount_minor}</TableCell>
+              <TableCell>{row.currency}</TableCell><TableCell>v{row.revision}</TableCell><TableCell sx={{ whiteSpace: 'nowrap' }}>{fMinorCurrency(row.amount_minor, row.currency)}</TableCell>
               <TableCell>{row.approved_claims_minor}</TableCell><TableCell>{row.pending_claims_minor}</TableCell>
               <TableCell><StatusChip status={row.status} />{row.decision_reason && <Typography display="block" variant="caption">{row.decision_reason}</Typography>}</TableCell>
               <TableCell>{row.submitter_name || `Staff ${row.submitted_by}`}</TableCell>
