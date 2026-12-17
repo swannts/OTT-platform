@@ -30,7 +30,6 @@ import {
   updateContentSuitabilityCriterion,
 } from 'src/store/slices/rbacSlice';
 import { RbacPageHeader } from './RbacPageHeader';
-import { RowActionsMenu } from 'src/components/row-actions-menu';
 
 const initialForm = { code: '', label: '', label_bn: '', guidance: '', sort_order: 90, reason: '' };
 
@@ -182,7 +181,7 @@ export function ContentSuitabilityPage() {
           </Form>
         </Card>
         <Card>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 2, pt: 1 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 2.5, py: 2 }}>
             <Typography variant="h6">Configured criteria</Typography>
             <Form methods={filterMethods} onSubmit={(event) => event.preventDefault()}>
               <Field.Switch
@@ -200,8 +199,16 @@ export function ContentSuitabilityPage() {
             </Form>
           </Stack>
           <TableContainer>
-            <Table>
-              <TableHead><TableRow><TableCell>Criterion</TableCell><TableCell>Guidance</TableCell><TableCell>Order</TableCell><TableCell>Status</TableCell><TableCell>Change</TableCell></TableRow></TableHead>
+            <Table sx={{ '& td': { verticalAlign: 'top', py: 2 } }}>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ minWidth: 260 }}>Criterion</TableCell>
+                  <TableCell sx={{ minWidth: 320 }}>Guidance</TableCell>
+                  <TableCell sx={{ width: 100 }}>Order</TableCell>
+                  <TableCell sx={{ width: 150 }}>Status</TableCell>
+                  <TableCell sx={{ minWidth: 270 }}>Change &amp; Save</TableCell>
+                </TableRow>
+              </TableHead>
               <TableBody>{rows.map((row) => <CriterionRow key={row.id} row={row} busy={busy} onSave={(changes, why) => save(() => dispatch(updateContentSuitabilityCriterion({ id: row.id, data: { ...changes, reason: why } })).unwrap())} />)}
                 {!rows.length && <TableRow><TableCell colSpan={5} align="center">No criteria found.</TableCell></TableRow>}
               </TableBody>
@@ -255,12 +262,61 @@ function CriterionRow({ row, busy, onSave }) {
 
   return (
     <FormProvider {...rowMethods}>
-      <TableRow>
-        <TableCell sx={{ minWidth: 240 }}><Stack spacing={1}><Typography variant="caption" color="text.secondary">{row.code}</Typography><Field.Text name="label" size="small" label="Label (English)" /><Field.Text name="label_bn" size="small" label="Label (Bangla)" /></Stack></TableCell>
-        <TableCell sx={{ minWidth: 320 }}><Field.Text name="guidance" size="small" label="Guidance" /></TableCell>
-        <TableCell><Field.Text name="sort_order" size="small" type="number" fullWidth={false} sx={{ width: 90 }} /></TableCell>
-        <TableCell><StatusChip status={watchedEnabled ? 'active' : 'disabled'} /><Field.Switch name="enabled" label="" slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }} /></TableCell>
-        <TableCell sx={{ minWidth: 250 }}><RowActionsMenu><Stack spacing={1}><Field.Text name="reason" size="small" label="Change reason" /><ActionButton action="update" disabled={busy || (watchedRowReason || '').trim().length < 8} onClick={handleSave}>Save</ActionButton></Stack></RowActionsMenu></TableCell>
+      <TableRow hover>
+        <TableCell sx={{ minWidth: 260 }}>
+          <Stack spacing={1.25}>
+            <Typography
+              variant="caption"
+              sx={{
+                fontFamily: 'monospace',
+                fontWeight: 600,
+                color: 'text.secondary',
+                bgcolor: 'action.hover',
+                px: 1,
+                py: 0.25,
+                borderRadius: 1,
+                width: 'fit-content',
+              }}
+            >
+              {row.code}
+            </Typography>
+            <Field.Text name="label" size="small" label="Label (English)" />
+            <Field.Text name="label_bn" size="small" label="Label (Bangla)" />
+          </Stack>
+        </TableCell>
+        <TableCell sx={{ minWidth: 320 }}>
+          <Field.Text name="guidance" size="small" label="Guidance" multiline minRows={2} maxRows={4} />
+        </TableCell>
+        <TableCell sx={{ width: 100 }}>
+          <Field.Text name="sort_order" size="small" type="number" label="Order" fullWidth={false} sx={{ width: 84 }} />
+        </TableCell>
+        <TableCell sx={{ width: 150 }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 0.5 }}>
+            <StatusChip status={watchedEnabled ? 'active' : 'disabled'} />
+            <Field.Switch name="enabled" label="" sx={{ m: 0 }} slotProps={{ switch: { size: 'small', inputProps: { 'aria-label': `Enable ${row.label}` } } }} />
+          </Stack>
+        </TableCell>
+        <TableCell sx={{ minWidth: 270 }}>
+          <Stack spacing={1}>
+            <Field.Text
+              name="reason"
+              size="small"
+              label="Change reason"
+              placeholder="Min 8 characters..."
+            />
+            <Stack direction="row" justifyContent="flex-end">
+              <ActionButton
+                action="update"
+                size="small"
+                variant="contained"
+                disabled={busy || (watchedRowReason || '').trim().length < 8}
+                onClick={handleSave}
+              >
+                Save
+              </ActionButton>
+            </Stack>
+          </Stack>
+        </TableCell>
       </TableRow>
     </FormProvider>
   );
