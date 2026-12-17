@@ -4,10 +4,9 @@ import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { Lock, Mail, ArrowRight, Eye, EyeOff, Crown, UserCheck } from 'lucide-react';
+import { Lock, Mail, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import Logo from '@/components/layout/Logo';
 import { useLocaleText } from '@/providers';
-import { isShowcaseMode } from '@/lib/showcase-data';
 
 function safeInternalRedirect(candidate: string, origin: string): string {
   try {
@@ -48,21 +47,6 @@ function LoginFormContent() {
       router.replace(safeInternalRedirect(redirect, window.location.origin));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Invalid email or password.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleDemoLogin = async (demoEmail: string, demoPassword: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setError(null);
-    setIsSubmitting(true);
-    try {
-      await login({ email: demoEmail, password: demoPassword });
-      router.replace(safeInternalRedirect(redirect, window.location.origin));
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setIsSubmitting(false);
     }
@@ -139,37 +123,6 @@ function LoginFormContent() {
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
-
-        {isShowcaseMode() && (
-          <div className="pt-4 border-t border-white/[0.08] space-y-2.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#A7ADB8] text-center">
-              {tr('Quick Demo Account Setup')}
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => handleDemoLogin('demo.subscriber@tihd.tv', 'Showcase123!')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#E5B45F]/45 bg-[#E5B45F]/15 hover:bg-[#E5B45F]/25 text-[#E5B45F] text-xs font-bold transition-colors cursor-pointer"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span>{tr('VIP Subscriber')}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => handleDemoLogin('free.viewer@tihd.tv', 'Showcase123!')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-white/[0.12] bg-[#171B20] hover:bg-[#20252C] text-[#F5F5F5] text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <UserCheck className="w-3.5 h-3.5" />
-                <span>{tr('Free Viewer')}</span>
-              </button>
-            </div>
-            <p className="text-[11px] text-[#777F89] text-center">
-              demo.subscriber@tihd.tv · free.viewer@tihd.tv
-            </p>
-          </div>
-        )}
 
         <div className="text-center text-xs text-[#A7ADB8] pt-1">
           {tr("Don't have an account?")}{' '}

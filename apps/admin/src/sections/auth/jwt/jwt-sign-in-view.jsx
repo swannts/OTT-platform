@@ -25,7 +25,6 @@ import { Form, Field } from 'src/components/hook-form';
 import axios from 'src/utils/axios';
 import { useAuthContext } from 'src/auth/hooks';
 import { signInWithPassword } from 'src/auth/context/jwt';
-import { isAdminShowcaseMode } from 'src/lib/showcase-admin-data';
 
 // ----------------------------------------------------------------------
 
@@ -54,11 +53,8 @@ export function JwtSignInView() {
   const [mfaSubmitting, setMfaSubmitting] = useState(false);
 
   const password = useBoolean();
-  const isShowcase = isAdminShowcaseMode();
 
-  const defaultValues = isShowcase
-    ? { email: 'admin@tihd.tv', password: 'ShowcaseAdmin123!' }
-    : { email: '', password: '' };
+  const defaultValues = { email: '', password: '' };
 
   const methods = useForm({
     resolver: zodResolver(SignInSchema),
@@ -112,12 +108,6 @@ export function JwtSignInView() {
       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
         Sign in with an authorized OTT administrator account.
       </Typography>
-
-      {isShowcase && (
-        <Alert severity="info" sx={{ mt: 1 }}>
-          Demo showcase credentials prefilled — click Sign in to continue.
-        </Alert>
-      )}
     </Stack>
   );
 

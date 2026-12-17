@@ -1,5 +1,4 @@
 import { backendRequest, rejectCrossOriginMutation } from '../_backend';
-import { getShowcaseAdminResponse, isAdminShowcaseMode } from 'src/lib/showcase-admin-data';
 
 async function proxy(request, context) {
   const originError = rejectCrossOriginMutation(request);
@@ -7,10 +6,6 @@ async function proxy(request, context) {
 
   const { segments } = await context.params;
   const path = `/api/admin/${segments.map(encodeURIComponent).join('/')}${new URL(request.url).search}`;
-
-  if (isAdminShowcaseMode()) {
-    return Response.json(getShowcaseAdminResponse(path, request.method));
-  }
 
   try {
     const options = { method: request.method };

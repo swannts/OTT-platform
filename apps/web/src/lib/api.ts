@@ -38,7 +38,6 @@ import {
 } from '@/types';
 import axios from 'axios';
 import { apiHttpClient, ApiRequestError, sessionHttpClient } from '@/lib/http/api-client';
-import { getShowcaseResponse, isShowcaseMode } from '@/lib/showcase-data';
 
 interface ApiRequestOptions {
   method?: string;
@@ -185,10 +184,6 @@ class ApiClient {
   }
 
   private async request<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
-    if (isShowcaseMode()) {
-      return getShowcaseResponse(endpoint, options) as T;
-    }
-
     const token = this.getToken();
     const locale = options.locale ?? this.getLocale();
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
