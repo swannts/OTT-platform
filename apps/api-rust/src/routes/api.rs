@@ -26,7 +26,7 @@ pub fn routes(route: &mut Router) {
 
     route.get("/version", async || {
         Json(serde_json::json!({
-            "service": "customer-api-rust",
+            "service": "api-rust",
             "framework": laravel::VERSION,
         }))
     });

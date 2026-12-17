@@ -114,10 +114,10 @@ base uses the Rust host port. The admin BFF continues to use the PHP API.
 Run it with the existing project stack:
 
 ```sh
-docker compose up -d --build customer-api-rust
+docker compose up -d --build api-rust
 ```
 
-For production, build the Rust image with the `customer-api-rust-image` target
+For production, build the Rust image with the `api-rust-image` target
 in `compose.production-build.yaml`, then deploy `compose.production.yaml`.
 Configure `CUSTOMER_API_RUST_DATABASE_URL` and
 `CUSTOMER_API_RUST_WRITE_DATABASE_URL` in the protected environment. The public

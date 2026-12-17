@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const checks = [
   ['web', process.execPath, '--test', 'tests/customer-api.test.mjs'],
   ['web', process.execPath, 'node_modules/typescript/bin/tsc', '--noEmit'],
-  ['customer-api-rust', 'cargo', 'test', '--locked'],
+  ['api-rust', 'cargo', 'test', '--locked'],
   ['mobile', 'flutter', 'analyze'],
   ['mobile', 'flutter', 'test'],
   ['api', 'php', '-l', 'app/Services/AdminAnalyticsService.php'],

@@ -25,9 +25,9 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set the public HTTPS API URL before building the customer website}
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
 
-  customer-api-rust-image:
-    image: ${CUSTOMER_API_RUST_BUILD_IMAGE:-ott-customer-api-rust:production}
+  api-rust-image:
+    image: ${API_RUST_BUILD_IMAGE:-ott-api-rust:production}
     build:
-      context: ./apps/customer-api-rust
+      context: ./apps/api-rust
       dockerfile: Dockerfile
       target: runtime

@@ -133,8 +133,8 @@ services:
       retries: 5
       start_period: 30s
 
-  customer-api-rust:
-    image: ${CUSTOMER_API_RUST_IMAGE:-ott-customer-api-rust:production}
+  api-rust:
+    image: ${API_RUST_IMAGE:-ott-api-rust:production}
     restart: unless-stopped
     init: true
     ports:
@@ -270,12 +270,12 @@ services:
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
-      customer-api-rust:
+      api-rust:
         condition: service_healthy
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
-      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://customer-api-rust:8000/api}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api-rust:8000/api}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.example.com/api}
       NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
       NEXT_PUBLIC_SITE_URL: ${FRONTEND_URL:-https://watch.example.com}

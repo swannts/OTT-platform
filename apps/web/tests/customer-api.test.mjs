@@ -54,7 +54,7 @@ test('only last tab releases shared server session', async t => {
 
 const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 const routes = ['commerce', 'billing', 'playback'].map(name =>
-  read('customer-api-rust/src/modules/' + name + '/routes.rs')).join('\n').replace(/\s/g, '');
+  read('api-rust/src/modules/' + name + '/routes.rs')).join('\n').replace(/\s/g, '');
 const web = read('web/src/lib/api.ts');
 const mobile = read('mobile/lib/network/core_api.dart');
 const endpoints = read('mobile/lib/utils/api_end_points.dart');
@@ -134,7 +134,7 @@ test('empty and rejected verification responses cannot mark a purchase as paid',
 
 test('every Flutter endpoint constant has a matching Rust route or dynamic prefix', async () => {
   const { readdirSync } = await import('node:fs');
-  const base = new URL('../../customer-api-rust/src/modules/', import.meta.url);
+  const base = new URL('../../api-rust/src/modules/', import.meta.url);
   const rustPaths = readdirSync(base, { recursive: true })
     .filter(file => file.endsWith('routes.rs'))
     .flatMap(file => Array.from(readFileSync(new URL(file, base), 'utf8')

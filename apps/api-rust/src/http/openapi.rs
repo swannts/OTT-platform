@@ -1887,7 +1887,7 @@ pub async fn document() -> Json<Value> {
                         "200": json_response("Service metadata.", json!({
                             "type": "object",
                             "properties": {
-                                "service": { "type": "string", "example": "customer-api-rust" },
+                                "service": { "type": "string", "example": "api-rust" },
                                 "framework": { "type": "string" }
                             }
                         }))

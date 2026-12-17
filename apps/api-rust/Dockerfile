@@ -16,12 +16,12 @@ FROM debian:trixie-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --home-dir /app --create-home customer-api
+    && useradd --system --uid 10001 --home-dir /app --create-home api-rust
 
 WORKDIR /app
-COPY --from=builder --chown=customer-api:customer-api /app/target/release/customer-api-rust /app/customer-api-rust
-COPY docker/entrypoint.sh /usr/local/bin/customer-api-entrypoint
-RUN chmod 0755 /usr/local/bin/customer-api-entrypoint
+COPY --from=builder --chown=api-rust:api-rust /app/target/release/api-rust /app/api-rust
+COPY docker/entrypoint.sh /usr/local/bin/api-rust-entrypoint
+RUN chmod 0755 /usr/local/bin/api-rust-entrypoint
 EXPOSE 8000
-ENTRYPOINT ["/usr/local/bin/customer-api-entrypoint"]
-CMD ["/app/customer-api-rust"]
+ENTRYPOINT ["/usr/local/bin/api-rust-entrypoint"]
+CMD ["/app/api-rust"]
