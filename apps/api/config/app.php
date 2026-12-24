@@ -21,6 +21,8 @@ return [
 
     'name' => env('APP_NAME', 'OTT Platform'),
 
+    'brand_name' => env('APP_BRAND_NAME', env('APP_NAME')),
+
     'admin_bootstrap' => [
         'email' => env('ADMIN_BOOTSTRAP_EMAIL'),
         'password' => env('ADMIN_BOOTSTRAP_PASSWORD'),
@@ -68,8 +70,13 @@ return [
 
     'url' => env('APP_URL', 'http://localhost-starter.local'),
 
+    'canonical_url' => env('APP_CANONICAL_URL', env('FRONTEND_URL')),
+
     // Explicit opt-in for the loopback-only production Compose smoke test.
     'allow_insecure_local_http' => env('APP_ALLOW_INSECURE_LOCAL_HTTP', false),
+
+    // Comma-separated trusted reverse proxy IPs/CIDRs, or '*' for all proxies.
+    'trusted_proxies' => env('TRUSTED_PROXIES'),
 
     'mix_url' => env('MIX_ASSET_URL', null),
 

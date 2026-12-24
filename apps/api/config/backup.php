@@ -4,7 +4,7 @@ $backupDisks = array_values(array_filter(array_map(
     static fn (string $disk): string => trim($disk),
     explode(',', (string) env('BACKUP_DISKS', 'local'))
 )));
-$backupNotificationEmail = trim((string) env('BACKUP_NOTIFICATION_EMAIL', ''));
+$backupNotificationEmail = trim((string) env('BACKUP_NOTIFICATION_EMAIL', env('MAIL_FROM_ADDRESS', '')));
 $backupNotificationChannels = $backupNotificationEmail !== '' ? ['mail'] : [];
 
 return [
@@ -188,8 +188,8 @@ return [
             'to' => $backupNotificationEmail !== '' ? $backupNotificationEmail : 'backup@example.invalid',
 
             'from' => [
-                'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
-                'name' => env('MAIL_FROM_NAME', 'Example'),
+                'address' => env('MAIL_FROM_ADDRESS'),
+                'name' => env('MAIL_FROM_NAME', env('APP_BRAND_NAME', env('APP_NAME'))),
             ],
         ],
 
