@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:country_picker/country_picker.dart';
 import 'package:swann_ott/generated/assets.dart';
 
-const APP_NAME = 'Swann';
+const _appBrandName = String.fromEnvironment('APP_BRAND_NAME');
+const _appName = String.fromEnvironment('APP_NAME');
+const APP_NAME = _appBrandName != '' ? _appBrandName : _appName;
 const APP_MINI_LOGO_URL = Assets.assetsAppMiniLogo;
 const APP_LOGO_URL = Assets.assetsAppLoader;
 const APP_FONT_FAMILY = 'Roboto';
@@ -26,7 +28,7 @@ const API_VERSION = 3;
 const bool CONSUMPTION_ONLY_MODE = true;
 
 ///DO NOT ADD SLASH HERE
-String DOMAIN_URL = const String.fromEnvironment('DOMAIN_URL', defaultValue: "YOUR_DOMAIN_URL");
+String DOMAIN_URL = const String.fromEnvironment('DOMAIN_URL', defaultValue: '');
 
 /// Optional API-only override for deployments where the customer API is hosted
 /// separately from media, account links, and other assets on DOMAIN_URL.
@@ -49,8 +51,8 @@ String get BASE_URL {
   return apiUrl.endsWith('/') ? apiUrl : '$apiUrl/';
 }
 
-const APP_APPSTORE_URL = '';
-const APP_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.swann.ott';
+const APP_APPSTORE_URL = String.fromEnvironment('APP_APPSTORE_URL', defaultValue: '');
+const APP_PLAY_STORE_URL = String.fromEnvironment('APP_PLAY_STORE_URL', defaultValue: '');
 
 ///LOCAL VIDEO TYPE URL
 String get LOCAL_VIDEO_DOMAIN_URL => '$DOMAIN_URL/storage/swann-laravel/';
@@ -59,7 +61,9 @@ String get LOCAL_VIDEO_DOMAIN_URL => '$DOMAIN_URL/storage/swann-laravel/';
 // - Find press ctrl+F and look for "client_type": 3
 // "client_id" in same object has be pasted here
 
-String get FIREBASE_CLIENT_ID => Platform.isAndroid ? 'YOUR_ANDROID_FIREBASE_CLIENT_ID' : 'YOUR_IOS_FIREBASE_CLIENT_ID';
+String get FIREBASE_CLIENT_ID => Platform.isAndroid
+    ? const String.fromEnvironment('ANDROID_FIREBASE_CLIENT_ID')
+    : const String.fromEnvironment('IOS_FIREBASE_CLIENT_ID');
 
 //region RazorPay
 const String commonSupportedCurrency = 'BDT';
@@ -76,12 +80,12 @@ const String payPalSupportedCurrency = 'USD';
 //ADs
 //Live keys
 // //Android
-const INTERSTITIAL_AD_ID = "YOUR_ANDROID_INTERSTITIAL_AD_ID";
-const BANNER_AD_ID = "YOUR_ANDROID_BANNER_AD_ID";
+const INTERSTITIAL_AD_ID = String.fromEnvironment('ANDROID_INTERSTITIAL_AD_ID', defaultValue: '');
+const BANNER_AD_ID = String.fromEnvironment('ANDROID_BANNER_AD_ID', defaultValue: '');
 
 // //IOS
-const IOS_INTERSTITIAL_AD_ID = "YOUR_IOS_INTERSTITIAL_AD_ID";
-const IOS_BANNER_AD_ID = "YOUR_IOS_BANNER_AD_ID";
+const IOS_INTERSTITIAL_AD_ID = String.fromEnvironment('IOS_INTERSTITIAL_AD_ID', defaultValue: '');
+const IOS_BANNER_AD_ID = String.fromEnvironment('IOS_BANNER_AD_ID', defaultValue: '');
 
 
 //region defaultCountry
