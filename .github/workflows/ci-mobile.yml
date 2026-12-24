@@ -1,7 +1,16 @@
 name: CI - Mobile (Flutter)
 
-# Automatic triggers disabled for now; run manually via Actions -> Run workflow when ready.
 on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/ci-mobile.yml'
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/ci-mobile.yml'
   workflow_dispatch:
 
 concurrency:

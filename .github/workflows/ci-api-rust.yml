@@ -1,0 +1,52 @@
+name: CI - API (Rust)
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'apps/api-rust/**'
+      - '.github/workflows/ci-api-rust.yml'
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'apps/api-rust/**'
+      - '.github/workflows/ci-api-rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api-rust
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      DB_CONNECTION: mysql
+      DATABASE_URL: mysql://customer_readonly:unused@127.0.0.1:3306/ott
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/api-rust
+          cache-on-failure: true
+
+      - name: Run cargo tests
+        run: cargo test --locked

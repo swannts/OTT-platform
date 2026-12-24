@@ -21,11 +21,20 @@ class SecurityHeaders
 
         // Force HTTPS in production (A02). Local production-mode Compose
         // smoke tests may opt out only for loopback or the local API service.
+        // Always exempt container healthchecks and internal Docker service traffic.
         $localHosts = ['localhost', '127.0.0.1', '::1', 'api'];
         $isLocalRequest = in_array($request->getHost(), $localHosts, true);
         $allowInsecureLocalHttp = (bool) config('app.allow_insecure_local_http') && $isLocalRequest;
+        $isHealthCheck = $request->is('up');
+        $isInternalApiService = $request->getHost() === 'api';
 
-        if (App::environment('production') && ! $request->secure() && ! $allowInsecureLocalHttp) {
+        if (
+            App::environment('production')
+            && ! $request->secure()
+            && ! $allowInsecureLocalHttp
+            && ! $isHealthCheck
+            && ! $isInternalApiService
+        ) {
             return redirect()->secure($request->getRequestUri(), 301);
         }
 

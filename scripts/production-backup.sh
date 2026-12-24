@@ -5,7 +5,7 @@ umask 077
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 COMPOSE_ENV_FILE="${COMPOSE_ENV_FILE:-$ROOT_DIR/.env.production}"
-PRODUCTION_COMPOSE_FILE="${PRODUCTION_COMPOSE_FILE:-}"
+PRODUCTION_COMPOSE_FILE="${PRODUCTION_COMPOSE_FILE:-$ROOT_DIR/compose.production.yaml}"
 BACKUP_DIR="${BACKUP_DIR:-}"
 BACKUP_AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 
@@ -30,7 +30,7 @@ case "$BACKUP_DIR/" in
   "$ROOT_DIR/"|"$ROOT_DIR"/*) fail 'BACKUP_DIR must resolve outside the repository' ;;
 esac
 
-COMPOSE=(docker compose --project-name ott-prod --env-file "$COMPOSE_ENV_FILE" -f "$ROOT_DIR/compose.yaml" -f "$PRODUCTION_COMPOSE_FILE")
+COMPOSE=(docker compose --project-name ott-prod --env-file "$COMPOSE_ENV_FILE" -f "$PRODUCTION_COMPOSE_FILE")
 TIMESTAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
 STAGE_DIR="$(mktemp -d "$BACKUP_DIR/.ott-backup-${TIMESTAMP}.XXXXXX")"
 FINAL_ARCHIVE="$BACKUP_DIR/ott-backup-${TIMESTAMP}.tar"

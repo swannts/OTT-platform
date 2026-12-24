@@ -1,12 +1,6 @@
 #!/bin/bash
 set -e
 
-# Ensure .env exists
-if [ ! -f ".env" ] && [ -f ".env.example" ]; then
-    echo "Creating .env from .env.example..."
-    cp .env.example .env
-fi
-
 # Ensure storage and bootstrap directories exist with write permissions
 mkdir -p storage/framework/cache/data \
          storage/framework/sessions \
@@ -15,7 +9,8 @@ mkdir -p storage/framework/cache/data \
          bootstrap/cache \
          storage/app/public
 
-chmod -R 777 storage bootstrap/cache 2>/dev/null || true
+chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
+chmod -R ug+rwX storage bootstrap/cache 2>/dev/null || true
 
 # Check if vendor directory is present
 if [ ! -f "vendor/autoload.php" ]; then

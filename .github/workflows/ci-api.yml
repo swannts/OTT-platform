@@ -1,7 +1,18 @@
 name: CI - API (Laravel)
 
-# Automatic triggers disabled for now; run manually via Actions -> Run workflow when ready.
 on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'apps/api/**'
+      - '.env.example'
+      - '.github/workflows/ci-api.yml'
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'apps/api/**'
+      - '.env.example'
+      - '.github/workflows/ci-api.yml'
   workflow_dispatch:
 
 concurrency:
@@ -77,7 +88,7 @@ jobs:
 
       - name: Prepare test environment
         run: |
-          cp .env.example .env
+          cp ../../.env.example .env
           php artisan key:generate --ansi
 
       - name: Run PHPUnit test suite
