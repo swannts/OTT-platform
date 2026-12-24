@@ -141,7 +141,7 @@ mod tests {
                 description: Some("<p>Safe</p><script>alert(1)</script>".into()),
                 description_bn: Some("<p>নিরাপদ</p><img src=x onerror=alert(1)>".into()),
             },
-            "https://noorcinema.com/",
+            "https://app.test/",
         );
 
         let json = serde_json::to_value(detail).unwrap();
@@ -151,6 +151,6 @@ mod tests {
         assert_eq!(json["name_bn"], "গোপনীয়তা নীতি");
         assert_eq!(json["description"], "<p>Safe</p>");
         assert_eq!(json["description_bn"], "<p>নিরাপদ</p><img src=\"x\">");
-        assert_eq!(json["url"], "https://noorcinema.com/pages/privacy-policy");
+        assert_eq!(json["url"], "https://app.test/pages/privacy-policy");
     }
 }

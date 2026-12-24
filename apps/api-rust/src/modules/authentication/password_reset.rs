@@ -106,8 +106,17 @@ pub async fn send_link(config: Section<PasswordResetConfig>, request: Request) -
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("http://localhost:8000")
-        .trim_end_matches('/');
+        .map(str::to_owned)
+        .or_else(|| {
+            ["APP_URL", "FRONTEND_URL"].into_iter().find_map(|name| {
+                std::env::var(name)
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty())
+            })
+        })
+        .unwrap_or_default();
+    let base_url = base_url.trim_end_matches('/');
     let url = format!(
         "{base_url}/admin/reset-password/{}?email={}",
         plain_token,

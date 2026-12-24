@@ -136,6 +136,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "api-rust"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ammonia",
+ "argon2",
+ "base64 0.22.1",
+ "bcrypt",
+ "cbc",
+ "crc32fast",
+ "futures-util",
+ "hex",
+ "hmac",
+ "image",
+ "jiff 0.2.46",
+ "laravel-rust",
+ "mimalloc",
+ "rand 0.9.5",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -769,34 +797,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
 dependencies = [
  "cmov",
-]
-
-[[package]]
-name = "api-rust"
-version = "0.1.0"
-dependencies = [
- "aes",
- "ammonia",
- "argon2",
- "base64 0.22.1",
- "bcrypt",
- "cbc",
- "crc32fast",
- "futures-util",
- "hex",
- "hmac",
- "image",
- "jiff 0.2.46",
- "laravel-rust",
- "mimalloc",
- "rand 0.9.5",
- "regex",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "uuid",
 ]
 
 [[package]]

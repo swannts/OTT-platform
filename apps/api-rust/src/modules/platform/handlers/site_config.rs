@@ -81,12 +81,43 @@ const RUNTIME_SETTING_KEYS: [&str; 15] = [
     "app_name",
 ];
 
-const DEFAULT_BRAND_NAME: &str = "NOOR Islamic Cinema";
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn default_brand_name() -> String {
+    non_empty_env("APP_BRAND_NAME")
+        .or_else(|| non_empty_env("APP_NAME"))
+        .unwrap_or_default()
+}
+
+fn default_canonical_url() -> String {
+    non_empty_env("APP_CANONICAL_URL")
+        .or_else(|| non_empty_env("FRONTEND_URL"))
+        .map(|url| url.trim_end_matches('/').to_owned())
+        .unwrap_or_default()
+}
+
+fn default_seo_description() -> String {
+    if let Some(description) = non_empty_env("APP_SEO_DESCRIPTION") {
+        return description;
+    }
+    let brand = default_brand_name();
+    if brand.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures on {brand}."
+        )
+    }
+}
+
 const DEFAULT_SEO_TITLE: &str = "NOOR - Islamic Video Streaming & Live TV";
 const DEFAULT_SEO_KEYWORDS: &str =
     "Islamic movie,Halal cinema,Makkah live TV,Madinah live TV,Islamic streaming,NOOR Cinema";
-const DEFAULT_SEO_DESCRIPTION: &str = "Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures on NOOR Islamic Cinema.";
-const DEFAULT_CANONICAL_URL: &str = "https://noorcinema.com";
 
 #[derive(db::FromRow)]
 struct SettingRow {
@@ -531,9 +562,10 @@ fn build_branding(settings: &HashMap<String, Option<String>>) -> BrandingData {
             .and_then(strip_all_tags)
     };
 
+    let default_brand = default_brand_name();
     BrandingData {
-        platform_name: text("user_app_name").unwrap_or_else(|| DEFAULT_BRAND_NAME.into()),
-        business_name: text("app_name").unwrap_or_else(|| DEFAULT_BRAND_NAME.into()),
+        platform_name: text("user_app_name").unwrap_or_else(|| default_brand.clone()),
+        business_name: text("app_name").unwrap_or(default_brand),
         description: text("short_description"),
         support_email: valid_email(text("inquriy_email")),
         support_phone: text("helpline_number"),
@@ -581,14 +613,14 @@ fn build_default_seo_data(settings: &HashMap<String, Option<String>>) -> SeoData
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| DEFAULT_SEO_DESCRIPTION.into());
+        .unwrap_or_else(default_seo_description);
 
     SeoData {
         meta_title: Some(meta_title),
         meta_description: Some(meta_description),
         meta_keywords: parse_keywords(Some(DEFAULT_SEO_KEYWORDS)),
         seo_image: None,
-        canonical_url: Some(DEFAULT_CANONICAL_URL.into()),
+        canonical_url: Some(default_canonical_url()),
         google_site_verification: None,
     }
 }
@@ -599,7 +631,7 @@ mod tests {
 
     use super::{
         SeoRecord, append_legacy_app_settings, build_branding, build_default_seo_data, build_runtime_config,
-        build_seo_data,
+        build_seo_data, default_brand_name, default_canonical_url,
     };
 
     #[test]
@@ -611,8 +643,9 @@ mod tests {
 
         let branding = build_branding(&settings);
         let json = serde_json::to_value(branding).unwrap();
+        let expected_default = default_brand_name();
         assert_eq!(json["platform_name"], "NOOR");
-        assert_eq!(json["business_name"], "NOOR Islamic Cinema");
+        assert_eq!(json["business_name"].as_str(), Some(expected_default.as_str()));
         assert!(json["support_email"].is_null());
         assert_eq!(json["support_phone"], "+8801700000000");
     }
@@ -624,18 +657,23 @@ mod tests {
             short_description: Some("Islamic Cinema".into()),
             meta_keywords: Some("Islamic, Cinema, , Makkah ".into()),
             seo_image: Some("seo/banner.png".into()),
-            canonical_url: Some("https://noorcinema.com".into()),
+            canonical_url: Some("https://app.test".into()),
             google_site_verification: None,
         });
         assert_eq!(seo.meta_keywords, vec!["Islamic", "Cinema", "Makkah"]);
         assert!(seo.seo_image.is_none());
 
         let fallback = build_default_seo_data(&HashMap::new());
+        let expected_canonical = default_canonical_url();
         assert_eq!(
             fallback.meta_title.as_deref(),
             Some("NOOR - Islamic Video Streaming & Live TV")
         );
         assert_eq!(fallback.meta_keywords.len(), 6);
+        assert_eq!(
+            fallback.canonical_url.as_deref(),
+            Some(expected_canonical.as_str())
+        );
     }
 
     #[test]

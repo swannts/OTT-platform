@@ -361,10 +361,15 @@ async fn initiate_sslcommerz_checkout(
     )
     .await?;
 
-    let base_url = std::env::var("PHP_API_PUBLIC_URL")
-        .or_else(|_| std::env::var("PUBLIC_ASSET_BASE_URL"))
-        .or_else(|_| std::env::var("APP_URL"))
-        .unwrap_or_else(|_| "http://localhost:8000".to_owned());
+    let base_url = ["PHP_API_PUBLIC_URL", "PUBLIC_ASSET_BASE_URL", "APP_URL"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_default();
     let frontend = base_url.trim_end_matches('/');
     let full_name = [
         params.customer.first_name.as_deref(),

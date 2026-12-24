@@ -101,9 +101,15 @@ fn invoice_response(kind: &str, row: InvoiceRecord, amount_scale: f64) -> larave
     let path = directory.join(&filename);
     let pdf = render_invoice_pdf(&row, amount_scale);
     fs::write(&path, pdf).map_err(|_| laravel::Error::msg("Could not store invoice."))?;
-    let base_url = std::env::var("PUBLIC_ASSET_BASE_URL")
-        .or_else(|_| std::env::var("APP_URL"))
-        .unwrap_or_else(|_| "http://localhost:8000".to_owned());
+    let base_url = ["PUBLIC_ASSET_BASE_URL", "APP_URL"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_default();
     let url = format!("{}/storage/invoices/{filename}", base_url.trim_end_matches('/'));
     Ok(Json(json!({
         "status": true,
@@ -122,7 +128,7 @@ fn render_invoice_pdf(row: &InvoiceRecord, amount_scale: f64) -> Vec<u8> {
     let description = row.description.as_deref().unwrap_or("OTT subscription or rental");
     let created = row.created_at.as_deref().unwrap_or("-");
     let lines = [
-        "NOOR Islamic Cinema - Invoice".to_owned(),
+        invoice_title(),
         format!("Invoice: {}", row.id),
         format!("Description: {}", ascii(description)),
         format!("Amount: {currency} {:.2}", amount / amount_scale),
@@ -166,6 +172,23 @@ fn render_invoice_pdf(row: &InvoiceRecord, amount_scale: f64) -> Vec<u8> {
     output
 }
 
+fn invoice_title() -> String {
+    let brand = ["APP_BRAND_NAME", "APP_NAME"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_default();
+    if brand.is_empty() {
+        "Invoice".to_owned()
+    } else {
+        format!("{} - Invoice", ascii(&brand))
+    }
+}
+
 fn ascii(value: &str) -> String {
     value
         .chars()
@@ -189,7 +212,7 @@ fn error(status: StatusCode, message: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvoiceRecord, render_invoice_pdf};
+    use super::{InvoiceRecord, invoice_title, pdf_escape, render_invoice_pdf};
 
     #[test]
     fn renders_a_valid_pdf_document_with_escaped_customer_data() {
@@ -204,7 +227,9 @@ mod tests {
             1.0,
         );
         let content = String::from_utf8(pdf).expect("PDF syntax should be ASCII");
+        let expected_title = invoice_title();
         assert!(content.starts_with("%PDF-1.4"));
+        assert!(content.contains(&pdf_escape(&expected_title)));
         assert!(content.contains("Movie \\(Bangla\\)"));
         assert!(content.ends_with("%%EOF"));
     }
