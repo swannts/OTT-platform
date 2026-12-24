@@ -10,8 +10,8 @@ services:
     environment:
       MYSQL_DATABASE: ${DB_DATABASE:-swann}
       MYSQL_USER: ${DB_USERNAME:-ott_app}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-}}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the protected production environment}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the protected production environment}
     volumes:
       - mysql_data:/var/lib/mysql
     networks:
@@ -26,12 +26,15 @@ services:
   redis:
     image: ${REDIS_IMAGE:-redis:7-alpine}
     restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in the protected production environment}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the protected production environment}
     volumes:
       - redis_data:/data
     networks:
       - ott_internal
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -41,7 +44,7 @@ services:
     restart: unless-stopped
     environment:
       MEILI_ENV: production
-      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-${MEILISEARCH_KEY:-}}
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?Set MEILI_MASTER_KEY in the protected production environment}
     volumes:
       - meilisearch_data:/meili_data
     networks:
@@ -69,26 +72,29 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
-      APP_NAME: ${APP_NAME:-OTT Platform}
-      APP_KEY: ${APP_KEY:-}
+      APP_NAME: ${APP_NAME:?Set APP_NAME in the protected production environment}
+      APP_BRAND_NAME: ${APP_BRAND_NAME:?Set APP_BRAND_NAME in the protected production environment}
+      APP_CANONICAL_URL: ${APP_CANONICAL_URL:?Set APP_CANONICAL_URL in the protected production environment}
+      APP_KEY: ${APP_KEY:?Set APP_KEY in the protected production environment}
       APP_RELEASE_ID: ${APP_RELEASE_ID:-}
       APP_RELEASED_AT: ${APP_RELEASED_AT:-}
-      APP_URL: ${APP_URL:-https://api.example.com}
-      ADMIN_UI_URL: ${ADMIN_UI_URL:-https://admin.example.com}
-      FRONTEND_URL: ${FRONTEND_URL:-https://watch.example.com}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://admin.example.com,https://watch.example.com}
+      APP_URL: ${APP_URL:?Set APP_URL in the protected production environment}
+      ADMIN_UI_URL: ${ADMIN_UI_URL:?Set ADMIN_UI_URL in the protected production environment}
+      FRONTEND_URL: ${FRONTEND_URL:?Set FRONTEND_URL in the protected production environment}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in the protected production environment}
       SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
       PLAYBACK_GEO_COUNTRY_HEADER: ${PLAYBACK_GEO_COUNTRY_HEADER:-CF-IPCountry}
       PLAYBACK_GEO_TRUSTED_PROXY_CIDRS: ${PLAYBACK_GEO_TRUSTED_PROXY_CIDRS:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       DB_CONNECTION: mysql
       DB_HOST: mysql
       DB_PORT: 3306
       DB_DATABASE: ${DB_DATABASE:-swann}
       DB_USERNAME: ${DB_USERNAME:-ott_app}
-      DB_PASSWORD: ${DB_PASSWORD:-}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the protected production environment}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the protected production environment}
       QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
       MEDIA_QUEUE_CONNECTION: ${MEDIA_QUEUE_CONNECTION:-redis}
       QUEUE_RETRY_AFTER: ${QUEUE_RETRY_AFTER:-21660}
@@ -99,7 +105,7 @@ services:
       MEDIA_H264_PRESET: ${MEDIA_H264_PRESET:-veryfast}
       MEDIA_TRANSCODE_HEIGHTS: ${MEDIA_TRANSCODE_HEIGHTS:-360,720,1080}
       MEILISEARCH_HOST: http://meilisearch:7700
-      MEILISEARCH_KEY: ${MEILI_MASTER_KEY:-${MEILISEARCH_KEY:-}}
+      MEILISEARCH_KEY: ${MEILI_MASTER_KEY:?Set MEILI_MASTER_KEY in the protected production environment}
       MEDIA_ARCHIVE_RETENTION_DAYS: ${MEDIA_ARCHIVE_RETENTION_DAYS:-30}
       MAIL_MAILER: ${MAIL_MAILER:-smtp}
       MAIL_HOST: ${MAIL_HOST:-}
@@ -108,7 +114,7 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
-      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-NOOR Islamic Cinema}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-${APP_BRAND_NAME:?Set APP_BRAND_NAME in the protected production environment}}
       BACKUP_DISKS: ${BACKUP_DISKS:-backup-s3}
       BACKUP_ARCHIVE_PASSWORD: ${BACKUP_ARCHIVE_PASSWORD:-}
       BACKUP_MAX_STORAGE_MB: ${BACKUP_MAX_STORAGE_MB:-500000}
@@ -134,7 +140,7 @@ services:
       start_period: 30s
 
   api-rust:
-    image: ${API_RUST_IMAGE:-ott-api-rust:production}
+    image: ${API_RUST_IMAGE:-${CUSTOMER_API_RUST_IMAGE:-ott-api-rust:production}}
     restart: unless-stopped
     init: true
     ports:
@@ -143,16 +149,18 @@ services:
       api:
         condition: service_healthy
     environment:
-      APP_NAME: ${CUSTOMER_API_RUST_APP_NAME:-OTT Customer API (Rust)}
+      APP_NAME: ${CUSTOMER_API_RUST_APP_NAME:-${APP_NAME:?Set APP_NAME in the protected production environment}}
+      APP_BRAND_NAME: ${APP_BRAND_NAME:?Set APP_BRAND_NAME in the protected production environment}
+      APP_CANONICAL_URL: ${APP_CANONICAL_URL:?Set APP_CANONICAL_URL in the protected production environment}
       APP_ENV: production
       APP_DEBUG: "false"
       APP_KEY: ${APP_KEY:?Set APP_KEY in the protected production environment}
       APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
-      SERVER_HOST: 0.0.0.0
-      SERVER_PORT: 8000
-      APP_URL: ${APP_URL:-https://api.example.com}
-      CUSTOMER_PASSWORD_RESET_BASE_URL: ${CUSTOMER_PASSWORD_RESET_BASE_URL:-${FRONTEND_URL:-https://watch.example.com}}
-      FIREBASE_WEB_API_KEY: ${ADMIN_PUBLIC_FIREBASE_API_KEY:-}
+      SERVER_HOST: ${SERVER_HOST:-0.0.0.0}
+      SERVER_PORT: ${SERVER_PORT:-8000}
+      APP_URL: ${APP_URL:?Set APP_URL in the protected production environment}
+      CUSTOMER_PASSWORD_RESET_BASE_URL: ${CUSTOMER_PASSWORD_RESET_BASE_URL:-${FRONTEND_URL:?Set FRONTEND_URL in the protected production environment}}
+      FIREBASE_WEB_API_KEY: ${FIREBASE_WEB_API_KEY:-${ADMIN_PUBLIC_FIREBASE_API_KEY:-}}
       MAIL_MAILER: ${MAIL_MAILER:-smtp}
       MAIL_HOST: ${MAIL_HOST:-}
       MAIL_PORT: ${MAIL_PORT:-587}
@@ -160,7 +168,7 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
-      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-NOOR Islamic Cinema}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-${APP_BRAND_NAME:?Set APP_BRAND_NAME in the protected production environment}}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       ANALYTICS_ANONYMOUS_TOKEN_TTL_DAYS: ${ANALYTICS_ANONYMOUS_TOKEN_TTL_DAYS:-90}
       ANALYTICS_ANONYMOUS_TOKEN_GRACE_DAYS: ${ANALYTICS_ANONYMOUS_TOKEN_GRACE_DAYS:-7}
@@ -193,13 +201,13 @@ services:
       BUNNY_STREAM_TOKEN_AUTH_KEY: ${BUNNY_STREAM_TOKEN_AUTH_KEY:-}
       DO_SPACES_URL: ${DO_SPACES_URL:-}
       AWS_URL: ${AWS_URL:-}
-      PUBLIC_STORAGE_PATH: /var/www/html/storage/app/public
-      PRIVATE_STORAGE_PATH: /var/www/html/storage/app/private
+      PUBLIC_STORAGE_PATH: ${PUBLIC_STORAGE_PATH:-/var/www/html/storage/app/public}
+      PRIVATE_STORAGE_PATH: ${PRIVATE_STORAGE_PATH:-/var/www/html/storage/app/private}
       CUSTOMER_API_PREPARE_STORAGE: "true"
-      PUBLIC_ASSET_BASE_URL: ${PUBLIC_ASSET_BASE_URL:-${APP_URL:-https://api.example.com}}
-      PHP_API_PUBLIC_URL: ${PHP_API_PUBLIC_URL:-${APP_URL:-https://api.example.com}}
-      PHP_MODULES_STATUS_FILE: /var/www/html/modules_statuses.json
-      PHP_SHORT_DRAMA_MODULE_FILE: /var/www/html/Modules/ShortDrama/module.json
+      PUBLIC_ASSET_BASE_URL: ${PUBLIC_ASSET_BASE_URL:-${APP_URL:?Set APP_URL in the protected production environment}}
+      PHP_API_PUBLIC_URL: ${PHP_API_PUBLIC_URL:-${APP_URL:?Set APP_URL in the protected production environment}}
+      PHP_MODULES_STATUS_FILE: ${PHP_MODULES_STATUS_FILE:-/var/www/html/modules_statuses.json}
+      PHP_SHORT_DRAMA_MODULE_FILE: ${PHP_SHORT_DRAMA_MODULE_FILE:-/var/www/html/Modules/ShortDrama/module.json}
     volumes:
       - api_storage:/var/www/html/storage/app/public
       - api_private_storage:/var/www/html/storage/app/private:ro
@@ -252,8 +260,8 @@ services:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
       LARAVEL_API_URL: http://api:8000
-      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
-      NEXT_PUBLIC_SERVER_URL: ${ADMIN_UI_URL:-https://admin.example.com}
+      NEXT_PUBLIC_APP_NAME: ${ADMIN_PUBLIC_APP_NAME:-${ADMIN_APP_NAME:-${APP_BRAND_NAME:?Set APP_BRAND_NAME in the protected production environment}}}
+      NEXT_PUBLIC_SERVER_URL: ${ADMIN_PUBLIC_SERVER_URL:-${ADMIN_UI_URL:?Set ADMIN_UI_URL in the protected production environment}}
     networks:
       - ott_internal
     healthcheck:
@@ -276,9 +284,9 @@ services:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api-rust:8000/api}
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.example.com/api}
-      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
-      NEXT_PUBLIC_SITE_URL: ${FRONTEND_URL:-https://watch.example.com}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in the protected production environment}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-${APP_BRAND_NAME:?Set APP_BRAND_NAME in the protected production environment}}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-${FRONTEND_URL:?Set FRONTEND_URL in the protected production environment}}
     networks:
       - ott_internal
     healthcheck:

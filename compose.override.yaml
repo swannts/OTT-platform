@@ -9,18 +9,27 @@ services:
     init: true
     ports:
       - "127.0.0.1:${CUSTOMER_API_RUST_PORT:-8001}:8000"
+    env_file:
+      - path: ./.env
+        required: true
     environment:
-      APP_NAME: ${CUSTOMER_API_RUST_APP_NAME:-OTT Customer API (Rust)}
+      APP_NAME: ${CUSTOMER_API_RUST_APP_NAME:-${APP_BRAND_NAME:-}}
+      APP_BRAND_NAME: ${APP_BRAND_NAME:-}
+      APP_CANONICAL_URL: ${APP_CANONICAL_URL:-${FRONTEND_URL:-}}
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-true}
       APP_KEY: ${APP_KEY:?Set APP_KEY in the root .env}
       APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Dhaka}
-      APP_URL: http://localhost:${CUSTOMER_API_RUST_PORT:-8001}
-      CUSTOMER_PASSWORD_RESET_BASE_URL: ${CUSTOMER_PASSWORD_RESET_BASE_URL:-${APP_URL:-http://localhost:8000}}
-      FIREBASE_WEB_API_KEY: ${ADMIN_PUBLIC_FIREBASE_API_KEY:-}
+      APP_URL: ${CUSTOMER_API_RUST_PUBLIC_URL:-http://127.0.0.1:${CUSTOMER_API_RUST_PORT:-8001}}
+      SERVER_HOST: ${SERVER_HOST:-0.0.0.0}
+      SERVER_PORT: ${SERVER_PORT:-8000}
+      LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CUSTOMER_PASSWORD_RESET_BASE_URL: ${CUSTOMER_PASSWORD_RESET_BASE_URL:-${FRONTEND_URL:-${APP_URL:-}}}
+      FIREBASE_WEB_API_KEY: ${FIREBASE_WEB_API_KEY:-${ADMIN_PUBLIC_FIREBASE_API_KEY:-}}
       MAIL_MAILER: ${MAIL_MAILER:-log}
-      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-hello@example.com}
-      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-NOOR Islamic Cinema}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-${APP_BRAND_NAME:-}}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       ANALYTICS_ANONYMOUS_TOKEN_TTL_DAYS: ${ANALYTICS_ANONYMOUS_TOKEN_TTL_DAYS:-90}
       ANALYTICS_ANONYMOUS_TOKEN_GRACE_DAYS: ${ANALYTICS_ANONYMOUS_TOKEN_GRACE_DAYS:-7}
@@ -50,11 +59,12 @@ services:
       BUNNY_PULL_ZONE: ${BUNNY_PULL_ZONE:-}
       DO_SPACES_URL: ${DO_SPACES_URL:-}
       AWS_URL: ${AWS_URL:-}
-      PUBLIC_STORAGE_PATH: /var/www/html/storage/app/public
-      PRIVATE_STORAGE_PATH: /var/www/html/storage/app/private
-      PUBLIC_ASSET_BASE_URL: ${APP_URL:-http://localhost:8000}
-      PHP_MODULES_STATUS_FILE: /var/www/html/modules_statuses.json
-      PHP_SHORT_DRAMA_MODULE_FILE: /var/www/html/Modules/ShortDrama/module.json
+      PUBLIC_STORAGE_PATH: ${PUBLIC_STORAGE_PATH:-/var/www/html/storage/app/public}
+      PRIVATE_STORAGE_PATH: ${PRIVATE_STORAGE_PATH:-/var/www/html/storage/app/private}
+      PUBLIC_ASSET_BASE_URL: ${PUBLIC_ASSET_BASE_URL:-${APP_URL:-}}
+      PHP_API_PUBLIC_URL: ${PHP_API_PUBLIC_URL:-${APP_URL:-}}
+      PHP_MODULES_STATUS_FILE: ${PHP_MODULES_STATUS_FILE:-/var/www/html/modules_statuses.json}
+      PHP_SHORT_DRAMA_MODULE_FILE: ${PHP_SHORT_DRAMA_MODULE_FILE:-/var/www/html/Modules/ShortDrama/module.json}
     depends_on:
       api:
         condition: service_started
@@ -73,14 +83,17 @@ services:
       dockerfile: docker/Dockerfile.dev
     ports:
       - "127.0.0.1:${ADMIN_PORT:-3032}:3032"
+    env_file:
+      - path: ./.env
+        required: true
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       LARAVEL_API_URL: ${LARAVEL_API_URL:-http://api:8000}
       NEXT_TELEMETRY_DISABLED: ${NEXT_TELEMETRY_DISABLED:-1}
       WATCHPACK_POLLING: ${WATCHPACK_POLLING:-false}
       NODE_OPTIONS: ${ADMIN_NODE_OPTIONS:---max-old-space-size=4096}
-      NEXT_PUBLIC_APP_NAME: ${ADMIN_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
-      NEXT_PUBLIC_SERVER_URL: ${ADMIN_PUBLIC_SERVER_URL:-http://localhost:3032}
+      NEXT_PUBLIC_APP_NAME: ${ADMIN_PUBLIC_APP_NAME:-${ADMIN_APP_NAME:-${APP_BRAND_NAME:-}}}
+      NEXT_PUBLIC_SERVER_URL: ${ADMIN_PUBLIC_SERVER_URL:-${ADMIN_UI_URL:-}}
       NEXT_PUBLIC_ASSET_URL: ${ADMIN_PUBLIC_ASSET_URL:-}
       NEXT_PUBLIC_BASE_PATH: ${ADMIN_PUBLIC_BASE_PATH:-}
       NEXT_PUBLIC_MAPBOX_API_KEY: ${ADMIN_PUBLIC_MAPBOX_API_KEY:-}
@@ -112,12 +125,14 @@ services:
       target: development
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    env_file:
+      - path: ./.env
+        required: true
     environment:
       NODE_ENV: ${NODE_ENV:-development}
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8001/api}
-      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-NOOR Islamic Cinema}
-      NEXT_PUBLIC_SHOWCASE_MODE: ${NEXT_PUBLIC_SHOWCASE_MODE:-false}
-      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-${APP_BRAND_NAME:-}}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-${FRONTEND_URL:-}}
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api-rust:8000/api}
       NODE_OPTIONS: ${WEB_NODE_OPTIONS:---max-old-space-size=4096}
       YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
@@ -145,15 +160,19 @@ services:
     env_file:
       - path: ./.env
         required: true
-    # Root .env is the API environment source; explicit Compose endpoints win.
+    # Root .env is the shared environment source; explicit Compose endpoints win.
     environment:
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-true}
       APP_KEY: ${APP_KEY:?Set APP_KEY in the root .env}
-      APP_NAME: ${APP_NAME:-OTT Platform}
-      APP_URL: ${APP_URL:-http://localhost:8000}
-      ADMIN_UI_URL: ${ADMIN_UI_URL:-http://localhost:3032}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      APP_NAME: ${APP_NAME:-}
+      APP_BRAND_NAME: ${APP_BRAND_NAME:-}
+      APP_CANONICAL_URL: ${APP_CANONICAL_URL:-${FRONTEND_URL:-}}
+      APP_URL: ${APP_URL:-}
+      ADMIN_UI_URL: ${ADMIN_UI_URL:-}
+      FRONTEND_URL: ${FRONTEND_URL:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-${APP_BRAND_NAME:-}}
       DB_CONNECTION: ${DB_CONNECTION:-mysql}
       DB_HOST: ${DB_HOST:-mysql}
       DB_PORT: ${DB_PORT:-3306}
@@ -169,8 +188,8 @@ services:
       HLS_ENCRYPTION_KEY_URL: ${HLS_ENCRYPTION_KEY_URL:-}
       MEILISEARCH_HOST: ${MEILISEARCH_HOST:-http://meilisearch:7700}
       MEILISEARCH_KEY: ${MEILISEARCH_KEY:-}
-      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:3000,localhost:3032,127.0.0.1:3000,127.0.0.1:3032}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3032}
+      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       PLAYBACK_GEO_DEVELOPMENT_COUNTRY: ${PLAYBACK_GEO_DEVELOPMENT_COUNTRY:-BD}
       MEDIA_PROVIDER: ${MEDIA_PROVIDER:-local}
       BUNNY_STREAM_ENABLED: ${BUNNY_STREAM_ENABLED:-false}
