@@ -61,7 +61,7 @@ export const Logo = forwardRef(
         <Box
           component="img"
           src={`${CONFIG.site.basePath || ''}/branding/tihd-monogram.png`}
-          alt={CONFIG.site.name || 'tihd.tv Admin'}
+          alt={CONFIG.site.name || ''}
           sx={{
             width,
             height,
@@ -98,7 +98,7 @@ export const Logo = forwardRef(
             controlsList="nodownload noplaybackrate noremoteplayback"
             preload="auto"
             onError={() => setVideoFailed(true)}
-            aria-label={CONFIG.site.name || 'tihd.tv Admin'}
+            aria-label={CONFIG.site.name || ''}
             style={{
               width: '100%',
               height: '100%',
@@ -134,7 +134,7 @@ export const Logo = forwardRef(
         component={RouterLink}
         href={href}
         className={logoClasses.root.concat(className ? ` ${className}` : '')}
-        aria-label={CONFIG.site.name || 'tihd.tv Admin'}
+        aria-label={CONFIG.site.name || ''}
         sx={{
           flexShrink: 0,
           display: 'inline-flex',

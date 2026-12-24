@@ -127,7 +127,28 @@ export function ExpenseClaimsPage() {
     ]);
   }, [canView, dispatch, filters, page, rowsPerPage]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!canView) return undefined;
+    let cancelled = false;
+    (async () => {
+      await Promise.all([
+        dispatch(fetchExpenseClaims({ ...filters, page: page + 1, per_page: rowsPerPage })),
+        dispatch(fetchExpenseClaimsSummary()).unwrap()
+          .then((nextSummary) => {
+            if (!cancelled) {
+              setActionError('');
+              setSummary(nextSummary);
+            }
+          })
+          .catch((cause) => {
+            if (!cancelled) setActionError(errorText(cause));
+          }),
+      ]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canView, dispatch, filters, page, rowsPerPage]);
 
   const submitClaim = createMethods.handleSubmit(async (data) => {
     setBusy(true); setActionError(''); setNotice('');

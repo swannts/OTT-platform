@@ -4,9 +4,11 @@ import Divider from '@mui/material/Divider';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
+import { CONFIG } from 'src/config-global';
 import { Logo } from 'src/components/logo';
 
-const COPYRIGHT = `© ${new Date().getFullYear()} tihd.tv. All rights reserved.`;
+const SITE_NAME = (CONFIG.site.name || '').trim();
+const COPYRIGHT = `© ${new Date().getFullYear()}${SITE_NAME ? ` ${SITE_NAME}.` : ''} All rights reserved.`;
 
 export function Footer({ sx }) {
   return (
