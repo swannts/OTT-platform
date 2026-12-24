@@ -10,6 +10,7 @@ import NavigationProgress from '@/components/layout/NavigationProgress';
 import VisitorAnalyticsTracker from '@/components/layout/VisitorAnalyticsTracker';
 import AnalyticsConsentBanner from '@/components/layout/AnalyticsConsentBanner';
 import { api } from '@/lib/api';
+import { getBrandName, getSiteUrl } from '@/config/env';
 import { getSiteMeta } from '@/server/site-meta';
 
 const inter = Inter({
@@ -26,8 +27,8 @@ const notoBengali = Noto_Sans_Bengali({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
-  const brandName = process.env.NEXT_PUBLIC_APP_NAME || 'tihd.tv';
-  let title = `${brandName} - Islamic Video Streaming & Live TV`;
+  const brandName = getBrandName();
+  let title = brandName ? `${brandName} - Islamic Video Streaming & Live TV` : 'Islamic Video Streaming & Live TV';
   let description =
     'Stream exclusive Islamic series, documentaries, live sacred broadcasts from Makkah and Madinah, and spiritual lectures.';
   let keywords: string[] = [
@@ -36,7 +37,7 @@ export async function generateMetadata(): Promise<Metadata> {
     'Makkah live TV',
     'Madinah live TV',
     'Islamic streaming',
-    brandName,
+    ...(brandName ? [brandName] : []),
   ];
   let imageUrl: string | undefined;
   let canonicalUrl: string | undefined;
@@ -46,15 +47,13 @@ export async function generateMetadata(): Promise<Metadata> {
     const seo = await api.getSeoSettings();
     if (seo) {
       if (seo.meta_title) {
-        title = seo.meta_title === 'NOOR - Islamic Video Streaming & Live TV'
-          ? `${brandName} - Islamic Video Streaming & Live TV`
-          : seo.meta_title;
+        title = seo.meta_title;
       }
       if (seo.meta_description) {
-        description = seo.meta_description.replace(/NOOR Islamic Cinema/g, brandName);
+        description = seo.meta_description;
       }
       if (Array.isArray(seo.meta_keywords)) {
-        keywords = seo.meta_keywords.map((k) => (k === 'NOOR Cinema' ? brandName : k));
+        keywords = seo.meta_keywords;
       } else if (typeof seo.meta_keywords === 'string' && seo.meta_keywords.trim()) {
         keywords = seo.meta_keywords
           .split(',')
@@ -62,7 +61,7 @@ export async function generateMetadata(): Promise<Metadata> {
           .filter(Boolean);
       }
       if (seo.seo_image) imageUrl = seo.seo_image;
-      if (seo.canonical_url && seo.canonical_url !== 'https://noorcinema.com') {
+      if (seo.canonical_url) {
         canonicalUrl = seo.canonical_url;
       }
       if (seo.google_site_verification) googleVerification = seo.google_site_verification;
@@ -71,16 +70,20 @@ export async function generateMetadata(): Promise<Metadata> {
     // Graceful fallback to default brand tokens if API is unreachable
   }
 
-  const metadataBaseUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '') ||
-    'https://ott-showcase.vercel.app';
+  const siteUrl = getSiteUrl();
+  let metadataBase: URL | undefined;
+  if (siteUrl) {
+    try {
+      metadataBase = new URL(siteUrl);
+    } catch {
+      metadataBase = undefined;
+    }
+  }
   const resolvedImageUrl = imageUrl && imageUrl !== '/branding/tihd-monogram.png' ? imageUrl : '/branding/tihd-og.png';
-  const ogImages = [{ url: resolvedImageUrl, width: 1200, height: 630, alt: brandName }];
+  const ogImages = [{ url: resolvedImageUrl, width: 1200, height: 630, alt: brandName || title }];
 
   return {
-    metadataBase: new URL(metadataBaseUrl),
+    ...(metadataBase ? { metadataBase } : {}),
     title,
     description,
     keywords,
@@ -110,7 +113,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const siteMeta = await getSiteMeta().catch(() => ({ siteName: 'tihd.tv', siteUrl: '', siteDescription: '', cmsPages: [] }));
+  const siteMeta = await getSiteMeta().catch(() => ({ siteName: getBrandName(), siteUrl: getSiteUrl(), siteDescription: '', cmsPages: [] }));
   return (
     <html lang="bn" suppressHydrationWarning className={`dark ${inter.variable} ${notoBengali.variable}`}>
       <body suppressHydrationWarning className="bg-[#090B0D] text-[#F5F5F5] font-sans min-h-screen flex flex-col antialiased selection:bg-[#E5B45F]/30 selection:text-[#E5B45F]">

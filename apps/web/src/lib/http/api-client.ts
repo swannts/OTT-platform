@@ -1,13 +1,11 @@
 import axios from 'axios';
+import { getServerApiUrl } from '@/config/env';
 
 function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') return '/api/backend';
 
-  const configured = process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim();
-  if (configured) return configured;
-  if (process.env.NODE_ENV !== 'production') return 'http://localhost:8000/api';
   // Defer failure until a request so static builds can import the client.
-  return '';
+  return getServerApiUrl();
 }
 
 export const apiHttpClient = axios.create({

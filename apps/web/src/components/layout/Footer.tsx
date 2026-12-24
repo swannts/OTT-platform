@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Logo from './Logo';
 import LanguageSwitcher from './LanguageSwitcher';
 import ThemeSwitcher from './ThemeSwitcher';
+import { getBrandName } from '@/config/env';
 import { useLanguage, useLocaleText } from '@/providers';
 
 interface FooterProps {
@@ -15,6 +16,7 @@ interface FooterProps {
 export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
   const tr = useLocaleText();
   const { t, locale } = useLanguage();
+  const displaySiteName = siteName.trim() || getBrandName();
 
   const socialLinks = [
     { label: 'YouTube', href: process.env.NEXT_PUBLIC_YOUTUBE_URL || '' },
@@ -35,7 +37,9 @@ export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
             <p className="text-[#A7ADB8] leading-relaxed max-w-sm text-xs">
               {t(
                 'tagline',
-                'tihd.tv is a streaming platform for Islamic, educational, and family-safe entertainment, live broadcasts, and curated series.'
+                displaySiteName
+                  ? `${displaySiteName} is a streaming platform for Islamic, educational, and family-safe entertainment, live broadcasts, and curated series.`
+                  : 'A streaming platform for Islamic, educational, and family-safe entertainment, live broadcasts, and curated series.'
               )}
             </p>
           </div>
@@ -113,7 +117,8 @@ export default function Footer({ cmsPages = [], siteName = '' }: FooterProps) {
         {/* Bottom Copyright, Theme & Language Selector */}
         <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <p className="text-[#777F89]">
-            © {new Date().getFullYear()} {siteName && !siteName.toLowerCase().includes('noor') ? siteName : 'tihd.tv'}.{' '}
+            © {new Date().getFullYear()}
+            {displaySiteName ? ` ${displaySiteName}.` : ''}{' '}
             {t('rights_reserved', 'All rights reserved.')}
           </p>
           <div className="flex flex-wrap items-center gap-3">

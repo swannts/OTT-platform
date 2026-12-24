@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { getBrandName, getSiteUrl } from '@/config/env';
 import { api } from '@/lib/api';
 import { ApiRequestError } from '@/lib/http/api-client';
 import { ContentDetails, EpisodeItem } from '@/types';
@@ -88,21 +89,26 @@ async function getTvShowData(id: string): Promise<{ show: ContentDetails; episod
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const data = await getTvShowData(id);
+  const brandName = getBrandName();
 
   if (!data?.show) {
     return {
-      title: 'Series Not Found | tihd.tv',
-      description: 'The requested Islamic TV show or docuseries could not be found on tihd.tv.',
+      title: brandName ? `Series Not Found | ${brandName}` : 'Series Not Found',
+      description: brandName
+        ? `The requested Islamic TV show or docuseries could not be found on ${brandName}.`
+        : 'The requested Islamic TV show or docuseries could not be found.',
     };
   }
 
   const { show } = data;
-  const title = show.seo?.meta_title || show.meta_title || `${show.name} - Stream Series on tihd.tv`;
+  const title = show.seo?.meta_title || show.meta_title || (brandName ? `${show.name} - Stream Series on ${brandName}` : show.name);
   const description =
     show.seo?.meta_description ||
     show.meta_description ||
     show.description ||
-    `View details and available episodes for ${show.name} on tihd.tv.`;
+    (brandName
+      ? `View details and available episodes for ${show.name} on ${brandName}.`
+      : `View details and available episodes for ${show.name}.`);
 
   const rawKeywords = show.seo?.meta_keywords || show.meta_keywords || show.genre_data;
   const keywords = Array.isArray(rawKeywords)
@@ -122,7 +128,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       title,
       description,
       url: canonicalUrl,
-      siteName: 'tihd.tv',
+      ...(brandName ? { siteName: brandName } : {}),
       type: 'video.tv_show',
       images: imageUrl
         ? [
@@ -160,6 +166,8 @@ export default async function TvShowDetailPage({ params }: PageProps) {
   }
 
   const { show, episodes } = data;
+  const brandName = getBrandName();
+  const siteUrl = getSiteUrl();
   const seasons = show.seasons || [];
   const hasSeasonEpisodeCounts = seasons.length > 0 && seasons.every((season) => season.total_episodes !== undefined);
   const totalEpisodeCount = hasSeasonEpisodeCounts
@@ -177,11 +185,15 @@ export default async function TvShowDetailPage({ params }: PageProps) {
     genre: show.genre_data,
     numberOfEpisodes: totalEpisodeCount,
     ...(show.language ? { inLanguage: show.language } : {}),
-    provider: {
-      '@type': 'Organization',
-      name: 'tihd.tv',
-      url: 'https://tihd.tv',
-    },
+    ...(brandName || siteUrl
+      ? {
+          provider: {
+            '@type': 'Organization',
+            ...(brandName ? { name: brandName } : {}),
+            ...(siteUrl ? { url: siteUrl } : {}),
+          },
+        }
+      : {}),
     ...(seasons.length ? {
       containsSeason: seasons.map((season) => ({
         '@type': 'TVSeason',

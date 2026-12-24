@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
+import { getBrandName } from '@/config/env';
 import { api } from '@/lib/api';
 
 export const revalidate = 300;
@@ -55,10 +56,14 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const page = await getPageData(slug);
   if (!page) notFound();
-  const title = `${page.name || page.title || 'Page'} | tihd.tv`;
+  const brandName = getBrandName();
+  const pageLabel = page.name || page.title || 'Page';
+  const title = brandName ? `${pageLabel} | ${brandName}` : pageLabel;
   return {
     title,
-    description: `Read ${page.name || page.title || 'this page'} from tihd.tv.`,
+    description: brandName
+      ? `Read ${page.name || page.title || 'this page'} from ${brandName}.`
+      : `Read ${page.name || page.title || 'this page'}.`,
     alternates: { canonical: `/pages/${slug}` },
   };
 }
@@ -67,9 +72,15 @@ export default async function StaticPolicyPage({ params }: PageProps) {
   const { slug } = await params;
   const page = await getPageData(slug);
   if (!page) notFound();
+  const brandName = getBrandName();
 
   const navLinks = [
-    { slug: 'about-us', label: page.locale === 'bn' ? 'tihd.tv সম্পর্কে' : 'About tihd.tv' },
+    {
+      slug: 'about-us',
+      label: page.locale === 'bn'
+        ? (brandName ? `${brandName} সম্পর্কে` : 'আমাদের সম্পর্কে')
+        : (brandName ? `About ${brandName}` : 'About Us'),
+    },
     { slug: 'terms-of-service', label: page.locale === 'bn' ? 'সেবার শর্তাবলি' : 'Terms of Service' },
     { slug: 'privacy-policy', label: page.locale === 'bn' ? 'গোপনীয়তা নীতি' : 'Privacy Policy' },
     { slug: 'refund-policy', label: page.locale === 'bn' ? 'রিফান্ড নীতিমালা' : 'Refund Policy' },
@@ -109,7 +120,7 @@ export default async function StaticPolicyPage({ params }: PageProps) {
         <div className="lg:col-span-9">
           <div className="mb-6 space-y-2 border-b border-white/[0.08] pb-6">
             <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#E5B45F]">
-              tihd.tv · {page.locale === 'bn' ? 'আপডেট: ডিসেম্বর ২০২৬' : 'Last updated: December 2026'}
+              {brandName ? `${brandName} · ` : ''}{page.locale === 'bn' ? 'আপডেট: ডিসেম্বর ২০২৬' : 'Last updated: December 2026'}
             </p>
             <h1 className="text-3xl sm:text-4xl font-bold text-[#F5F5F5] tracking-tight">
               {page.name || page.title}

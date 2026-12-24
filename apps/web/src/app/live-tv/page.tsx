@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { getBrandName, getSiteUrl } from '@/config/env';
 import { getLiveTvChannelsDal } from '@/server/dal';
 import { LiveTvSection } from '@/features/live-tv';
 import { api } from '@/lib/api';
@@ -9,10 +10,13 @@ export const revalidate = 60; // ISR cache for 60 seconds
 
 export async function generateMetadata(): Promise<Metadata> {
   const [seo, siteMeta] = await Promise.all([api.getSeoSettings().catch(() => null), getSiteMeta()]);
-  const baseTitle = `Live Channels | ${siteMeta.siteName}`;
+  const siteName = siteMeta.siteName || getBrandName();
+  const baseTitle = siteName ? `Live Channels | ${siteName}` : 'Live Channels';
   const description =
-    (seo?.meta_description && seo.meta_description.replace(/NOOR Islamic Cinema/g, siteMeta.siteName)) ||
-    `Watch 24/7 live streams and broadcasts on ${siteMeta.siteName}.`;
+    seo?.meta_description ||
+    (siteName
+      ? `Watch 24/7 live streams and broadcasts on ${siteName}.`
+      : 'Watch 24/7 live streams and broadcasts.');
   const keywords =
     Array.isArray(seo?.meta_keywords) && seo.meta_keywords.length > 0
       ? ['Live TV', ...seo.meta_keywords]
@@ -24,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
           'Masjid Nabawi live',
           'Islamic TV channel',
           'Live Quran TV',
-          'tihd.tv',
+          ...(siteName ? [siteName] : []),
         ];
   const imageUrl = seo?.seo_image || undefined;
 
@@ -36,7 +40,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title: baseTitle,
       description,
       url: '/live-tv',
-      siteName: 'tihd.tv',
+      ...(siteName ? { siteName } : {}),
       type: 'website',
       images: imageUrl ? [{ url: imageUrl, width: 1200, height: 630, alt: 'Live Islamic TV' }] : [],
     },
@@ -54,19 +58,25 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function LiveTvPage() {
   const channels = await getLiveTvChannelsDal();
+  const brandName = getBrandName();
+  const siteUrl = getSiteUrl();
 
   // Schema.org BroadcastService
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'BroadcastService',
-    name: 'tihd.tv Live Television',
-    broadcastDisplayName: 'tihd.tv Live TV',
+    name: brandName ? `${brandName} Live Television` : 'Live Television',
+    broadcastDisplayName: brandName ? `${brandName} Live TV` : 'Live TV',
     videoFormat: 'HD',
-    broadcaster: {
-      '@type': 'Organization',
-      name: 'tihd.tv',
-      url: 'https://tihd.tv',
-    },
+    ...(brandName || siteUrl
+      ? {
+          broadcaster: {
+            '@type': 'Organization',
+            ...(brandName ? { name: brandName } : {}),
+            ...(siteUrl ? { url: siteUrl } : {}),
+          },
+        }
+      : {}),
     areaServed: 'Worldwide',
     hasBroadcastChannel: channels.map((c) => ({
       '@type': 'BroadcastChannel',

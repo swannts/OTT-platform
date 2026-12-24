@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { getServerApiUrl } from '@/config/env';
 
 const SESSION_COOKIE = 'noor_session';
 // Browser maximum practical persistent cookie lifetime (~400 days), renewed on activity.
@@ -68,10 +69,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     return NextResponse.json({ message: 'Invalid API path.' }, { status: 400 });
   }
   const isLicense = path.join('/') === 'v3/playback/drm-license';
-  const apiBase = isLicense ? process.env.DRM_LICENSE_API_BASE?.trim() : process.env.INTERNAL_API_URL?.trim() || process.env.NEXT_PUBLIC_API_URL?.trim()
-    || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:8000/api');
+  const apiBase = isLicense ? process.env.DRM_LICENSE_API_BASE?.trim() : getServerApiUrl();
   if (!apiBase) return NextResponse.json({ message: 'Customer API unavailable.' }, { status: 503 });
-  const normalizedBase = apiBase.replace(/\/$/, '');
+  const normalizedBase = apiBase.replace(/\/+$/, '');
   const encodedPath = path.map((segment) => encodeURIComponent(segment)).join('/');
   const target = new URL(`${normalizedBase}/${encodedPath}${request.nextUrl.search}`);
   const isPublicVisitorAnalytics = isPublicVisitorAnalyticsPath(path);
